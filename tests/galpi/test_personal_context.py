@@ -99,10 +99,12 @@ def test_optional_profile_and_catalog_yield_to_current_task():
 
 @pytest.mark.parametrize("cap",[4096,8192,16384])
 def test_automatic_writing_with_memory_reserves_full_generation(api,cap):
+    from galpi.backend.runtime import GUIDE
     calls = []
     original = api.model.stream
     async def trace(items,tools,final,n):
-        calls.append((n,limits(items),[t.get("name") for t in tools]))
+        size = limits(items) + limits(tools) + limits(GUIDE) + 2048
+        calls.append((n, size, [t.get("name") for t in tools]))
         async for event in original(items,tools,final,n):
             yield event
     api.model.capabilities = Capabilities(32768,cap)
@@ -114,15 +116,107 @@ def test_automatic_writing_with_memory_reserves_full_generation(api,cap):
         api.model.replies = [str(i)+" 번째 기존 초안. "+("가나다라 "*350)]
         send(api,api.chat,f"이전 요청 {i}")
     calls.clear()
-    api.model.replies=[action("writing_method","choice",method="event-plan"),"최종 문안"]
-    send(api,api.chat,"행사계획으로 만들어줘",writing_mode="auto")
+    api.model.replies=[action("writing_method","choice",method="press-release"),"최종 문안"]
+    send(api,api.chat,"보도자료로 만들어줘",writing_mode="auto")
     assert len(calls)==2 and all(n==cap and size+n<32768 for n,size,_ in calls)
     assert "writing_method" in calls[0][2] and "personal_memory" in calls[0][2]
-    assert result(api.model,"choice")["writing_method"]=="event-plan"
+    assert result(api.model,"choice")["writing_method"]=="press-release"
     items = api.model.inputs[-2]
-    assert items[-1]["content"][-1]["text"]=="행사계획으로 만들어줘"
+    assert items[-1]["content"][-1]["text"]=="보도자료로 만들어줘"
     assert "주요 조건을 유지" in dump(items) and "6 번째 기존 초안" in dump(items)
     assert api.get(api.chat).json()["turns"][-1]["answer"] == "최종 문안"
+
+
+@pytest.mark.parametrize("scoped,exact", [(False, False), (True, False), (True, True)])
+def test_writing_menu_space_only_released_for_one_complete_issued_result(store, scoped, exact):
+    from types import SimpleNamespace
+
+    from galpi.backend.runtime import GUIDE, Luna
+    from galpi.runtime import Run
+    from tests.core.test_execution import Wire
+
+    turn = prior(store, "Trequest", status="running", answer="")
+    params = SimpleNamespace(target=None, web=False, history=False, correction=False, writing_mode="auto")
+    wire = Wire([])
+    wire.capabilities = Capabilities(32768, 16384, exact_count=exact)
+    if scoped:
+        wire.key = Luna.key
+    run = Run(store, "self", turn, params, wire, None)
+    lookup = run.writing
+    assert lookup.scoped == scoped
+    method = dict(method="policy-report")
+    if scoped:
+        lookup.local_edit = True
+    call = dict(name="writing_method")
+    value = dict(type="function_call_output", call_id="issued", output=dump(lookup.read(method)))
+    overhead = run.overhead
+    saving = run.menu_saving
+    assert run.tool_reserve == lookup.reserve - saving
+    if exact:
+        assert saving == 0 and run.release_tool_space(call, value, limits(value) + 1) == 0
+        return
+    assert saving > 0
+    needed = limits(value) + 1 - saving
+    assert run.release_tool_space(dict(name="read"), value, needed) == 0
+    assert run.release_tool_space(call, dict(value, output=value["output"][:-1]), needed) == 0
+    assert run.release_tool_space(call, value, needed - 1) == 0
+    assert run.overhead == overhead and run.menu_saving == saving
+    assert run.release_tool_space(call, value, needed) == saving
+    assert run.release_tool_space(call, value, limits(value) + 1) == 0
+    lookup.observe([value])
+    assert run.overhead == overhead - saving
+    assert run.overhead >= limits(run.request_tools([value])) + limits(GUIDE) + 2048
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_last_result_in_batch_accounts_for_json_separator(api, monkeypatch, extra):
+    from galpi.runtime import Run
+
+    model = api.model
+    model.capabilities = Capabilities(32768, 8192)
+    release = Run.release_tool_space
+    savings = []
+
+    def sized_result(self, call, value, available):
+        if call["name"] == "read":
+            # Fill the last slot exactly or exceed it by a single separator.
+            value["output"] = dump({"body": ""})
+            padding = available - 1 - limits(value) + extra
+            value["output"] = dump({"body": "x" * padding})
+        freed = release(self, call, value, available)
+        savings.append(freed)
+        return freed
+
+    async def reply(items, tools, final, cap):
+        if not model.inputs:
+            model.inputs.append([])
+            yield "response", dict(status="completed", output=[
+                action("writing_method", "guide", method="press-release"),
+                action("read", "end", source="unused", start=1, count=1)])
+        else:
+            model.inputs.append(items)
+            yield "delta", "보도자료"
+            yield "response", dict(status="completed", output=[])
+
+    monkeypatch.setattr(Run, "release_tool_space", sized_result)
+    model.stream = reply
+    send(api, api.chat, "보도자료 초안을 써 줘.", writing_mode="auto")
+    assert len(savings) == 2 and savings[0] > 0 and savings[1] == 0
+    assert result(model, "guide")["writing_method"] == "press-release"
+    if extra:
+        assert result(model, "end")["error"] == "range_too_large"
+    else:
+        assert result(model, "end")["body"]
+
+
+def test_invalid_compaction_still_finishes_automatic_writing(api):
+    api.model.compaction_mode = "native"
+    api.model.capabilities = Capabilities(32768, 8192, native=False)
+    response = api.post(api.chat + "/send", json=dict(
+        text="보도자료를 작성해 줘.", approve=True, writing_mode="auto"))
+    response.raise_for_status()
+    assert api.get(api.chat).json()["turns"][-1]["status"] == "failed"
+    assert not api.model.inputs
 
 
 def test_near_window_trims_optional_profile_before_refusing_a_valid_request(api):

@@ -35,8 +35,8 @@ def test_default_catalog_and_switch_contract(site):
     session = site.get("/work/session").json()
     assert session["models"] == ["luna", "solar"]
     assert session["modelCatalog"] == [
-        dict(id="luna", name="GPT-6 Luna", service="OpenAI", web=True),
-        dict(id="solar", name="Solar Mini 4.5", service="Upstage", web=False),
+        dict(id="luna", name="GPT-6 Luna", service="OpenAI", web=True, webFirst=True),
+        dict(id="solar", name="Solar Mini 4.5", service="Upstage", web=False, webFirst=False),
     ]
     thread = _thread(site)
     for model in ("solar", "luna", "solar"):
@@ -149,9 +149,9 @@ def test_extend_and_remove_on_an_existing_workspace(site, monkeypatch, tmp_path)
         send(b, thread, "셋째", model="solar", writing_mode="auto")
         assert "같은 대화 첫 문장" in str(extra.inputs) and "별도 대화 내용" not in str(extra.inputs)
         assert [t["model"] for t in b.get(thread).json()["turns"]] == ["luna", EXTRA.id, "solar"]
-        for model, scoped in [(luna, True), (solar, True), (extra, False)]:
+        for model in (luna, solar, extra):
             params = model.menus[0]["writing_method"]["parameters"]
-            assert ("scope" in params["properties"]) == scoped
+            assert set(params["properties"]) == {"method"}
         own = _thread(b, URL)
         assert b.post(own + "/send", json=dict(text="공개", model=EXTRA.id,
                                                approve=True, web=True)).status_code == 400
@@ -193,3 +193,161 @@ def test_one_custom_adapter_needs_no_cloud_adapter(site, monkeypatch, tmp_path):
         assert c.get("/work/example_v1/", follow_redirects=False).headers["location"] == "/?model=example_v1"
         send(c, _thread(c, URL), "제목을 줄여줘", model=EXTRA.id, writing_mode="auto")
         assert "scope" in extra.menus[0]["writing_method"]["parameters"]["properties"]
+
+
+@pytest.mark.parametrize("custom", [False, True])
+def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_path, custom):
+    from galpi.instruction_settings import registry, URL
+    import json
+    from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+    from galpi.backend.runtime import Luna
+    from galpi.core.inkling import Inkling
+    from galpi.core.solar import _Provider
+    from galpi.writing.profiles import REPORT_SHAPE
+    from galpi.writing.stages import DRAFT_ROLE
+    from tests.galpi.test_policy_stages import selected
+    from tests.galpi.test_accounts import EMAIL, register
+    from tests.galpi.test_application import action
+
+    monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES")
+    monkeypatch.setenv("GALPI_WEB_SEARCH_URL", "https://gateway.invalid/")
+    ink = Model("inkling", "Inkling", "OpenRouter", "fixture/inkling",
+                scoped_writing=True, accounts=frozenset({EMAIL}))
+
+    class Capture(Recorder):
+
+        async def stream(self, inputs, tools, final, cap):
+            self.trace.append((self.instructions, {t.get("name", t["type"]): t for t in tools}))
+            async for event in super().stream(inputs, tools, final, cap):
+                yield event
+
+    providers = []
+    for spec in (LUNA, SOLAR, ink):
+        adapter = Capture()
+        provider = {"luna": Luna, "solar": _Provider, "inkling": Inkling}[spec.id]
+        adapter.instructions = provider.instructions
+        adapter.instruction_suffix = getattr(provider, "instruction_suffix", "")
+        adapter.trace = []
+        adapter.key = spec.destination + ("fixture" if spec.destination.endswith("/") else "")
+        providers.append((spec, adapter))
+    app = Site.members(site.web.legacy, private_models(tmp_path / "shared", providers), site.web.archive)
+    with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
+        client.invite = site.invite
+        register(client, EMAIL)
+        settings = {k: v for entries in registry().values() for k, (_, v, _) in entries.items()}
+        if custom:
+            app.ops.enabled = True
+            monkeypatch.setenv("GALPI_OPS_ADMINS", client.headers["X-Galpi-Workspace"])
+            settings = {k: "custom-" + k for k in settings}
+            assert client.post(URL, data=dict(settings, revision="", step="first")).status_code == 200
+        assert all(m["webFirst"] for m in client.get("/work/session").json()["modelCatalog"])
+        for spec, adapter in providers:
+            path = _thread(client, f"/work/{spec.id}/api")
+            opts = dict(model=spec.id, auto_tools=True, writing_mode="auto")
+            adapter.replies = [action("writing_method", "report", method="policy-report"),
+                               "의견 수렴을 거쳐 결정할 사안입니다.", "## 보고\n\n○ 의견 수렴을 거쳐 결정"]
+            question = "접수 사유는 120자 이내야. 부서별 보고서를 한 쪽으로 작성해 줘."
+            send(client, path, question, **opts)
+            first, draft, final = adapter.trace
+            selection, author, editor = adapter.inputs
+            for packet in (selection, author):
+                user = next(i for i in reversed(packet) if i.get("role") == "user")
+                assert user["content"][-1]["text"] == question
+            assert editor[-3]["content"][-1]["text"] == question
+            assert set(first[1]["writing_method"]["parameters"]["properties"]) == {"method"}
+            assert "request_tools" in first[1] and "search_web" not in first[1]
+            assert "personal_memory" not in first[1]
+            base = settings["base"] + ("\n" + settings[spec.id] if settings[spec.id] else "")
+            assert first[0] == base
+            assert adapter.instructions == COMMON_INSTRUCTIONS + adapter.instruction_suffix
+            assert draft[0] == base
+            assert final[0] == settings["base"] + "\n" + settings["citation"]
+            result = next(i for i in author if i.get("type") == "function_call_output")
+            assert json.loads(result["output"])["guidance"] == settings["report"]
+            direct = _thread(client, f"/work/{spec.id}/api")
+            adapter.replies = ["직접 지정 초안", "## 보고\n\n○ 의견 수렴 후 결정"]
+            send(client, direct, question, model=spec.id, auto_tools=True, onedit=selected())
+            assert len(adapter.trace) == 5
+            assert adapter.trace[-2][0] == draft[0]
+            assert adapter.trace[-1][0] == final[0]
+            manual, layout = adapter.inputs[-2:]
+            assert manual[-1]["content"][-2]["text"] == settings["report"]
+            for packet in (author, manual, editor, layout):
+                assert DRAFT_ROLE not in str(packet)
+            for packet in (editor, layout):
+                assert packet[-1]["content"] == "\n".join(settings[k] for k in ("finish", "format_policy-report", "page"))
+            for name in ("select", "purpose_policy-report", "purpose_press-release"):
+                assert settings[name] in first[1]["writing_method"]["description"]
+            assert settings["remaining"] in draft[1]["writing_method"]["description"]
+            assert settings["request"] in first[1]["request_tools"]["description"]
+            assert settings["finish"] not in str(author)
+            if custom:
+                assert REPORT_SHAPE not in str(layout)
+                assert settings["draft_press-release"] not in str(author)
+                press = _thread(client, f"/work/{spec.id}/api")
+                adapter.replies = [action("writing_method", "press", method="press-release"),
+                                   "보도자료 원고", "## 보도자료\n\n행사를 열었다."]
+                send(client, press, "보도자료를 작성해줘", **opts)
+                assert settings["draft_press-release"] in str(adapter.inputs[-2])
+                assert settings["report"] not in str(adapter.inputs[-2])
+                assert adapter.inputs[-1][-1]["content"] == settings["finish"] + "\n" + settings["format_press-release"]
+            adapter.replies = ["확인", "제한됨"]
+            send(client, path, "공식 발표", web_first=True, **opts)
+            assert "search_web" in adapter.trace[-1][1]
+            assert settings["report"] not in str(adapter.inputs[-1])
+            send(client, path, "이 질문만", web_first=True, current_only=True, **opts)
+            assert not {"search", "search_web", "request_tools"} & adapter.trace[-1][1].keys()
+        monkeypatch.delenv("GALPI_WEB_SEARCH_URL")
+        for spec, adapter in providers[1:]:
+            assert not spec.public()["webFirst"]
+            path = _thread(client, f"/work/{spec.id}/api")
+            denied = client.post(path + "/send", json=dict(model=spec.id, auto_tools=True,
+                                 writing_mode="auto", text="조회", approve=True, web_first=True))
+            assert denied.status_code == 400
+
+
+@pytest.mark.parametrize("model", ["solar", "inkling"])
+def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
+    from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+    from galpi.core.inkling import Inkling
+    from galpi.core.solar import _Provider
+    from galpi.writing.stages import DRAFT_ROLE
+    from tests.galpi.test_accounts import EMAIL, register
+    from tests.galpi.test_application import action
+    from tests.galpi.test_policy_stages import selected
+
+    monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES")
+    adapter = Inkling("fixture") if model == "inkling" else _Provider("fixture", None)
+    spec = SOLAR if model == "solar" else Model(
+        model, "Inkling", "OpenRouter", adapter.key, scoped_writing=True, accounts=frozenset({EMAIL}))
+    sent = []
+    replies = iter([action("writing_method", "pick", method="policy-report"),
+                    "자동 선택 초안", "## 보고서\n\n○ 개선 방안", "직접 지정 초안", "## 보고서\n\n○ 개선 방안"])
+
+    async def capture(messages, tools, final, cap, **kwargs):
+        sent.append(messages)
+        reply = next(replies)
+        if isinstance(reply, str):
+            yield "delta", reply
+            reply = dict(type="message", role="assistant", content=[dict(type="output_text", text=reply)])
+        yield "response", dict(status="completed", output=[reply])
+
+    monkeypatch.setattr(adapter, "request", capture)
+    app = Site.members(site.web.legacy, private_models(tmp_path / "wire", [(spec, adapter)]), site.web.archive)
+    with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
+        client.invite = site.invite
+        register(client, EMAIL)
+        upload = client.post(f"/work/{model}/api/files", headers={"X-Filename": "brief.txt"},
+                             content="도서관 운영일은 화요일과 목요일이다.".encode())
+        upload.raise_for_status()
+        for opts in (dict(writing_mode="auto"), dict(onedit=selected())):
+            send(client, _thread(client, f"/work/{model}/api"), "도서관 개선 보고서 작성해 줘.",
+                 model=model, auto_tools=True, files=[upload.json()["id"]], use_attached=True, **opts)
+    base = COMMON_INSTRUCTIONS + adapter.instruction_suffix
+    assert ("분석한 내용을 종합하여" in base) == (model == "inkling")
+    assert ("일반적인 개선 방향을 제시하는" in base) == (model == "solar")
+    draft = base
+    assert [batch[0]["content"] for batch in sent] == [base, draft, COMMON_INSTRUCTIONS, draft, COMMON_INSTRUCTIONS]
+    for batch in sent:
+        assert [m["role"] for m in batch].count("system") == 1
+        assert batch[0]["role"] == "system" and DRAFT_ROLE not in str(batch[1:])

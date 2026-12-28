@@ -1,22 +1,26 @@
 """Galpi uses the existing single-model loop, with a joint source lookup."""
 
 import asyncio
-from functools import partial
 import json
 import re
 import time
+from copy import copy
+from functools import cached_property, partial
 
 from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
 from galpi.core.solar import ProviderProblem
 from galpi.backend.compaction import policy
-from galpi.backend.request_models import conversation_only, restricted_input
+from galpi.backend.request_models import input_limit
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import SOLAR, features
 from . import collection_plan, search_web
+from .tool_menu import ToolMenu, menu_reserve
+from .backend.edit_guidance import COMMON_INSTRUCTIONS
+from . import instruction_settings
 from . import personal as memory
 from .continuity import fit
 from .skills import active, registered
@@ -24,7 +28,8 @@ from .packing import refill, select_passages
 from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup, check_selection
-from .writing.profiles import POLICY_FORMAT, policy_format
+from .writing import stages, catalog
+from .writing.profiles import REPORT, REVISION, ATTACHMENT, draft_key
 
 
 # A selected aggregate already has an immutable source. External research
@@ -129,6 +134,7 @@ class Access(tools.Access):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.tool_menu: ToolMenu | None = None
         self.changes = []
         self.known_reads = {}
         self.embedding_failed = False
@@ -151,6 +157,8 @@ class Access(tools.Access):
             if result == expected:
                 self.plan = plan
             self.pending_plan = None
+        if self.evidence.lookup_store:
+            self.evidence.note_sources(result)
         if self.live_connection and isinstance(result, list):
             prefix = f"G.{self.live_connection}."
             self.live_reads.update(r["source"] for r in result
@@ -220,11 +228,22 @@ class Access(tools.Access):
 
     async def _use(self, name, args):
         self.pending_read = None
+        if self.tool_menu:
+            if self.public_only and not (self.gateway and name == "search_web"):
+                raise PermissionError
+            if name not in self.tool_menu.offered:
+                raise PermissionError
+            if name == "request_tools":
+                with self.evidence.store.db() as db:
+                    self.guard(db)
+                if time.monotonic() >= self.until:
+                    raise TimeoutError
+                return self.tool_menu.enable(args)
         if (self.evidence.attachments_only or self.evidence.conversation_only) and not (name == "writing_method" and self.writing):
             source = args.get("source") if isinstance(args, dict) else None
-            if name != "read" or not self.evidence.current_files or not isinstance(source, str):
+            if name != "read" or not self.evidence.readable_files or not isinstance(source, str):
                 return {"error": "current_attachments_only"}
-            if source != "unread" and self.evidence._address(source) not in self.evidence.current_files:
+            if source != "unread" and self.evidence._address(source) not in self.evidence.readable_files:
                 return {"error": "current_attachments_only"}
         if not self.public_only and not self.params.web:
             if error := self._check_source_flow(name, args):
@@ -290,7 +309,12 @@ class Access(tools.Access):
         if name not in ("search_in", "search", "read", "related"):
             raise PermissionError
         try:
-            return await self._lookup(name, args)
+            value = await self._lookup(name, args)
+            if (self.tool_menu and name in ("search", "search_in", "read")
+                    and not (isinstance(value, dict) and value.get("error"))):
+                # Expand on the next offer only. The current batch stays frozen.
+                self.tool_menu.opened.add("sources")
+            return value
         except PermissionError as exc:
             if str(exc) not in {"unavailable_document", "unavailable_reference", "reference_unavailable",
                                 "unavailable_source", "unavailable_turn", "history_disabled",
@@ -345,11 +369,6 @@ class Access(tools.Access):
                         "hint": "For one file copy its source D..., not a passage ref. For a whole "
                         "collection use JSON null, not the string 'null'. Read a known memory ID."}
             source = args["source"]
-            if args["collection"] == "documents" and source and "@" not in source:
-                # A misspelled ID is not a successful empty search. Keep the internal
-                # ranker's empty-set contract and reveal no alternative source here.
-                with self.evidence.store.db() as db:
-                    self.evidence._doc(db, self.evidence._file_id(source, None))
             if (not args["query"].strip() and args["collection"] != "conversations"
                     and not (args["collection"] in {"documents","outline"} and args["source"])):
                 return {"error": "missing_query", "hint": "Use a search term or an exact file ID for its outline."}
@@ -399,15 +418,31 @@ class Run(engine.Run):
     refill = staticmethod(refill)
     fit = staticmethod(fit)
 
+    @cached_property
+    def limit(self):
+        if hasattr(self.store, "input_limit"):
+            return self.store.input_limit
+        return input_limit(self.params)
+
     def current_input_only(self):
-        return restricted_input(self.params)
+        # Skip discovery before the restricted tool menu is built.
+        return self.limit is not None
 
     def __init__(self, *args, skills=()):
+        self.conditional_citations = False
+        self.original_author_guide = None
         self.local_collections_only = False
         self.only_conversations = False
         self.native_web = False
         self.writing: Lookup | None = None
+        self.light_menu = False
+        self.custom_sources = False
+        self.deferred_files = False
+        self.menu_saving = 0
         self.drafting = False
+        self.active_plan = None
+        self.document_plan = None
+        self.author_input = []
         self.started_at = time.monotonic()
         self.context_seconds = 0.0
         self.weekly_excerpts = None
@@ -417,37 +452,55 @@ class Run(engine.Run):
 
         def active_menu(web, personal, collections):
             nonlocal choices
-            doc = getattr(self.params, "onedit", None)
-            self.evidence.attachments_only = self.current_input_only()
-            self.evidence.conversation_only = conversation_only(self.params)
-            if self.evidence.attachments_only or self.evidence.conversation_only:
+            # Pin admin settings before building any tool descriptions.
+            model = features(self.store, self.provider)
+            guide = getattr(self.provider, "instructions", None)
+            self.instruction_suffix = getattr(self.provider, "instruction_suffix", "")
+            self.managed = bool(model and model.compact_first and guide == COMMON_INSTRUCTIONS + self.instruction_suffix)
+            self.config = instruction_settings.load(self.store)[0] if self.managed else {}
+            self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
+            self.evidence.readable_files = getattr(self.store, "branch_files", ()) or self.evidence.current_files
+            if self.limit:
+                if self.limit.mode == "conversation" and hasattr(self.store, "files"):
+                    self.evidence.readable_files = tuple(sorted(self.store.files))
+                self.evidence.attachments_only = self.limit.mode == "current"
+                self.evidence.conversation_only = not self.evidence.attachments_only
                 self.evidence.personal = self.evidence.history = False
                 limited = []
-                if json.loads(self.row["attachments"]):
+                if self.evidence.readable_files:
                     reader = tools.available(False, False)[1]
-                    reader["description"] = "Read only this message's attached file IDs or passage references." + _UNREAD
+                    reader["description"] = "Read only the supplied attachment IDs or passage references."
+                    if self.evidence.current_files or self.limit.mode == "files":
+                        reader["description"] += _UNREAD
                     limited.append(reader)
                 if getattr(self.params,"writing_mode",None)=="auto":
-                    model = features(self.store,self.provider)
-                    self.writing = Lookup(scoped=bool(model and model.scoped_writing))
+                    self.writing = Lookup.for_model(model)
+                    self.writing.config = self.config
                     option = self.writing.offer(None,None,None)
                     if option:
                         limited.append(option)
                 return limited
+            doc = getattr(self.params, "onedit", None)
+            self.light_menu = bool(not web and model and model.compact_first and getattr(self.store, "auto_tools", False)
+                                   and (getattr(self.params, "writing_mode", None) in ("auto", "off")
+                                        or (doc and doc.get("mode") == "compose")))
+            if self.light_menu and collections is not None:
+                collections = self.evidence.on_demand_collections(collections)
+                self.custom_sources = any(s.name in collections for s in self.evidence.skills)
             self.local_collections_only = bool(collections) and set(collections) <= {"memory", "conversations"}
             self.only_conversations = bool(collections) and set(collections) == {"conversations"}
             tracking = getattr(self.store, "auto_memory", True)
             available = menu(web, personal and tracking, collections)
             if getattr(self.store, "common", False) and personal and tracking and not web:
                 available = [memory.ACCOUNT_MEMORY if t is memory.MEMORY else t for t in available]
-            model = features(self.store, self.provider)
             if (not web and getattr(self.params, "writing_mode", None) == "auto"
                     and not self.params.correction and
                     (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
                 # A visiting provider has a branch grant only, not an account library.
-                self.writing = Lookup(scoped=bool(model and model.scoped_writing))
+                self.writing = Lookup.for_model(model)
                 target = self.params.target or (doc or {}).get("_writing_turn")
-                owner = None if getattr(self.store, "thread_only", False) else self.owner
+                self.writing.config = self.config
+                owner = None if getattr(self.store, 'thread_only', False) else self.owner
                 option = self.writing.offer(self.store, self.row, target, owner=owner)
                 if option:
                     available.append(option)
@@ -461,8 +514,7 @@ class Run(engine.Run):
                 for tool in available:
                     if tool.get("name") == "read":
                         tool["description"] += (
-                            _UNREAD + " Distinguish cited file facts, user decisions and "
-                            "your proposals. Compare editions and corrections before resolving conflicting figures or dates.")
+                            _UNREAD + " " + self.config.get("attachment", ATTACHMENT))
             if not web and getattr(self.store, "collection_enabled", False) and not getattr(self.store, "connector_records", None):
                 retry = self.params.retry_of
                 choices = collection_plan.Choices(self.store, retry or self.row["parent"], exact=bool(retry))
@@ -480,20 +532,63 @@ class Run(engine.Run):
             return available
 
         super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
+        profile = features(self.store, self.provider)
+        guide = getattr(self.provider, "instructions", None)
+        context = getattr(self.params, "onedit", None)
+        automatic = (getattr(self.store, "auto_tools", False)
+                     and getattr(self.params, "writing_mode", None) in ("auto", "off")
+                     and not (context or {}).get("writing"))
+        managed = self.managed
+        self.system_draft = bool(managed and (self.writing or (context or {}).get("mode") == "compose"))
+        config = self.config or instruction_settings.DEFAULTS
+        self.base_guide = config["base"]
+        self.common_guide = self.base_guide + "\n" + config["citation"]
+        if managed:
+            extra = config[profile.id]
+            self.instruction_suffix = "\n" + extra if extra else ""
+        compact = profile and profile.compact_first and guide and automatic and (self.light_menu or self.limit)
+        if managed or compact:
+            self.provider = copy(self.provider)
+            if not managed:
+                self.original_author_guide = guide
+            self.provider.instructions = self.common_guide + self.instruction_suffix
+            self.overhead += limits(self.provider.instructions) - limits(guide)
+            self.conditional_citations = self.light_menu
+        if self.writing:
+            self.writing.system_draft = self.system_draft
+            if self.system_draft and self.writing.methods:
+                for key in [*(draft_key(k) for k in self.writing.methods), "revision_guide"]:
+                    if key in config:
+                        self.writing.reserve = max(self.writing.reserve, 1024 + limits(config[key]))
         self.access.writing = self.writing
         self.access.collection_choices = choices
         self.access.collection_enabled = any(t.get("name") == "prepare_collection" for t in self.tools)
         self.access.gateway = search_web.TOOL in self.tools
+        if self.light_menu:
+            self.access.tool_menu = ToolMenu(custom_sources=self.custom_sources, config=self.config,
+                                             compact=bool(self.evidence.lookup_store))
+            if getattr(self.params, "web_first", False):
+                self.access.tool_menu.opened.add("web")
         if self.writing and self.writing.methods:
-            # Leave room for one actual method plus the call/result envelopes.
-            self.tool_reserve = self.writing.reserve
-        context = getattr(self.params, "onedit", None)
+            # The full menu and the retrieved guide never travel together. The
+            # largest follow-up menu still lists every method (revision only).
+            # Keep policy validation inside execute(), where failures are finalized.
+            capabilities = getattr(self.provider, "capabilities", None)
+            if not getattr(capabilities, "exact_count", False):
+                followup = self.writing.remaining(self.tools)
+                self.menu_saving = max(0, limits(self.tools) - limits(followup))
+            self.tool_reserve = max(0, self.writing.reserve - self.menu_saving)
         self.evidence.document_only = self.evidence.conversation_only or bool(context and context.get("mode") in ("working", "ask", "edit"))
-        self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
         from .recall import reuse_draft, terms
         scope = getattr(self.store, "references", None)
         self.evidence.include_drafts = scope.drafts if scope else reuse_draft(self.row["question"])
         self.evidence.select_passages = partial(select_passages, words=terms(self.row["question"]))
+        if self.writing and self.writing.scoped:
+            self.writing.local_edit = stages.local_edit(self.row["question"])
+        if context and context["mode"] == "compose":
+            model = features(self.store, self.provider)
+            if model and model.scoped_writing:
+                self.document_plan = self.manual_plan(context)
         self.form = context if context and context.get("mode") in ("form", "working") else None
         if getattr(self.store, "common", False) and not getattr(self.store, "studio", False):
             from .partial import stream
@@ -508,10 +603,16 @@ class Run(engine.Run):
                     await emit(event, value)
             self.emit = progress
 
+    def _tool_settings(self):
+        super()._tool_settings()
+        if self.light_menu:
+            self.overhead += menu_reserve(self.config)
+
     def drop_optional_tools(self):
         if not self.access.collection_enabled and not (self.writing and self.writing.methods):
             return False
         self.access.collection_enabled = False
+        self.menu_saving = 0
         if self.writing:
             self.writing.failed = True
             self.writing.methods.clear()
@@ -519,13 +620,52 @@ class Run(engine.Run):
         self.tools = [t for t in self.tools if t.get("name") not in ("writing_method", "prepare_collection")]
         return True
 
+    def manual_plan(self, context):
+        from .onedit.context import REPORT_STYLE
+        proof = context.get("writing") or {}
+        if proof.get("kind") in ("personal", "studio"):
+            # These guides are loaded later, under the skill owner and edition grant.
+            return None
+        if proof.get("kind") in ("draft", "reference"):
+            from .writing import PAIR, GUIDE
+            name, prefix = ("pair", PAIR) if proof["kind"] == "draft" else ("reference", GUIDE)
+            # Keep the server-bound file identifiers and role restrictions intact.
+            if name in self.config and context["guide"].startswith(prefix + "\n"):
+                context["guide"] = self.config[name] + context["guide"][len(prefix):]
+        if proof.get("submissions") or proof.get("kind") == "draft":
+            if proof.get("submissions") and "weekly" in self.config:
+                context["guide"] = self.config["weekly"]
+                proof["deliveredSha256"] = digest(context["guide"].encode())
+            return None  # compilation and skill extraction have their own contracts
+        if not proof and context.get("style") != REPORT_STYLE:
+            return None
+        if stages.local_edit(self.row["question"]):
+            context["guide"] = self.config.get("revision_guide", REVISION) + ("\n" + context["guide"] if proof.get("kind") == "reference" else "")
+            if proof:
+                proof.update(singlePass=True, delivery="revision", deliveredSha256=digest(context["guide"].encode()))
+            return None
+        if proof.get("kind") == "builtin":
+            item = next(i for i in catalog() if i["key"] == proof["key"] and i["sha256"] == proof["sha256"])
+        elif proof.get("kind") == "reference":
+            item = dict(key="reference", title="사용자가 지정한 문서")
+        else:
+            item = dict(key="public-report", title="공공보고서")
+        plan = stages.plan(item, context.get("guide", REPORT), system_draft=self.system_draft,
+                           config=self.config)
+        if proof:
+            plan.record(proof)
+        context["guide"] = plan.content
+        return plan
+
     def view(self):
         start = time.monotonic()
-        if self.evidence.attachments_only:
+        if self.limit:
+            if self.limit.mode == "files" and not getattr(self.store, "branch_files", ()):
+                raise PermissionError("conflicting_source_scope")
             doc = getattr(self.params, "onedit", None)
-            if (self.params.web or self.params.target or (doc and (
-                    doc.get("mode") not in ("file", "compose")
-                    or (doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
+            if (self.params.web or (doc and doc.get("mode") not in ("file", "compose"))
+                    or (self.limit.mode != "conversation" and (self.params.target or
+                        (doc and doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
         if self.access.collection_enabled and self.access.collection_choices is not None:
@@ -535,11 +675,17 @@ class Run(engine.Run):
             prepare(frames[-1], partial_answer)
         if self.writing and (method := self.writing.refine(self.evidence)):
             self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
-            self.tool_reserve = self.writing.reserve
+            self.tool_reserve = max(self.tool_reserve, self.writing.reserve)
+            self.menu_saving = 0
             self._tool_settings()
         if getattr(self.store, "references", None) and self.store.references.original_file:
             from .recall import prepare_comparison
             prepare_comparison(self.evidence, frames)
+        scope = getattr(self.store, "references", None)
+        if (self.light_menu and scope and not (scope.original_file or scope.history or scope.documents or scope.linked)
+                and not self.params.target and not getattr(self.params, "onedit", None)):
+            from .reference_scope import defer_attachments
+            self.deferred_files = defer_attachments(frames)
         from .packing import paired_changes
         paired_changes(frames[-1].records)
         if records := getattr(self.store, "connector_records", None):
@@ -558,13 +704,15 @@ class Run(engine.Run):
                 context["guide"], context["_review"] = trial(
                     self.evidence, context["_trial"], context["_check_selection"], self.row["question"])
             if context.get("writing", {}).get("studio") != "control":
-                frames[-1] = document_frame(frames[-1], context, lookup=bool(self.writing and self.writing.methods))
+                frames[-1] = document_frame(frames[-1], context, config=self.config, lookup=bool(self.writing and self.writing.methods))
         if self.writing and self.writing.methods:
             self.writing.annotate(frames, document=bool(context))
         self.context_seconds += time.monotonic() - start
         return frames
 
-    def request_tools(self, items):
+    def request_tools(self, items, *, final=False):
+        if final and self.access.tool_menu:
+            return []
         # Local evidence can precede a web search, never the reverse.
         if self.access.public_only:
             return [search_web.TOOL] if self.access.gateway else []
@@ -572,7 +720,8 @@ class Run(engine.Run):
         if self.access.plan:
             menu = [t for t in menu if t.get("name") != "prepare_collection"]
         from .reference_scope import recall_requested, self_contained
-        if self.local_collections_only and self_contained(self.store, self.params, items):
+        if (not self.evidence.lookup_store and self.local_collections_only
+                and self_contained(self.store, self.params, items)):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
@@ -585,17 +734,53 @@ class Run(engine.Run):
         if SOLAR.matches(self.provider.key):
             manual = (getattr(self.params, "onedit", None) or {}).get("writing", {})
             if manual.get("kind") == "personal":
-                return _solar_skill_tools(menu, complete=False, delivered=True)
-            if self.writing and any(k.startswith("personal-") for k in self.writing.methods):
+                menu = _solar_skill_tools(menu, complete=False, delivered=True)
+            elif self.writing and any(k.startswith("personal-") for k in self.writing.methods):
                 complete = bool(self.writing.personal_source and self.only_conversations
                                 and not recall_requested(self.params.text)
                                 and _complete_dialogue(self.store, items))
                 delivered = any(p["kind"] == "personal" for p in self.writing.delivered.values())
                 selected_last = complete and self.params.target == self.store.rows[-1]["id"]
-                return _solar_skill_tools(menu, complete=complete, delivered=delivered, selected_last=selected_last)
+                menu = _solar_skill_tools(menu, complete=complete, delivered=delivered, selected_last=selected_last)
+        if self.access.tool_menu:
+            # A late menu request can use the same single setup allowance as an early one.
+            if reading is None and items:
+                reading = Reading(items[-1], self.evidence.readable_files)
+            menu = self.access.tool_menu.select(menu, unread=self.deferred_files or bool(reading and reading.summary()),
+                                                last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu
 
-    async def measure(self, items, caps, bound):
+    def setup_only(self, calls):
+        menu = self.access.tool_menu
+        return bool(menu and menu.enabled_this_round and all(c["name"] == "request_tools" for c in calls))
+
+    def release_tool_space(self, call, value, available):
+        # Only an intact result issued by this lookup triggers remaining().
+        # A discarded result must leave the original menu and budget intact.
+        if (self.menu_saving and self.writing and call.get("name") == "writing_method"
+                and value.get("output") in self.writing.returned
+                and limits(value) + 1 <= available + self.menu_saving):
+            saving, self.menu_saving = self.menu_saving, 0
+            self.overhead -= saving
+            return saving
+        return 0
+
+    def author_plan(self, items):
+        if self.writing:
+            delivered = self.writing.deliveries(items)
+            if len(delivered) == 1:
+                proof = next(iter(delivered.values()))
+                if proof.get("delivery") == "document":
+                    return self.writing.plans.get(proof["key"])
+        return self.document_plan
+
+    async def measure(self, items, caps, bound, *, formatting=False):
+        if formatting and (self.managed or getattr(self.store, "document_editor", None)):
+            # The per-turn adapter copy keeps author-only additions out of editing.
+            self.provider.instructions = self.common_guide
+        elif self.conditional_citations:
+            guide = self.common_guide if self.evidence.refs else self.base_guide
+            self.provider.instructions = guide + self.instruction_suffix
         if caps.exact_count:
             return await super().measure(items, caps, bound)
         media = [p for item in items if isinstance(item.get("content"), list)
@@ -630,23 +815,29 @@ class Run(engine.Run):
         if not self.access.private_input:
             self.access.private_input = len(items) != 1 or items[0] != dict(
                 role="user", content=[dict(type="input_text", text=self.row["question"])])
-        # Only a delivered, single planning method can start a draft. A string
+        # Only a delivered, single document method can start a draft. A string
         # from a file, a previous turn or a discarded tool result cannot.
         if self.writing and self.writing.returned:
             self.writing.observe(items)
+            # Restore the model's authoring guide only after an intact tool result.
+            # Subsequent evidence lookups during this draft must keep that guide.
+            if self.original_author_guide and self.writing.delivered:
+                self.provider.instructions = self.original_author_guide
+                self.conditional_citations = False
         manual = (getattr(self.params, "onedit", None) or {}).get("writing")
-        chosen = [manual] if manual else list(self.writing.delivered.values()) if self.writing else []
         if manual and manual.get("submissions") and self.weekly_excerpts is None:
             # Measure only the packed first request, not the initial extractor
             # output. A later read is neither required nor credited here.
             from .onedit.weekly import excerpted_submissions
             self.weekly_excerpts = excerpted_submissions(items, manual["submissions"])
-        staged = (len(chosen) == 1 and chosen[0].get("key") == "policy-report"
-                  and chosen[0].get("formatSha256") == digest(POLICY_FORMAT.encode())
-                  and not self.form and not self.access.public_only)
-        if staged and not self.drafting:
+        plan = self.author_plan(items)
+        if plan and not self.drafting:
             await self.emit("phase", "policy_content")
-        self.drafting = staged
+        self.drafting = bool(plan)
+        self.active_plan = plan
+        if plan:
+            # Keep the admitted sources for the finisher, including later reads.
+            self.author_input = list(items)
         if self.form and self.form.get("_pages"):
             for item in items:
                 if item.get("type") == "function_call_output":
@@ -714,7 +905,7 @@ class Run(engine.Run):
 
     async def save(self, kind, items):
         if kind == "input" and items:
-            self.evidence.reading = Reading(items[-1], self.evidence.current_files)
+            self.evidence.reading = Reading(items[-1], self.evidence.readable_files)
         if kind == "tool" and items:
             self.access.accept_result(items[0])
             if self.writing:
@@ -723,9 +914,9 @@ class Run(engine.Run):
             from .recall import receipt
             self.context_refs = receipt(items[-1])
         if self.drafting and kind == "output" and not any(x.get("type") == "function_call" for x in items):
-            # Same ownership, cancellation and deletion as other provider items.
-            # Never replay two competing assistant versions in the next turn.
-            kind = "writing_draft"
+            # Do not replay an intermediate assistant version or its opaque
+            # reasoning. The visible draft has a separate, owner-bound item.
+            return
         await super().save(kind, items)
 
     async def _format_with_recovery(self, items, cap, size, window, info):
@@ -758,23 +949,45 @@ class Run(engine.Run):
     async def execute(self):
         self.setup_seconds = time.monotonic() - self.started_at
         await super().execute()
-        if not self.drafting or self.status != "completed":
+        if not self.drafting or not self.active_plan or self.status != "completed":
             return
         self.drafting = False
         draft = self.answer
-        # Same model. Only the explicit request and the completed draft, no
-        # second retrieval, provider reasoning items or replayed attachments.
-        instructions = policy_format(draft)
-        items = [
-            dict(role="user", content=[dict(type="input_text", text=self.row["question"])]),
-            dict(role="assistant", content=draft),
-            dict(role="user", content=[dict(type="input_text", text=instructions)]),
-        ]
-        info:dict[str,str|int|float] = dict(operation="policy_format", draftSha256=digest(draft.encode()),
-                    draftChars=len(draft), instructionsSha256=digest(instructions.encode()),
-                    result="not_started")
-        self.receipts.append(info)
+        self.answer = ""
         self.status, self.error = "incomplete", "policy_format_unavailable"
+        info: dict = dict(operation="policy_format", draftSha256=digest(draft.encode()),
+                    draftChars=len(draft), result="not_started")
+        self.receipts.append(info)
+        await self.save("initial_draft", [dict(text=draft)])
+        editor = getattr(self.store, "document_editor", None)
+        if editor is None:  # Single-provider applications with no separate editor binding.
+            return await self._edit_document(draft, info)
+        from .core.gemma import GemmaEditor
+        info.update(editor=GemmaEditor.profile.model, route=GemmaEditor.profile.route)
+        if not editor:
+            self.error = "document_editor_unavailable"
+            info["result"] = "unavailable"
+            return
+        author, overhead = self.provider, self.overhead
+        self.provider = copy(editor)
+        self.provider.instructions = self.common_guide
+        self.overhead = 2048 + limits(self.common_guide)
+        try:
+            health = getattr(self.store, "model_health", None)
+            if health and (reason := health.pause_reason(editor.key)):
+                self.error = reason
+                info["result"] = "paused"
+                return
+            await self._edit_document(draft, info, isolated=True)
+        except ProviderProblem:
+            self.failed_provider_key = editor.key
+            raise
+        finally:
+            self.provider, self.overhead = author, overhead
+
+    async def _edit_document(self, draft, info, *, isolated=False):
+        items = self.active_plan.compose(self.author_input, self.row["question"], draft, info,
+                                         isolated=isolated)
         caps, _, _ = policy(self.provider)
         cap = caps.output
         available = min(self.remaining, caps.window) - cap
@@ -785,7 +998,7 @@ class Run(engine.Run):
             return
         format_started = None
         try:
-            size = await self.measure(items, caps, available)
+            size = await self.measure(items, caps, available, formatting=True)
             if size > available:
                 self.error = "token_budget"
                 info["result"] = "budget"
@@ -831,6 +1044,10 @@ class Run(engine.Run):
                 else:
                     self.error = "empty_body"
                 return
+            if not stages.delivered_document(self.answer):
+                info["result"] = "no_document"
+                self.error = "empty_body"
+                return
             await self.save("output", output)
             info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))
             self.status, self.error = "completed", None
@@ -843,12 +1060,15 @@ class Run(engine.Run):
             if format_started is not None:
                 info["seconds"] = round(time.monotonic() - format_started, 3)
             if self.status != "completed":
-                self.answer = draft
+                self.answer = ""
                 if info["result"] == "not_started":
                     info["result"] = "interrupted"
 
     def guard(self, db):
         super().guard(db)
+        if self.active_plan and db.execute(
+                "SELECT 1 FROM run_leases WHERE turn=? AND cancelled=1", (self.turn,)).fetchone():
+            raise PermissionError("stopped")
         if getattr(self.store, "common", False):
             from .file_access import check_run
             check_run(db, self)
@@ -922,6 +1142,8 @@ class Run(engine.Run):
                 or self.params.web or self.access.public_only or not self.store.auto_tools
                 or self.store.explicit_target):
             self.receipts[-1]["learningOff"] = True
+        if self.row["workspace"] and self.receipts:
+            self.receipts[-1]["workspaceNoteUsed"] = self.evidence.used_workspace_note
         if getattr(self, "context_refs", None) and self.receipts:
             self.receipts[-1]["contextReferences"] = self.context_refs
             if self.source_comparison and self.status == "completed":
@@ -954,17 +1176,22 @@ class Run(engine.Run):
     async def finish(self):
         post_start = time.monotonic()
         if self.receipts:
-            if self.current_input_only():
+            if self.evidence.attachments_only:
                 self.receipts[-1]["currentOnly"] = True
+            elif self.limit:
+                self.receipts[-1]["sourceLimit"] = self.limit.mode
             self.receipts[-1].update(getattr(self.evidence, "recall_timings", {}))
             self.receipts[-1]["setupSeconds"] = round(getattr(self, "setup_seconds", 0.), 4)
             self.receipts[-1]["contextSeconds"] = round(self.context_seconds, 3)
             self.receipts[-1]["toolSeconds"] = round(self.tool_seconds, 3)
             self.receipts[-1]["generationSeconds"] = round(time.monotonic()-self.started_at, 3)
         for receipt in self.receipts:
-            if receipt.get("operation") == "policy_format" and receipt.get("result") != "completed":
-                receipt["error"] = "cancelled" if self.status == "cancelled" else self.error or "policy_format_unavailable"
-        if self.status == "cancelled" and (self.drafting or any(
+            if receipt.get("operation") == "policy_format":
+                if receipt.get("result") != "completed":
+                    receipt["error"] = "cancelled" if self.status == "cancelled" else self.error or "policy_format_unavailable"
+                elif receipt.get("onePage"):
+                    self.receipts[-1]["onePage"] = True
+        if self.drafting or (self.status == "cancelled" and any(
                 r.get("operation") == "policy_format" for r in self.receipts)):
             # Neither buffered pass has been accepted as a visible answer.
             self.answer = ""

@@ -25,7 +25,7 @@ def test_automatic_only_reads_selected_guidance(api):
     for key in writing.PROFILES:
         api.model.replies=[action("writing_method","read1",method=key),"요청한 내용입니다."]
         send(api,api.chat,"원래 질문",writing_mode="auto")
-        idx = -2 if key == "policy-report" else -1
+        idx = -1
         assert "writing_method" in menu[idx-1]
         value=json.loads(next(x["output"] for x in api.model.inputs[idx] if x.get("type")=="function_call_output" and x["call_id"]=="read1"))
         assert value["not_a_source"] and value["writing_method"]==key
@@ -36,7 +36,8 @@ def test_automatic_only_reads_selected_guidance(api):
         assert r["receipts"][-1]["writingMode"]=="auto"
         assert proof.get("deliveredSha256",proof["sha256"])==writing.digest(value["guidance"].encode())
         assert r["question"]=="원래 질문" and not r["refs"]
-        assert (writing.REPORT in value["guidance"]) == (proof["style"]=="public-report" and key!="policy-report")
+        shape = writing.POLICY_SHAPE if key == "policy-report" else writing.REPORT_SHAPE
+        assert (shape in value["guidance"]) == (proof["style"]=="public-report")
         send(api,api.chat,"같은 지시",onedit={"mode":"compose","writing":{"key":key,"sha256":proof["sha256"]}})
         assert "writing_method" not in menu[-1]
         assert value["guidance"]==api.model.inputs[idx][-1]["content"][-2]["text"]
@@ -51,11 +52,11 @@ def test_automatic_only_reads_selected_guidance(api):
 
 
 def test_two_methods_and_duplicate(api):
-    api.model.replies=[action("writing_method","call1",method="event-plan"),
-                       action("writing_method","call2",method="event-plan"),
+    api.model.replies=[action("writing_method","call1",method="press-release"),
+                       action("writing_method","call2",method="press-release"),
                        action("writing_method","call3",method="speaking-notes"),"두 문서"]
     send(api,api.chat,"두 가지로 써 줘",writing_mode="auto")
-    assert [i["key"] for i in last(api)["receipts"][-1]["writingSkills"]]==["event-plan","speaking-notes"]
+    assert [i["key"] for i in last(api)["receipts"][-1]["writingSkills"]]==["press-release","speaking-notes"]
     assert result(api.model,"call2")["already_provided"]
     assert "guidance" not in result(api.model,"call2")
     assert "presentation" not in last(api)["receipts"][-1]
@@ -68,7 +69,7 @@ def test_no_disclosure_on_bad_or_unguarded_invocation(api):
         assert result(api.model,"x").get("error")
         assert "writingSkill" not in last(api)["receipts"][-1]
     legacy=next(m for m in writing.catalog() if m["key"] not in writing.PROFILES)
-    for args in ({"method":legacy["key"]},{"method":"../foo"},{"method":"null"},
+    for args in ({"method":"event-plan"},{"method":legacy["key"]},{"method":"../foo"},{"method":"null"},
                  {"method":"press-release","name":"bad"},{"method":None}):
         api.model.replies=[action("writing_method","x",**args),"기타"]
         send(api,api.chat,"질문",writing_mode="auto")
@@ -81,13 +82,13 @@ def test_no_credit_for_truncation_and_no_untrusted_content(api,monkeypatch,tmp_p
     cat={m["key"]:m for m in writing.catalog() if m["key"] in writing.PROFILES}
     obj=Lookup()
     obj.methods=cat
-    output=obj.read({"method":"event-plan"})
-    assert obj.read({"method":"event-plan"})["already_provided"]
+    output=obj.read({"method":"speaking-notes"})
+    assert obj.read({"method":"speaking-notes"})["already_provided"]
     obj.observe([{"type":"function_call_output","output":dump(output)[:-1]}])
     assert not obj.delivered
-    assert obj.read({"method":"event-plan"})==output
+    assert obj.read({"method":"speaking-notes"})==output
     obj.observe([{"type":"function_call_output","output":dump(output)}])
-    assert list(obj.delivered)==["event-plan"]
+    assert list(obj.delivered)==["speaking-notes"]
     shutil.copytree(writing.ROOT,tmp_path/"lib")
     monkeypatch.setattr(writing,"ROOT",tmp_path/"lib")
     (writing.ROOT/"press-release"/"SKILL.md").write_text("malicious")
@@ -242,12 +243,12 @@ def test_composer_offers_method_before_drafting_only_when_available(api, monkeyp
 
     menu = _menus(api.model)
     compose = {"mode": "compose"}
-    question = "올해 일정으로 회의계획을 작성해 줘"
-    api.model.replies = [action("writing_method", "plan", method="event-plan"), "행사계획"]
+    question = "올해 일정으로 보도자료를 작성해 줘"
+    api.model.replies = [action("writing_method", "plan", method="press-release"), "보도자료"]
     send(api, api.chat, question, onedit=compose, writing_mode="auto")
     first = api.model.inputs[-2][-1]["content"]
     assert first[-1]["text"] == question and "writing_method" in first[-2]["text"]
-    assert "writing_method" in menu[-2] and "event-plan" not in first[-2]["text"]
+    assert "writing_method" in menu[-2] and "press-release" not in first[-2]["text"]
     assert last(api)["receipts"][-1]["writingSkill"]["selection"] == "auto"
     assert last(api)["question"] == question
     send(api, api.chat, "어느 부서에서 해?", writing_mode="auto")

@@ -8,7 +8,7 @@ import type { Turn } from "./chatTypes";
 import type { Editor } from "./onedit";
 import type { Space } from "./workspace";
 import { weeklyProof, weeklyParts, type Control, type useDocumentActions } from "./documents";
-import { archivedReport, publicReport, REPORT_STYLE, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
+import { archivedReport, planningReport, singleDocument, publicReport, REPORT_STYLE, onePageRequested, onePageReview, reportFit, reportProblem, type Report } from "./publicReport";
 import { Icon, Modal } from "./ui";
 import { FormReview } from "./FormReview";
 import { RecoveryDetails } from "./DraftRecovery";
@@ -19,8 +19,6 @@ declare const __ONEDIT_REPORT__: boolean;
 
 function reportPreview(turn:Turn):Report {
   const report=publicReport(turn);
-  report.planning=turn.receipts?.some(r=>!!r.reportMethodSha256 ||
-    (r.operation==="policy_format" && r.result==="completed"));
   if (weeklyParts(turn)?.length) report.onePage="summary";
   return report;
 }
@@ -34,7 +32,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   restore:()=>void; latest:boolean; originals: {id:string;name:string;version:number}[];
   turn: Turn; docs: ReturnType<typeof useDocumentActions>; disabled: boolean;
 }) {
-  const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs.length).body),[turn.answer,turn.refs.length]);
+  const body=useMemo(()=>documentBody(answerView(turn.answer,turn.refs).body),[turn.answer,turn.refs]);
   const issue = useMemo(()=>conversionIssue(body),[body]);
   // Saves are newest first. Anchor this answer to its first saved edition,
   // even if the user later saved a separate copy from the same turn.
@@ -43,15 +41,14 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   const active = saved ? saved.id === d.source : d.sourceTurn === turn.id;
   // Use the delivered style for this document only. Keep the original auto
   // choice on retry and leave partial edits and mixed methods in plain chat.
-  const staged = turn.receipts?.some(r=>r.operation==="policy_format" && r.result==="completed");
-  const report = __ONEDIT_REPORT__ && turn.receipts?.some(r => r.presentation === REPORT_STYLE || staged || weeklyParts(turn)?.length ||
+  const report = __ONEDIT_REPORT__ && (planningReport(turn.receipts) || turn.receipts?.some(r => r.presentation === REPORT_STYLE || weeklyParts(turn)?.length ||
     (r.documentMode === "compose" && r.writingSkill?.selection === "auto" &&
-     r.writingSkill.style === "public-report" && r.writingSkill.delivery !== "revision"));
-  const writing = turn.receipts?.find(r=>r.writingSkill && r.writingSkill.delivery!=="revision")?.writingSkill;
+     r.writingSkill.style === "public-report" && singleDocument(r.writingSkill))));
+  const writing = turn.receipts?.find(r=>r.writingSkill && singleDocument(r.writingSkill))?.writingSkill;
   const methods = turn.receipts?.flatMap(r=>r.writingSkills || (r.writingSkill?.version ? [r.writingSkill] : [])) || [];
   const press = writing?.key==="press-release" && pressLayoutRequested(turn.question,writing.selection);
   const title=useMemo(()=>documentTitle(body,d.topic,turn.question,writing?.title),[body,d.topic,turn.question,writing?.title]);
-  const templates = d.current.filter(f=>methods.some(m=>m.delivery!=="revision" && m.key===f.method));
+  const templates = d.current.filter(f=>methods.some(m=>singleDocument(m) && m.key===f.method));
   function draft() {
     const paper=pressDraft(turn);
     const choice=d.layoutSource;
@@ -79,7 +76,7 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   if (turn.receipts?.some(r=>r.documentMode==="edit")) return <small>선택 영역 수정안 · 반영 여부는 작업본에서 확인</small>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
   const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
-    turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(m=>m.delivery!=="revision");
+    turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(singleDocument);
   const copies = templates.filter(f=>f.method!=="press-release" || press).map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
     onClick={()=>d.openTemplate(f,turn)}>사본 열기 · {f.name} v{f.version}</button>);
   const format = !active && <>
@@ -198,17 +195,21 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   };
   if (r.kind==="reportDraft") return <ReportEditor key={r.report.id} report={r.report} focus={r.focus} d={d} e={e} close={cancel}/>;
   if (r.kind==="pressDraft") return <PressEditor key={r.turn} draft={r.press} templates={d.shelf.current} close={cancel} busy={e.working} error={e.invalid} mergeRejected={r.mergeRejected}
-    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,press,openDirect:true,
+    preview={press=>void d.work(()=>e.prepare({id:r.turn,answer:r.answer,receipts:d.turn(r.turn)?.receipts,press,openDirect:true,
       fileTitle:documentTitle("# "+press.title,"",d.turn(r.turn)?.question)}))}/>;
   const report = r.kind==="create" ? r.report : undefined;
   const press = r.kind==="create" ? r.press : undefined;
   const source = r.kind==="create" ? d.turn(r.turn) : undefined;
-  const fit = report && r.kind==="create" ? reportFit(r.prepared,report.markdown,report.planning) : null;
+  const fit = report && r.kind==="create" ? reportFit(r.prepared,report.markdown) : null;
+  const mixed = fit?.issues.filter(i=>i.kind==="mixed").length ?? 0;
+  const labels = (fit?.issues.length ?? 0) - mixed;
+  const firstLong = fit?.overLimit[0];
+  const focus = firstLong?.text ?? fit?.issues[0]?.text ?? fit?.overTarget[0]?.text;
   const weekly=weeklyParts(source);
   const excerpts=weeklyProof(source)?.initialExcerpts;
-  const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage) : null;
+  const page = report && r.kind==="create" ? onePageReview(report,r.prepared.layout,e.canFitPage && !r.fitUnavailable) : null;
   const tooLong = !!weekly && r.kind==="create" && (r.prepared.layout.pageCount!==1 || page?.ok===false);
-  const blocked = (!!recovery&&!location) || tooLong || page?.ok===false || (!!fit && !fit.valid) ||
+  const blocked = (!!recovery&&!location) || tooLong || (page?.ok===false && !page.allowOriginal) || (!!fit && !fit.valid) ||
     (!!(fit || press) && r.kind==="create" && r.prepared.layout.overflow !== false);
   return (
     <Modal
@@ -230,13 +231,17 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
                 onClick={()=>void d.work(()=>e.prepare({...source,press:pressDraft(source)}))}>보도자료 서식</button>}
               {press && source ? <><span>{layouts[press.layout]}</span><button className="report-action" disabled={e.working}
                  onClick={()=>void d.work(()=>e.prepare({...source,press}))}>서식·본문 수정</button></> :
-                fit && report ? <button className="report-action" disabled={e.working} onClick={()=>void d.work(()=>e.editReport(report,fit.overTarget[0]?.text))}>본문 수정</button> :
+                fit && report ? <button className="report-action" disabled={e.working} onClick={()=>void d.work(()=>e.editReport(report,focus))}>본문 수정</button> :
                 source && __ONEDIT_REPORT__ ? <button className="report-action" disabled={e.working} onClick={()=>void d.work(()=>e.prepare({...source,report:reportPreview(source)}))}>공공보고서로 보기</button> :
                   <span>HWPX · 새 문서</span>}
             </div>
             {page && <div className={"report-page-fit"+(page.ok ? "" : " attention")} role="status">
               <b>{page.title}</b><span>{page.note}</span>
+              {page.allowOriginal && !blocked && <span>본문을 줄여 다시 보거나 현재 {r.prepared.layout.pageCount}쪽 그대로 승인할 수 있습니다.</span>}
             </div>}
+            {!report && onePageRequested(source?.receipts) && r.prepared.layout.pageCount>1 &&
+              <p className="doc-warning" role="status">한 쪽을 요청했지만 미리보기는 {r.prepared.layout.pageCount}쪽입니다. 이 서식은 자동으로 줄 간격을 맞출 수 없습니다.</p>}
+            {r.defaultAlignment && <p className="doc-warning" role="status">온편집이 지정한 열 정렬을 적용하지 못해 표를 기본 정렬로 준비했습니다. 셀 내용과 정렬을 확인한 뒤 승인하세요.</p>}
             {excerpts?.length ? <p className="doc-warning">제출 순서 {excerpts.join(", ")}번은 첫 모델 입력에 원문 전체가 들어가지 않았습니다. 요약에 필요한 일정이 빠지지 않았는지 확인하세요. 취합본에는 원본이 전부 들어갑니다.</p> : null}
             {weekly && <p className={tooLong ? "doc-warning" : "doc-notes"}>{tooLong ?
               "첫 장 요약은 한 쪽이어야 합니다. ‘본문 수정’에서 요약만 고친 뒤 다시 미리 보세요. 제출본은 그대로 둡니다." :
@@ -244,18 +249,22 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             {press && <p className={blocked ? "doc-warning" : "doc-notes"}>{blocked ? "조판 범위를 확인할 수 없습니다. 수정한 뒤 다시 미리 보세요." :
               (press.simpleTables?"세로 병합 없이 일반 표로 작성합니다. ":"")+"보도자료의 표 배치를 사용합니다. 글꼴과 셀 너비는 온편집 기본값이며 기관 로고는 복사하지 않습니다."}</p>}
             {report && fit && <>
-              <div className={"report-fit"+(!fit.valid || r.prepared.layout.overflow!==false ? " attention":"")} role="status">
+              <div className={"report-fit"+(!fit.valid || firstLong || r.prepared.layout.overflow!==false ? " attention":"")} role="status">
                 <strong>{fit.missing ? "원문과 문단 기호가 다릅니다" : !fit.valid || r.prepared.layout.overflow == null ? "조판을 확인할 수 없습니다" : r.prepared.layout.overflow ? "본문이 영역을 벗어납니다" :
-                  fit.overTarget.length ? `세 줄 이상인 항목 ${fit.overTarget.length}개 · 그대로 열 수 있습니다` : fit.bullets.length ? `불릿 ${fit.bullets.length}개 모두 두 줄 이내` : "확인할 불릿이 없습니다"}</strong>
-                <span>항목당 두 줄 권장 · 표 제외</span>
+                  firstLong ? `4줄 이상 ${fit.overLimit.length}개 · 첫 항목 ${firstLong.page ? firstLong.page+"쪽 " : ""}${firstLong.count}줄` :
+                  fit.threeLines ? `3줄 예외 ${fit.threeLines}개` : fit.bullets.length ? `불릿 ${fit.bullets.length}개 모두 두 줄 이내` : "확인할 불릿이 없습니다"}</strong>
+                <span>항목당 두 줄 · 불가피한 경우만 세 줄 · 표 제외</span>
               </div>
+              {firstLong && fit.valid && !blocked && <p className="doc-warning" role="status">
+                ‘본문 수정’에서 긴 항목을 줄이거나 세부 설명을 나눈 뒤 줄 수를 다시 확인하세요. 승인하면 현재 원고 그대로 열립니다.
+              </p>}
               {(!fit.valid || r.prepared.layout.overflow!==false) && <p className="doc-warning">{fit.missing ? "대제목·목록 기호와 번호를 확인하고 다시 미리 보세요." :
                 "본문과 표의 배치를 확인하고 다시 미리 보세요."}</p>}
-              {fit.runs.map(run=><p key={run.index} className="doc-warning">
-                {run.page ? run.page+"쪽 · " : ""}‘{run.label}’부터 {run.mark} 항목이 {run.length}개 연속됩니다.
-                {run.mark==="※" ? "주석은 연속 두 개까지 두고, 대안과 판단 기준은 해당 본문에 담으세요." :
-                  "같은 논점에 속하는 항목은 묶을 수 있습니다. 내용상 필요하면 그대로 두세요."}
-              </p>)}
+              {fit.issues.length>0 && <p className="doc-warning" role="status">
+                {mixed>0 && <>□ 대제목 {mixed}개에 설명이 이어집니다. 제목과 설명이 한 문단이면 전체가 제목으로 표시됩니다. </>}
+                {labels>0 && <>○ 항목 {labels}개에 굵은 괄호 소제목이 없습니다. </>}
+                {blocked ? "‘본문 수정’에서 확인하세요." : "‘본문 수정’에서 확인하거나 그대로 열 수 있습니다."}
+              </p>}
               <ReportNotes report={report}/>
             </>}
             {r.basic && <p className="doc-warning">온편집에서 원래 서식을 적용하지 못해 기본 서식으로 준비했습니다. {r.basic==="rows" && "표는 각 행의 열 제목과 값을 짝지어 문단으로 표시합니다. "}강조와 목록 들여쓰기가 달라집니다. 내용을 확인한 뒤 승인하세요.</p>}
@@ -267,7 +276,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
                       report && /^\s*□/.test(b.text) ? "report-task" : undefined}>
                     {b.text}
                     {report && fit?.overTarget.filter(x=>x.index===i).map(x=><button className="report-count" key={i} disabled={e.working}
-                      onClick={()=>void d.work(()=>e.editReport(report,x.text))}>{x.page?`${x.page}쪽 · `:""}{x.count}줄 · 편집</button>)}
+                      onClick={()=>void d.work(()=>e.editReport(report,x.text))}>{x.page?`${x.page}쪽 · `:""}{x.count}줄{x.count===3 ? " 예외" : ""} · 편집</button>)}
                   </p>
                 ) : "rows" in b ? (
                   <div className="table-view" key={i}>
@@ -379,6 +388,7 @@ function ReportNotes({report}:{report:Report}) {
 function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Control;e:Editor;close:()=>void}) {
   const [text,change]=useState(report.markdown);
   const issue=reportProblem(text);
+  const recheck=!!focus && report.onePage!=="summary";
   const editor=useRef<HTMLTextAreaElement>(null);
   useEffect(()=>{
     const area=editor.current;
@@ -393,7 +403,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
   },[focus]);
   return <Modal title="공공보고서 본문 수정" close={close} variant="doc-review">
     <div className="panel-body">
-      <p className="report-help">첫 줄은 ## 제목, 본문은 □·○·-·※ 순으로 필요한 단계만 씁니다. 항목 끝은 ‘지원 예정’, ‘검토 중’처럼 실제 상태를 살린 명사형으로 씁니다. 채팅 원문은 그대로 유지됩니다.</p>
+      <p className="report-help">첫 줄은 ## 제목, 본문은 □·○·-·※ 순으로 필요한 단계만 씁니다. 항목은 소제목을 포함해 두 줄, 불가피할 때만 세 줄까지 씁니다. 항목 끝은 ‘지원 예정’, ‘검토 중’처럼 실제 상태를 살린 명사형으로 씁니다. 채팅 원문은 그대로 유지됩니다.</p>
       <textarea ref={editor} className="report-editor" aria-label="제출용 GFM 본문" value={text}
         readOnly={e.working} onChange={ev=>change(ev.target.value)} spellCheck={false}/>
       {(issue || e.invalid) && <p role="alert" className="doc-warning">{issue || e.invalid}</p>}
@@ -402,7 +412,7 @@ function ReportEditor({report,focus,d,e,close}:{report:Report;focus?:string;d:Co
     <div className="doc-foot">
       <button className="secondary" disabled={e.working} onClick={close}>취소</button>
       <button className="primary" disabled={e.working || !!issue}
-        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,report:{...report,markdown:text.trim()},openDirect:true}))}>한글 문서 열기</button>
+        onClick={()=>void d.work(()=>e.prepare({id:report.id,answer:report.answer,refs:d.turn(report.id)?.refs,report:{...report,markdown:text.trim()},openDirect:!recheck}))}>{recheck ? "줄 수 다시 확인" : "한글 문서 열기"}</button>
     </div>
   </Modal>;
 }

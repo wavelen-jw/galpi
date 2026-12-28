@@ -62,13 +62,14 @@ def private(root, luna, solar, *, skills=()):
     return private_models(root, ((LUNA, luna), (SOLAR, solar)), skills=skills)
 
 
-def private_models(root, bindings, *, skills=()):
+def private_models(root, bindings, *, skills=(), editor=None):
     models = Destinations(bindings)
     from .live import configured
     from .sharing import SharedFiles
     reader = SharedFiles(lambda: app.state.store)
     app = build(root, models, skills=(*skills,*configured(models),reader))
     models.bind(app.state.store)
+    app.state.store.document_editor = editor
     @app.exception_handler(StorageUnavailable)
     async def storage_unavailable(_request, _error):
         return JSONResponse({"detail": "storage_unavailable"}, status_code=503)
@@ -256,7 +257,10 @@ class Site:
                 if path == "/work/ops/connectors":
                     from .connector_dashboard import CSP
                     headers["Content-Security-Policy"] = CSP
-                if path in ("/work/ops", "/work/ops/usage"):
+                if path == "/work/ops/instructions":
+                    from .instruction_ui import CSP
+                    headers["Content-Security-Policy"] = CSP
+                elif path in ("/work/ops", "/work/ops/usage"):
                     from .ops_log import DASHBOARD_CSP
                     headers["Content-Security-Policy"] = DASHBOARD_CSP
                 if self.team_link and path in ("/","/index.html"):
@@ -380,7 +384,7 @@ class Site:
                 elif path in ("/work/ops/connectors", "/work/connectors"):
                     response = await self.connector_request(req, name)
                 elif path in ("/work/ops","/work/ops/data","/work/ops/event",
-                              "/work/ops/usage","/work/ops/usage/data"):
+                              "/work/ops/instructions", "/work/ops/usage","/work/ops/usage/data"):
                     response = await self.operations(req,name)
                 elif path == "/work/model-improvement":
                     response = await self.model_improvement_request(req, name)
@@ -612,7 +616,12 @@ class Site:
                 raise HTTPException(400) from None
             self.ops.record("browser."+event,trace=trace,ms=ms,data=item,status=status)
             return Response(status_code=204)
-        if req.method!="GET" or not self.ops.admin(uid):
+        if not self.ops.admin(uid):
+            raise HTTPException(403)
+        if req.url.path == "/work/ops/instructions":
+            from .instruction_settings import handle
+            return await handle(req, self.work.state.store)
+        if req.method!="GET":
             raise HTTPException(403)
         try:
             if req.url.path in ("/work/ops/usage", "/work/ops/usage/data"):
@@ -839,8 +848,11 @@ class Site:
             access.lock(db, name, expiry)
 
 
-def create_site(*, bindings=None, skills=()):
+def create_site(*, bindings=None, skills=(), editor=None):
     """Load the pinned preview under its own namespace, with its original static tree."""
+    from .core import gemma
+    if editor is None:
+        editor = gemma.configured() or False
     from .pg_primary import check_work_store
     check_work_store(Path(os.environ["GALPI_WORK_DATA"]))
     legacy = Path(os.environ["GALPI_PREVIEW_DIR"]).resolve(strict=True)
@@ -894,9 +906,9 @@ def create_site(*, bindings=None, skills=()):
             sys.modules.pop(spec.name + ".web_models", None)
             web_models = importlib.import_module(".web_models", spec.name)
             from .core.inkling import optional as inkling
-            work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills)
+            work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills, editor=editor)
         else:
-            work = private_models(root, bindings, skills=skills)
+            work = private_models(root, bindings, skills=skills, editor=editor)
     finally:
         os.environ["CHATNEXT_PREVIEW_EXAMPLES"] = preview_file
     return Site.members(preview, work, archive)

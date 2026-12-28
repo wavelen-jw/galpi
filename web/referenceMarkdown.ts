@@ -34,5 +34,11 @@ export function fencedMarkdown(answer: string): string | null {
 // Keep only the display paragraphs separate. Copy, files and history use the original.
 export function reportParagraphs(text: string): string {
   if (/^\s*(?:`{3}|~{3})/m.test(text)) return text;
-  return text.replace(/^( *(?:[○□※]|- )[^\r\n]*)(\r?\n)(?= *(?:[○□※]|- ))/gm, "$1$2$2");
+  const lines=text.split("\n");
+  const mark=(s:string)=>/^ {0,3}([○□※]|[ㅇ-](?=[ \t]))/.exec(s)?.[1];
+  return lines.map((line,i)=>{
+    if (line.includes("|")) return line;
+    const a=mark(line), b=mark(lines[i+1] ?? "");
+    return a && b && !(a==="-" && b==="-") ? line+"\n" : line;
+  }).join("\n");
 }

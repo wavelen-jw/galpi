@@ -20,6 +20,8 @@ from .tools import Access, available, Sources
 class Run:
     refill = None
     tool_reserve = 0
+    tool_round = 0
+    setup_rounds = 0
     fit = staticmethod(fit)
 
     def __init__(self, store, owner, turn, params, provider, emit, *,
@@ -54,7 +56,6 @@ class Run:
 
     def _tool_settings(self):
         guide = getattr(self.provider, "instructions", GUIDE)
-        self.settings = digest(dump([guide, self.tools, self.provider.key]).encode())
         self.overhead = 2048 + limits(self.tools) + limits(guide)
 
     def drop_optional_tools(self) -> bool:
@@ -103,8 +104,16 @@ class Run:
             self.guard(db)
             return assemble(db, self.row, self.params, self.provider, self.evidence)
 
-    def request_tools(self, items):
+    def request_tools(self, items, *, final=False):
         return self.tools
+
+    def setup_only(self, calls):
+        """A successful disclosure with no actual task tool run."""
+        return False
+
+    def release_tool_space(self, call, value, available):
+        """Return bytes freed by a tool result that fits and shrinks subsequent menus."""
+        return 0
 
     async def measure(self, items, caps, bound):
         native = any(p.get("type") in {"input_file", "input_image"} for i in items
@@ -165,7 +174,12 @@ class Run:
         with self.store.db() as db:
             self.guard(db)
         start = time.monotonic()
-        tools = [] if omit_tools else self.request_tools(items)
+        tools = [] if omit_tools else self.request_tools(items, final=final)
+        route = {}
+        if formatting:
+            from .gemma import GemmaEditor
+            if isinstance(self.provider, GemmaEditor):
+                route["editorModel"] = "gemma"
         try:
             formatter = getattr(self.provider, "format_stream", None) if formatting else None
             events = (formatter(items, cap) if formatter else
@@ -175,7 +189,7 @@ class Run:
         except (Exception, asyncio.CancelledError):
             # Count interrupted attempts too. A later retry must not hide the
             # time already spent waiting for the provider.
-            self.receipts.append(dict(operation="stream_interrupted",
+            self.receipts.append(dict(**route, operation="stream_interrupted",
                                       modelStartSeconds=round(start - self.started, 4),
                                       seconds=round(time.monotonic() - start, 4)))
             raise
@@ -183,10 +197,10 @@ class Run:
         usage = result.get("usage") or {}
         self.remaining -= usage.get("total_tokens") or (count + cap)
         self.receipts.append(dict(
-            id=result.get("id"), request_id=result.get("request_id"),
+            **route, id=result.get("id"), request_id=result.get("request_id"),
             input_sha256=digest(dump(items).encode()),
-            settings_sha256=(digest(dump([getattr(self.provider, "instructions", GUIDE), tools, self.provider.key]).encode())
-                             if tools is not self.tools else self.settings),
+            settings_sha256=digest(dump([getattr(self.provider, "instructions", GUIDE),
+                                         tools, self.provider.key]).encode()),
             wire_input_sha256=result.get("wire_input_sha256"), model=result.get("model"),
             output_cap=cap, tool_choice="none" if final else "auto", text_recovery=text_recovery,
             incomplete_reason=(result.get("incomplete_details") or {}).get("reason"),
@@ -358,9 +372,13 @@ class Run:
         retry = 0
         text_recovery = False
         prefix = None
-        # Four tool rounds and a final answer. The sole exceptional sixth slot
-        # is text-only on providers with an explicit length-recovery contract.
-        for step in range(6):
+        # Four tool rounds, final answer and at most one text recovery.
+        # Allow one menu-only exchange without consuming a tool round.
+        self.setup_rounds = 0
+        for step in range(7):
+            self.tool_round = step - self.setup_rounds
+            if self.tool_round >= 6:
+                break
             if step and not retry:
                 measured = await self.measure(items, caps, min(soft, self.remaining - caps.output))
             cap = retry or caps.output
@@ -377,7 +395,7 @@ class Run:
                 if measured + reserve_estimate + 2 * cap <= self.remaining < 2 * (measured + cap):
                     self.receipts.append(dict(operation="tool_reserve", observed=used,
                                               estimate=reserve_estimate, byte_bound=measured))
-            final = bool(retry) or step >= 4 or time.monotonic() >= self.access.until or (
+            final = bool(retry) or self.tool_round >= 4 or time.monotonic() >= self.access.until or (
                 measured + cap + 512 > caps.window) or (
                 measured + reserve_estimate + 2 * cap > self.remaining)
             response = await self.attempt(items, final, cap, measured, text_recovery=text_recovery,
@@ -390,7 +408,7 @@ class Run:
             if response["status"] != "completed":
                 await self.save("incomplete_output", output)
                 if not retry and not response.get("recovery_exhausted") and (
-                        step < 4 or getattr(self.provider, "length_recovery_cap", 0)):
+                        self.tool_round < 4 or getattr(self.provider, "length_recovery_cap", 0)):
                     # A final call may already be a plain view of all tool results.
                     # Keep that exact prompt when only the output allowance failed.
                     reframe = bool(ids) and not response.get("tool_results_as_reference")
@@ -474,6 +492,8 @@ class Run:
                 # Bound all tool outputs together. Do not cut a cell or return
                 # a fragment as if it had been read in full.
                 pending = len(calls) - j - 1
+                if not caps.exact_count:
+                    space += self.release_tool_space(call, value, space - 256 * pending)
                 over = limits(value) + 1 > space - 256 * pending
                 if over and caps.exact_count and self.tool_reserve and not pending:
                     # The wire bound can overestimate text. Only a complete set of
@@ -487,6 +507,8 @@ class Run:
                 await self.save("tool", [value])
                 self.receipts.append(receipt)
                 items.append(value)
+            if not self.setup_rounds and self.setup_only(calls):
+                self.setup_rounds = 1
 
     def commit(self, db):
         """Optional turn-local changes, committed together with a successful answer."""
@@ -509,6 +531,8 @@ class Run:
                     self.commit(db)
             except PermissionError as exc:
                 reason = "editor_changed" if exc.args == ("editor_changed",) else "permissions_changed"
+                if exc.args == ("stopped",):
+                    reason = "stopped"
                 self.answer, self.status, self.error = "", "cancelled", reason
                 if exc.args == ("memory_changed",):
                     self.receipts.insert(-1, dict(operation="cancel_reason", error="memory_changed"))
@@ -554,7 +578,7 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
         # Never return provider response bodies, query contents or credentials in diagnostics.
         safe = getattr(exc, "code", None)
         if health:
-            health.failure(provider.key,safe)
+            health.failure(getattr(run, "failed_provider_key", provider.key),safe)
         if safe == "provider_rate_limit":
             run.receipts.append(dict(operation="provider_rate_limit",
                                      seconds=round(time.monotonic()-run.started,3),

@@ -220,6 +220,12 @@ GPT-6 Luna는 대화 도중 필요하면 웹을 검색합니다. 폐쇄망에서
 
 Inkling 2 Small은 OpenRouter의 PrimeIntellect 경로(`primeintellect/fp4`)로 선택적으로 연계합니다. 서버에서 `GALPI_INKLING_ACCOUNTS`에 사용을 허용할 계정의 이메일을 쉼표로 구분해 설정하고 `OPENROUTER_API_KEY` 또는 `GALPI_INKLING_KEY_FILE`로 기존 공급자 키를 지정합니다. 허용 계정에서만 모델이 표시되며, 서버도 매 요청에서 선택 권한을 검사합니다. 허용 목록이 비어 있거나 키가 없으면 모델은 등록되지 않습니다. 이메일 및 키는 서버의 비공개 설정에서 관리합니다. 기존 Solar·Luna 계정의 자료는 같은 계정에서 허용된 모델의 기존 자료 사용 설정을 따릅니다.
 
+### 문서 2차 편집
+
+회원용 문서의 2차 편집은 Gemma 4 31B(`google/gemma-4-31b-it`)를 사용합니다. 전송을 승인한 요청에 한해 OpenRouter의 PrimeIntellect(`primeintellect/fp8`, ZDR)로 사용자 요청, 1차 원고, 편집 지침을 전송합니다. 원고에 첨부·대화에서 가져온 내용이 포함될 수 있습니다. 이전 대화와 원자료 본문, 도구, 집필 모델의 추론 기록은 별도 전송하지 않습니다.
+
+서버에서 `GALPI_GEMMA_KEY_FILE`에 접근을 제한한 OpenRouter 키 파일 경로를 지정합니다. 경로를 지정하지 않으면 `OPENROUTER_API_KEY`를 사용합니다. 전용 파일을 읽지 못하면 다른 키로 대체하지 않습니다. 잉클링 전용 키 설정은 별도로 유지합니다. 키가 없거나 승인된 경로가 중단되면 최초 원고를 보존하고 편집 실패를 표시합니다. 일반 대화와 부분 수정에는 이 연결이 필요하지 않습니다.
+
 ### 의미 검색 설정
 
 [Nemotron 가중치](https://huggingface.co/nvidia/Nemotron-3-Embed-1B-BF16/tree/0cdc5d16d358570653f9cbc2cff1f15cdf47cbdb)를 해당 리비전으로 준비합니다. [검증 목록](../galpi/core/nemotron.json)의 파일과 하위 경로가 일치해야 합니다. CPU 환경에서 다음을 추가 설정한 후 앱을 시작합니다.

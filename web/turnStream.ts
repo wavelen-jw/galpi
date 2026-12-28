@@ -71,7 +71,17 @@ export function responseNotice(reason: string) {
   return "답변을 완료하지 못했습니다. 대화 기록을 확인한 뒤 다시 요청하세요.";
 }
 
-export function policyFormatNotice(reason?:string) {
+export function policyFormatNotice(reason?:string, turn?:{answer:string;initialDraft?:string}) {
+  if (turn?.initialDraft) {
+    const message=reason==="document_editor_unavailable" ? "Gemma 4 편집 연결이 설정되지 않았습니다." :
+      reason==="time_budget" ? "서식 적용 시간이 초과됐습니다." :
+      reason==="max_output_tokens" ? "최종안 작성 중 출력 한도에 도달했습니다." :
+      "최종안을 완성하지 못했습니다.";
+    return message+" ‘최초 원고 보기’에서 원고를 확인하거나 입력창으로 복구할 수 있습니다.";
+  }
+  if (turn && !turn.answer) return responseNotice(reason ?? "");
+  // Older stored turns returned the first draft directly as the answer.
+  if (reason==="policy_citations_changed") return "서식 정리 중 근거 번호나 인용 횟수가 달라져 1차 원고를 표시합니다. 문장과 출처를 확인하세요.";
   const message="구성과 서식 정리를 완료하지 못해 1차 원고를 표시합니다.";
   return reason && reason!=="policy_format_unavailable" ? message+" "+responseNotice(reason) : message;
 }
@@ -79,7 +89,7 @@ export function policyFormatNotice(reason?:string) {
 const toolLabel:Record<string,string>={
   search:"관련 자료 검색 중", search_in:"문서 안에서 검색 중", read:"원문 읽는 중",
   related:"연관 자료 확인 중", web_search_call:"공개 웹 검색 중", search_web:"웹 검색 중", mcp_call:"연결 자료 조회 중",
-  prepare_collection:"자료 취합 준비 중",writing_method:"작성법 확인 중", memory:"기억 확인 중", calculate:"계산 중",
+  prepare_collection:"자료 취합 준비 중",request_tools:"필요한 도구 준비 중", writing_method:"작성법 확인 중", memory:"기억 확인 중", calculate:"계산 중",
 };
 
 type SavedReply = {
@@ -94,7 +104,7 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
   progress:(label:string)=>void;
   text:(value:string | ((old:string)=>string))=>void;
 }):Promise<SavedReply> {
-  let fragment="", writing="";
+  let fragment="", phase="";
   let timer:ReturnType<typeof setTimeout> | undefined;
   function flush() {
     clearTimeout(timer);
@@ -110,29 +120,30 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
           view.start(value);
           view.progress("요청 확인 중");
           break;
-        case "tool":
-          view.progress(toolLabel[value] ?? "도구 사용 중");
-          break;
         case "writing_progress":
           if (Number.isSafeInteger(value?.chars) && value.chars>0 && ["draft","format"].includes(value.stage)) {
-            writing="기획보고서 · "+(value.stage==="draft"?"1/2 초안 작성 중":"2/2 서식 정리 중")+" · "+value.chars.toLocaleString("ko-KR")+"자 수신";
-            view.progress(writing);
+            phase=(value.stage==="draft"?"1/2 초안 작성 중":"2/2 Gemma 4 편집 중")+" · "+value.chars.toLocaleString("ko-KR")+"자 수신";
+            view.progress(phase);
           }
           break;
         case "phase":
-          if (value==="policy_content") writing="기획보고서 · 1/2 논리 구성과 초안 작성 중";
-          if (value==="policy_format") writing="기획보고서 · 2/2 구성과 서식 정리 중";
-          if (value==="policy_format_retry") writing="기획보고서 · 2/2 서식 정리 다시 연결 중";
-          view.progress(writing || "생각 중");
+          if (value==="policy_content") phase="1/2 내용 작성 중";
+          else if (value==="policy_format") phase="2/2 Gemma 4 편집 중";
+          else if (value==="policy_format_retry") phase="2/2 Gemma 4 편집 재시도 중";
+          else break;
+          view.progress(phase);
+          break;
+        case "tool":
+          view.progress((phase ? phase+" · " : "")+(toolLabel[value] ?? "도구 사용 중"));
           break;
         case "retry":
           flush();
           view.text(value);
-          view.progress(writing || "답변 다시 생성 중");
+          view.progress(phase || "답변 다시 생성 중");
           break;
         case "delta":
           if (timer===undefined) {
-            view.progress(writing || "답변 작성 중");
+            view.progress(phase || "답변 작성 중");
             view.text(old=>old+value);
             timer=setTimeout(flush,60);
           } else fragment+=value;
@@ -169,6 +180,8 @@ export async function postTurn(
     if (failure.detail==="connected_source_unavailable") throw Error("현재 모델에서 이 자료의 외부 연결을 사용할 수 없습니다. 원래 모델과 업무를 확인하세요.");
     if (failure.detail==="previous_private") throw Error("이전 자료의 전송 범위가 다릅니다. 업무공간에서 두 모델의 공동 사용을 허용하거나 원래 모델을 선택하세요.");
     if (failure.detail==="resume_unavailable") throw Error("이어 쓸 수 없습니다. 이전 답변의 모델과 자료 이용 권한을 확인하세요.");
+    if (failure.detail==="ambiguous_attachments") throw Error("사용할 첨부를 특정할 수 없습니다. 원하는 파일만 다시 선택해 주세요.");
+    if (failure.detail==="conflicting_source_scope") throw Error("지정한 자료 범위와 문서·답변 선택이 충돌합니다. 사용할 자료만 선택해 주세요.");
     if (failure.detail==="retry_unavailable") throw Error("다시 답변받을 질문을 확인할 수 없습니다. 대화를 다시 열어 주세요.");
     if (failure.detail==="target_unavailable") throw Error("참조할 답변을 사용할 수 없습니다. 현재 대화에서 다시 선택하세요.");
     if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 업무공간에서 해당 판본의 연결을 확인하세요.");

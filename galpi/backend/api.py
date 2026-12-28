@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
+from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input, input_limit
 from .store import DEFAULT_DATA_DIR, match_excerpt, visible_answer, search_text, Store, uid, dump, digest, now, studio_turn
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt, passage_row
 from .extraction import ExtractionBusy, MAX_UPLOAD
@@ -362,6 +362,21 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 t["refs"] = json.loads(t["refs"])
                 t["attachments"] = json.loads(t["attachments"])
                 t["receipts"] = json.loads(t["receipts"])
+                # Only the authorised chat view can recover a first draft.
+                # Never put it in provider replay, receipts, exports or search.
+                if t["status"] in ("completed", "incomplete", "failed"):
+                    expected = next((r.get("draftSha256") for r in t["receipts"]
+                                     if r.get("operation") == "policy_format"), None)
+                    if expected:
+                        draft = db.execute("""SELECT i.body FROM items i
+                            JOIN turns v ON v.id=i.turn JOIN users u ON u.id=v.owner
+                            WHERE i.kind='initial_draft' AND v.id=? AND v.owner=? AND v.epoch=u.epoch
+                            AND NOT EXISTS (SELECT 1 FROM withheld w WHERE w.turn=v.id AND w.owner=v.owner)
+                            ORDER BY i.seq DESC LIMIT 1""", (t["id"], o)).fetchone()
+                        if draft:
+                            text = json.loads(draft[0])["text"]
+                            if digest(text.encode()) == expected:
+                                t["initialDraft"] = text
             result = dict(c) | {"turns": turns}
             if result.pop("studio"):
                 result["studio"] = True
@@ -536,14 +551,18 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(409, "resume_unavailable")
         if retry_of and (p.target or p.web or p.correction):
             raise HTTPException(400, "incompatible_retry_options")
+        if isinstance(p, DirectSend) and p.web_first and (
+                not automatic or retry_of or models is None or not models.allows_web_first(provider)):
+            raise HTTPException(400, "incompatible_tool_options")
         if automatic and (selected is None or p.web or p.history or p.correction):
             raise HTTPException(400, "incompatible_tool_options")
         if not p.approve:
             raise HTTPException(403, "external_transfer_not_approved")
         if not p.text.strip():
             raise HTTPException(422, "empty_message")
-        if isinstance(p, DirectSend) and restricted_input(p):
-            p.current_only = True
+        limit = input_limit(p) if isinstance(p, DirectSend) else None
+        if isinstance(p, DirectSend) and limit:
+            p.current_only = limit.mode == "current"
             if p.onedit and p.onedit.get("mode") == "working":
                 # The open editor can auto-link a working copy. A one-turn
                 # source restriction takes precedence over that default.
@@ -575,6 +594,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             p.current_only = True
         elif isinstance(writing_spec, dict) and "studio" in writing_spec:
             raise HTTPException(400, "incompatible_writing_options")
+        if plugin or studio:
+            limit = input_limit(p)
         if p.onedit is not None and (preview or not hasattr(app.state, "onedit")
                                      or p.web or (p.target and not guide_target) or p.correction):
             raise HTTPException(403, "editor_unavailable")
@@ -603,17 +624,21 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 if pos is None or turns[pos]["question"] != p.text or studio_turn(db, retry_of):
                     raise HTTPException(409, "retry_unavailable")
                 work = getattr(app.state, "work", None)
-                if isinstance(p, DirectSend) and any(
-                        r.get("currentOnly") for r in json.loads(turns[pos]["receipts"])):
-                    p.current_only = True
-                if work and not getattr(p, "current_only", False):
+                if isinstance(p, DirectSend):
+                    receipts = json.loads(turns[pos]["receipts"])
+                    p.current_only |= any(r.get("currentOnly") for r in receipts)
+                    p.conversation_only |= any(r.get("sourceLimit") == "conversation" for r in receipts)
+                    limit = input_limit(p)
+                if limit and set(p.files) != set(json.loads(turns[pos]["attachments"])):
+                    raise HTTPException(409, "retry_unavailable")
+                if work and (not limit or limit.mode == "conversation"):
                     p.target = work.branch_target(db, turns[pos], turns[:pos])
                 if p.onedit is not None and p.target and not guide_target:
                     raise HTTPException(403, "editor_unavailable")
-            if isinstance(p, DirectSend) and p.current_only and (
-                    p.target or p.web or (p.onedit is not None and (
-                        p.onedit.get("mode") != "compose"
-                        or ("writing" in p.onedit and not guide_target and not studio)))):
+            # A branch-local target is checked against the filtered view below.
+            # Attached writing examples are independently verified by writing.bind.
+            if limit and (p.web or (p.onedit and p.onedit.get("mode") != "compose") or (
+                    limit.mode != "conversation" and (p.target or (p.onedit and "writing" in p.onedit and not guide_target and not studio)))):
                 raise HTTPException(400, "conflicting_source_scope")
             workspace = (p.workspace or "").strip().casefold()
             if p.parent:
@@ -697,7 +722,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 p.correction
                 or not any(
                     t["id"] == p.target
-                    and t["access"] in ("raw", "shared")
+                    and t["access"] in ("raw", "shared") and t["answer"] is not None
                     for t in turn_store.admitted(db, o, p.parent, epoch, key, workspace)
                 )
             ):

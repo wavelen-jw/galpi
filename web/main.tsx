@@ -264,6 +264,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [approve, A] = useState(false),
     [history, H] = useState(false),
     [web, W] = useState(false),
+    [sourceLimit, setSourceLimit] = useState<"conversation"|null>(null),
+    [webFirst, setWebFirst] = useState(false),
     [correction, C] = useState(false);
   const directChat = demo?.enabled === false && me?.direct_chat === true;
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace]);
@@ -1279,6 +1281,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     });
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate,work.editor]);
+  const canOfferWeb = hosted && directChat && !studio && !!info(model)?.webFirst &&
+    !sourceLimit && !correction && (!work.attached || !!work.writing || work.intent==="compose" || work.intent==="report");
+  useEffect(() => setSourceLimit(null), [chat?.id, demo?.workspace]);
+  useEffect(() => setWebFirst(false), [chat?.id, model, canOfferWeb, demo?.workspace]);
   const canPickSkill=!studio && work.enabled && !web && !correction && work.canPick;
   // Keep only the actual conversation, editor and personal decision references
   // hot. Other workspace pages must not replace an attachment in the composer.
@@ -1541,7 +1547,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       const edit=await work.beforeSend(id ?? "",retry,text);
       if(edit.automatic)auto=edit;
       if(only && edit.context && edit.context.mode!=="compose")
-        throw Error("이전 답변과 같은 자료로 다시 시도하려면 편집 중인 문서 선택을 해제해 주세요.");
+        throw Error("이번 질문과 첨부만 사용하려면 편집 중인 문서 선택을 해제해 주세요.");
       const requestFiles = edit.context?.mode==="file" && work.current
         ? [...new Set([...files,work.current.id])]
         : edit.context?.mode==="form" || edit.context?.mode==="working" || edit.exactReplacement!==undefined
@@ -1556,12 +1562,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         files:requestFiles,
         connectors:!retry && selectedSources.length ? selectedSources.map(item=>item.token) : undefined,
         current_only:only || undefined,
+        conversation_only:(!retry && sourceLimit==="conversation") || undefined,
         onedit:edit.automatic && edit.context?.mode==="edit" ? {...edit.context,autoSelection:true} :
           edit.pin?.memoBatch ? {...edit.context,memoBatch:edit.pin.memoBatch.map(memoPayload)}:edit.context,
         writing_mode:requestWeb || requestCorrection ? undefined : edit.writingMode,
         approve: approvedForSend,
         use_attached: directChat && requestFiles.length ? true : undefined,
-        ...(hosted ? {auto_tools: true} : {history: history && !requestWeb, web:requestWeb, correction:requestCorrection}),
+        ...(hosted ? {auto_tools: true,
+          web_first: (!retry && canOfferWeb && webFirst) || undefined} : {history: history && !requestWeb, web:requestWeb, correction:requestCorrection}),
         workspace: !parent && !requestWeb ? scope.trim() || null : null,
         retry_of:directChat && !continuing ? retry?.id : undefined,
         resume_of:continuing ? retry?.id : undefined,
@@ -1585,6 +1593,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         }
         setAcceptedChat(id);
       }
+      setWebFirst(false);
+      if (!retry) setSourceLimit(null);
       if(!retry)work.accepted();
       const done = await readReply(res.body, {
         start:turn=>{
@@ -1619,9 +1629,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       });
       mark("응답 수신 완료");
       const proposal: WorkingEdit | undefined = done.documentProposal && {turn:done.turn,target:done.documentProposal};
-      if (done.status==="incomplete" && done.receipts?.some(r=>r.operation==="policy_format"))
-        E(policyFormatNotice(done.error));
-      else if (done.error) E(/^(editor_|form_)/.test(done.error)
+      const formatFailure=(done.status==="incomplete" || done.status==="failed") && done.receipts?.some(r=>r.operation==="policy_format");
+      if (done.error && !formatFailure) E(/^(editor_|form_)/.test(done.error)
         ? explain(Error(done.error)) : responseNotice(done.error));
       // Reload independent snapshots together. A text-only account turn does not
       // invalidate the whole file catalog (or its editor links and templates).
@@ -1634,6 +1643,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       })]);
       // Never preview a different device's answer against this editor selection.
       const saved = latest.turns.find(t=>t.id===started);
+      if (formatFailure && saved) E(policyFormatNotice(done.error,saved));
       await finishEditor(edit,saved,proposal,!!retry);
       mark("대화 갱신 완료");
     } catch (e) {
@@ -1693,6 +1703,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         R("");
       }
     }
+  }
+  // Recover text in this chat only. Neither a new send nor a document approval.
+  function restoreDraft(text:string) {
+    if (!chat || example || blocked || backgroundTurn) return false;
+    if (input && input!==text && !confirm("입력 중인 내용을 최초 원고로 바꿀까요?")) return false;
+    setHint(undefined);
+    I(text);
+    requestComposerFocus(true);
+    return true;
   }
   async function repeatQuestion(t: Turn, regen: boolean|"continue") {
     if (!chat || chat.studio) return;
@@ -2155,7 +2174,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     {chat?.head && work.editor && <small>문서를 닫은 후 대화 연결을 변경할 수 있습니다.</small>}
   </details>;
   const showHistory = history && !threadOnly && !directChat;
-  const enabledOptions = !!(showHistory || web || correction || showScope);
+  const enabledOptions = !!(showHistory || web || correction || showScope || sourceLimit || (canOfferWeb && webFirst));
   const blockedWeb = work.attached || !!chat?.head || !!selected.length || showHistory || !supportsWeb;
   const notice = !settings && !work.visible && !error && work.editor?.saveError ?
     <div className="error-banner" role="alert"><span>{work.editor.saveError}</span>
@@ -2274,7 +2293,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 else void see(t.id,i+1);
               }}
               showText={body=>EV(body,undefined,"",undefined,true)}
-              save={answer=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}
+              restoreDraft={restoreDraft}
+              save={(answer,name="답변.md")=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), name)}
               copy={(id,answer,report)=>act(async()=>{
                 if(report)await (await import("./reportClipboard")).copyReport(answer);
                 else await navigator.clipboard.writeText(answer);
@@ -2470,6 +2490,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               remove={token=>changeSources(selectedSources.filter(item=>item.token!==token))}/>}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
+              {sourceLimit && <button disabled={blocked} aria-label="자료 범위 제한 해제" onClick={()=>setSourceLimit(null)}>
+                이 대화만<Icon name="cross" size={14}/></button>}
+              {canOfferWeb && webFirst && <button disabled={blocked} aria-label="웹 검색 우선 해제" onClick={()=>setWebFirst(false)}>웹 검색 우선<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
               {showScope && scopeControl}
@@ -2545,6 +2568,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   {canConsult && <button onClick={()=>{addMenu(null);showSources();}}>
                     <Icon name="external"/>외부 자료원 검색</button>}
                   {canConsult && <button onClick={()=>{addMenu(null);plugins.open();}}><Icon name="panel"/>플러그인</button>}
+                  {hosted && directChat && !studio &&
+                    <button type="button" aria-pressed={sourceLimit==="conversation"}
+                      onClick={()=>{setSourceLimit(sourceLimit ? null : "conversation");addMenu(null);}}>
+                      <Icon name="folder"/>이 대화만</button>}
+                  {canOfferWeb && <button type="button" aria-pressed={webFirst}
+                    title="이번 질문에서 모델이 처음부터 공개 웹을 검색할 수 있습니다."
+                    onClick={()=>{setWebFirst(!webFirst);addMenu(null);}}><Icon name="search"/>웹 검색 우선</button>}
                   <AttachmentFormats/>
                 </Popover>}
               </>}
@@ -2553,6 +2583,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   disabled={blocked} title="이번 요청의 작성법 선택" onClick={work.pickSkill}>
                   <Icon name="book" size={16}/><span>스킬</span><small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>
                 </button>}
+              {hosted && !work.off && <small title="2차 편집 시 사용자 요청과 1차 원고, 편집 지침을 OpenRouter를 통해 PrimeIntellect에 전송합니다.">문서 편집 · Gemma 4</small>}
               {hosted ? <><label className="model work-model" title="다음 답변에 사용할 모델">
                 <span aria-hidden="true">{currentModel}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}

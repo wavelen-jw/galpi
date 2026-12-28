@@ -43,10 +43,14 @@ class Library(Sources):
         self.skills = () if getattr(self.store, "thread_only", False) else skills
         self.attachments_only = False
         self.current_files = ()
+        self.readable_files = ()
+        self.used_workspace_note = False
         # The citation list inherits S numbers across turns. Track fresh access
         # separately, including reuse of a number by a tool in this turn.
         self.used_memories: set[str] = set()
         self.linked_origins = set()
+        self.lookup_store = None
+        self.lookup_sources: set[str] = set()
 
     def cite(self, source, location, title):
         if source.startswith("M"):
@@ -59,6 +63,35 @@ class Library(Sources):
             name: ("live via search_in only: " if getattr(s, "on_demand", False) else "") + s.description
             for name, s in active(self.skills, self.scope).items()
         }
+
+    def on_demand_collections(self, current):
+        # Check existence only. Keep the original, narrower store for assembly,
+        # edition selection, automatic recall and the next user turn.
+        if not self.history or not hasattr(self.store, "search_view"):
+            return current
+        view = self.store.search_view()
+        if view is self.store:
+            return current
+        probe = copy(self)
+        probe.store = view
+        with view.db() as db:
+            kinds = Sources.collections(probe, db)
+        self.lookup_store = view
+        return {k: BUILTINS[k] for k in kinds} | current
+
+    def note_sources(self, value):
+        """Only expose source IDs returned by an accepted lookup, including navigation hits."""
+        if isinstance(value, list):
+            for item in value:
+                self.note_sources(item)
+        elif isinstance(value, dict):
+            origin = value.get("source")
+            if isinstance(origin, str) and origin.startswith(("D", "T")):
+                self.lookup_sources.add(origin)
+            for key in ("results", "documents", "conversations", "hits", "passages",
+                        "other_sources", "links", "later_turns", "context"):
+                if key in value:
+                    self.note_sources(value[key])
 
     def _authorize(self, db):
         current = db.execute("select epoch,personalize from users where id=?", (self.owner,)).fetchone()
@@ -190,7 +223,7 @@ class Library(Sources):
             return
         if not isinstance(refs, list):
             return
-        numbers = sorted(_cited_numbers(text, len(refs)))
+        numbers = sorted(_cited_numbers(text, refs))
         if not numbers:
             return
         pointers = []
@@ -290,6 +323,7 @@ class Library(Sources):
                 from .work_memo import load
                 note = load(db, self.owner, row["workspace"])["text"]
                 if note.strip():
+                    self.used_workspace_note = True
                     records = [dict(workspace_note=note, source="업무공간 메모", trusted_instruction=False), *records]
             return records
         return profile(self, db, row, provider, frames)
@@ -738,6 +772,20 @@ class Library(Sources):
         return dict(error="block_too_large", start=start, blocks=total)
 
     def tool(self, name, args, *, dense=True, check=None):
+        if self.lookup_store and isinstance(args, dict):
+            # A keyword search can find an original omitted from the prompt.
+            # A guessed ID cannot turn an exact read into account discovery.
+            query = args.get("query")
+            origin = args.get("source")
+            discover = (name in ("search", "search_in") and origin is None
+                        and isinstance(query, str) and query.strip()
+                        and args.get("collection", "documents") in ("documents", "conversations"))
+            known = (isinstance(origin, str) and origin != "unread"
+                     and self._address(origin).split("@", 1)[0] in self.lookup_sources)
+            if discover or known:
+                probe = copy(self)
+                probe.store, probe.lookup_store = self.lookup_store, None
+                return probe.tool(name, args, dense=dense, check=check)
         with self.store.db() as db:
             self._authorize(db)
         if name == "_page" and set(args)=={"source","start","count"}:
@@ -747,7 +795,12 @@ class Library(Sources):
         if name=="search" and set(args)=={"query"}:
             return self.discover(args["query"], dense, check)
         if name=="search_in" and set(args)=={"collection","query","source"}:
-            value = self._scoped(args["collection"],args["query"],args["source"],dense,check)
+            source = args["source"]
+            if args["collection"] == "documents" and source and "@" not in source:
+                # Resolve IDs in the same authorized view as the lookup.
+                with self.store.db() as db:
+                    self._doc(db, self._file_id(source, check))
+            value = self._scoped(args["collection"],args["query"],source,dense,check)
             if (args["collection"] == "documents" and args["query"].strip()
                     and "@" not in (args["source"] or "")):
                 self._doc_context(value["passages"] if isinstance(value, dict) else value, value, check)

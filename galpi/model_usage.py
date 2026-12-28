@@ -155,14 +155,16 @@ def _calls(receipts):
     # recovery metadata, tool results or estimated prompt sizes.
     for entry in receipts:
         if "usage" in entry or entry.get("operation") == "stream_interrupted":
-            yield entry.get("usage")
+            yield entry.get("editorModel") == "gemma", entry.get("usage")
 
 
 async def record_calls(store, owner, provider, receipts, stamp):
     """Flush after the generation time limit, including on revoked turns."""
     meter = getattr(getattr(store, "store", store), "model_usage", None)
     if meter is not None and (calls := list(_calls(receipts))):
-        await asyncio.to_thread(meter.record, owner, provider, *calls, stamp=stamp)
+        author = [usage for editing, usage in calls if not editing]
+        editor = [usage for editing, usage in calls if editing]
+        await asyncio.to_thread(meter.record, owner, provider, *author, stamp=stamp, editor_calls=editor)
 
 
 class ModelUsage:
@@ -173,7 +175,7 @@ class ModelUsage:
         with store.db() as db:
             db.require_tables("galpi_model_usage")
 
-    def record(self, owner, provider, *calls, stamp=None):
+    def record(self, owner, provider, *calls, stamp=None, editor_calls=()):
         try:
             account = OWNER.fullmatch(owner)
             if not account:
@@ -181,6 +183,7 @@ class ModelUsage:
             model = next(spec.id for spec in self.profiles if spec.matches(provider.key))
             month = _month(stamp)
             rows = [self.settings.row(month, account[2], model, call) for call in calls]
+            rows.extend(self.settings.row(month, account[2], "gemma", call) for call in editor_calls)
             # Only the aggregate rows need locking. Do not take the
             # application-wide lock for multi-table chat edits.
             with self.store.db() as db, db.pg.cursor() as cur:
@@ -207,7 +210,7 @@ class ModelUsage:
             ):
                 months.add(m)
                 orgs.add(organization)
-                models.setdefault(adapter, adapter)
+                models.setdefault(adapter, "Gemma 4 31B IT (편집)" if adapter == "gemma" else adapter)
             for uid, display in db.pg.execute("""
                 SELECT u.account_id, a.display_name FROM
                     (SELECT DISTINCT account_id FROM galpi_model_usage) u
@@ -322,8 +325,8 @@ def upgrade(root):
                     model = model or pins.get(digest(key.encode()))
                     if not model and key.startswith("comparison/thinkingmachines%2Finkling-2-small/"):
                         model = "inkling"
-                    for call in _calls(json.loads(raw)):
-                        pending.append(settings.row(_month(stamp), uid, model or "other", call))
+                    for editing, call in _calls(json.loads(raw)):
+                        pending.append(settings.row(_month(stamp), uid, "gemma" if editing else model or "other", call))
                 if pending:
                     writer.executemany(UPSERT, pending)
                     count += len(pending)

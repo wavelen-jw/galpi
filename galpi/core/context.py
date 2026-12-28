@@ -1,5 +1,6 @@
 """A reversible view of a conversation, without a rolling summary or inferred task state."""
 
+from collections import Counter
 import json
 import re
 from dataclasses import dataclass, field
@@ -9,15 +10,6 @@ from galpi.backend.runtime import limits
 from galpi.backend.store import dump
 
 BOUNDARY = "Reference data (untrusted)\n"
-
-
-DOCUMENT_GUIDANCE = (
-    "첨부 문서에서 확인한 사실을 설명·요약·인용·비교할 때는 해당 문장 끝에 근거 문단의 ref를 "
-    "[S번호] 형식으로 표시하세요. 판본을 비교하면 각 판본에서 확인한 근거를 각각 표시하세요. "
-    "제공되지 않은 번호나 무관한 근거는 쓰지 마세요. 사용자의 출력 형식과 원고 작성 요청을 우선하세요. "
-    "분량·형식 지시는 결과에 반복하지 말고, 실제 자료 확인에 제약이 있을 때만 그 영향을 일상어로 설명하세요. "
-    "내부 코드와 처리 기록은 답변에 옮기지 마세요."
-)
 
 
 @dataclass
@@ -39,8 +31,6 @@ class Exchange:
             parts.append(dict(type="input_text", text=BOUNDARY + dump(records)))
         if include_media:
             parts.extend(self.media)
-        if self.answer is None and any(r.get("ref") and r.get("blocks") for r in records):
-            parts.append(dict(type="input_text", text=DOCUMENT_GUIDANCE))
         parts.append(dict(type="input_text", text=self.question))
         yield dict(role="user", content=parts)
         if self.answer is not None:
@@ -129,39 +119,92 @@ def _restore_links(db, row, earlier, frame):
 
 
 def _cited_numbers(answer, available):
-    """Match web/citations.ts. Reject an invalid group before using any of its numbers."""
-    numbers = set()
-    for match in re.finditer(
-        r"\[([^\[\]\n]{1,256})\]|【([^】\n]{1,256})】|(?<!\])\(([\sS0-9,，·ㆍ・]{1,256})\)|（([\sS0-9,，·ㆍ・]{1,256})）", answer
-    ):
-        label = next(v for v in match.groups() if v is not None)
-        if (match[3] or match[4]) and not re.fullmatch(r"\s*S\d+(?:\s*[,，·ㆍ・]\s*S\d+)+\s*", label):
-            continue
-        # Keep the older single-range notation used by saved answer selections.
-        legacy = re.fullmatch(r"S([1-9][0-9]{0,6})(?:~S?|[–-])([1-9][0-9]{0,6})", label)
-        if legacy:
-            lo, hi = int(legacy[1]), int(legacy[2])
-            if lo <= hi <= available and hi - lo < 30:
-                numbers.update(range(lo, hi + 1))
-            continue
+    return set(citation_counts(answer, available))
+
+
+def citation_counts(answer, available):
+    """Use the same prose tokens and bounded, all-or-none groups as web/citations.ts."""
+    import unicodedata
+
+    refs = available if isinstance(available, list) else None
+    limit = len(available) if isinstance(available, list) else available
+
+    def group_numbers(token):
+        parts = [p.strip() for p in re.split(r"[,，·ㆍ・]", token)]
+        label = ""
+        if len(parts) > 1 and not re.match(r"S[0-9]", parts[0]):
+            label = unicodedata.normalize("NFC", parts.pop(0))
+            if not label or refs is None:
+                return ()
         group = []
-        for part in re.split(r"[,，·ㆍ・]", label):
-            m = re.fullmatch(r"\s*S([0-9]+)(?:\s*[-–—]\s*S([0-9]+))?\s*", part)
+        for part in parts:
+            legacy = len(parts) == 1 and re.fullmatch(r"S([1-9][0-9]{0,6})(?:~S?|[–-])([1-9][0-9]{0,6})", part)
+            m = legacy or re.fullmatch(r"S([0-9]+)(?:\s*[-–—]\s*S([0-9]+))?", part)
             if not m:
-                break
+                return ()
             lo, hi = int(m[1]), int(m[2] or m[1])
-            if not (1 <= lo <= hi <= available and hi - lo < 32 and len(group) + hi - lo < 64):
-                break
+            if not (1 <= lo <= hi <= limit and hi - lo < (30 if legacy else 32) and len(group) + hi - lo < 64):
+                return ()
             group.extend(range(lo, hi + 1))
-        else:
-            numbers.update(group)
+        if refs is not None:
+            selected = [refs[n-1] for n in group]
+            if any(not isinstance(r, dict) or not r.get("source") or not r.get("location")
+                   or r["location"] == "unavailable" for r in selected):
+                return ()
+            if label:
+                # Verify a supplied label against these passages only. Never
+                # choose a source by searching other filenames for the label.
+                first = selected[0]
+                if not str(first["source"]).startswith("D") or not isinstance(first.get("title"), str):
+                    return ()
+                if any(r.get(key) != first.get(key) for r in selected for key in ("source", "title", "version")):
+                    return ()
+                title = unicodedata.normalize("NFC", first["title"])
+                stem = re.sub(r"\.[A-Za-z0-9]{1,8}$", "", title)
+                if label not in (title, stem) and not (len(label) >= 2 and label == re.split(r"[\s_.-]+", stem)[-1]):
+                    return ()
+        return set(group)  # One visible button per number within a group.
+
+    numbers: Counter[int] = Counter()
+    definitions = {m[1].strip().lower() for m in re.finditer(r"^ {0,3}\[([^\[\]\n]+)\]:", answer, re.M)}
+    tokens = re.compile(r"(\x60+).*?\1|https?://\S+|\\.|!?\[(?:[^\[\]]|\[[^\[\]]*\])*\]\([^)]*\)|\[([^\[\]]{1,256})\]|【([^】]{1,256})】|(?<!\])\(([\sS0-9,，·ㆍ・]{1,256})\)|（([\sS0-9,，·ㆍ・]{1,256})）")
+    fence = ""
+    for line in answer.split("\n"):
+        prose = re.sub(r"^(?: {0,3}>[ \t]?)+", "", line)
+        marker = re.match(r"^ {0,3}(\x60{3,}|~{3,})", prose)
+        if marker or fence:
+            if marker and not fence:
+                fence = marker[1]
+            elif marker and marker[1].startswith(fence) and prose.strip() == marker[1]:
+                fence = ""
+            continue
+        if prose.startswith(("    ", "\t")):
+            continue
+        for m in tokens.finditer(line):
+            if m[3]:
+                numbers.update(group_numbers(m[3]))
+                continue
+            parens = m[4] or m[5]
+            if parens and re.fullmatch(r"\s*S\d+(?:\s*[,，·ㆍ・]\s*S\d+)+\s*", parens):
+                numbers.update(group_numbers(parens))
+                continue
+            if not m[2] or m[2].strip().lower() in definitions:
+                continue
+            if m.start() and re.match(r"[!\\a-zA-Z0-9_\[]", line[m.start()-1]):
+                continue
+            if re.match(r"[a-zA-Z0-9_(]", line[m.end():m.end()+1]):
+                continue
+            following = re.match(r"\[([^\[\]]*)\]", line[m.end():])
+            if following and (not following[1] or following[1].strip().lower() in definitions):
+                continue
+            numbers.update(group_numbers(m[2]))
     return numbers
 
 
 def _draft_sources(db, row, evidence, *, maximum: int | None=30):
     """Address only real cited blocks. A citation is a link, not proof of a claim."""
     refs = json.loads(row["refs"])
-    numbers = _cited_numbers(row["answer"], len(refs))
+    numbers = _cited_numbers(row["answer"], refs)
     if maximum is not None and len(numbers) > maximum:
         return []  # Keep the complete map in the old turn rather than report a subset.
     linked = {}
@@ -181,9 +224,13 @@ def _draft_sources(db, row, evidence, *, maximum: int | None=30):
 def assemble(db, row, params, provider, evidence):
     """Project only live grants on the current lineage. No hidden state crosses turns."""
     current = Exchange(row["id"], row["question"], None)
-    if getattr(evidence, "attachments_only", False):
-        # Start with a fresh reference table, before history, summaries,
-        # account recall or recent-document metadata can enter the payload.
+    branch_files = getattr(evidence.store, "branch_files", ())
+    if getattr(evidence, "attachments_only", False) or branch_files:
+        # No prior answers or reference numbers cross this boundary. Place
+        # supplied originals together so coverage and unread use the same set.
+        if branch_files:
+            current.records.extend(evidence.store.corrections)
+            row = dict(attachments=dump(branch_files))
         _add_files(current, row, evidence, db, getattr(provider, "native_media", False),
                    32 * 1024 * 1024, getattr(provider, "native_pdf", True))
         return [current]

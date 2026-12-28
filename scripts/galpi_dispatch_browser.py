@@ -14,7 +14,7 @@ from galpi_test_works import WorksLab
 from galpi_works_browser import AGENCIES
 
 
-def verify(page, site, out, lines, docs):
+def verify(page, site, out, lines, docs, documents):
     lab = site.works_lab
     assert isinstance(lab, WorksLab)
     config = works_auth.settings()
@@ -70,7 +70,12 @@ def verify(page, site, out, lines, docs):
     compact = "--dispatch-compact" in sys.argv
     if compact:
         with site.db() as db:
-            db.execute("UPDATE hwpx_targets SET dirty=1 WHERE id IN (?,?)", tuple(targets[30:32]))
+            rows = db.execute("""SELECT id,name,doc FROM hwpx_targets
+                WHERE collection=(SELECT collection FROM hwpx_targets WHERE doc=?) ORDER BY ordinal""",
+                (next(iter(documents)),)).fetchall()
+            assert {r["doc"] for r in rows} == documents
+            assert [r["name"] for r in rows] == [a[0] for a in AGENCIES]
+            db.execute("UPDATE hwpx_targets SET dirty=1 WHERE id IN (?,?)", tuple(r["id"] for r in rows[30:32]))
     for i in (() if compact else (30,31)):
         guest=_page(page.context.browser)
         guest.goto(links[i],wait_until="domcontentloaded")

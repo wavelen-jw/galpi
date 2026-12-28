@@ -14,7 +14,7 @@ def test_report_style_is_local_to_one_turn(api):
     send(api, api.chat, "책방 안내", onedit={"mode": "compose"})
     assert len(api.model.inputs) == 3
     first, second, third = api.model.inputs
-    assert "명사종결형 개조식" in REPORT and "진행 단계와 주체" in REPORT
+    assert "명사종결형 개조식" in REPORT and "결정 상태" in REPORT
     assert [p["text"] for p in first[-1]["content"][-2:]] == [REPORT, "내부 보고"]
     assert REPORT not in str(second) and REPORT not in str(third)
     assert "명사종결형" not in str((second, third))

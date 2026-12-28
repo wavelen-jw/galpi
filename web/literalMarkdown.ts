@@ -9,19 +9,20 @@ export function literalMarkdown(text:string) {
       return line;
     }
     if (marker) { fence=marker; return line; }
-    if (line.includes("**")) line=strongBoundaries(line);
     // Keep paired strong delimiters in Korean phrases such as **3곳**에서.
     // A mask in a name (김**수) has no opening delimiter at a word boundary.
     const paired=new Set<number>();
     for(const pair of line.matchAll(/(?<![\p{L}\d*])\*\*(?!\s)([^*\x60]+?)(?<!\s)\*\*(?!\*)/gu)){
       paired.add(pair.index!+pair[0].length-2);
     }
-    return line.replace(/(\x60+).*?\1|\]\([^)]*\)|https?:\/\/\S+|(?<=[\p{L}\d])\*+(?=[\p{L}\d])|(?<=\d)~(?=\d)/gu,
+    const protectedLine=line.replace(/(\x60+).*?\1|\]\([^)]*\)|https?:\/\/\S+|(?<=[\p{L}\d])\*+(?=[\p{L}\d])|(?<=\d)~(?=\d)/gu,
       (token,_code,index)=>!paired.has(index) && (token.startsWith("*") || token==="~") ? [...token].map(c=>"\\"+c).join("") : token);
+    return strongBoundaries(protectedLine);
   }).join("\n");
 }
 
 export function strongBoundaries(literal:string, adjacent=/[가-힣]/g) {
+  if (!literal.includes("**")) return literal;
   // GFM punctuation boundaries: **25%**임 can otherwise paint the stars.
   // Represent the adjacent letter by its exact GFM character reference.
   // No added whitespace, invisible characters, or change in emphasis span.

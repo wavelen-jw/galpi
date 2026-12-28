@@ -1,0 +1,28 @@
+{
+  "refs": [
+    {"source":"D1", "title":"사업 계획-초안.md", "location":"p1", "version":1},
+    {"source":"D1", "title":"사업 계획-초안.md", "location":"p2", "version":1},
+    {"source":"D2", "title":"사업 계획-확정.md", "location":"p3", "version":2},
+    {"source":"", "title":"", "location":"unavailable"},
+    {"source":"T1", "title":"초안", "location":"answer"},
+    {"source":"D3", "title":"일정-초안.hwpx", "location":"p1", "version":3},
+    {"source":"D3", "title":"일정-초안.hwpx", "location":"p1", "version":4}
+  ],
+  "cases": [
+    ["초안 [S6] 및 확정 [S3]", [6,3]],
+    ["초안 [S2, S1，S02] 참조", [2,1]],
+    ["범위 [S1–S3] [S6—S7]", [1,2,3,6,7]],
+    ["범위 [S1~S2] [S6-7] [S1~3]", [1,2,6,7,1,2,3]],
+    ["판본 [초안, S6] [초안, S1–S2] [사업 계획-확정.md, S3]", [6,1,2,3]],
+    ["판본 [확정, S1] [확정회의록, S3] [초안, S1,S6] [초안, S6–S7] [초안, S5]", []],
+    ["판본 [초안] [초안, S9] [초안, S3] [사업, S2] [S1, S8] [S8] [S1–S5] [S4] [S3–S1] [S0]", []],
+    ["> ~~~text\n> [S1]\n> ~~~\n\n>     [S2]\n\n일반 [S3]", [3]],
+    ["본문 [S1][S2] 뒤", [1,2]],
+    ["예시 \u0060[S1]\u0060 및 \u0060\u0060[S2]\u0060\u0060 [S3]", [3]],
+    ["~~~text\n[S1]\n~~~\n\n    [S2]\n\n[S3]", [3]],
+    ["[S1](https://example.org/) ![S2](pic) [설명 [S3]](link) https://example.org/[S5] [S6]", [6]],
+    ["[S1][test] [a][S2] [S3]\n\n[test]: https://example.org/\n[S2]: https://example.org/2\n[S3]: https://example.org/3", []],
+    ["item[S1] [S2]id \\[S3] [S5]", [5]],
+    ["김**수 1~3에 \\[S2] [S2] 표시", [2]]
+  ]
+}

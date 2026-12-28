@@ -5,6 +5,25 @@ from tests.backend.test_chat import chat, run
 from tests.backend.test_chat import env as env
 
 from galpi.backend.runtime import Luna
+from galpi.backend.store import digest, dump
+
+
+def test_receipt_binds_the_selected_providers_guide(env, monkeypatch):
+    client, provider, _ = env
+    monkeypatch.setattr(provider, "instructions", Luna.instructions, raising=False)
+    original = provider.stream
+    settings = []
+
+    async def observe(items, tools, final, cap):
+        settings.append(digest(dump([provider.instructions, tools, provider.key]).encode()))
+        async for event in original(items, tools, final, cap):
+            yield event
+
+    monkeypatch.setattr(provider, "stream", observe)
+    events = run(client, chat(client), "문서의 적용 범위를 알려 줘.")
+    assert events[-1]["value"]["status"] == "completed"
+    assert len(settings) == 1
+    assert [r["settings_sha256"] for r in events[-1]["value"]["receipts"] if "settings_sha256" in r] == settings
 
 
 def test_luna_ceiling_on_first_generation_and_tool_followup(env):

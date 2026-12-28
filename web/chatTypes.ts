@@ -56,7 +56,7 @@ type MethodReceipt = {
   kind:"builtin" | "studio" | "draft" | "reference" | "personal"; key?:string; title?:string; sha256?:string;
   studio?:"create"|"control"|"test"; reference?:string;
   selection?:"manual"|"auto"; style?:string; styleTitle?:string; version?:number;
-  delivery?:"revision"; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
+  delivery?:"revision"|"document"|"multiple"; singlePass?:boolean; submissions?:{id:string;version:number}[]; initialExcerpts?:number[];
 };
 export type CollectionPlan = {
   view?:"status"|"yesterday"|"analysis"|"review"|"waiting"|"remind"|"report"|"compare"|"closing";
@@ -66,8 +66,8 @@ export type CollectionPlan = {
 export type Turn = {
   parent?: string | null;
   id: string;
-  receipts?: {collectionPlan?:CollectionPlan;resumeOf?:string;retryOf?:string;documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string;
-    seconds?:number; generationSeconds?:number; contextSeconds?:number; toolSeconds?:number; postSeconds?:number; currentOnly?:boolean; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
+  receipts?: {editor?:string;collectionPlan?:CollectionPlan;resumeOf?:string;retryOf?:string; documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string; onePage?:boolean; method?:string;
+    seconds?:number; generationSeconds?:number; contextSeconds?:number; toolSeconds?:number; postSeconds?:number; currentOnly?:boolean; sourceLimit?:"conversation"|"files"; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
     sourceComparison?:{original:number;correction:number};
     attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];
@@ -80,6 +80,7 @@ export type Turn = {
   workspace?: string;
   question: string;
   answer: string;
+  initialDraft?: string;
   status: string;
   refs: Ref[];
   attachments: string[];

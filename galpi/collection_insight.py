@@ -24,7 +24,7 @@ from .collection_manuscript import (
     manuscript,
     resolve as resolve,
 )
-from .writing.profiles import policy_format
+from .writing import stages
 
 REVISION = """previous가 있으면 이전 원고의 각 논점을 현재 근거와 대조해 현행화한다. 이전 값은 합산하거나 인용하지 않는다.
 여전히 타당하고 이번 보고에 필요한 비교 논리와 구체적 이유, 판단은 표현까지 유지한다. changed는 최근 초안 이후 분석할 자료 표시이며 직전 확정본과의 비교 기준이 아니다.
@@ -335,6 +335,7 @@ async def compose(store, task, facts) -> AsyncIterator[tuple[str, list[dict[str,
 
     method = next(item for item in writing.catalog() if item["key"] == "policy-report")
     guide, proof = writing.builtin(method, "manual")
+    plan = stages.plan(method, guide)
     with store.db() as db:
         db.execute("BEGIN")
         expected = packet(store, db, task, facts)
@@ -470,11 +471,10 @@ async def compose(store, task, facts) -> AsyncIterator[tuple[str, list[dict[str,
     # An overflow can resume this generator once, with the measured long version.
     for overflow in (False, True):
         recheck()
-        items = [
-            dict(role="user", content=formatting),
-            dict(role="assistant", content=draft),
-            dict(role="user", content=policy_format(draft) + "\n" + FORMAT),
-        ]
+        items = plan.compose([], formatting, draft, {"onePage": True}, isolated=True)
+        # The single-provider collection transport expects plain text messages.
+        items[0]["content"] = formatting
+        items[-1]["content"] += "\n" + FORMAT
         # In a correction draft the exclamation mark refers to the displaced
         # claim, not the new sentence. This pass has no previous source files.
         if any(link[1] for link in revision.LINK.finditer(draft)):

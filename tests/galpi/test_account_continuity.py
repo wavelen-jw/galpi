@@ -783,20 +783,21 @@ def test_unread_work_across_devices_and_models(browsers, site):
     assert activity(pc) == []
 
 
-def test_auto_report_updates_stage_without_saving_draft_in_notifications(browsers, site):
+def test_auto_report_does_not_publish_text_in_notifications(browsers, site):
     pc, phone = browsers(), browsers()
     login(phone, register(pc))
     model = site.models[0]
     model.replies = [
-        action("writing_method", "method1", method="policy-report", scope="document"),
-        "비공개 초안 본문", "## 이용 계획\n\n□ **실행**\n\n○ 대안 시행",
+        action("writing_method", "method1", method="policy-report"),
+        "가상 초안", "## 이용 계획\n\n□ **실행**\n\n○ 대안 시행",
     ]
     path = _thread(pc, LUNA)
     tid = say(pc, path, "luna", "기획보고서를 작성해 줘", writing_mode="auto")
     activity = phone.get(SIDEBAR, headers={"X-Sidebar-Pages":"1"}).json()["activity"]
     assert len(activity) == 1 and activity[0]["head"] == tid
     assert activity[0]["kind"] == "policy_format"
-    assert "비공개 초안 본문" not in str(activity)
+    assert "대안 시행" not in str(activity) and "가상 초안" not in str(activity)
+    assert len(model.inputs) == 3
 
 
 @pytest.mark.parametrize("renamed", [False, True])

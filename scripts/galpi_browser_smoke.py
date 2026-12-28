@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
+from galpi.writing.profiles import POLICY_SHAPE
 from galpi.models import LUNA, SOLAR, Model
 from galpi.backend import runs
 from galpi.backend.store import uid, now, dump
@@ -252,6 +253,110 @@ def expect_no_document_previews(page):
     assert page.evaluate("window.previewHits") == 0
     page.evaluate("window.previewProbe.disconnect()")
     expect(page.locator(".doc-review,.press-panel")).to_have_count(0)
+
+
+def check_formatted_manuscript(p, solar, editor, manual=False):
+    msg = p.get_by_label("메시지", exact=True)
+    combo = p.get_by_role("combobox", name="대화 모델")
+    btn(p, "새 대화 시작").click()
+    combo.select_option("solar")
+    report = "## 독서 모임 운영 계획\n\n### 추진 방향\n\n○ **(운영)** 12월 시범 적용\n\n### 추진일정\n\n| 시기 | 주요 내용 |\n| --- | --- |\n| 12월 | 모임 접수 |"
+    manuscript = "12월 시범 운영을 위해 독서 모임 신청을 받습니다."
+    start = len(solar.inputs)
+    solar.replies = [manuscript]
+    editor.replies = [report]
+    if manual:
+        report_option = p.get_by_role("listbox", name="스킬 바로가기").get_by_role("option", name="보고서", exact=True)
+        for shortcut in ("/policy-report", "/기획보고서", "/보고서"):
+            msg.fill(shortcut)
+            expect(report_option).to_be_visible()
+        report_option.click()
+    else:
+        solar.replies.insert(0, action("writing_method", "fixture-method", method="policy-report", scope="document"))
+    count_before = p.locator(".doc-card").count()
+    msg.fill("독서 모임 기획보고서를 작성해 줘.")
+    btn(p, "전송").click()
+    expect(p.locator(".doc-card")).to_have_count(count_before+1)
+    expect(p.locator("article .applied-writing")).to_have_count(0)
+    expect(p.locator("article .author").last).to_have_text("모행AI · Gemma 4 편집")
+    assert len(solar.inputs)-start == (1 if manual else 2)
+    assert POLICY_SHAPE.splitlines()[0] not in str(solar.inputs[-1])
+    assert POLICY_SHAPE in editor.inputs[-1][-1]["content"]
+    assert [item["role"] for item in editor.inputs[-1]]==["user","assistant","user"]
+    assert editor.inputs[-1][1]["content"] == manuscript
+    expect(p.locator("article .markdown").last).to_contain_text("독서 모임 운영 계획")
+    btn(p,"최초 원고 보기").click()
+    draft = p.get_by_role("dialog",name="최초 원고",exact=True)
+    expect(draft.locator(".markdown")).to_have_text(manuscript)
+    p.keyboard.press("Escape")
+    expect(draft).to_have_count(0)
+    expect(btn(p,"공공보고서 미리보기")).to_have_count(0)
+    print("PASS first draft available separately from final report", "manual" if manual else "auto",flush=True)
+
+
+def check_recoverable_manuscript(p, solar, editor, sends):
+    msg = p.get_by_label("메시지", exact=True)
+    combo = p.get_by_role("combobox", name="대화 모델")
+    # An acknowledgement from the formatting stage is not a final document.
+    # The original can still be recovered by the user after reopening the chat.
+    p.locator("#chat-sidebar .new-chat").click()
+    combo.select_option("solar")
+    case = "통행로 개방 기획보고서 작성"
+    answer = "통행로는 점검 후 다시 엽니다."
+    solar.replies = [action("writing_method", "format-test", method="policy-report", scope="document"),
+                     answer]
+    editor.replies = ["확인했습니다."]
+    msg.fill(case)
+    btn(p,"전송").click()
+    expect(p.locator("article .notice").last).to_contain_text("최초 원고 보기")
+    p.reload()
+    expect(msg).to_be_enabled()
+    p.locator("#chat-sidebar .chat-row").filter(has_text=case).click()
+    expect(p.locator("article .notice").last).to_contain_text("최초 원고 보기")
+    expect(p.locator("article .markdown, article .doc-card")).to_have_count(0)
+    assert not solar.replies
+    offset = len(sends)
+    msg.fill("보내지 않은 내용")
+    btn(p,"최초 원고 보기").click()
+    draft = p.get_by_role("dialog",name="최초 원고",exact=True)
+    expect(draft.locator(".markdown")).to_have_text(answer)
+    p.once("dialog",lambda dialog:dialog.dismiss())
+    btn(draft,"입력창으로 복구").click()
+    expect(msg).to_have_value("보내지 않은 내용")
+    p.once("dialog",lambda dialog:dialog.accept())
+    btn(draft,"입력창으로 복구").click()
+    expect(draft).to_have_count(0)
+    expect(msg).to_have_value(answer)
+    expect(msg).to_be_focused()
+    assert len(sends)==offset
+    msg.fill("")
+    print("PASS incomplete formatting preserves a recoverable manuscript without resending",flush=True)
+
+
+def check_press_release(p, luna, editor):
+    msg = p.get_by_label("메시지", exact=True)
+    combo = p.get_by_role("combobox", name="대화 모델")
+    p.locator("#chat-sidebar .new-chat").click()
+    combo.select_option("luna")
+    press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
+    luna.replies=[action("writing_method","press-opening",method="press-release"),
+                  "12월부터 누구나 참여할 수 있는 도서관 프로그램을 확대합니다."]
+    editor.replies = [press]
+    count_before = p.locator(".doc-card").count()
+    msg.fill("도서관 프로그램 확대 보도자료 작성")
+    btn(p,"전송").click()
+    expect(p.locator(".doc-card")).to_have_count(count_before+1)
+    expect(p.locator("article .applied-writing")).to_have_count(0)
+    expect(btn(p,"보도자료 서식")).to_have_count(0)
+    watch_document_previews(p)
+    p.locator(".doc-card").last.click()
+    expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다",timeout=60000)
+    expect_no_document_previews(p)
+    expect(p.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
+    save_doc(p,"보도자료 직접 열기")
+    expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
+    print("PASS press-release template opens and saves directly without either preview",flush=True)
+    btn(p,"문서 닫기").click()
 
 
 def check_delivery(page, model, directory):
@@ -868,8 +973,8 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(page, "스킬 만들기").click()
     studio.get_by_label("초안 모델").select_option("solar")
     studio.get_by_label("시험 모델").select_option("solar")
-    studio.get_by_label("기존 스킬 추가").select_option("event-plan")
-    expect(studio.get_by_role("button", name="행사계획 제외")).to_be_visible()
+    studio.get_by_label("기존 스킬 추가").select_option("policy-report")
+    expect(studio.get_by_role("button", name="보고서 제외")).to_be_visible()
     principle = "신청 기한과 담당자 연락처를 확인한 뒤 표로 작성해 줘."
     studio.get_by_label("만들 스킬 설명").fill("모임을 인계할 때 필요한 절차를 정리해 줘. " + principle)
     source = studio.locator(".skill-sources")
@@ -911,7 +1016,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(rule).to_have_value("날짜와 신청 방법을 씁니다.")
     spec = sent.value.post_data_json["onedit"]["writing"]
     assert spec["studio"] == "create" and spec["roles"] == ["template","knowledge"]
-    assert spec["skills"][0]["key"] == "event-plan"
+    assert spec["skills"][0]["key"] == "policy-report"
     assert [t["role"] for t in spec["turns"]] == ["request","revision","revision","final"]
     assert all(set(t)=={"chat","id","role"} for t in spec["turns"])
     generation = str(solar.inputs[-1])
@@ -1104,7 +1209,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
         expect(btn(fresh, "재생성")).to_be_enabled()
         if mode=="auto":
             expect(fresh.get_by_text("자동 선택한 스킬 · 모임 인계표", exact=True)).to_be_visible()
-            assert final not in str(solar.inputs[-2])
+            assert final not in str(solar.inputs[-1])
         data = str(solar.inputs[-1])
         assert final in data and "기록은 파란 보관함에 넣습니다." in data
         assert all(x not in data for x in ("채택본", "초록문", "재시험 결과", "은빛공원", principle))
@@ -1182,7 +1287,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     phone.get_by_label("메시지", exact=True).fill("독서모임 회원에게 알릴 공지를 써 줘")
     btn(phone, "전송").click()
     expect(phone.get_by_text("자동 선택한 스킬 · " + title, exact=True)).to_be_visible()
-    assert "시간과 장소를 먼저" in str(solar.inputs[-1]) and "시간과 장소를 먼저" not in str(solar.inputs[-2])
+    assert "시간과 장소를 먼저" in str(solar.inputs[-1]) and "시간과 장소를 먼저" not in str(solar.inputs[-1])
     print("PASS mobile specific-recipient share, auto opt-in, private copy, edit and automatic reuse", flush=True)
 
     # Share the exact skill generated above, with only the chosen file.
@@ -1330,14 +1435,15 @@ def check_draft_library(p):
     print("PASS filter scroll and sections",a,b,expanded)
 
 
-def check_press_fields(p, luna):
+def check_press_fields(p, luna, editor):
     import zipfile,xml.etree.ElementTree as ET
     title="새봄시 공무원 87명, 3월 실습교육 받는다"
     sub="누리관서 1·2차 진행…1인당 교육 단가 3만원"
     body="새봄시는 3월 공무원 실습교육을 1차 41명, 2차 46명 등 총 87명을 대상으로 누리관에서 진행한다. 총예산은 261만원이다."
     answer=f"**{title}**\n\n- {sub}\n\n{body}"
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
-    luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),answer]
+    luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),body]
+    editor.replies = [answer]
     p.get_by_label("메시지",exact=True).fill("공무원 실습교육 보도자료 작성")
     btn(p,"전송").click()
     card=p.locator(".doc-card").last
@@ -1468,7 +1574,9 @@ def run(root, browser):
     inkling = Recorder()
     inkling.key = "fixture/inkling-account"
     private_inkling = Model("inkling","Inkling 2 Small","OpenRouter",inkling.key,accounts=frozenset({EMAIL}))
-    site = create_site(bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
+    mock_editor = Recorder()
+    mock_editor.key = "fixture/editor"
+    site = create_site(editor=mock_editor, bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
     issues = []
     faults = set()
     held_sidebar = []
@@ -1721,7 +1829,7 @@ def run(root, browser):
             assert not issues, issues
             return
         if os.getenv("CHECK_PRESS_FIELDS"):
-            check_press_fields(p, luna)
+            check_press_fields(p, luna, mock_editor)
             close_profile(p)
             assert not issues, issues
             return
@@ -1750,6 +1858,14 @@ def run(root, browser):
         if os.getenv("CHECK_PERSONAL_SKILLS"):
             check_personal_skills(p, visit, invite_code, luna, solar)
             assert not issues, issues
+            return
+        if os.getenv("CHECK_WRITING_FLOW"):
+            check_formatted_manuscript(p, solar, mock_editor, manual=True)
+            check_formatted_manuscript(p, solar, mock_editor)
+            check_recoverable_manuscript(p, solar, mock_editor, sends)
+            check_press_release(p, luna, mock_editor)
+            assert not issues, issues
+            p.context.close()
             return
         if dest:=os.getenv("CHECK_DELIVERY_FLOW"):
             p.get_by_role("combobox",name="대화 모델").select_option("solar")
@@ -2245,22 +2361,7 @@ def run(root, browser):
         expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
         assert not issues, issues
         print("PASS mobile login and personalization")
-        btn(p,"새 대화 시작").click()
-        combo.select_option("solar")
-        report = "## 독서 모임 운영 계획\n\n### 추진 방향\n\n○ **(운영)** 12월 시범 적용\n\n### 추진일정\n\n| 시기 | 주요 내용 |\n| --- | --- |\n| 12월 | 모임 접수 |"
-        solar.replies = [
-            action("writing_method", "fixture-method", method="policy-report", scope="document"),
-            "독서 모임을 12월부터 시범 운영하고 신청을 받습니다.",
-            report,
-        ]
-        count_before = p.locator(".doc-card").count()
-        msg.fill("독서 모임 기획보고서를 작성해 줘.")
-        btn(p, "전송").click()
-        expect(p.locator(".doc-card")).to_have_count(count_before+1)
-        expect(p.locator("article .applied-writing")).to_have_count(0)
-        expect(p.locator("article .author").last).to_have_text("모행AI")
-        assert "‘함’·‘됨’을 반복해서 붙이지 않는다" in str(solar.inputs[-1])
-        expect(btn(p,"공공보고서 미리보기")).to_have_count(0)
+        check_formatted_manuscript(p, solar, mock_editor)
         watch_document_previews(p)
         p.locator(".doc-card").last.click()
         expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
@@ -2402,52 +2503,8 @@ def run(root, browser):
             assert other not in runs.pending(db, owner)
         assert len(sends)==offset
         print("PASS fresh mobile device resumes a running turn and displays stored answer without resending",flush=True)
-        # The preserved draft and precise failure reason survive a browser reload.
-        from galpi.core.solar import ProviderProblem
-        from galpi.writing.profiles import POLICY_FORMAT
-        p.locator("#chat-sidebar .new-chat").click()
-        combo.select_option("solar")
-        original=solar.stream
-        async def refused(items,tools,final,cap):
-            if final and not tools and POLICY_FORMAT in items[-1]["content"][0]["text"]:
-                raise ProviderProblem("provider_key_rejected",http_status=401)
-            async for event,value in original(items,tools,final,cap):
-                yield event,value
-        solar.stream=refused
-        case="서식 오류 원인 표시 시험 보고서"
-        solar.replies=[action("writing_method","format-test",method="policy-report",scope="document"),"복구할 수 있는 1차 원고"]
-        try:
-            msg.fill(case)
-            btn(p,"전송").click()
-            expect(p.locator("article .markdown").last).to_have_text("복구할 수 있는 1차 원고")
-            expect(p.locator("article .notice").last).to_contain_text("모델 인증이 거부됐습니다")
-            expect(p.locator(".error-banner")).to_contain_text("모델 인증이 거부됐습니다")
-        finally:
-            solar.stream=original
-        p.reload()
-        expect(msg).to_be_enabled()
-        p.locator("#chat-sidebar .chat-row").filter(has_text=case).click()
-        expect(p.locator("article .notice").last).to_contain_text("모델 인증이 거부됐습니다")
-        print("PASS actual cause and preserved draft remain visible after reopening",flush=True)
-        p.locator("#chat-sidebar .new-chat").click()
-        combo.select_option("luna")
-        press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
-        luna.replies=[action("writing_method","press-opening",method="press-release",scope="document"),press]
-        count_before = p.locator(".doc-card").count()
-        msg.fill("도서관 프로그램 확대 보도자료 작성")
-        btn(p,"전송").click()
-        expect(p.locator(".doc-card")).to_have_count(count_before+1)
-        expect(p.locator("article .applied-writing")).to_have_count(0)
-        expect(btn(p,"보도자료 서식")).to_have_count(0)
-        watch_document_previews(p)
-        p.locator(".doc-card").last.click()
-        expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다",timeout=60000)
-        expect_no_document_previews(p)
-        expect(p.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
-        save_doc(p,"보도자료 직접 열기")
-        expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
-        print("PASS press-release template opens and saves directly without either preview",flush=True)
-        btn(p,"문서 닫기").click()
+        check_recoverable_manuscript(p, solar, mock_editor, sends)
+        check_press_release(p, luna, mock_editor)
         p.locator("#chat-sidebar .new-chat").click()
         combo.select_option("luna")
         first_question="기존 대화 유지 확인"

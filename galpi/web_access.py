@@ -92,6 +92,8 @@ class ThreadView:
     def __init__(self, store, db, owner, params, epoch, provider, workspace, pair, thread_only):
         self.store = store
         self.model_profiles = getattr(store, "model_profiles", DEFAULTS)
+        self.document_editor = getattr(store, "document_editor", None)
+        self.model_health = getattr(store, "model_health", None)
         self.root = store.root
         self.file_dir = store.file_dir
         self.add_items = store.add_items
@@ -102,6 +104,8 @@ class ThreadView:
         self.auto_tools = params.auto_tools
         self.visible_policies = ("0/web=0",) if params.auto_tools and params.history else ()
         self.scope = owner, params.parent, epoch, provider, workspace
+        from .backend.request_models import input_limit
+        self.input_limit = limit = input_limit(params)
         from . import personal
         from . import shared
         self.memory_at_start = personal.revision(db, owner)
@@ -118,8 +122,15 @@ class ThreadView:
                                             provider.partition("/history=")[0], workspace,
                                             managed_into=self.connector_grants)
         self.auto_memory = shared.options(db, owner).get("autoMemory", True)
-        self.rows = store.admitted(db, *self.scope, share_with=pair, visible_policies=self.visible_policies,
-                                   remainder=None if thread_only or params.web else personal.remainder)
+        # A retry may be appended after additional turns. Its allowed history
+        # still ends immediately before the original request.
+        head = params.parent
+        if limit and getattr(params, "retry_of", None):
+            head = db.execute("SELECT parent FROM turns WHERE owner=? AND id=?",
+                              (owner, params.retry_of)).fetchone()[0]
+        self.rows = [] if limit and limit.mode == "current" else store.admitted(
+            db, owner, head, epoch, provider, workspace, share_with=pair, visible_policies=self.visible_policies,
+            remainder=None if thread_only or params.web or limit else personal.remainder)
         if self.blocked:
             self.rows = [t for t in self.rows if t["id"] not in self.blocked]
             for t in self.rows:
@@ -138,7 +149,7 @@ class ThreadView:
         from . import file_access
         self.file_revision = file_access.revision(db, owner) if self.common else None
         self.references = None
-        if self.common and params.auto_tools and not thread_only and not params.web:
+        if limit or (self.common and params.auto_tools and not thread_only and not params.web):
             from .reference_scope import references
             self.references = references(params, workspace, self.rows)
         self.files = set(params.files)
@@ -147,16 +158,56 @@ class ThreadView:
         for t in self.rows:
             if t["access"] in ("raw", "shared", "remainder"):
                 self.files.update(json.loads(t["attachments"]))
-        if thread_only:
+        self.branch_files = ()
+        self.corrections = ()
+        if limit and limit.mode == "files":
+            from .reference_scope import branch_uploads, correction_quotes
+            self.branch_files = branch_uploads(params, self.rows, limit)
+            self.files = set(self.branch_files)
+            if limit.corrections:
+                self.corrections = tuple(correction_quotes(db, self.rows, limit.correction_field))
+        if thread_only or (limit and limit.mode == "conversation"):
             # Keep S numbers stable without exposing other file names or
             # references to unrelated chats, preferences or connected skills.
             sources = self.files | {r["id"] for r in self.rows if r["access"] in ("raw", "shared")}
+            blocked = dict(source="", location="unavailable", title="공유 범위 밖의 출처")
+            had_note = False
+            if limit and self.common and workspace:
+                from .work_memo import key as memo_key
+                had_note = bool(db.execute("SELECT 1 FROM settings WHERE name=?",
+                                           (memo_key(owner, workspace),)).fetchone())
             for t in reversed(self.rows):
-                if t["access"] in ("raw", "shared"):
-                    blocked = dict(source="", location="unavailable", title="공유 범위 밖의 출처")
+                if t["access"] not in ("raw", "shared", "visible"):
+                    continue
+                refs = json.loads(t["refs"])
+                if limit:
+                    # Workspace notes and editor context may have no citation.
+                    # Never replay their derived answers into a narrower view.
+                    receipts = json.loads(t["receipts"])
+                    ambient = next((r["workspaceNoteUsed"] for r in receipts if "workspaceNoteUsed" in r),
+                                   had_note and "/history=1/" in t["provider"] and not any(
+                                       r.get("currentOnly") or r.get("sourceLimit") for r in receipts))
+                    if (ambient or any(r["source"] not in sources for r in refs)
+                            or any(r.get("documentOrigins") or r.get("documentMode") in ("ask", "edit", "working")
+                                   for r in receipts)):
+                        t["answer"] = None
+                if t["access"] != "visible":
                     t["refs"] = json.dumps([r if r["source"] in sources else blocked
-                                            for r in json.loads(t["refs"])], ensure_ascii=False)
-                    break
+                                            for r in refs], ensure_ascii=False)
+                    if not limit:
+                        break
+
+    def search_view(self):
+        """Only remove proactive relevance filters for an explicit tool search."""
+        from copy import copy
+        from dataclasses import replace
+        scope = self.references
+        if (not self.common or self.thread_only or self.input_limit or not self.auto_tools
+                or not scope or scope.fresh or (scope.history and scope.documents)):
+            return self
+        view = copy(self)
+        view.references = replace(scope, documents=True, history=True)
+        return view
 
     def recent_documents(self, db, owner):
         if self.common:
@@ -183,8 +234,8 @@ class ThreadView:
         # dense retrieval, exact reads, file relations and follow-up tool calls.
         # No persistent ACL, copy of a file or process-global model is changed.
         with self.store.db() as db:
-            if self.thread_only or self.shared or self.workspace_links:
-                local_files = self.references and not self.references.documents
+            local_files = self.references and not self.references.documents
+            if self.thread_only or self.shared or self.workspace_links or local_files:
                 conditions = ["in_thread(s.id)"] if self.thread_only or local_files else []
                 # Previously supplied files are pointers, not grants. They
                 # must pass today's workspace and approval checks again.

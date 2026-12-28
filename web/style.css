@@ -380,7 +380,10 @@ article+article { margin-top:42px; }
 .panel p { color:var(--sub); line-height:1.75; margin-bottom:18px; word-break:keep-all; }
 .shortcuts { display:grid; grid-template-columns:1fr auto; gap:12px; }
 .shortcuts dd { text-align:right; }
-.evidence { width:min(760px,94vw); }
+.evidence,.initial-draft { width:min(760px,94vw); }
+.draft-recovery { padding:12px 20px 18px; border-top:1px solid var(--line); font-size:14px; }
+.draft-recovery .data-actions button:last-child { color:var(--brand); font-weight:600; }
+.initial-draft .markdown p { color:var(--body); }
 .evidence button + pre { margin-top:12px; }
 .evidence pre { white-space:pre-wrap; font:inherit; font-size:15px; line-height:1.8; }
 .settings { width:min(620px,94vw); }

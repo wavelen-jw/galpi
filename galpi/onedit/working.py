@@ -141,14 +141,13 @@ def finish(context, text: str, question: str = "") -> str | None:
     try:
         change = json.loads(payload, object_pairs_hook=unique)
         exact(change, 'ref replacement')
-        if literal and re.search(r"(?:날짜|일자|수치|금액|숫자)만", question):
-            check(change == literal)
         ref, value = change['ref'], change['replacement']
         check(ref in context['_known'])
         original = context['_original'][ref]
         entry = context['data']['entries'][int(ref[1:])-1]
         check(original and type(value) is str and value.strip() and len(value)<=MAX_VALUE and value!=original
               and value.count('\n')==original.count('\n') and '\x00' not in value)
+        check(within_scope(question, original, value, context=context, ref=ref))
         display = raw[:fence.start()] + value + raw[fence.end():] if fence else value
         context['_ticket'].update(sourceSha256=digest(original.encode()), replacement=value,
                                   answerHash=digest(display.encode()),
@@ -186,8 +185,8 @@ def bind(db, s, d):
 # A user-initiated shortcut. The server derives the single change from the
 # current user turn and the pinned original, never from an assistant reply.
 _VALUE = r"([0-9]{1,2}월\s*[0-9]{1,2}일|[0-9][0-9,.]*(?:[가-힣]{1,4}?|%)?)"
-_PAIR = re.compile(r"(?:^|\s)" + _VALUE + r"(?:만|을|를|에서)\s+" + _VALUE +
-                   r"(?:으로|로)\s*(?:바꿔|바꾸|변경|고쳐|수정|교체|정정)")
+_PAIR = re.compile(r"(?:^|\s)" + _VALUE + r"(?:만|을|를|에서)\s*" + _VALUE +
+                   r"(?:으로|로)만?\s*(?:바꿔|바꾸|변경|고쳐|수정|교체|정정)")
 
 
 def literal_replacement(question, text, offset):
@@ -200,6 +199,93 @@ def literal_replacement(question, text, offset):
           and not (offset and text[offset-1] in "0123456789,.")
           and not text[end:end+1].isdigit(), "editor_selection", 409)
     return text[:offset] + after + text[end:]
+
+
+# Restrictions supplied in this user turn, never inferred from document text.
+_NUMBER = re.compile(r"[0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?")
+_NUMERIC_ONLY = re.compile(r"(?:숫자|수치|금액|수량|비율)\s*만(?!\s*(?:아니|으로))")
+_QUOTE = r"""['"‘“\x60]([^'"‘’“”\x60\n]+)['"’”\x60]"""
+_QUOTED_PAIR = re.compile(_QUOTE + r"\s*(만|을|를|에서)\s*" + _QUOTE + r"\s*(?:으로|로)")
+_QUOTED_ONLY = re.compile(_QUOTE + r"\s*만\s*(?:바꿔|바꾸|변경|고쳐|수정|교체|정정)")
+_REFERENCE = re.compile(r"(?<!\w)(F[1-9][0-9]{0,5})(?=만|의|을|를|에서|\b)")
+_BODY = re.compile(r"본문\s*([1-9][0-9]{0,5})\s*(?:번째|번)?\s*문단")
+_CELL = re.compile(r"([1-9][0-9]{0,5})\s*행\s*([1-9][0-9]{0,5})\s*열")
+
+
+def _edit_sources(context, ref, question, before, restricted):
+    """Check explicit working-copy coordinates before comparing the text."""
+    if context is None:  # The user pinned one exact selection.
+        return [before]
+    data = context["data"]
+    refs = set(_REFERENCE.findall(question))
+    body = set(_BODY.findall(question))
+    cells = set(_CELL.findall(question))
+    if refs or body or cells:
+        if refs and refs != {ref}:
+            return []
+        entry = data["entries"][int(ref[1:])-1]
+        if body and (entry["kind"] != "body" or body != {str(entry["ordinal"])}):
+            return []
+        if cells:
+            # Row/column can repeat in another table. A partial cell list
+            # cannot establish uniqueness without a turn-local reference.
+            matches = [row["ref"] for row in data["entries"] if row["kind"] == "cell"
+                       and cells == {(str(row["cell"]["row"]), str(row["cell"]["column"]))}]
+            lane = data["scope"]["cell"]
+            if ref not in matches or (not refs and (len(matches) != 1 or lane["start"] != 1 or lane["more"])):
+                return []
+        return [before]
+    if not restricted:
+        return [before]
+    if (any(lane["start"] != 1 or lane["more"] for lane in data["scope"].values())
+            or len(context["_original"]) != len(data["entries"])):
+        return []
+    return context["_original"].values()
+
+
+def within_scope(question, before, after, *, context=None, ref=None):
+    """Compare exact changes only. The model and user decide factual correctness."""
+    numeric_only = _NUMERIC_ONLY.search(question)
+    number_pair = _PAIR.search(question)
+    if number_pair and not (numeric_only or question.startswith("만", number_pair.end(1))
+                            or re.match(r"(?:으로|로)만", question[number_pair.end(2):])
+                            or re.search(r"(?:날짜|일자)\s*만", question)):
+        number_pair = None
+    quoted_pair = _QUOTED_PAIR.search(question)
+    if quoted_pair and quoted_pair[2] != "만" and not re.search(r"(?:문구|문자|단어|표현)\s*만", question):
+        quoted_pair = None
+    quoted_only = _QUOTED_ONLY.findall(question)
+    restricted = numeric_only or number_pair or quoted_pair or quoted_only
+    sources = _edit_sources(context, ref, question, before, restricted)
+    if not sources:
+        return False
+    if number_pair:
+        old = number_pair[1]
+        if (quoted_pair or quoted_only or old not in before or sum(s.count(old) for s in sources) != 1
+                or len(_PAIR.findall(question)) != 1):
+            return False
+        return after == literal_replacement(question, before, before.index(old))
+    if quoted_pair or quoted_only:
+        if len(_QUOTED_PAIR.findall(question)) + len(quoted_only) != 1:
+            return False
+        old = quoted_pair[1] if quoted_pair else quoted_only[0]
+        if old not in before or sum(s.count(old) for s in sources) != 1:
+            return False
+        prefix, _, suffix = before.partition(old)
+        if quoted_pair and after != prefix + quoted_pair[3] + suffix:
+            return False
+        if not after.startswith(prefix) or not after.endswith(suffix) or len(after) < len(prefix) + len(suffix):
+            return False
+    if numeric_only:
+        # Without a literal source there must be exactly one number to edit.
+        # Compare the rest byte-for-byte, including units, spaces and status.
+        if sum(len(_NUMBER.findall(s)) for s in sources) != 1 or not _NUMBER.search(before):
+            return False
+        values = _NUMBER.findall(after)
+        target = re.match(r"\s*" + _VALUE + r"(?:으로|로)", question[numeric_only.end():])
+        return (len(values) == 1 and _NUMBER.split(before) == _NUMBER.split(after)
+                and (not target or _NUMBER.findall(target[1]) == values))
+    return True
 
 
 def literal_pin(db, s, data):

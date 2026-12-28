@@ -25,11 +25,11 @@ export type WritingFiles = {
 type Pick = (choice:WritingChoice)=>void;
 // Short navigation copy. Details, prerequisites and the binding hash come
 // from the same reviewed catalog used to construct the model request.
-const summary:Record<string,{icon:SymbolName;purpose:string;short:string}> = {
-  "policy-report":{icon:"report",short:"문제와 과제, 추진일정",purpose:"문제와 원인을 짚고 추진방향, 핵심 과제, 실행 일정으로 연결합니다."},
+const summary:Record<string,{icon:SymbolName;purpose:string;short:string;aliases?:string[]}> = {
+  "policy-report":{icon:"report",short:"현황 정리·분석·기획",aliases:["기획보고서"],
+    purpose:"보고 목적에 맞춰 현황을 정리하고, 필요하면 문제점을 분석하거나 추진방안을 제시합니다."},
   "press-release":{icon:"file",short:"독자가 체감할 변화",purpose:"독자가 체감할 변화와 효과를 제목과 첫 문단에 담습니다."},
   "speaking-notes":{icon:"quote",short:"행사 발언과 인사말",purpose:"화자와 청중, 발언 시간에 맞춰 낭독 원고나 현장용 요지를 씁니다."},
-  "event-plan":{icon:"clock",short:"진행 순서와 역할",purpose:"행사 목적, 진행 순서, 시간과 담당자별 역할을 정리합니다."},
   "weekly-compilation":{icon:"copy",short:"여러 HWPX 합치기",purpose:"부서별 HWPX 원본을 순서대로 합칩니다. 첫 쪽 요약은 선택 사항입니다."},
 };
 
@@ -96,7 +96,7 @@ function catalogMatches(methods:Method[]|undefined,personal:PersonalCatalog|unde
     const name=compact(m.title), info=summary[m.key];
     const full=command && afterTitle(command,m.title)!==undefined;
     const rank=full?-m.title.length:name===query?0:name.startsWith(query)?1:name.includes(query)?2:3;
-    const fields="owned" in m ? [m.outputType,...(m.tags??[])] : [info?.short,info?.purpose];
+    const fields="owned" in m ? [m.outputType,...(m.tags??[])] : [info?.short,info?.purpose,...(info?.aliases??[])];
     if (rank===3 && ![m.description,m.key,...fields].some(s=>s && compact(s).includes(query)))return [];
     return [{m,rank}];
   });
@@ -210,7 +210,7 @@ function SkillDescription({item}:{item:Method}){
     <h3>{item.title}</h3>
     <p>{summary[item.key]?.purpose??item.description}</p>
     <div className="writing-need"><b>준비하면 좋은 자료</b>{item.inputs}</div>
-    {item.operation==="draft-format"&&<p className="stage-note">신규 작성과 전체 보강은 같은 모델이 초안 작성 후 구성과 서식을 정리합니다. 일부만 고칠 때는 나머지 문구와 서식을 유지합니다.</p>}
+    {item.key!=="weekly-compilation"&&<p className="stage-note">먼저 내용을 작성한 뒤 지정 서식으로 완성합니다. 최초 원고도 확인할 수 있습니다. 일부만 고칠 때는 지정한 범위만 수정합니다.</p>}
     {item.method.split("\n").map((line,i)=>line.startsWith("## ") ? <h4 key={i}>{line.slice(3)}</h4> :
       line && <p key={i} className={line.startsWith("- ")?"writing-step":undefined}>{line.replace(/^- /,"")}</p>)}
     <details className="writing-detail">

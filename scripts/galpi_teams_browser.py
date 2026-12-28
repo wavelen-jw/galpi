@@ -508,7 +508,7 @@ def run(kit, host, code, site, browser):
                 btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
                 expect(note.locator("table")).to_be_visible()
                 btn(note,"보고서 작성").click()
-                expect(composer).to_have_value(regex.compile(".*기획보고서.*"))
+                expect(composer).to_have_value(regex.compile(".*한글 보고서를 작성해 줘.*"))
                 for model in site.recorders:
                     model.replies=["## 시범과제 추진계획\n\n□ 추진일정\n\n ○ 1월 12일 시범과제 선정 회의 개최"]
                 composer.press("Enter")
@@ -1716,10 +1716,12 @@ def run(kit, host, code, site, browser):
                 msg=b.get_by_label("메시지",exact=True)
                 for kind,question in (("notice","주민에게 배포할 안내문을 작성해 줘."),
                                       ("press","언론 배포용 보도자료를 작성해 줘.")):
+                    sample = OUT / "sample.md"
+                    answer = sample.read_text() if sample.exists() else "## 도서관 이용 안내\n\n정원은 40명이며 신청일은 미정입니다.\n\n문의: 문화과"
                     for recorder in site.recorders:
-                        recorder.replies=[action("writing_method",kind,method="press-release",scope="document"),
-                                          (OUT/"sample.md").read_text() if (OUT/"sample.md").exists() else
-                                          "## 도서관 이용 안내\n\n정원은 40명이며 신청일은 미정입니다.\n\n문의: 문화과"]
+                        args = {} if recorder.key == Luna.key else {"scope": "document"}
+                        recorder.replies = [action("writing_method", kind, method="press-release", **args),
+                                            "도서관 정원 40명, 신청일 미정", answer]
                     msg.fill(question)
                     msg.press("Enter")
                     card=b.locator(".doc-card").last

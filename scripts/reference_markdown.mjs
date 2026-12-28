@@ -53,3 +53,8 @@ for (const text of ["~~~\n**90%**를\n~~~", "[예](https://example.org/**90%**�
                     "\\*\\*90%\\*\\*를", "90%**를", "**90%**abc"]) {
   assert.equal(literalMarkdown(text), text);
 }
+for (const sample of ["\x60**25%**만\x60", "~~~md\n**20%**이\n~~~", "[자료](https://example.org/**50%**값)", "김**수", "한 **상한**은"]){
+  const rendered=literalMarkdown(sample);
+  assert.equal(rendered,sample==="김**수"?"김\\*\\*수":sample);
+}
+assert.equal(reportParagraphs("ㅇ 설명\n  - 세부\nㅇ 다음"),"ㅇ 설명\n\n  - 세부\n\nㅇ 다음");

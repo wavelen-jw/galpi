@@ -100,7 +100,7 @@ doc.free();
     shot("03-sheet-board")
     if dispatch is not None:
         from galpi_dispatch_browser import verify as send
-        return send(page, site, out, lines, dispatch)
+        return send(page, site, out, lines, dispatch, first)
     btn(dialog,"닫기").click()
 
     btn(page,"자료 취합").click()

@@ -5,6 +5,7 @@ import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { continuationParts, combinedAnswer, answerView, citedNumbers, displayCitations, reportCopy, uncitedFiles } from "./citations";
+import { planningReport, editorMarkdown } from "./publicReport";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
 import { Brand, Icon, Modal, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
@@ -63,9 +64,9 @@ export function warmMarkdown() {
 function PlainBody({text}:{text:string}) {
   return <div className="markdown" dir="auto" style={{whiteSpace:"pre-wrap"}}>{text}</div>;
 }
-export const Body = memo(function Body({text,source,count,labels}:{text:string;labels?:number[];source?:(i:number)=>void;count?:number}) {
+export const Body = memo(function Body({text,source,refs,labels}:{text:string;labels?:number[];source?:(i:number)=>void;refs?:Turn["refs"]}) {
   const Formatted = markdown.useModule()?.default ?? PlainBody;
-  return text ? <Formatted labels={labels} text={text} source={source} count={count}/> : null;
+  return text ? <Formatted labels={labels} text={text} source={source} refs={refs}/> : null;
 });
 
 type Props = {
@@ -82,10 +83,11 @@ type Props = {
   copied: boolean; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
   source: (n: number) => void; showText: (value: string) => void;
-  save: (answer: string) => void; copy: (answer: string, report?:boolean) => void; latest:boolean; repeat: (regen: boolean|"continue") => void;
+  restoreDraft: (text: string) => boolean;
+  save: (answer: string, name?:string) => void; copy: (answer: string, report?:boolean) => void; latest:boolean; repeat: (regen: boolean|"continue") => void;
 };
 
-type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"download"|"save"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
+type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"download"|"save"|"restoreDraft"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
   spotlight?: Turn;
   gap?: React.ReactNode;
@@ -105,7 +107,7 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
 // without traversing the entire saved thread or losing current callbacks.
 export function Transcript(p: TranscriptProps) {
   return <SavedMessages {...p} download={useAction(p.download)} save={useAction(p.save)}
-    showText={useAction(p.showText)} memories={useAction(p.memories)} copy={useAction(p.copy)}
+    restoreDraft={useAction(p.restoreDraft)} showText={useAction(p.showText)} memories={useAction(p.memories)} copy={useAction(p.copy)}
     source={useAction(p.source)} repeat={useAction(p.repeat)}/>;
 }
 
@@ -117,7 +119,7 @@ const Combined = memo(function Combined({parts,open,show}:{parts:Turn[];open:Tra
     <div className="panel-body">
       {!!targets.length && <p>같은 번호가 다른 자료를 가리키면 새 번호를 붙입니다. 번호를 눌러 원문을 확인하세요.</p>}
       {broken && <p role="status">일부 출처 번호를 원래 답변의 자료와 연결할 수 없습니다.</p>}
-      <Body text={body} count={targets.length} labels={targets.map(t=>t.label)}
+      <Body text={body} labels={targets.map(t=>t.label)}
         source={i=>open(targets[i].turn,targets[i].index,true)}/>
     </div>
   </Modal>;
@@ -148,7 +150,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     collection={card(t)}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
-    download={p.download} source={i=>p.source(t,i)} showText={p.showText}
+    restoreDraft={p.restoreDraft} download={p.download} source={i=>p.source(t,i)} showText={p.showText}
     save={p.save} copy={(answer,report)=>p.copy(t.id,answer,report)} repeat={regen=>p.repeat(t,regen)}/>;
   return <>{p.spotlight && item(p.spotlight,-1)}{p.gap}{p.turns.map(item)}</>;
 });
@@ -174,6 +176,8 @@ function Message(p: Props) {
   const canRepeat = !p.readOnly && !p.studio && !t.receipts?.some(r=>
     (r.writingSkill ?? r.requestedWriting)?.kind==="studio");
   const [selection,select]=useState("");
+  const [draftOpen,openDraft]=useState(false);
+  const [sourcesOpen,openSources]=useState(false);
   const [noteStatus,notify]=useState("");
   function selectedText(){
     if(!p.noteClient||!t.workspace)return;
@@ -181,33 +185,39 @@ function Message(p: Props) {
     select(sel&&body?.contains(sel.anchorNode)&&body.contains(sel.focusNode)?sel.toString().trim():"");
     notify("");
   }
-  const formatFailure = t.status==="incomplete" && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
+  const formatFailure = (t.status==="incomplete" || t.status==="failed") && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
   const methods = t.receipts?.flatMap(r=>r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : []));
   const autoSkills = methods?.filter(m=>m.kind==="personal" && m.selection==="auto").map(m=>m.title);
+  const limit = t.receipts?.find(r=>r.currentOnly || r.sourceLimit);
   const gaps = t.receipts?.flatMap(r => r.attachmentGaps ?? []);
   const changes = t.receipts?.flatMap(r => r.memoryActions ?? []);
-  const {answer, clean, preview, display, cited, broken} = useMemo(() => {
-    const {body:answer,broken} = answerView(referenceMarkdown(t.answer), t.refs.length);
-    const report = t.receipts?.some(r => r.reportMethodSha256 ||
-      (r.operation === "policy_format" && r.result === "completed"));
+  const {original, answer, clean, editorCopy, preview, display, cited, broken} = useMemo(() => {
+    const original=referenceMarkdown(t.answer);
+    const {body:answer,broken} = answerView(original, t.refs);
+    const report = planningReport(t.receipts);
     const fenced = fencedMarkdown(answer);
-    const clean=reportCopy(displayCitations(fenced??answer,t.refs),t.refs.length);
+    const clean=reportCopy(displayCitations(fenced??answer,t.refs),t.refs);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
     let invalid=false;
     const display = displayCitations(preview ?? answer, t.refs, ()=>{invalid=true;});
-    return {answer, clean, preview, display, broken:broken||invalid, cited: citedNumbers(display, t.refs.length)};
+    return {original, answer, clean, editorCopy:editorMarkdown(fenced ?? answer,t.refs,report), preview, display, broken:broken||invalid, cited: citedNumbers(display, t.refs)};
   }, [t.answer,t.refs,t.receipts]);
-  const response=full ? <Body text={display} source={p.readOnly?undefined:openSource} count={t.refs.length}/> : <PlainBody text={display}/>;
+  const response=full ? <Body text={display} source={p.readOnly?undefined:openSource} refs={t.refs}/> : <PlainBody text={display}/>;
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
-  const referenceButton = (r:Turn["refs"][number],i:number)=>
+  const referenceButton=(r:Turn["refs"][number],i:number)=>
     <button className="ref" key={i} title={r.title + " · " + sourceLocation(r.location)} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
     </button>;
-  const references=t.refs.map((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web")
-    ? referenceButton(r,i) : null).filter(Boolean);
+  const references=t.refs.flatMap((r,i)=>cited.has(i+1) && (!p.readOnly || r.excerpt || r.location==="web") ? [referenceButton(r,i)] : []);
+  // Formatting can remove inline handles. Offer uncited file and turn
+  // locations separately, without attributing them to a specific statement.
+  const material=!p.readOnly && t.initialDraft ? t.refs.flatMap((r,i)=>
+    !cited.has(i+1) && !context.has(i+1) && r.location!=="unavailable" &&
+    (r.source.startsWith("D") || r.source.startsWith("T")) ? [i] : []) : [];
+  const webSources=t.refs.flatMap((r,i)=>r.location==="web" && !cited.has(i+1) ? [referenceButton(r,i)] : []);
   const missingFiles=!p.readOnly && t.status==="completed" ? uncitedFiles(t.attachments,t.refs,cited) : [];
   const uncited=!p.readOnly && t.status==="completed" ? t.refs.flatMap((r,i)=>
     r.source.startsWith("C.") && r.source.split(".")[3]?.split("~")[0]===t.id && !cited.has(i+1)
@@ -216,6 +226,8 @@ function Message(p: Props) {
     <article onMouseUp={selectedText} onKeyUp={selectedText} onTouchEnd={selectedText} id={t.id} ref={box} onFocusCapture={full ? undefined : ()=>setReady(true)}>
       <div className="from-user">
         {p.readOnly && <small>{p.index + 1}번째 질문</small>}
+        {limit && <small>자료 범위 · {limit.currentOnly ? "이번 질문과 첨부만" :
+          limit.sourceLimit==="conversation" ? "이 대화만" : "지정한 파일만"}</small>}
         {t.receipts?.[0]?.retryOf ? <details className="retry-question">
           <summary>{t.status==="completed"?"같은 질문으로 다시 받은 답변":"같은 질문으로 다시 요청"} · 질문 보기</summary>
           <Question text={t.question}/>
@@ -243,14 +255,17 @@ function Message(p: Props) {
         {canRepeat && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
-      <div className="author"><Brand size={22}/>{p.author}</div>
+      <div className="author"><Brand size={22}/>{p.author}
+        {t.receipts?.some(r=>r.operation==="policy_format" && r.result==="completed" &&
+          r.editor==="google/gemma-4-31b-it") && <small> · Gemma 4 편집</small>}
+      </div>
       {!p.collection?.historical&&response}
       {p.collection?.card}
       {p.collection?.historical&&<details className="collection-original">
         <summary>요청 당시 AI 답변</summary>{response}
       </details>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
-      {!congestion && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
+      {(!congestion || formatFailure) && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error,t) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
       <div className="references">
         {!p.readOnly && <SourceComparison turn={t} source={p.source}/>}
         {p.memories && t.status === "completed" && !!changes?.length &&
@@ -295,11 +310,20 @@ function Message(p: Props) {
           <summary>답변에 인용되지 않은 선택 자료 · {uncited.length}건</summary>
           {uncited}
         </details>}
+        {material.length>0 && <details className="context-sources" onToggle={e=>openSources(e.currentTarget.open)}>
+          <summary>작성 참고 자료 · {material.length}곳</summary>
+          <small>최종안에 인용 번호가 없는 자료입니다. 원문을 열어 내용을 대조해 주세요.</small>
+          {sourcesOpen && material.map(i=>referenceButton(t.refs[i],i))}
+        </details>}
+        {webSources.length>0 && <details className="context-sources">
+          <summary>그 밖의 웹 검색 자료 {webSources.length}곳</summary>
+          {webSources}
+        </details>}
       </div>
       {full ? <div className="actions">
         {answer && <>
           <button title="원문 복사" aria-label={p.copied ? "복사됨" : "원문 복사"}
-            onClick={() => p.copy(answer)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
+            onClick={() => p.copy(original)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
           {t.status==="completed"&&p.noteReview?.turn===t.id&&t.workspace&&p.noteClient&&
             <NoteReview client={p.noteClient} space={t.workspace} revision={p.noteReview.revision} text={clean}/>}
           {selection&&t.workspace&&p.noteClient&&<button onMouseUp={e=>e.stopPropagation()} onClick={async()=>{
@@ -313,7 +337,10 @@ function Message(p: Props) {
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
           {clean.trim() && <button onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다.">보고용 복사</button>}
-          <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(answer)}>
+          {editorCopy!==original && editorCopy.trim() && <>
+            <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 MD</button>
+          </>}
+          <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(original)}>
             <Icon name="download" size={18}/>
           </button>
         </>}
@@ -324,11 +351,43 @@ function Message(p: Props) {
           <Icon name="refresh" size={17}/>
         </button>}
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}
+        {!p.readOnly && t.initialDraft && <button type="button" aria-haspopup="dialog" onClick={()=>openDraft(true)}>
+          <Icon name="clock" size={16}/>최초 원고 보기
+        </button>}
         {p.documentActions}
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
       {combined && p.combined && <Combined parts={p.combined} open={p.openSource} show={setCombined}/>}
+      {draftOpen && !p.readOnly && t.initialDraft && <InitialDraft text={t.initialDraft} refs={t.refs}
+        source={p.source} save={p.save} blocked={p.blocked} restoreDraft={p.restoreDraft} close={()=>openDraft(false)}/>}
     </article>
   );
+}
+
+// Only render the extra Markdown when opened. Keep final-answer actions and
+// the editor's approval hash bound to the saved answer, never to this preview.
+function InitialDraft({text,refs,close,source,save,blocked,restoreDraft}:
+  Pick<Props,"source"|"save"|"blocked"|"restoreDraft"> & {text:string;refs:Turn["refs"];close:()=>void}) {
+  const [status,setStatus]=useState("");
+  const {body,broken}=useMemo(()=>answerView(text,refs),[text,refs]);
+  async function copy() {
+    try { await navigator.clipboard.writeText(text); setStatus("복사됨"); }
+    catch { setStatus("복사할 수 없습니다. MD 파일을 내려받아 주세요."); }
+  }
+  return <Modal title="최초 원고" close={close} variant="initial-draft">
+    <div className="panel-body">
+      <Body text={fencedMarkdown(body)??body} source={source} refs={refs}/>
+      {broken && <small>일부 출처 표시를 연결하지 못했습니다. 해당 내용의 근거를 확인하세요.</small>}
+    </div>
+    <div className="draft-recovery">
+      <small>복구하면 서식 적용 전 원고가 입력창에 들어갑니다. 대화와 문서는 그대로 유지됩니다.</small>
+      <div className="data-actions">
+        <button type="button" onClick={copy}>원문 복사</button>
+        <button type="button" onClick={()=>save(text,"최초 원고.md")}>MD 다운로드</button>
+        <button type="button" disabled={blocked} onClick={()=>{if(restoreDraft(text))close();}}>입력창으로 복구</button>
+      </div>
+      {status && <small role="status">{status}</small>}
+    </div>
+  </Modal>;
 }
 
 export function Question({text}:{text:string}){

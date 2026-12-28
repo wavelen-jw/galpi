@@ -159,3 +159,20 @@ test("Onedit symbol preview validation is gated and preserves the signed inputs"
   verify(project(quote),[p(rendered+" 및 $\\times$")],quote);
   assert.throws(()=>verify(project(quote),[p(rendered+" 및 ×")],quote),/editor_quote_structure/);
 });
+
+test("ordinary document preserves an explicit outline after a list or table",async()=>{
+  const {documentStructure,conversionIssue}=await import("data:text/javascript;base64,"+Buffer.from(files.outputFiles[0].contents).toString("base64"));
+  const table="| 구분 | 단위 |\n| --- | ---: |\n| 위 <br/> 아래 | 명 |";
+  const source="1. 현황\n"+table+"\n※ 대상\nㅇ 안내\n  - 일부\nㅇ 참고";
+  const copy=documentStructure(source);
+  assert.equal(copy,"1. 현황\n\n"+table.replace(" <br/> "," ")+"\n\n※ 대상\n\nㅇ 안내\n\n  - 일부\n\nㅇ 참고");
+  assert.equal(documentStructure(copy),copy);
+  assert.equal(conversionIssue(source),"");
+  for (const raw of ["일반<br>문장","|비고<br/>확인|",table.replace("<br/>","<br onload=x>"),
+    table.replace("<br/>","<a>"),table.replace("<br/>","<br><br>"),table+"\n\n<div>"]) {
+    assert.match(conversionIssue(raw),/HTML/);
+  }
+  for(const raw of ["- 첫째\n  - 하위\n- 둘째","ㅇㅇ 유지\n※ 비고","~~~md\n"+source+"\n~~~",
+      "단계 | 중간\n--- | ---\n○ 내용 | 검토\n○ 다음 | 유지",table.replace("<br/>","\x60<br/>\x60")])
+    assert.equal(documentStructure(raw),raw);
+});

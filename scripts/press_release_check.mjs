@@ -13,7 +13,7 @@ const input = [
   '| 홍보팀 | 책임자 | 팀장 | | |','| 홍보팀 | 담당자 | | | |','',
   '### 참고자료','','안내 사항과 서비스 한계는 보존한다.','','---','','작성자 메모: 내부 검토용',
 ].join('\n');
-const turn={answer:input,refs:[{}]};
+const turn={answer:input,refs:[{source:"D1",title:"안내",location:"p1"}]};
 const d=pressDraft(turn);
 assert.equal(d.agency,'가상도서관');
 assert.equal(d.online,'4월 2일 11시');

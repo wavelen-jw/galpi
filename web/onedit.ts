@@ -27,13 +27,14 @@ import { DraftError, errorCode, exportState, releaseHandle, unboundPlaceholder, 
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type BlockedForm, type FormCheck, type FormContext, type FormScope, type FormValue } from "./forms";
 
-import { withoutCitations, REPORT_STYLE, onePageReview, reportFit, reportProblem, reportSource, type Report } from "./publicReport";
+import { editorMarkdown, REPORT_STYLE, onePageRequested, onePageReview, reportFit, reportProblem, reportSource, type Report } from "./publicReport";
 declare const __ONEDIT_RELEASE__: string;
 declare const __ONEDIT_HOST_OPEN__:boolean;
 declare const __ONEDIT_FIT__: boolean;
 // Keep editor entry points available to already open tabs across deployments.
 import * as sdkModule from "onedit-ai-host-sdk";
 import { literalMarkdown } from "./literalMarkdown";
+import { alignTableRules } from "./tableMarkdown";
 import * as documentMarkdown from "./documentMarkdown";
 import {comparisonSpec,symbolComparison} from "./previewSymbols";
 import * as pressModule from "./pressRelease";
@@ -61,7 +62,7 @@ export type TemplateFile = { id:string; name:string; version:number; method:stri
 export type LiteralEdit = {before:string;after:string;turn:string};
 type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
-export type Choice = { answer: string; refs?:unknown[]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
+export type Choice = { answer: string; refs?:import("./chatTypes").Ref[]; receipts?:import("./chatTypes").Turn["receipts"]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
 export type Pin = { automatic?:boolean; selection?:SelectionStatus; memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
 type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
 export type WorkingEdit = {turn:string; target:Position};
@@ -87,7 +88,7 @@ export type ModelSelection =
       adjacent?: { before: string; after: string };
     };
 type Check = { grant: Grant; binding: Binding } & (
-  | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; basic?:"table"|"rows"; report?:Report; press?:Press }
+  | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; basic?:"table"|"rows"; report?:Report; press?:Press; fitUnavailable?:boolean; defaultAlignment?:boolean }
   | { kind: "open"; plan: OpenPlan; bytes: ArrayBuffer; turn?:string; location?:DraftLocation }
   | { kind: "edit"; turn?:string; proposal: Proposal; place?:string }
   | FormCheck
@@ -818,7 +819,8 @@ export class Editor {
     }
     await this.cancel();
     if ("answer" in choice) {
-      const report=choice.report;
+      const report=choice.report && {...choice.report,
+        markdown:editorMarkdown(choice.report.markdown,choice.refs ?? [],!!choice.report.planning)};
       const press=choice.press;
       if (press && report) throw Error("INVALID_SPEC");
       if (press) {
@@ -827,17 +829,13 @@ export class Editor {
       }
       const pressTools = press ? pressModule : undefined;
       const spec = press && pressTools?.pressSpec(press);
-      const available=choice.refs?.length ?? 0;
+      const available=choice.refs ?? [];
       const body=plugin ? choice.answer : documentBody(answerView(choice.answer,available).body);
-      const copy=available && !spec && !report ? body.split("\n").map(line=>{
-        const tags:string[]=[];
-        const clean=withoutCitations(line,available,tags,[]);
-        return tags.length ? line.match(/^\s*/)?.[0]+clean : line;
-      }).join("\n") : body;
+      const copy=plugin || spec || report ? body : editorMarkdown(body,available);
       // The ordinary importer numbers H2 as a chapter. A single leading
       // title should remain an unnumbered title in the exported document.
       const titled=/^##[ \t]+/.test(copy) && !/\n#{1,2}[ \t]+/.test(copy) ? copy.slice(1) : copy;
-      const markdown=report ? reportSource(report.markdown) : literalMarkdown(titled);
+      const markdown=report ? reportSource(report.markdown) : literalMarkdown(documentMarkdown.documentStructure(titled));
       if (!spec && !markdown.trim()) throw Error("문서로 열 본문이 없습니다.");
       const plain=!spec && !report && (markdown!==choice.answer || choice.answer.includes("\n"))
         ? documentMarkdown.plainDocument(markdown) : undefined;
@@ -868,19 +866,41 @@ export class Editor {
           title,
         },
       });
-      const prepare = (markdown:string) => this.client.request(
+      let fitUnavailable=false, defaultAlignment=false;
+      const requestPreview = (markdown:string) => this.client.request(
         "prepareDocument",
         { destination: plan.destination, replaceDirty: false,
           ...(this.canName?{fileName:plan.name}:{}),
           ...(spec || plain ? {spec:spec ?? plain!} : report ? {markdown, reportMode:REPORT_STYLE,
-            ...(report.onePage && this.canFitPage ? {fitPage:"uniform-line-spacing" as const} : {}),
+            ...(report.onePage && this.canFitPage && !fitUnavailable ? {fitPage:"uniform-line-spacing" as const} : {}),
             ...(supersedesPreparedId ? {supersedesPreparedId} : {})} : {markdown}) },
         { binding },
       );
       const compareSymbols=(draft:Prepared)=>symbolComparison(this.caps?.notes,draft);
       let literalRules = 0, quoteParagraphs = 0;
       let basic:"table"|"rows"|undefined;
-      const prepared = await prepare(markdown).catch(async (err:unknown) => {
+      const prepared = await requestPreview(markdown).catch(async (err:unknown)=>{
+        // A rejected request has no candidate or grant. Some aligned columns
+        // fail layout despite valid cells. Retry only the table delimiter,
+        // preserving the page target and requiring review of the new layout.
+        if (!report || (err as {code?:string}).code!=="INVALID_SPEC") throw err;
+        const neutral=alignTableRules(markdown,"default");
+        if (neutral!==markdown) {
+          requireSame(binding,(await this.sync()).binding);
+          const draft=await requestPreview(neutral).catch((error:unknown)=>{
+            if ((error as {code?:string}).code!=="INVALID_SPEC") throw error;
+            return null;
+          });
+          if (draft) {
+            defaultAlignment=true;
+            return draft;
+          }
+        }
+        if (report.onePage!=="target" || !this.canFitPage) throw err;
+        requireSame(binding,(await this.sync()).binding);
+        fitUnavailable=true;
+        return requestPreview(markdown);
+      }).catch(async (err:unknown) => {
         if ((err as {code?:string}).code!=="INVALID_SPEC") throw err;
         if (plain) throw err;
         if (spec) {
@@ -892,7 +912,7 @@ export class Editor {
         const copy=documentFallback(markdown);
         if(copy) {
           requireSame(binding,(await this.sync()).binding);
-          const draft=await prepare(copy.markdown).catch((error:unknown)=>{
+          const draft=await requestPreview(copy.markdown).catch((error:unknown)=>{
             if ((error as {code?:string}).code!=="INVALID_SPEC") throw error;
             return null;
           });
@@ -940,6 +960,8 @@ export class Editor {
         kind: "create",
         plan,
         prepared,
+        fitUnavailable,
+        defaultAlignment,
         basic,
         literalRules,
         quoteParagraphs,
@@ -952,8 +974,9 @@ export class Editor {
       };
       // The user chose to open this answer as a new document. Keep a review
       // when layout needs attention or a fallback changes the representation.
-      if (!plugin && choice.openDirect && !basic && !literalRules &&
-          prepared.layout.overflow === false && !this.creationProblem(this.review)) {
+      if (!plugin && choice.openDirect && !basic && !literalRules && !defaultAlignment &&
+          (report || !onePageRequested(choice.receipts) || prepared.layout.pageCount===1) &&
+          prepared.layout.overflow === false && !this.creationProblem(this.review,true)) {
         await this.commit(this.review);
         return;
       }
@@ -1497,12 +1520,17 @@ export class Editor {
     }
     return this.commit(item);
   }
-  private creationProblem(item: Extract<Check,{kind:"create"}>) {
+  private creationProblem(item: Extract<Check,{kind:"create"}>, direct=false) {
     if (item.press && item.prepared.layout.overflow !== false) return "press_layout";
     if (!item.report) return;
-    if (onePageReview(item.report,item.prepared.layout,this.canFitPage)?.ok===false) return "report_one_page";
+    const page=onePageReview(item.report,item.prepared.layout,this.canFitPage && !item.fitUnavailable);
+    if (page && ((!page.ok && (direct || !page.allowOriginal)) || (direct && page.adjusted))) return "report_one_page";
     const fit=reportFit(item.prepared,item.report.markdown);
     if (!fit.valid || item.prepared.layout.overflow !== false) return "report_fit";
+    // A single page can still contain overlong bullets. Pause only the
+    // automatic opening, leaving explicit approval and weekly rules intact.
+    if (direct && (fit.needsReview || (item.report.onePage!=="summary" && fit.overLimit.length)))
+      return "report_review";
   }
   private async commit(item:Review|undefined) {
     if (!item?.grant || this.operation) throw Error("PREVIEW_EXPIRED");

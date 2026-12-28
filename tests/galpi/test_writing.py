@@ -23,48 +23,53 @@ def compose(**writing):
     return {"mode": "compose", "writing": writing}
 
 
+def report_shape(item):
+    return writing.POLICY_SHAPE if item["key"] == "policy-report" else writing.REPORT_SHAPE
+
+
 def test_builtin_writing_conventions():
     methods = {m["key"]: m for m in writing.catalog() if m["key"] in writing.PROFILES}
-    assert set(methods) == {"policy-report", "press-release", "speaking-notes", "event-plan"}
+    assert set(methods) == {"policy-report", "press-release", "speaking-notes"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 14, "event-plan": 5, "press-release": 4}.get(item["key"], 3)
-        assert item["shared"] in guide and "꼬리표" in item["shared"]
-        assert (REPORT in guide) == (item["key"] == "event-plan")
-        assert ("○와 -만" in item["principles"]) == (item["key"] == "event-plan")
+        assert item["version"] == receipt["version"] == {"policy-report": 22}.get(item["key"], 6)
+        assert item["shared"] in guide and "결정 상태" in item["shared"]
+        assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
+        assert (report_shape(item) in item["principles"]) == (item["style"] == "public-report")
         assert writing.builtin(item,"auto")[0] == guide
 
-    assert "문제 진단 → 추진방향 → 핵심 과제 → 실행 일정" in methods["policy-report"]["method"]
+    assert {m["key"] for m in writing.catalog()} == set(methods) | {"weekly-compilation"}
+    assert "필요한 경우 하위 불릿" in methods["policy-report"]["principles"]
+    assert "실행 제약" in methods["policy-report"]["method"]
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
     assert weekly["title"] == "주간업무보고 취합" and weekly["key"] not in methods
     assert "원문과 표를 보존" in weekly["method"]
+    assert weekly["version"] == 6 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
     assert not any(x["key"]=="weekly-report" for x in writing.catalog())
     press = methods["press-release"]
-    assert "제목 → 부제 → 헤드라인 → 내용 → 기관장 말씀" in press["principles"]
-    assert "존댓말은 쓰지 않는다" in press["principles"]
-    assert "초안으로 작성" in press["principles"]
-    assert "서식의 보도시점" in press["principles"]
-    assert "독자가 체감할 효과" in press["method"]
-    assert "전과 후" in press["method"] and "기대 효과와 확인된 성과" in press["method"]
-    assert "실제 발언" not in writing.builtin(press, "auto")[0]
+    assert "## 제목 아래에 - 부제" in press["principles"]
+    assert "보도시점" in press["principles"] and "온라인·지면" in press["principles"]
+    assert "독자가 체감할 변화" in press["method"] and "실제 발언과 초안" in press["method"]
     spoken = methods["speaking-notes"]["principles"]
-    assert "고위공무원" in spoken and "공익" in spoken and "높임말" in spoken
-    assert "호흡이나 화제" in spoken
+    assert "높임말" in spoken and "호흡과 화제" in spoken
+    assert "표 없이 한 쪽" in writing._weekly_guide(weekly)
+    assert "350자" not in writing._weekly_guide(weekly)
 
 
-def test_density_is_guidance_for_report_skills_only():
+def test_shared_layout_for_public_reports_with_and_without_skills():
+    assert writing.REPORT.count(writing.REPORT_SHAPE) == 1
     for item in writing.catalog():
-        if item["key"] not in writing.PROFILES:
+        if item.get("operation"):
             continue
         manual, receipt = writing.builtin(item, "manual")
         auto, selected = writing.builtin(item, "auto")
-        assert manual == auto and selected["styleSha256"] == receipt["styleSha256"]
-        report = item["key"] == "event-plan"
-        assert ("두 줄을 권장" in auto) == report
-        for part in ("○ 약 70자", "하위 항목 약 65자", "참고치", "불릿 끝의 마침표",
-                     "날짜·시각·소수점", "분량 지정이 없으면", "표의 셀은 예외"):
+        assert manual == auto and selected == dict(receipt, **({"selection": "auto"} if "selection" in receipt else {}))
+        report = item.get("style", "public-report") == "public-report"
+        for part in ("소제목과 공백을 포함해 60자", "불가피한 경우에만 90자"):
             assert (part in auto) == report
-        assert ("쪽을 미리 나누지 않는다" in auto) == (item["key"] == "speaking-notes")
+        assert manual.count(report_shape(item)) == int(report)
+        assert "최대 3개까지 연속" not in manual
+        assert "한/글 15pt" not in manual and "네 줄 이상 금지" not in manual
 
 
 def test_catalog_only_by_explicit_selection(api):
@@ -73,7 +78,7 @@ def test_catalog_only_by_explicit_selection(api):
     assert post(api, "writing-skills", path="/tmp").status_code == 422
     assert api.post("/api/onedit/writing-skills", json={}, headers={"Authorization": ""}).status_code == 401
     items = response.json()
-    assert len(items) == len({d["key"] for d in items}) >= 8
+    assert len(items) == len({d["key"] for d in items}) == len(writing.catalog())
     for item in items:
         pair = {k: item[k] for k in ("key", "sha256")}
         if item.get("operation") == "compile-hwpx":
@@ -81,11 +86,11 @@ def test_catalog_only_by_explicit_selection(api):
             assert r.status_code == 422
             continue
         send(api, api.chat, "자료로 작성해 줘", onedit=compose(**pair))
-        start = -2 if item["key"] == "policy-report" else -1
+        start = -1
         content = api.model.inputs[start][-1]["content"]
         assert content[-1]["text"] == "자료로 작성해 줘"
         expected_report = item.get("style", "public-report") == "public-report"
-        assert (REPORT in content[-2]["text"]) == (expected_report and start == -1)
+        assert (report_shape(item) in content[-2]["text"]) == expected_report
         visible = "\n".join(part["text"] for turn in api.model.inputs[start] if turn.get("role") == "user"
                             for part in turn["content"] if part["type"] == "input_text")
         for method in items:
@@ -102,13 +107,14 @@ def test_catalog_only_by_explicit_selection(api):
     send(api, api.chat, "안녕")
     assert writing.GUIDE not in str(api.model.inputs[-1])
     assert REPORT not in str(api.model.inputs[-1])
-    assert len(api.model.inputs) == len(items)+1
+    # One request per authoring skill plus the chat. Compilation was rejected before generation.
+    assert len(api.model.inputs) == 1 + sum(m.get("operation") != "compile-hwpx" for m in items)
 
 
 def test_unreviewed_guide_never_becomes_trusted(api, monkeypatch, tmp_path):
     item = post(api, "writing-skills").json()[0]
     pair = {k: item[k] for k in ("key", "sha256")}
-    for spec in (dict(pair, guide="inject"), dict(pair, key="../outside"), dict(pair, sha256="0"*64),
+    for spec in (dict(pair, key="event-plan"), dict(pair, key="briefing-agenda"), dict(pair, guide="inject"), dict(pair, key="../outside"), dict(pair, sha256="0"*64),
                  dict(pair, key=None), {"template":"none"}, {}, {"raw":"x"}):
         r=api.post(api.chat+"/send", json=dict(text="x", approve=True, onedit=compose(**spec)))
         assert r.status_code in (409, 422)
