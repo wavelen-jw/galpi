@@ -487,7 +487,8 @@ class Run(engine.Run):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
         if partial_answer := getattr(self.store, "partial_answer", None):
-            frames[-1].records.append(partial_answer)
+            from .partial import prepare
+            prepare(frames[-1], partial_answer)
         if self.writing and (method := self.writing.refine(self.evidence)):
             self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
             self.tool_reserve = self.writing.reserve
@@ -569,6 +570,12 @@ class Run(engine.Run):
         self.receipts.append(dict(operation="media_token_estimate", images=result[1],
                                   estimated_item_tokens=result[0], wire_bytes=limits(items)))
         return result[0] + self.overhead
+
+    async def consume_stream(self, events, replace_partial):
+        if previous := getattr(self.store, "partial_answer", None):
+            from .partial import joined
+            events = joined(events, previous["unfinished_answer"])
+        return await super().consume_stream(events, replace_partial)
 
     async def attempt(self, items, final, cap, count, **options):
         if getattr(self, "context_refs", None) and items[-1].get("role") == "user":
@@ -968,6 +975,8 @@ class Run(engine.Run):
                 self.answer = result or ""
             else:
                 self.answer = ""
+        if self.receipts and getattr(self.params, "resume_of", None):
+            self.receipts[0]["resumeOf"] = self.params.resume_of
         if self.receipts:
             self.receipts[-1]["postSeconds"] = round(time.monotonic()-post_start, 3)
         await super().finish()

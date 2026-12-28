@@ -1170,6 +1170,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     let alive=true;
     let timer:ReturnType<typeof setTimeout>;
     const id=chat?.id, turn=backgroundTurn?.id;
+    const fastUntil=turn && backgroundTurn?.answer ? Date.now()+12000 : 0;
     async function check() {
       try {
         if (document.visibilityState!=="visible" || !navigator.onLine) return;
@@ -1192,11 +1193,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         if (memories) setMem(memories);
         if (files) setDocs(old=>sameFiles(old,files) ? old : files);
       } catch { /* Transient connectivity: the next poll or account resume retries. */ }
-      finally { if (alive) timer=setTimeout(check,4000); }
+      finally { if (alive) timer=setTimeout(check,Date.now()<fastUntil ? 1500 : 4000); }
     }
     timer=setTimeout(check,1000);
     return ()=>{alive=false;clearTimeout(timer);};
-  },[directChat,session,hasBackground,busy,navigating,gate,example,studio,chat?.id,backgroundTurn?.id,req,pollChatList]);
+  },[directChat,session,hasBackground,busy,navigating,gate,example,studio,chat?.id,backgroundTurn?.id,backgroundTurn?.answer,req,pollChatList]);
   // Returning to this device can reveal a later turn from another browser.
   // Refresh data only. Never replay a send or reset the open editor/composer,
   // file chips, unsent draft or chosen model.

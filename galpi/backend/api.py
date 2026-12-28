@@ -57,7 +57,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     @asynccontextmanager
     async def lifespan(app):
         nonlocal worker
-        worker = uid("web")
+        worker = uid("stream-" if direct_chat else "web")
         days = int(getattr(app.state, "retention_days", os.getenv("CHATNEXT_RETENTION_DAYS", "90")))
         if days < 1:
             raise ValueError("positive_retention_required")
@@ -72,11 +72,14 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     continue
 
         async def monitor():
+            watch = runs.PeerWatch() if direct_chat else None
             while True:
                 await asyncio.sleep(2)
                 try:
-                    cancelled = await asyncio.to_thread(runs.heartbeat, store, worker, tuple(active))
+                    cancelled = await asyncio.to_thread(runs.heartbeat, store, worker, tuple(active), watch)
                 except (ConnectionError, TimeoutError):
+                    if watch is not None:
+                        watch.stalled(())
                     continue
                 for rid in cancelled:
                     if rid in active:
@@ -607,6 +610,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 eligible = (db.execute("select personalize from users where id=?", (o,)).fetchone()[0]
                             if automatic else p.history)
                 allowed = work.spaces(db, o, workspace, eligible and not thread_only)
+            resume_blocked = None
             if common:
                 if work is None or not hasattr(store, "live_sources"):
                     raise HTTPException(403, "model_unavailable")
@@ -616,6 +620,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     raise HTTPException(403, "connected_source_unavailable")
                 if masked.intersection(p.files) or p.target in masked or resume_of in masked:
                     raise HTTPException(403, "previous_private")
+                if resume_of:
+                    resume_blocked = masked | limited
             for sid in p.files:
                 access = one(db, "sources", sid, o)["approved"]
                 if work:
@@ -643,7 +649,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
                 if resume_of:
                     from ..partial import resume
-                    turn_store.partial_answer = resume(db, o, parent, p, key, epoch)
+                    if resume_blocked is None:
+                        raise HTTPException(409, "resume_unavailable")
+                    turn_store.partial_answer = resume(db, o, parent, p, key, epoch, resume_blocked)
                 if studio:
                     turn_store.auto_memory = False
                     turn_store.studio = True

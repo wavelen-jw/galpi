@@ -1,4 +1,5 @@
 """Durable, user-visible fragments of member chat answers only."""
+from contextlib import aclosing
 import json
 import time
 
@@ -11,6 +12,9 @@ def stream(run):
     send = run.emit
     saved = pending = ""
     last = None
+    marker = {"operation": "partial_answer"}
+    if getattr(run.params, "resume_of", None):
+        marker["resumeOf"] = run.params.resume_of
     eligible = not (run.current_input_only() or run.params.onedit or run.params.web
                     or getattr(run.store, "connector_records", None))
 
@@ -42,7 +46,7 @@ def stream(run):
                 raise PermissionError("turn_retired")
             receipts = json.loads(row[0])
             if eligible and not any(r.get("operation") == "partial_answer" for r in receipts):
-                receipts.append({"operation": "partial_answer"})
+                receipts.append(marker)
             db.execute("UPDATE turns SET answer=?,refs=?,receipts=? WHERE id=? AND owner=?",
                        (saved + pending, dump(run.evidence.refs), dump(receipts), run.turn, run.owner))
         last = time.monotonic()
@@ -54,13 +58,79 @@ def stream(run):
     return emit
 
 
-def resume(db, owner, parent, request, key, epoch):
-    # Never reconstruct provider state, tool calls or editor selections from
-    # the earlier attempt. Only the current, still-authorized head can be used.
-    if (not parent or parent["id"] != request.resume_of or parent["provider"] != key
-            or parent["epoch"] != epoch or parent["status"] != "interrupted"
-            or not parent["answer"] or request.files != json.loads(parent["attachments"])
-            or not any(r.get("operation") == "partial_answer" for r in json.loads(parent["receipts"]))
-            or db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn=?", (owner, parent["id"])).fetchone()):
-        raise HTTPException(409, "resume_unavailable")
-    return {"original_question": parent["question"], "unfinished_answer": parent["answer"]}
+def resume(db, owner, parent, request, key, epoch, blocked):
+    # Trace only explicit continuation links. An unrelated interrupted parent
+    # is not part of this request, even if it has the same provider and title.
+    parts = []
+    seen = set()
+    expected = request.resume_of
+    while parent and parent["id"] == expected and expected not in seen:
+        marker = next((r for r in json.loads(parent["receipts"])
+                       if r.get("operation") == "partial_answer"), None)
+        if (not marker or expected in blocked or parent["provider"] != key
+                or parent["epoch"] != epoch or parent["status"] != "interrupted"
+                or not parent["answer"] or request.files != json.loads(parent["attachments"])
+                or db.execute("SELECT 1 FROM withheld WHERE owner=? AND turn=?", (owner, expected)).fetchone()):
+            break
+        parts.append(parent["answer"])
+        seen.add(expected)
+        expected = marker.get("resumeOf")
+        if not expected:
+            return {"original_question": parent["question"],
+                    "unfinished_answer": "".join(reversed(parts))}
+        if expected != parent["parent"]:
+            break
+        parent = db.execute("SELECT * FROM turns WHERE owner=? AND id=?", (owner, expected)).fetchone()
+    raise HTTPException(409, "resume_unavailable")
+
+
+def prepare(frame, record):
+    # The small repeated tail lets a model handle a cut inside a word, list
+    # item or table row. It is removed locally before the first visible chunk.
+    previous = record["unfinished_answer"]
+    tail = previous[-120:]
+    if "\n" in tail and len(tail.rsplit("\n", 1)[1].strip()) >= 16:
+        tail = tail.rsplit("\n", 1)[1]
+    frame.records.append(dict(record, join_text=tail))
+    frame.question += (
+        "\n원래 요청(original_question)과 지금까지 작성된 본문(unfinished_answer)을 기준으로 "
+        "응답 첫머리에 연결용 끝부분(join_text)을 한 번 그대로 복사하고, 바로 뒤부터 남은 본문을 작성하세요. "
+        "단어나 문장, 목록 항목, 표의 행이 끊겼다면 그 부분부터 마치세요. "
+        "기존 번호와 형식을 유지하고, 이미 쓴 내용이나 별도 안내는 덧붙이지 마세요."
+    )
+
+
+def novel(previous, text):
+    """Remove only an exact suffix/prefix match, never a paraphrase or a number."""
+    if text.startswith(previous):
+        return text[len(previous):]
+    if len(text) < 12:
+        return text
+    pos = previous.find(text[:12], max(0, len(previous) - len(text)))
+    while pos >= 0:
+        overlap = previous[pos:]
+        if text.startswith(overlap) and len(overlap.strip()) >= 12:
+            return text[len(overlap):]
+        pos = previous.find(text[:12], pos + 1)
+    return text
+
+
+async def joined(events, previous):
+    """Hold the ambiguous start only. Preserve the original provider response."""
+    pending = ""
+    comparing = True
+    async with aclosing(events) as stream:
+        async for kind, value in stream:
+            if comparing and kind == "delta" and isinstance(value, str):
+                pending += value
+                if pending in previous:
+                    continue
+                value = novel(previous, pending)
+                comparing = False
+                if not value:
+                    continue
+            elif comparing and kind == "response" and pending:
+                rest = novel(previous, pending)
+                if rest:
+                    yield "delta", rest
+            yield kind, value
