@@ -43,7 +43,7 @@ export async function marketSkill(auth:HostAccess,id:string,sha256:string,add:bo
   if(id.startsWith("personal-")){
     const item=await hostApi<Skill>(auth,"personal-get",{key:id},signal);
     if(item.sha256!==sha256 || item.available===false)throw Error("editor_writing_changed");
-    if(add)await hostApi(auth,"personal-add",{key:id,sha256,added:true});
+    if(add)await hostApi(auth,"personal-add",{key:id,sha256,added:true},signal);
     return choice(item);
   }
   const item=(await hostApi<Method[]>(auth,"writing-skills",{},signal)).find(m=>m.key===id&&m.sha256===sha256);
