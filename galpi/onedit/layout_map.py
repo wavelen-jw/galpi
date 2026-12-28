@@ -135,14 +135,68 @@ OPTIONS = dict(label=("auto","hide","show"), duplicate=("exclude","keep"),
                next=("auto","link","split"))
 
 
-def named_values(values):
-    result = {re.sub(r"\s+", "", k): v for k,v in values.items()}
+def _compact(label):
+    return "".join(label.split())
+
+
+_TAG = re.compile(r"^\(([^()\n]{1,24})\)\s*[:：]?\s*(\S.*)$")
+
+
+def named_values(values, slots, groups=None):
+    """Resolve one-to-one labels from the approved map, without guessing from prose."""
+    names = {_compact(k) for k in slots.values()} - {"비우기", "전체", "본문", "제목", "부제"}
+    exact = {}
+    for label, value in values.items():
+        key = _compact(label)
+        if key in exact and exact[key] != value:
+            exact[key] = None
+        else:
+            exact[key] = value
+    result = {k: v for k, v in exact.items() if v}
+    aliases = {}
+    # A qualified key can supply the short field only when its qualifier is
+    # itself mapped and the full key has no dedicated destination.
+    candidates = {}
+    for key, value in exact.items():
+        if key in names or not value:
+            continue
+        matches = [key[i:] for i in range(1, len(key)) if key[:i] in names and key[i:] in names]
+        if len(matches) == 1:
+            candidates.setdefault(matches[0], []).append(key)
+    for target, keys in candidates.items():
+        if len(keys) == 1 and target not in exact:
+            result[target] = exact[keys[0]]
+            aliases[keys[0]] = target
+
+    # Only standalone markers before the document title. Parse these before
+    # interpreting punctuation inside values such as 12:00 as a separator.
+    markers = {}
+    for key, nodes in (groups or {}).items():
+        for _, info in nodes:
+            if sample := _TAG.fullmatch(info["sample"].strip()):
+                markers.setdefault(_compact(sample[1]), set()).add(_compact(key))
+    tagged = {}
+    lines = values.get("전체", "").splitlines()
+    title = next((i for i, line in enumerate(lines) if re.match(r"^#{1,2}\s+", line)), 0)
+    for line in lines[:title]:
+        if match := _TAG.fullmatch(line.strip()):
+            tag = _compact(match[1])
+            if not tag:
+                continue
+            # A shared prefix by itself is insufficient (e.g. 접수 and 접수자).
+            targets = [tag] if tag in names else sorted(markers.get(tag, set()) & names)
+            if len(targets) == 1:
+                tagged.setdefault(targets[0], set()).add(match[2])
+    for key, choices in tagged.items():
+        if len(choices) == 1 and key not in exact and key not in candidates:
+            result[key] = next(iter(choices))
+    # Compatibility with existing explicit labels in saved editions.
     for mode in ("온라인", "지면"):
         for key in (f"보도시점({mode})",f"{mode}보도시점",mode):
             if key in result:
-                result[f"{mode}시점"] = result[key]
+                result.setdefault(f"{mode}시점", result[key])
                 break
-    return result
+    return result, aliases
 
 
 def _release_row_space(p):
@@ -202,7 +256,7 @@ def _value_with_wrapper(info, text):
     return text
 
 
-def _trim_body(lines, slots, fields, properties):
+def _trim_body(lines, slots, fields, properties, aliases):
     # Match only a contiguous, mapped label/value block at the very end.
     exclusions = {}
     for pos, key in slots.items():
@@ -217,7 +271,7 @@ def _trim_body(lines, slots, fields, properties):
     retained = []
     while lines:
         label, sep, text = lines[-1].replace("：", ":", 1).partition(":")
-        field = re.sub(r"\s+", "", label)
+        field = aliases.get(_compact(label), _compact(label))
         if not sep or field not in exclusions or fields.get(field) != text.strip():
             break
         if exclusions[field] is None:
@@ -265,7 +319,7 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
         key = slots.get(info["id"])
         if key:
             groups.setdefault(key, []).append((p,info))
-    fields = named_values(values)
+    fields, aliases = named_values(values, slots, groups)
     for key, nodes in groups.items():
         value = fields.get(re.sub(r"\s+", "", key), "")
         if key == "비우기":
@@ -277,7 +331,7 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
         lines = [s for s in value.splitlines() if s.strip()]
         # Do not repeat a separate labelled footer in the body.
         if key == "본문":
-            _trim_body(lines, slots, fields, properties)
+            _trim_body(lines, slots, fields, properties, aliases)
         remaining[0] -= len(value)
         check(remaining[0] >= 0 and len(lines) <= 500, "editor_size", 413)
         first = nodes[0][0]

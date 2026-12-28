@@ -235,13 +235,18 @@ class ThreadView:
         # No persistent ACL, copy of a file or process-global model is changed.
         with self.store.db() as db:
             local_files = self.references and not self.references.documents
-            if self.thread_only or self.shared or self.workspace_links or local_files:
+            if self.thread_only or self.shared or self.workspace_links or local_files or self.common:
                 conditions = ["in_thread(s.id)"] if self.thread_only or local_files else []
                 # Previously supplied files are pointers, not grants. They
                 # must pass today's workspace and approval checks again.
                 linked = self.references.linked if self.references and local_files else ()
                 if linked:
                     conditions[0] = "(in_thread(s.id) OR (s.approved=1 AND in_recall(s.id)))"
+                # Layout registration is not consent to recall old contents.
+                # Keep explicit thread attachments subject to the same ACLs.
+                if self.common or self.workspace_links:
+                    conditions.append("""(in_thread(s.id) OR NOT EXISTS
+                        (SELECT 1 FROM galpi_templates t WHERE t.source=s.id))""")
                 if self.blocked:
                     conditions.append("NOT previous_private(s.id)")
                 join = ""

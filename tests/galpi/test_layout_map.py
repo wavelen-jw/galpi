@@ -276,3 +276,57 @@ def test_custom_symbol_and_literal_override():
                            ({"prefix":"", "suffix":""}, "도서 지원")):
         data, _ = render(raw, "사업명: 도서 지원", slots={"P0_0":"사업명"}, properties={"P0_0":rule})
         assert "<t>"+expected+"</t>" in ZipFile(BytesIO(data)).read("Contents/section0.xml").decode()
+
+
+def test_generic_tagged_dates_and_qualified_footer():
+    from lxml import etree
+    slots = {"P0_1": "오전", "P0_2": "본문", "P0_3": "내선"}
+    text = "(오전) 10:30\n## 행사\n\n회의 진행\n총괄: 가온\n총괄 내선: 0123"
+    slots["P0_0"] = "총괄"
+    new, info = render(form(), text, slots=slots)
+    xml = etree.fromstring(ZipFile(BytesIO(new)).read("Contents/section0.xml"))
+    assert not info["pending"]
+    assert ["".join(p.itertext()) for p in xml.iter("{*}p")] == ["가온", "10:30", "회의 진행", "0123"]
+
+
+def test_ambiguous_fields_do_not_borrow_values():
+    from galpi.onedit.layout_map import named_values
+    from galpi.onedit.template_fill import fields
+    slots = dict(enumerate(["오전일정", "오전장소", "총괄", "진행", "번호"]))
+    sample = {"오전일정": [(None, {"sample": "(오전) 08:30"})]}
+    data = fields("(오전) 10:30\n## 행사")
+    assert named_values(data, slots, sample)[0]["오전일정"] == "10:30"
+    sample["오전장소"] = [(None, {"sample": "(오전) 광장"})]
+    assert "오전일정" not in named_values(data, slots, sample)[0]
+    for text in ("(오전) 10:30\n## 행사", "## 행사\n(오전) 10:30"):
+        values, _ = named_values(fields(text), slots)
+        assert not {"오전일정", "오전장소"} & values.keys()
+    text = "총괄 번호: A\n진행 번호: B"
+    assert "번호" not in named_values(fields(text), slots)[0]
+    assert named_values(fields(text+"\n번호: C"), slots)[0]["번호"] == "C"
+    assert "번호" not in named_values(fields("미등록 번호: X"), slots)[0]
+
+
+def test_template_is_not_an_implicit_source(browsers, site):
+    from tests.galpi.test_account_continuity import say, upload
+    from tests.galpi.test_application import action, result
+    from tests.galpi.test_website import _thread
+    c = browsers()
+    register(c)
+    model = site.models[0]
+    raw = package("<p><run><t>별무리 행사 기념품 872개</t></run></p>")
+    source = c.post(LUNA+"/files", content=raw, headers={"x-filename":"shape.hwpx"}).json()["id"]
+    question = "별무리 행사 기념품 관련 자료를 찾아줘"
+    def ask(**options):
+        say(c, _thread(c), "luna", question, **options)
+        return str(model.inputs[-1])
+    assert "872개" in ask()
+    pin = c.post(LUNA+"/onedit/template-add", json=dict(source=source, method="document", workspace="")).json()
+    upload(c, LUNA, "별무리 행사 기념품 312개")
+    model.replies = [action("read", "hidden", source=source, start=1, count=1), "답변"]
+    prompt = ask()
+    assert "872개" not in prompt and "312개" in prompt
+    assert "error" in result(model, "hidden")
+    assert "872개" in ask(files=[source])
+    c.post(LUNA+"/onedit/template-remove", json=dict(handle=pin["handle"])).raise_for_status()
+    assert "872개" in ask()
