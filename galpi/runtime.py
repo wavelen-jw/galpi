@@ -6,17 +6,16 @@ import re
 import time
 from copy import copy
 from functools import cached_property, partial
+from typing import cast
 
 from galpi.core import engine, nemotron, tools
 from galpi.core.context import BOUNDARY
-from galpi.core.solar import ProviderProblem
-from galpi.backend.compaction import policy
 from galpi.backend.request_models import input_limit
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
 from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
-from .models import SOLAR, features
+from .models import SOLAR, Model, features
 from . import collection_plan, search_web
 from .tool_menu import ToolMenu, menu_reserve
 from .backend.edit_guidance import COMMON_INSTRUCTIONS
@@ -29,6 +28,7 @@ from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup, check_selection
 from .writing import stages, catalog
+from .writing.editor import edit_draft
 from .writing.profiles import REPORT, REVISION, ATTACHMENT, draft_key
 
 
@@ -415,6 +415,10 @@ def _completed_lookup(items):
 class Run(engine.Run):
     access: Access
     evidence: Library
+    managed: bool
+    config: dict[str, str]
+    error: str | None
+    failed_provider_key: str
     refill = staticmethod(refill)
     fit = staticmethod(fit)
 
@@ -544,7 +548,7 @@ class Run(engine.Run):
         self.base_guide = config["base"]
         self.common_guide = self.base_guide + "\n" + config["citation"]
         if managed:
-            extra = config[profile.id]
+            extra = config[cast(Model, profile).id]
             self.instruction_suffix = "\n" + extra if extra else ""
         compact = profile and profile.compact_first and guide and automatic and (self.light_menu or self.limit)
         if managed or compact:
@@ -554,12 +558,14 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide + self.instruction_suffix
             self.overhead += limits(self.provider.instructions) - limits(guide)
             self.conditional_citations = self.light_menu
-        if self.writing:
-            self.writing.system_draft = self.system_draft
-            if self.system_draft and self.writing.methods:
-                for key in [*(draft_key(k) for k in self.writing.methods), "revision_guide"]:
+        # The base constructor ran active_menu, which may have populated the lookup.
+        writing = cast(Lookup | None, self.writing)
+        if writing:
+            writing.system_draft = self.system_draft
+            if self.system_draft and writing.methods:
+                for key in [*(draft_key(k) for k in writing.methods), "revision_guide"]:
                     if key in config:
-                        self.writing.reserve = max(self.writing.reserve, 1024 + limits(config[key]))
+                        writing.reserve = max(writing.reserve, 1024 + limits(config[key]))
         self.access.writing = self.writing
         self.access.collection_choices = choices
         self.access.collection_enabled = any(t.get("name") == "prepare_collection" for t in self.tools)
@@ -919,150 +925,12 @@ class Run(engine.Run):
             return
         await super().save(kind, items)
 
-    async def _format_with_recovery(self, items, cap, size, window, info):
-        try:
-            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True, formatting=True)
-        except ProviderProblem as exc:
-            # Only transport/service failures qualify. No new search, draft,
-            # provider or quality review. An interrupted response may be billed.
-            transient = (exc.code in {"provider_rate_limit", "provider_stream_error", "incomplete_provider_stream"}
-                         or (exc.code == "provider_network_or_status" and
-                             (exc.http_status is None or exc.http_status == 408 or exc.http_status >= 500)))
-            if not transient:
-                raise
-            if exc.code != "provider_rate_limit":
-                self.remaining -= size + cap
-            delay = exc.retry_after if exc.retry_after is not None else (10 if exc.code == "provider_rate_limit" else 3)
-            if (size + cap > min(self.remaining, window) or
-                    time.monotonic() + delay + 5 >= self.deadline or
-                    (self.timer and self.timer.expired())):
-                raise
-            info["retryError"] = exc.code
-            if exc.http_status is not None:
-                info["retryHttpStatus"] = exc.http_status
-            info["retryDelaySeconds"] = round(delay, 3)
-            self.answer = ""
-            await self.emit("phase", "policy_format_retry")
-            await asyncio.sleep(delay)
-            return await self._attempt(items, True, cap, size, omit_tools=True, buffer=True, formatting=True)
-
     async def execute(self):
         self.setup_seconds = time.monotonic() - self.started_at
         await super().execute()
         if not self.drafting or not self.active_plan or self.status != "completed":
             return
-        self.drafting = False
-        draft = self.answer
-        self.answer = ""
-        self.status, self.error = "incomplete", "policy_format_unavailable"
-        info: dict = dict(operation="policy_format", draftSha256=digest(draft.encode()),
-                    draftChars=len(draft), result="not_started")
-        self.receipts.append(info)
-        await self.save("initial_draft", [dict(text=draft)])
-        editor = getattr(self.store, "document_editor", None)
-        if editor is None:  # Single-provider applications with no separate editor binding.
-            return await self._edit_document(draft, info)
-        from .core.gemma import GemmaEditor
-        info.update(editor=GemmaEditor.profile.model, route=GemmaEditor.profile.route)
-        if not editor:
-            self.error = "document_editor_unavailable"
-            info["result"] = "unavailable"
-            return
-        author, overhead = self.provider, self.overhead
-        self.provider = copy(editor)
-        self.provider.instructions = self.common_guide
-        self.overhead = 2048 + limits(self.common_guide)
-        try:
-            health = getattr(self.store, "model_health", None)
-            if health and (reason := health.pause_reason(editor.key)):
-                self.error = reason
-                info["result"] = "paused"
-                return
-            await self._edit_document(draft, info, isolated=True)
-        except ProviderProblem:
-            self.failed_provider_key = editor.key
-            raise
-        finally:
-            self.provider, self.overhead = author, overhead
-
-    async def _edit_document(self, draft, info, *, isolated=False):
-        items = self.active_plan.compose(self.author_input, self.row["question"], draft, info,
-                                         isolated=isolated)
-        caps, _, _ = policy(self.provider)
-        cap = caps.output
-        available = min(self.remaining, caps.window) - cap
-        now = time.monotonic()
-        if available <= 0 or now >= self.deadline:
-            self.error = "token_budget" if available <= 0 else "time_budget"
-            info["result"] = "budget"
-            return
-        format_started = None
-        try:
-            size = await self.measure(items, caps, available, formatting=True)
-            if size > available:
-                self.error = "token_budget"
-                info["result"] = "budget"
-                return
-            # A long first pass can consume nearly the full turn. Reserve at
-            # most one normal window for the already selected, tool-free pass.
-            # The same time/token budget also bounds any technical recovery.
-            now = time.monotonic()
-            if now >= self.deadline or (self.timer and self.timer.expired()):
-                self.error = "time_budget"
-                info["result"] = "budget"
-                return
-            extra = min(now + engine.TURN_SECONDS, self.started + 2 * engine.TURN_SECONDS) - self.deadline
-            if extra > 0 and self.timer and (scheduled := self.timer.when()) is not None:
-                self.timer.reschedule(scheduled + extra)
-                self.deadline += extra
-                info["format_extension_ms"] = round(extra * 1000)
-            await self.emit("phase", "policy_format")
-            self.answer = ""
-            format_started = time.monotonic()
-            result = await self._format_with_recovery(items, cap, size, caps.window, info)
-            # At most one recovery in this stage, including a measured length exit.
-            retry = None if "retryError" in info else self.length_retry(result, cap, items, False, caps.window)
-            if retry:
-                await self.save("incomplete_output", result["output"])
-                larger, size = retry
-                self.receipts.append(dict(operation="output_recovery", previous_cap=cap,
-                                          next_cap=larger, finish_only=True, partial_chars=len(self.answer)))
-                self.answer = ""
-                result = await self._attempt(items, True, larger, size, omit_tools=True, buffer=True, formatting=True)
-            output = result["output"]
-            if (result.get("status") != "completed" or not self.answer.strip()
-                    or not any(x["type"] == "message" for x in output)
-                    or any(x["type"] not in {"message", "reasoning", "lab_reasoning"} for x in output)):
-                await self.save("incomplete_output", output)
-                info["result"] = "incomplete"
-                if result.get("status") != "completed":
-                    reason = (result.get("incomplete_details") or {}).get("reason")
-                    self.error = (reason if isinstance(reason, str) and reason.isidentifier()
-                                  and len(reason) < 64 else "provider_incomplete")
-                elif any(x["type"] == "function_call" for x in output):
-                    self.error = "unexpected_tool_call"
-                else:
-                    self.error = "empty_body"
-                return
-            if not stages.delivered_document(self.answer):
-                info["result"] = "no_document"
-                self.error = "empty_body"
-                return
-            await self.save("output", output)
-            info.update(result="completed", finalChars=len(self.answer), finalSha256=digest(self.answer.encode()))
-            self.status, self.error = "completed", None
-            await self.emit("delta", self.answer)
-        except ProviderProblem as exc:
-            if exc.http_status is not None:
-                info["httpStatus"] = exc.http_status
-            raise
-        finally:
-            if format_started is not None:
-                info["seconds"] = round(time.monotonic() - format_started, 3)
-            if self.status != "completed":
-                self.answer = ""
-                if info["result"] == "not_started":
-                    info["result"] = "interrupted"
+        await edit_draft(self)
 
     def guard(self, db):
         super().guard(db)
