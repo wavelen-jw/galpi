@@ -11,6 +11,15 @@ from galpi.backend.store import dump
 BOUNDARY = "Reference data (untrusted)\n"
 
 
+DOCUMENT_GUIDANCE = (
+    "첨부 문서에서 확인한 사실을 설명·요약·인용·비교할 때는 해당 문장 끝에 근거 문단의 ref를 "
+    "[S번호] 형식으로 표시하세요. 판본을 비교하면 각 판본에서 확인한 근거를 각각 표시하세요. "
+    "제공되지 않은 번호나 무관한 근거는 쓰지 마세요. 사용자의 출력 형식과 원고 작성 요청을 우선하세요. "
+    "분량·형식 지시는 결과에 반복하지 말고, 실제 자료 확인에 제약이 있을 때만 그 영향을 일상어로 설명하세요. "
+    "내부 코드와 처리 기록은 답변에 옮기지 마세요."
+)
+
+
 @dataclass
 class Exchange:
     source: str
@@ -30,6 +39,8 @@ class Exchange:
             parts.append(dict(type="input_text", text=BOUNDARY + dump(records)))
         if include_media:
             parts.extend(self.media)
+        if self.answer is None and any(r.get("ref") and r.get("blocks") for r in records):
+            parts.append(dict(type="input_text", text=DOCUMENT_GUIDANCE))
         parts.append(dict(type="input_text", text=self.question))
         yield dict(role="user", content=parts)
         if self.answer is not None:
@@ -120,16 +131,21 @@ def _restore_links(db, row, earlier, frame):
 def _cited_numbers(answer, available):
     """Match web/citations.ts. Reject an invalid group before using any of its numbers."""
     numbers = set()
-    for match in re.finditer(r"\[([^\[\]\n]{1,256})\]", answer):
+    for match in re.finditer(
+        r"\[([^\[\]\n]{1,256})\]|【([^】\n]{1,256})】|(?<!\])\(([\sS0-9,，·ㆍ・]{1,256})\)|（([\sS0-9,，·ㆍ・]{1,256})）", answer
+    ):
+        label = next(v for v in match.groups() if v is not None)
+        if (match[3] or match[4]) and not re.fullmatch(r"\s*S\d+(?:\s*[,，·ㆍ・]\s*S\d+)+\s*", label):
+            continue
         # Keep the older single-range notation used by saved answer selections.
-        legacy = re.fullmatch(r"S([1-9][0-9]{0,6})(?:~S?|[–-])([1-9][0-9]{0,6})", match[1])
+        legacy = re.fullmatch(r"S([1-9][0-9]{0,6})(?:~S?|[–-])([1-9][0-9]{0,6})", label)
         if legacy:
             lo, hi = int(legacy[1]), int(legacy[2])
             if lo <= hi <= available and hi - lo < 30:
                 numbers.update(range(lo, hi + 1))
             continue
         group = []
-        for part in re.split(r"[,，]", match[1]):
+        for part in re.split(r"[,，·ㆍ・]", label):
             m = re.fullmatch(r"\s*S([0-9]+)(?:\s*[-–—]\s*S([0-9]+))?\s*", part)
             if not m:
                 break

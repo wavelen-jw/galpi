@@ -10,7 +10,7 @@ import re
 
 from galpi.core.context import _cited_numbers
 from galpi.core.tools import Sources
-from galpi.backend.materials import _number_table_cell, document_format, model_passage
+from galpi.backend.materials import _number_table_cell, document_format, model_passage, model_warnings
 from galpi.backend.runtime import limits
 from .reading import Reading
 from .skills import BUILTINS, Scope, active, collect, record_fingerprint, resolve
@@ -82,8 +82,8 @@ class Library(Sources):
         if extraction:
             warnings = json.loads(row["warnings"])
             meta.update(status=row["status"], format=document_format(db, source, row["name"], warnings))
-            if warnings:
-                meta["warnings"] = warnings
+            if notices := model_warnings(warnings):
+                meta["warnings"] = notices
         return meta
 
     def _project(self, db, rows, *, preview=False, group_space=None):

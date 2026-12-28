@@ -3,7 +3,7 @@ import type {TeamClient} from "./Teams";
 import { attachmentNotice } from "./attachmentNotice";
 import { deferredModule } from "./deferred";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { answerView, citedNumbers, displayCitations, reportCopy } from "./citations";
+import { answerView, citedNumbers, displayCitations, reportCopy, uncitedFiles } from "./citations";
 import { fencedMarkdown, referenceMarkdown, reportParagraphs } from "./referenceMarkdown";
 import { Brand, Icon, useAction } from "./ui";
 import type { Doc, Turn } from "./chatTypes";
@@ -156,8 +156,9 @@ function Message(p: Props) {
     const fenced = fencedMarkdown(answer);
     const clean=reportCopy(displayCitations(fenced??answer,t.refs),t.refs.length);
     const preview = report ? reportParagraphs(fenced ?? answer) : fenced;
-    const display = displayCitations(preview ?? answer, t.refs);
-    return {answer, clean, preview, display, broken, cited: citedNumbers(display, t.refs.length)};
+    let invalid=false;
+    const display = displayCitations(preview ?? answer, t.refs, ()=>{invalid=true;});
+    return {answer, clean, preview, display, broken:broken||invalid, cited: citedNumbers(display, t.refs.length)};
   }, [t.answer,t.refs,t.receipts]);
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
@@ -168,6 +169,7 @@ function Message(p: Props) {
     </button>;
   const references=t.refs.map((r,i)=>((cited.has(i+1) && (!p.readOnly || r.excerpt)) || r.location==="web")
     ? referenceButton(r,i) : null).filter(Boolean);
+  const missingFiles=!p.readOnly && t.status==="completed" ? uncitedFiles(t.attachments,t.refs,cited) : [];
   const uncited=!p.readOnly && t.status==="completed" ? t.refs.flatMap((r,i)=>
     r.source.startsWith("C.") && r.source.split(".")[3]?.split("~")[0]===t.id && !cited.has(i+1)
       ? [referenceButton(r,i)] : []) : [];
@@ -242,6 +244,10 @@ function Message(p: Props) {
           <summary>근거 출처 · {documents.size>0 && <>파일 {documents.size}개 · </>}근거 {references.length}곳</summary>
           {references}
         </details>)}
+        {!!missingFiles.length && <div className="context-sources attachment-originals">
+          <small>답변에 출처 번호가 없는 첨부 파일 · 원문 확인</small>
+          {missingFiles.map(i=>referenceButton(t.refs[i],i))}
+        </div>}
         {!!uncited.length && <details className="context-sources">
           <summary>답변에 인용되지 않은 선택 자료 · {uncited.length}건</summary>
           {uncited}

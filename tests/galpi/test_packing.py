@@ -361,6 +361,8 @@ def test_repeated_source_does_not_fill_a_second_copy(store):
 
 
 @pytest.mark.parametrize(("brackets", "expected"), [
+    ("(S3·S4·S7·S8) 【S9】 （S5，S6）", {3,4,5,6,7,8,9}),
+    ("(S1·S65) (S4) [link](S1·S3)", set()),
     ("[ S4 ] [S1, S2] [S4]", {1, 2, 4}),
     ("[S3，S7 – S10，S3]", {3, 7, 8, 9, 10}),
     ("[S1—S32, S33-S64]", set(range(1, 65))),

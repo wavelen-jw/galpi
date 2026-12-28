@@ -17,6 +17,14 @@ export function citedNumbers(answer: string, available = Number.MAX_SAFE_INTEGER
   return numbers;
 }
 
+// Offer only a file handle delivered for a current attachment. Its presence
+// does not mean that the model used it or that it supports a particular claim.
+export function uncitedFiles(ids:readonly string[],refs:ReadonlyArray<{source:string;location:string}>,cited:Set<number>) {
+  const remaining=new Set(ids);
+  for (const n of cited) if (refs[n-1]) remaining.delete(refs[n-1].source);
+  return refs.flatMap((r,i)=>r.location==="file" && r.source.startsWith("D") && remaining.delete(r.source) ? [i] : []);
+}
+
 // Project supplied source handles out of report prose and table cells. Never
 // change the saved answer, code, escaped examples, URLs or Markdown links.
 export function reportCopy(text:string, available:number) {
@@ -88,7 +96,7 @@ export function answerView(text:string, available:number) {
 }
 
 // Display only. Keep the answer, downloads and future-turn authority unchanged.
-export function displayCitations(text:string, refs:ReadonlyArray<{source:string;location:string}>) {
+export function displayCitations(text:string, refs:ReadonlyArray<{source:string;location:string}>, invalid?:()=>void) {
   if (!refs.length || !/[【(（]\s*S|\|\s*S\d+\s*\(line /i.test(text)) return text;
   let fence="", column=-1;
   return text.split("\n").map((line, i, lines)=>{
@@ -122,7 +130,9 @@ export function displayCitations(text:string, refs:ReadonlyArray<{source:string;
         const label=corner||round||wide;
         if (!label) return token;
         const numbers=citedNumbers("["+label+"]",refs.length);
-        return numbers.size && [...numbers].every(n=>refs[n-1]?.source) ? "["+label+"]" : token;
+        if (numbers.size && [...numbers].every(n=>refs[n-1]?.source)) return "["+label+"]";
+        invalid?.();
+        return token;
       });
   }).join("\n");
 }

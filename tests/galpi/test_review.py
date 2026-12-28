@@ -213,3 +213,11 @@ def test_review_does_not_mask_real_paragraph_edge_spacing():
     assert hwpx_edge_spaces(doc(review + run("교육 38명"))) == original
     spaced = hwpx_edge_spaces(doc(review + run(" 교육 38명")))
     assert compare_spaces(original, spaced) == dict(lines=1, before=0, after=1)
+
+
+def test_document_diagnostics_preserve_real_limits_only():
+    from galpi.backend.materials import model_warnings
+
+    warnings = ["preview_incomplete_body_used", "hwpx_detected_by_content", "review_metadata_incomplete"]
+    assert model_warnings(warnings) == ["review_metadata_incomplete"]
+    assert len(warnings) == 3

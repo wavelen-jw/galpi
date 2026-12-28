@@ -793,6 +793,12 @@ def _text_spacing(raw, rows):
     return {"join": "\n", "before_block": gaps, "suffix": raw[pos:]}
 
 
+def model_warnings(warnings):
+    # The HWPX preview can be shorter than the extracted body. This is a
+    # diagnostic of the preview, not a reason to qualify the body as partial.
+    return [w for w in warnings if w not in {"preview_incomplete_body_used", "hwpx_detected_by_content"}]
+
+
 def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, select=None):
     """Keep originals addressable. Budget the serialised textual references in bytes."""
     s = db.execute(
@@ -817,6 +823,7 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
     parts = []
     if model_view:
         info["format"] = document_format(db, sid, s["name"], info["warnings"])
+        info["warnings"] = model_warnings(info["warnings"])
         if getattr(store,"common",False):
             from galpi.editions import family, signals
             info.update(signals(family(db, owner, sid, approved=True),sid))

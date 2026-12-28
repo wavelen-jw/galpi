@@ -98,3 +98,16 @@ test("report copy removes supplied citations throughout a table and narrative",(
   assert.equal(reportCopy(literal,3),literal);
   assert.equal(reportCopy(input,0),input);
 });
+
+import { uncitedFiles, citedNumbers } from "../web/citations.ts";
+test("only offer delivered, uncited attachment versions as originals",()=>{
+  const refs=["D2","D3","D4"].flatMap(source=>["file","p"].map(location=>({source,location})));
+  const ids=["D2","D3","D5"];
+  assert.deepEqual(uncitedFiles(ids,refs,new Set()),[0,2]);
+  assert.deepEqual(uncitedFiles(ids,refs,new Set([2])),[2]);
+  let invalid=false;
+  const text=displayCitations("(S2·S4) (S1·S7)",refs,()=>{invalid=true;});
+  assert.deepEqual([...citedNumbers(text,refs.length)],[2,4]);
+  assert.equal(invalid,true);
+  assert.deepEqual(uncitedFiles(ids,refs,citedNumbers(text,refs.length)),[]);
+});
