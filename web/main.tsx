@@ -343,15 +343,25 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   };
   const req = React.useCallback(async (path: string, method = "GET", body?: unknown, home = storage, signal?:AbortSignal) => {
     const moving=method==="PUT"&&/^\/files\/[^/]+\/workspace$/.test(path);
+    // Bound metadata reads, including response bodies. Never automatically replay a write.
+    const libraryRead=(method==="GET" && (/^\/files\/[^/]+\/(versions|index)$/.test(path) ||
+      path==="/workspace-bin" || path.startsWith("/workspace-hub?"))) ||
+      (method==="POST" && (path.startsWith("/account/library/") || /^\/files\/[^/]+\/versions\/compare$/.test(path)));
+    const deadline=signal ?? (moving || libraryRead ? AbortSignal.timeout(20000) : undefined);
+    const failure=(error:unknown):never=>{
+      if(libraryRead && deadline?.reason?.name==="TimeoutError")
+        throw Error("파일 정보를 불러오는 데 시간이 걸립니다. 잠시 후 다시 시도하세요.",{cause:error});
+      throw error;
+    };
     const r = await fetch(apiFor(home) + path, {
-      signal:signal ?? (moving || path==="/account/library/page" ? AbortSignal.timeout(20000) : undefined),
+      signal:deadline,
       method,
       headers: {
         ...auth,
         "Content-Type": "application/json",
       },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }).catch(failure);
     if (!r.ok) {
       if (r.status===503 && (await r.clone().json().catch(()=>null))?.detail==="storage_unavailable")
         throw Error("저장소에 연결하지 못했습니다. 잠시 후 처리 결과를 확인해 주세요.");
@@ -388,7 +398,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if (r.status === 404) throw Error("요청한 대화 또는 자료를 찾을 수 없습니다.");
       throw Error("요청을 완료하지 못했습니다 (" + r.status + "). 다시 시도해 주세요.");
     }
-    return r.json();
+    return r.json().catch(failure);
   }, [storage, demo?.enabled, auth]);
   const act = async (fn: () => Promise<unknown>) => {
     E("");

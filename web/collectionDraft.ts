@@ -25,17 +25,19 @@ export function collectionDrafts(account?:string|null){
     get current(){return current;},
     save(value?:CollectionDraft){
       current=value;
-      if(!account)return;
+      if(!account)return false;
       try{
-        if(!value||value.mail){sessionStorage.removeItem(key);return;}
+        if(!value||value.mail){sessionStorage.removeItem(key);return !value;}
         const {manual,...fields}=value;
         const saved=manual instanceof File
           ? {...fields,reselect:fields.choice==="manual"?manual.name:undefined}
           : {...fields,manual:manual && {id:manual.id,name:manual.name,version:manual.version}};
         sessionStorage.setItem(key,JSON.stringify(saved));
+        return true;
       }catch{
         // Do not resurrect an older snapshot after a quota failure.
         try{sessionStorage.removeItem(key);}catch{/* Memory only. */}
+        return false;
       }
     },
   };

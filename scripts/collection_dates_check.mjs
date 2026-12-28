@@ -45,3 +45,23 @@ test("collection drafts are isolated and retain only a file reference after refr
   file.save();
   assert.equal(collectionDrafts("a").current,undefined);
 });
+
+test("storage failure keeps the current collection in memory and invalidates the old copy",t=>{
+  if(!("sessionStorage" in globalThis)){globalThis.sessionStorage=undefined;t.after(()=>{delete globalThis.sessionStorage;});}
+  const storage=new Map();
+  let full=false;
+  t.mock.property(globalThis,"sessionStorage",{
+    getItem:key=>storage.get(key),removeItem:key=>storage.delete(key),
+    setItem(key,value){if(full)throw new Error("quota");storage.set(key,value);},
+  });
+  const draft=collectionDrafts("owner");
+  const fields={choice:"",text:"첫 기관",openAi:false,requestId:""};
+  assert.equal(draft.save(fields),true);
+  full=true;
+  assert.equal(draft.save({...fields,text:"둘째 기관"}),false);
+  assert.equal(draft.current.text,"둘째 기관");
+  assert.equal(collectionDrafts("owner").current,undefined);
+  full=false;
+  assert.equal(draft.save(draft.current),true);
+  assert.equal(collectionDrafts("owner").current.text,"둘째 기관");
+});
