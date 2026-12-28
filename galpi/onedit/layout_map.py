@@ -116,6 +116,63 @@ def named_values(values):
     return result
 
 
+def _release_row_space(p):
+    """Release only the removed paragraph's measured space in a full-width row."""
+    cell = next(p.iterancestors("{*}tc"), None)
+    if cell is None or cell.get("protect", "0") != "0":
+        return
+    table = next(cell.iterancestors("{*}tbl"), None)
+    if table is None or table.get("lock", "0") != "0" or table.get("colCnt") != "1":
+        return
+    size = table.find("{*}sz")
+    row = cell.find("{*}cellSz")
+    if size is None or row is None or size.get("heightRelTo") != "ABSOLUTE" or size.get("protect") != "0":
+        return
+    if any(span.get("rowSpan") != "1" for span in table.iter("{*}cellSpan")):
+        return
+    segments = p.findall("{*}linesegarray/{*}lineseg")
+    amount = sum(int(s.get("vertsize", "0")) + int(s.get("spacing", "0")) for s in segments)
+    heights = [int(n.get("height", "0")) for n in (row, size)]
+    if 0 < amount < min(heights):
+        for node, height in zip((row, size), heights):
+            node.set("height", str(height - amount))
+        anchor = next(table.iterancestors("{*}p"), None)
+        if anchor is not None:
+            for cache in anchor.findall("{*}linesegarray"):
+                anchor.remove(cache)
+
+
+def _remove_unused(p, first, last):
+    parent = p.getparent()
+    if (parent is not first.getparent() or p.get("pageBreak") == "1" or
+            p.get("columnBreak") == "1" or len(parent.findall("{*}p")) <= 1):
+        return False
+    controls = p.findall("{*}run/{*}ctrl")
+    if controls:
+        # A closing marker can share the last populated paragraph only if it
+        # closes this group's editable field and we cross no other content.
+        if len(controls) != 1 or p.getprevious() is not last:
+            return False
+        end = controls[0].find("{*}fieldEnd")
+        begin = first.findall("{*}run/{*}ctrl/{*}fieldBegin")
+        if (end is None or len(begin) != 1 or not begin[0].get("id") or
+                end.get("beginIDRef") != begin[0].get("id")):
+            return False
+        last.findall("{*}run")[-1].append(controls[0])
+    _release_row_space(p)
+    parent.remove(p)
+    return True
+
+
+def _value_with_wrapper(info, text):
+    # Parentheses are often the only separator between adjacent borderless cells.
+    sample = info["sample"].strip()
+    if (info["hint"] == "전화형" and sample.startswith("(") and sample.endswith(")")
+            and sample.count("(") == sample.count(")") == 1 and re.fullmatch(r"[0-9-]{8,19}", text.strip())):
+        return "(" + text.strip() + ")"
+    return text
+
+
 def apply(root, section, slots, values, used, pending, remaining):
     groups = {}
     for p, info in targets(root, section):
@@ -143,17 +200,15 @@ def apply(root, section, slots, values, used, pending, remaining):
                 lines.pop()
         remaining[0] -= len(value)
         check(remaining[0] >= 0 and len(lines) <= 500, "editor_size", 413)
-        first_parent = nodes[0][0].getparent()
+        first = nodes[0][0]
         body_styles = {info["hint"]: runs[0].get("charPrIDRef")
                        for p, info in nodes if (runs := p.findall("{*}run")) and info["hint"] in ("소제목형", "문자")}
         for i,(p,info) in enumerate(nodes):
             # Repeated destinations are successive paragraphs. A missing value
             # never falls back to the template's old name, date or phone number.
             runs = p.findall("{*}run")
-            if i >= len(lines) and i and key != "비우기" and not p.findall("{*}run/{*}ctrl") and not p.get("pageBreak")=="1":
-                parent = p.getparent()
-                if len(parent.findall("{*}p")) > 1 and parent is first_parent:
-                    parent.remove(p)
+            if i >= len(lines) and i and key != "비우기":
+                if _remove_unused(p, first, nodes[max(0, len(lines)-1)][0]):
                     continue
             for cached in p.findall("{*}linesegarray"):
                 p.remove(cached)
@@ -175,7 +230,7 @@ def apply(root, section, slots, values, used, pending, remaining):
                 texts[0].text = prefix
                 texts[min(1,len(texts)-1)].text += parts[0]
             else:
-                texts[0].text = ("- " if key == "부제" and info["hint"] == "불릿형" and parts[0] else "") + parts[0]
+                texts[0].text = ("- " if key == "부제" and info["hint"] == "불릿형" and parts[0] else "") + _value_with_wrapper(info, parts[0])
             if len(parts) > 1:
                 # Preserve the outer field delimiters once around the whole replacement.
                 tail = p.findall("{*}run/{*}ctrl/{*}fieldEnd")

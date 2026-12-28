@@ -140,3 +140,40 @@ def test_native_preview_member_pages_with_repeated_cell_text(browsers, site, tmp
             assert not set(cells).intersection(boxes)
             assert items[-1]["id"] in boxes
     assert c.get(LUNA+"/files/"+source+"/download").content==raw
+
+
+def test_repeated_cell_releases_only_removed_line_height():
+    from lxml import etree
+    raw = package('<p><run><tbl colCnt="1"><sz heightRelTo="ABSOLUTE" height="5000" protect="0"/>'
+                  '<tr><tc><cellAddr rowAddr="0" colAddr="0"/><cellSpan rowSpan="1"/><cellSz height="5000"/>'
+                  '<subList><p><run><t>첫째</t></run></p><p><run><t>둘째</t></run>'
+                  '<linesegarray><lineseg vertsize="1000" spacing="300"/></linesegarray></p></subList>'
+                  '</tc></tr></tbl></run><linesegarray/></p>')
+    for body, height in (("새 안내","3700"), ("새 안내\n추가","5000"), ("첫 줄\n두 줄\n세 줄","5000")):
+        data, _ = render(raw, "## 공지\n\n"+body, slots={"P0_1":"본문","P0_2":"본문"})
+        root = etree.fromstring(ZipFile(BytesIO(data)).read("Contents/section0.xml"))
+        assert root.find(".//sz").get("height")==root.find(".//cellSz").get("height")==height
+        assert [x.text for x in root.findall(".//t")]==body.splitlines()
+
+
+def test_shrinking_field_keeps_paired_marker_and_explicit_breaks():
+    from lxml import etree
+    for attrs, ref, count in [("", "1", 1), ('columnBreak="1"', "1", 2),
+                              ('pageBreak="1"', "1", 2), ("", "2", 2)]:
+        raw = package('<p><run><ctrl><fieldBegin type="CLICK_HERE" editable="1" id="1"/></ctrl>'
+                      '<t>첫째</t></run></p><p '+attrs+'><run><t>둘째</t><ctrl>'
+                      '<fieldEnd beginIDRef="'+ref+'"/></ctrl></run></p>')
+        data, _ = render(raw,"## 공지\n\n안내",slots={"P0_0":"본문","P0_1":"본문"})
+        root = etree.fromstring(ZipFile(BytesIO(data)).read("Contents/section0.xml"))
+        assert len(root.findall("p"))==count
+        assert len(root.findall(".//fieldEnd"))==len(root.findall(".//fieldBegin"))==1
+        assert "".join(root.itertext())=="안내"
+
+
+def test_contact_wrapper_follows_original_slot():
+    for old, new, expected in [("(000-000-0000)", "000-123-1234", "(000-123-1234)"),
+                               ("000-000-0000", "000-123-1234", "000-123-1234"),
+                               ("(000-000-0000)", "(000-123-1234)", "(000-123-1234)")]:
+        raw = package("<p><run><t>"+old+"</t></run></p>")
+        data, _ = render(raw,"문의: "+new,slots={"P0_0":"문의"})
+        assert "<t>"+expected+"</t>" in ZipFile(BytesIO(data)).read("Contents/section0.xml").decode()
