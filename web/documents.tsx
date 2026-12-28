@@ -1,3 +1,4 @@
+import {pressDraft, pressLayoutRequested} from "./pressRelease";
 import {localTime} from "./versionLabel";
 import {editorFeatures,editorSandbox} from "./editorFrame";
 import {canPrepareEditor} from "./editorResources";
@@ -1500,10 +1501,12 @@ function DocumentChooser({ d }: { d: Control }) {
   if (skills || typeof d.chooser==="object" || d.chooser==="newSkill" || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary key={typeof d.chooser==="object"?d.chooser.skill:String(d.chooser)} auth={d.auth} pick={d.compose} files={d.writingFiles}
     detailKey={typeof d.chooser==="object"?d.chooser.skill:undefined}
     resumeKey={d.chooser==="newSkill"?"new":d.chooser==="studio"?d.trialOrigin?.key:undefined}
-    openTrial={({chat,turn},key)=>{
+    openTrial={({chat,turn,template},key)=>{
+      const press=turn.receipts?.some(r=>r.writingSkill?.style==="press") && pressLayoutRequested(turn.question,"manual") ? pressDraft(turn):undefined;
       d.rememberTrial({chat,key});
       showSkills(false);d.choose(false);
-      void d.openWorkspace({answer:turn.answer,id:turn.id,refs:turn.refs,openDirect:true},chat);
+      if(template){void d.openWorkspace({id:template.id,name:template.name,template,from:turn},chat);return;}
+      void d.openWorkspace({answer:turn.answer,id:turn.id,refs:turn.refs,press,openDirect:true},chat);
     }}
     weekly={d.chooser==="weekly"} download={d.saveMarkdown} open={(id,name)=>void d.open({id,name})}
     back={skills?()=>showSkills(false):undefined} close={()=>{showSkills(false);d.choose(false);}}

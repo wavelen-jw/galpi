@@ -169,11 +169,12 @@ def _skill(db, item, result):
         # Only the declared reference is compared. No connector lookup or credentials.
         ref = (("필수" if connection["required"] else "선택") + " · " + connection["purpose"]
                + " · " + connection["id"]) if connection else ""
-        return {"출력 형식": meta.get("outputType", ""), "태그": " · ".join(meta.get("tags", [])), "자료원": ref}
+        return {**({"한/글 서식": "보도자료"} if meta.get("documentStyle") == "press" else {}),
+                "출력 형식": meta.get("outputType", ""), "태그": " · ".join(meta.get("tags", [])), "자료원": ref}
 
     before, after = metadata(old), metadata(new)
-    for label in before:
-        _field(result, label, before[label], after[label])
+    for label in before | after:
+        _field(result, label, before.get(label, ""), after.get(label, ""))
     _materials(db, result, old_files, new_files)
 
 

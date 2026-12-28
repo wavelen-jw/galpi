@@ -3,6 +3,7 @@ import type {HostAccess} from "./onedit";
 import "./skillMarket.css";
 
 export type MarketFields = {
+  documentStyle?:"press";
   tags?:string[];
   outputType?:string;
   connection?:{id:string;purpose:string;required:boolean};
@@ -10,8 +11,8 @@ export type MarketFields = {
 type Source = {id:string;name:string;host:string};
 type Sources = {key:string;items:Source[];error?:boolean};
 
-export function normalizedMarket({tags,outputType,connection}:MarketFields):MarketFields {
-  return {
+export function normalizedMarket({tags,outputType,connection,documentStyle}:MarketFields):MarketFields {
+  return {documentStyle,
     tags:[...new Set(tags?.map(t=>t.trim()).filter(Boolean))],
     outputType:outputType?.trim()??"",
     connection:connection && {id:connection.id, purpose:connection.purpose.trim(), required:connection.required},
@@ -56,7 +57,7 @@ export function MarketEditor({auth,value,onChange,model,workspace=""}:{
 }) {
   const {tags=[],outputType="",connection}=value;
   const catalog=useMarketSources(auth,model??auth.apiRoot.match(/^\/work\/([^/]+)\/api$/)?.[1],workspace,true);
-  const change=(patch:Partial<MarketFields>)=>onChange({tags,outputType,connection,...patch});
+  const change=(patch:Partial<MarketFields>)=>onChange({...value,tags,outputType,connection,...patch});
   const source=catalog.items.find(s=>s.id===connection?.id);
   return <section className="market-editor">
     <div className="market-categories">

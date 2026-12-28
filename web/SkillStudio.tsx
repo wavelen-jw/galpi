@@ -15,10 +15,11 @@ import {StudioHistory} from "./StudioHistory";
 import {studioRun, getStudioData} from "./studioRun";
 import {Icon, Modal} from "./ui";
 import type {WritingFiles} from "./WritingSkills";
+import {TemplateShelf} from "./TemplateShelf";
 import "./skillStudio.css";
 
 export type StudioOptions={model:string; models:ModelInfo[];account:string};
-type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:(SkillPin & {owned?:boolean})[];
+type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:(SkillPin & {owned?:boolean;starterPrompt?:string})[];
   original?:Skill;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
 type SkillPin=Pick<PersonalSummary,"key"|"sha256"|"title">;
 const pin=({key,sha256,title}:SkillPin)=>({key,sha256,title});
@@ -32,13 +33,14 @@ type Snapshot={base?:string;model:string;trialModel:string;request:string;materi
 type Book={revision:string;snapshot?:Snapshot;saved?:Snapshot};
 const reference=(r:Trial["result"]):SavedResult|undefined=>r && {...r,answer:link(r.answer),control:link(r.control)};
 const body=(d:Draft)=>d.rules.map(ruleText).join("\n").trim();
-const metadata=(s?:Skill):MarketFields=>({tags:s?.tags,outputType:s?.outputType,connection:s?.connection});
+const metadata=(s?:Skill):MarketFields=>({documentStyle:s?.documentStyle,tags:s?.tags,outputType:s?.outputType,connection:s?.connection});
 type Task="create"|"trial"|"saving"|"loading";
 
 export function SkillStudio({auth,files,options,catalog,original,back,saved,openTrial}:Props) {
   const {models,account}=options;
   const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
-  const [trialModel,chooseTrial]=useState(model);
+  const [trialModel,chooseTrial]=useState(()=>models.find(m=>m.id==="luna")?.id??model);
+  const starter=catalog.find(s=>s.key==="press-release")?.starterPrompt;
   const [request,describe]=useState("");
   const [turns,select]=useState<SelectedTurn[]>([]);
   const [skills,include]=useState<SkillPin[]>(original?[pin(original)]:[]);
@@ -267,8 +269,23 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         <h3 ref={review} tabIndex={-1}>지침 검토와 편집</h3>
         <p>근거를 확인하고 일회성 조건, 실명, 수치와 철회한 요청은 지워 주세요.</p>
         <fieldset className="skill-form" disabled={locked}>
+          {!original && starter && !fields.prompt && !draft.title && !draft.description &&
+            <button className="secondary" type="button" onClick={()=>{
+              edit({title:"나의 보도자료",description:"정책 변화와 성과를 언론에 알리는 보도자료 작성",
+                rules:starter.split(/\n(?=## )/).map(text=>({text,refs:[]})),sources:{}});
+              setExpand(false);
+              setMarket({...market,documentStyle:"press"});changed();
+            }}>보도자료 지침으로 시작</button>}
           <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
             change={patch=>{edit({...draft,...patch});changed();}}/>
+          <label>한/글 서식
+            <select aria-label="한/글 서식" value={market.documentStyle??""} onChange={e=>{
+              setMarket({...market,documentStyle:e.target.value==="press"?"press":undefined});changed();
+            }}>
+              <option value="">일반 문서</option><option value="press">보도자료</option>
+            </select>
+          </label>
+          {market.documentStyle==="press" && <small>선택한 모델이 한 번에 집필합니다. 온편집에서 발표 정보와 담당자 표를 확인하고 수정할 수 있습니다.</small>}
           <MarketEditor auth={auth} value={market} model={trialModel} workspace={files.workspace} onChange={value=>{
             if(value.connection?.id!==market.connection?.id)setSelection(undefined);
             setMarket(value);changed();
@@ -287,6 +304,10 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         </fieldset>
       </div>
       <div className="studio-test" ref={trialPanel} tabIndex={-1}>
+        <TemplateShelf key={JSON.stringify([account,files.workspace])} auth={auth} files={files} locked={locked}
+          open={trial.result?.answer?template=>void perform("loading",async()=>{
+            await checkpoint();openTrial({...trial.result!.answer!,template});
+          }):undefined}/>
         <SkillTrial model={trialModel} models={models} setModel={v=>{setSelection(undefined);chooseTrial(v);changed();}} turns={turns}
           account={account} auth={auth} workspace={files.workspace} connection={normalizedMarket(market).connection}
           selectedSource={selected} selectSource={pick=>setSelection(pick?{scope,pick}:undefined)}

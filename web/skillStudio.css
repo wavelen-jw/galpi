@@ -51,3 +51,9 @@
 .studio-history>div button { display:grid; width:100%; text-align:left; padding:7px 8px; border-bottom:1px solid var(--line); }
 .studio-history>div button:hover { background:var(--well); }
 .studio-history p { white-space:pre-wrap; }
+.template-shelf p { margin:8px 0; color:var(--sub); font-size:13px; line-height:1.6; word-break:keep-all; }
+.template-shelf .skill-form label.template-grid { display:flex; align-items:center; gap:8px; }
+.template-shelf input[type=file]::file-selector-button {
+  background:var(--well); border:1px solid var(--line); color:var(--strong);
+  border-radius:8px; padding:5px 10px; margin-right:10px; cursor:pointer;
+}

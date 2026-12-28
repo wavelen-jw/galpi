@@ -46,9 +46,9 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
      r.writingSkill.style === "public-report" && singleDocument(r.writingSkill))));
   const writing = turn.receipts?.find(r=>r.writingSkill && singleDocument(r.writingSkill))?.writingSkill;
   const methods = turn.receipts?.flatMap(r=>r.writingSkills || (r.writingSkill?.version ? [r.writingSkill] : [])) || [];
-  const press = writing?.key==="press-release" && pressLayoutRequested(turn.question,writing.selection);
+  const press = (writing?.style==="press" || writing?.key==="press-release") && pressLayoutRequested(turn.question,writing.selection);
   const title=useMemo(()=>documentTitle(body,d.topic,turn.question,writing?.title),[body,d.topic,turn.question,writing?.title]);
-  const templates = d.current.filter(f=>methods.some(m=>singleDocument(m) && m.key===f.method));
+  const templates = d.current.filter(f=>f.method.startsWith("document") || methods.some(m=>singleDocument(m) && m.key===f.method));
   function draft() {
     const paper=pressDraft(turn);
     const choice=d.layoutSource;
@@ -78,10 +78,10 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
     turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(singleDocument);
   const copies = templates.filter(f=>f.method!=="press-release" || press).map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
-    onClick={()=>d.openTemplate(f,turn)}>사본 열기 · {f.name} v{f.version}</button>);
+    onClick={()=>d.openTemplate(f,turn)}>{f.method==="document-grid"?"표 빈칸과 표시 채우기":f.method==="document"?"서식에 채우기":"사본 열기"} · {f.name} v{f.version}</button>);
   const format = !active && <>
     {copies.length>1 ? <details className="template-picker">
-      <summary>저장된 문서 사본 열기 · {copies.length}개</summary>
+      <summary>내 한/글 서식 · {copies.length}개</summary>
       {copies}
     </details> : copies}
   </>;
@@ -328,7 +328,11 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
               <p>{recovery.originalName?"복원 후 저장하면 원본과 별도인 새 파일이 생깁니다.":"임시본을 열어도 정식 저장본은 바뀌지 않습니다."} 실행 취소 기록은 복원되지 않습니다.</p>
               {staged&&<p>승인하면 보관한 개인 복구본으로 전환합니다. 취소하면 현재 작업본으로 돌아갑니다.</p>}
             </> :
-              r.plan.template ? <p>등록한 HWPX의 내용을 그대로 복사합니다. 이전 문구가 남아 있는지 확인하세요.
+              r.plan.mapping ? <>
+                <p>답변에서 채운 항목 · {r.plan.mapping.filled.join(" · ")}</p>
+                {r.plan.mapping.pending.length>0 && <p className="doc-warning">표시를 그대로 둔 항목 · {r.plan.mapping.pending.join(" · ")}</p>}
+                <p>표시한 위치만 채웠습니다. 빠진 내용과 기존 문구를 확인하세요. 저장하면 별도 문서가 됩니다.</p>
+              </> : r.plan.template ? <p>등록한 HWPX의 내용을 그대로 복사합니다. 이전 문구가 남아 있는지 확인하세요.
               {r.turn && " 대화의 작성안은 왼쪽에 유지됩니다."} 처음 저장하면 원본과 분리됩니다.</p> : <p>
               온편집이 원본을 검사한 후 편집용 사본으로 엽니다.{" "}
               {r.plan.file.format === "hwp"

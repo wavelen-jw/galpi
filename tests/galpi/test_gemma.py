@@ -107,6 +107,17 @@ def test_member_editor_routes(site, monkeypatch, tmp_path):
             send(client,path,"선택 범위만 수정",model=spec.id,auto_tools=True,writing_mode="auto")
             assert client.get(path).json()["turns"][-1]["answer"] == "수정 결과"
             assert "private-state" not in str(author.inputs)
+            for auto in (False, True):
+                path = _thread(client, api)
+                before = len(author.inputs)
+                author.replies = ([action("writing_method","press",method="press-release")] if auto else []) + ["## 새 소식\n\n발표 내용"]
+                opts = dict(writing_mode="auto") if auto else dict(onedit=selected("press-release"))
+                send(client,path,"보도자료 작성",model=spec.id,auto_tools=True,**opts)
+                result = client.get(path).json()["turns"][-1]
+                assert result["answer"] == "## 새 소식\n\n발표 내용" and not result.get("initialDraft")
+                assert result["receipts"][-1]["writingSkill"]["singlePass"]
+                assert len(author.inputs) - before == 1 + int(auto)
+                assert "## 출력 서식" in str(author.inputs[-1])
         assert len(posts) == 6
         work.state.store.document_editor = False
         author.replies = [DRAFT,"must not fall back"]

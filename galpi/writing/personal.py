@@ -83,6 +83,7 @@ class Save(Payload):
     emails: list[str] = Field(default_factory=list)
     attachments: list[Asset] = Field(default_factory=list, max_length=MAX_MATERIALS)
     tags: list[Annotated[str, Field(min_length=1, max_length=24)]] = Field(default_factory=list, max_length=8)
+    documentStyle: Literal["press"] | None = None
     outputType: str = Field(default="", max_length=40)
     connection: Connection | None = None
 
@@ -262,6 +263,7 @@ def _summary(row, owned) -> dict:
                 owned=owned, added=added, audience=row["audience"], sha256=row["pin"],
                 automatic=bool(row["automatic"] and (owned or added)),
                 removed=bool(row["removed"]), updatedEdition=bool(accepted and not added),
+                **({"documentStyle": "press"} if meta.get("documentStyle") == "press" else {}),
                 tags=meta.get("tags", []), outputType=meta.get("outputType", ""),
                 **({"connection": meta["connection"]} if meta.get("connection") else {}),
                 attached=bool(row["attached"]),
@@ -422,8 +424,8 @@ def _save(db, owner, data, *, copy_from=None):
     # Keep the recipient's previous pin as a review marker only. Visibility
     # is still checked from the current audience before returning any fields.
     db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (key,))
-    if data.tags or data.outputType or data.connection:
-        meta = data.model_dump(include={"tags", "outputType", "connection"}, exclude_none=True)
+    if data.documentStyle or data.tags or data.outputType or data.connection:
+        meta = data.model_dump(include={"documentStyle", "tags", "outputType", "connection"}, exclude_none=True)
         meta["tags"] = list(dict.fromkeys(data.tags))
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (_MARKET+key, dump(meta)))
     elif data.key:
@@ -484,7 +486,7 @@ def _action(db, owner, name, d):
     request = model.model_validate(d)
     item = _read(db, owner, request.key, request.sha256)
     if name == "personal-copy":
-        fields = {key: item[key] for key in ("title", "description", "tags", "outputType", "connection") if key in item}
+        fields = {key: item[key] for key in ("title", "description", "tags", "documentStyle", "outputType", "connection") if key in item}
         fields["prompt"] = _content(db, item)["prompt"]
         return _save(db, owner, Save.model_validate(fields), copy_from=item)
     if isinstance(request, Automatic) and (item["owned"] or item["added"]):
@@ -725,5 +727,6 @@ def bind(db, owner, spec, query, selection, *, original="", matches=None, includ
     item = check(db, owner, spec, selection)
     guide = _guide(db, _content(db, item)["prompt"], _assets(db, item), query, original, matches,
                    included=included)
-    return guide, dict(kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
+    return guide, dict(**({"style": "press", "singlePass": True} if item.get("documentStyle") == "press" else {}),
+                       kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
                        selection=selection, deliveredSha256=digest(guide.encode()))

@@ -177,6 +177,9 @@ class Bridge(Policy):
             return checkpoints.attach(db,s,d)
         if name=='checkpoint-place':
             return checkpoints.change_scope(db,s,d)
+        if name == 'template-open':
+            from .template_fill import download
+            return download(self.store, db, s, d)
         if name=='checkpoint-open':
             return checkpoints.download(db,s,d)
         if name=='close':

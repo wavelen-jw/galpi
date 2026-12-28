@@ -15,6 +15,8 @@ export const friendly: Record<string, string> = {
   editor_writing_library: "기본 작성 스킬을 확인하지 못했습니다. 다른 문서 작업은 계속할 수 있습니다.",
   editor_skill_draft_missing: "선택한 대화를 이 모델로 보낼 수 없습니다. 대화·업무공간·전송 권한을 확인하세요.",
   editor_writing_empty: "저장할 작성법의 내용을 확인하세요.",
+  editor_template_slots: "연결할 표시가 없습니다. 문단이나 표 셀에 {{제목}}, {{전체}} 또는 답변과 같은 항목명을 한 글자 모양으로 입력하세요.",
+  editor_template_paragraph: "여러 문단이 들어갈 위치는 다른 개체나 문구 없이 별도 문단에 표시하세요.",
   editor_template: "내용을 비운 편집 가능한 HWPX 파일을 선택하세요.",
   editor_template_gone: "서식 연결이나 원본 판본이 바뀌었습니다. 업무공간에서 판본을 확인하세요.",
   editor_template_save: "서식 사본을 먼저 저장한 뒤 새 문서에서 작업하세요.",

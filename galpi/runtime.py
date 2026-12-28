@@ -29,7 +29,7 @@ from .sources import Library
 from .writing.lookup import Lookup, check_selection
 from .writing import stages, catalog
 from .writing.editor import edit_draft
-from .writing.profiles import REPORT, REVISION, ATTACHMENT, draft_key
+from .writing.profiles import REPORT, REVISION, ATTACHMENT, draft_key, author_guide
 
 
 # A selected aggregate already has an immutable source. External research
@@ -563,6 +563,10 @@ class Run(engine.Run):
         if writing:
             writing.system_draft = self.system_draft
             if self.system_draft and writing.methods:
+                if "press-release" in writing.methods:
+                    press = writing.methods["press-release"]
+                    size = limits(config.get("draft_press-release", author_guide(press))) + limits(config.get("format_press-release", press["principles"]))
+                    writing.reserve = max(writing.reserve, 1024 + size)
                 for key in [*(draft_key(k) for k in writing.methods), "revision_guide"]:
                     if key in config:
                         writing.reserve = max(writing.reserve, 1024 + limits(config[key]))
@@ -660,7 +664,7 @@ class Run(engine.Run):
                            config=self.config)
         if proof:
             plan.record(proof)
-        context["guide"] = plan.content
+        context["guide"] = plan.writing
         return plan
 
     def view(self):
@@ -705,6 +709,8 @@ class Run(engine.Run):
                 from .writing.personal import manual
                 context["guide"], proof = manual(self.evidence, context["writing"], self.row["question"])
                 context["writing"].update(proof)
+                if proof.get("style") == "press" and stages.local_edit(self.row["question"]):
+                    context["writing"]["delivery"] = "revision"
             if "_trial" in context:
                 from .writing.personal import trial
                 context["guide"], context["_review"] = trial(
@@ -780,10 +786,22 @@ class Run(engine.Run):
                     return self.writing.plans.get(proof["key"])
         return self.document_plan
 
+    def press_author(self, items):
+        proof = (getattr(self.params, "onedit", None) or {}).get("writing", {})
+        if self.writing:
+            applied = self.writing.deliveries(items)
+            if applied:
+                if len(applied) != 1:
+                    return False
+                proof = next(iter(applied.values()))
+        return bool(proof) and proof.get("style") == "press" and proof.get("delivery") not in ("revision", "multiple")
+
     async def measure(self, items, caps, bound, *, formatting=False):
         if formatting and (self.managed or getattr(self.store, "document_editor", None)):
             # The per-turn adapter copy keeps author-only additions out of editing.
             self.provider.instructions = self.common_guide
+        elif self.managed and self.press_author(items):
+            self.provider.instructions = self.common_guide if self.evidence.refs or not self.conditional_citations else self.base_guide
         elif self.conditional_citations:
             guide = self.common_guide if self.evidence.refs else self.base_guide
             self.provider.instructions = guide + self.instruction_suffix
@@ -837,6 +855,8 @@ class Run(engine.Run):
             from .onedit.weekly import excerpted_submissions
             self.weekly_excerpts = excerpted_submissions(items, manual["submissions"])
         plan = self.author_plan(items)
+        if plan and plan.single_pass:
+            plan = None  # Stream and persist the selected author’s answer directly.
         if plan and not self.drafting:
             await self.emit("phase", "policy_content")
         self.drafting = bool(plan)

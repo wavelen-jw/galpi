@@ -1,0 +1,193 @@
+"""Generate a new editable HWPX from explicit text slots. Never modify a saved file."""
+from copy import deepcopy
+from io import BytesIO
+import re
+from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
+
+from fastapi import HTTPException, Response
+from lxml import etree
+
+from ..backend.store import digest
+from .policy import check, ms, record
+
+SLOT = re.compile(r"\{\{\s*([^{}\n]{1,64}?)\s*\}\}")
+FIELD = re.compile(r"^([^:：|]{1,64})[:：]\s*(.+)$")
+HEADING = re.compile(r"^#{1,6}\s+(.+)$")
+LIMIT = 30 * 1024 * 1024
+
+
+def fields(answer):
+    """Titles, section headings, label/value pairs and the complete visible answer."""
+    values, conflicts = {}, set()
+
+    def put(key, value):
+        key = key.strip()
+        if value.strip():
+            if key in values and values[key] != value.strip():
+                conflicts.add(key)
+            values[key] = value.strip()
+
+    lines = []
+    for line in answer.splitlines():
+        text = re.sub(r"\[S\d+\]", "", line).rstrip()
+        lines.append(re.sub(r"\*\*([^*]+)\*\*", r"\1", text))
+    headings = [(i, m[1]) for i, line in enumerate(lines) if (m := HEADING.match(line))]
+    title = next((i for i, line in enumerate(lines) if re.match(r"^#{1,2}\s+", line)), None)
+    for pos, (i, name) in enumerate(headings):
+        if i == title:
+            put("제목", name)
+        else:
+            end = headings[pos + 1][0] if pos + 1 < len(headings) else len(lines)
+            put(name, "\n".join(lines[i+1:end]))
+    for line in lines:
+        if m := FIELD.match(line.strip()):
+            put(m[1], m[2])
+        elif line.startswith("|") and line.endswith("|") and line.count("|") == 3:
+            key, value = line[1:-1].split("|")
+            if key.strip() and not re.fullmatch("[-: ]+", key):
+                put(key, value)
+    if title is not None:
+        i = title + 1
+        while i < len(lines) and not lines[i]:
+            i += 1
+        start = i
+        while i < len(lines) and lines[i].startswith("- "):
+            i += 1
+        if i > start and i < len(lines) and not lines[i]:
+            put("부제", "\n".join(line[2:] for line in lines[start:i]))
+        else:
+            i = start
+        put("본문", "\n".join(lines[i:]))
+    put("전체", "\n".join(lines))
+    return {k: v for k, v in values.items() if k not in conflicts}
+
+
+def _label_slots(root, values):
+    """Opt-in, unique two-cell label/value rows; no overwrites or merged-cell guesses."""
+    rows = {}
+    for tr in root.iter("{*}tr"):
+        cells = tr.findall("{*}tc")
+        if len(cells) != 2:
+            continue
+        addresses = [tc.find("{*}cellAddr") for tc in cells]
+        spans = [tc.find("{*}cellSpan") for tc in cells]
+        if (any(a is None or a.get("colAddr") != str(i) for i, a in enumerate(addresses))
+                or any(s is None or s.get("rowSpan") != "1" or s.get("colSpan") != "1" for s in spans)
+                or any(tc.find(".//{*}tbl") is not None for tc in cells)):
+            continue
+        key = "".join(t.text or "" for t in cells[0].iter("{*}t")).strip()
+        if not key or len(key) > 64 or "{" in key or "}" in key:
+            continue
+        rows.setdefault(key, []).append(cells[1])
+    for key, targets in rows.items():
+        if len(targets) != 1 or key not in values or len(values[key].splitlines()) != 1:
+            continue
+        target = targets[0]
+        if target.get("protect", "0") != "0" or target.get("header", "0") != "0":
+            continue
+        sub = target.find("{*}subList")
+        if sub is None or len(sub) != 1 or etree.QName(sub[0]).localname != "p":
+            continue
+        runs = sub[0].findall("{*}run")
+        if len(runs) != 1 or len(runs[0]) > 1:
+            continue
+        run = runs[0]
+        if not len(run):
+            t = etree.SubElement(run, run.tag[:-3] + "t")
+        else:
+            t = run[0]
+            if etree.QName(t).localname != "t" or len(t) or t.text:
+                continue
+        t.text = "{{" + key + "}}"
+
+
+def render(raw, answer, *, labels=False):
+    values = fields(answer)
+    used, pending = {}, set()
+    result = BytesIO()
+    total = 0
+    try:
+        with ZipFile(BytesIO(raw)) as src, ZipFile(result, "w") as dst:
+            names = src.namelist()
+            check(len(names) == len(set(names)) <= 2048 and "Contents/section0.xml" in names
+                  and sum(i.file_size for i in src.infolist()) <= 64 * 1024 * 1024, "editor_template", 422)
+            for info in src.infolist():
+                name = info.filename
+                check(info.compress_type in (ZIP_STORED, ZIP_DEFLATED) and not info.flag_bits & 1
+                      and not name.startswith("/") and ".." not in name.split("/") and "\\" not in name,
+                      "editor_template", 422)
+                data = src.read(info)
+                if re.fullmatch(r"Contents/section\d+\.xml", name):
+                    root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
+                    check(not root.getroottree().docinfo.doctype, "editor_template", 422)
+                    if labels:
+                        _label_slots(root, values)
+                    for t in list(root.iter("{*}t")):
+                        if len(t) or not t.text or "{{" not in t.text:
+                            continue
+                        if any(a.get("protect", "0") != "0" for a in t.iterancestors("{*}tc")):
+                            pending.update(m[1] for m in SLOT.finditer(t.text))
+                            continue
+
+                        def fill(m):
+                            nonlocal total
+                            key = m[1].strip()
+                            if key not in values:
+                                pending.add(key)
+                                return m[0]
+                            total += len(values[key])
+                            check(total <= 250000, "editor_size", 413)
+                            used[key] = values[key]
+                            return values[key]
+                        text = SLOT.sub(fill, t.text)
+                        if text == t.text:
+                            continue
+                        run = t.getparent()
+                        p = run.getparent() if run is not None else None
+                        check(p is not None and etree.QName(p).localname == "p", "editor_template", 422)
+                        for cached in p.findall("{*}linesegarray"):
+                            p.remove(cached)
+                        parts = text.splitlines() or [""]
+                        t.text = parts[0]
+                        if len(parts) > 1:
+                            # Only repeat a plain, dedicated paragraph. Never clone tables, controls or anchors.
+                            check(len(p) == len(run) == 1 and len(parts) <= 500
+                                  and etree.QName(run).localname == "run", "editor_template_paragraph", 422)
+                            for line in parts[1:]:
+                                sibling = deepcopy(p)
+                                sibling.set("id", "2147483648")
+                                sibling.set("pageBreak", "0")
+                                sibling.set("columnBreak", "0")
+                                sibling[0][0].text = line
+                                p.addnext(sibling)
+                                p = sibling
+                    data = etree.tostring(root, encoding="UTF-8", xml_declaration=True)
+                dst.writestr(deepcopy(info), data)
+                check(result.tell() <= LIMIT, "editor_size", 413)
+    except (BadZipFile, etree.XMLSyntaxError, ValueError, OSError, RuntimeError) as exc:
+        raise HTTPException(422, "editor_template") from exc
+    check(used, "editor_template_slots", 422)
+    check(result.tell() <= LIMIT, "editor_size", 413)
+    return result.getvalue(), dict(filled=list(used), pending=sorted(pending))
+
+
+def build(store, db, session, plan):
+    from . import templates, review
+    method = templates.validate(db, session, plan)
+    source = record(db, session.owner, plan["source"])
+    check(source["hash"] == plan["originalHash"])
+    raw = (store.file_dir / source["hash"]).read_bytes()
+    text = review.answer(store, db, session, plan["turn"])
+    check(digest(raw) == source["hash"] and digest(text.encode()) == plan["hash"], "editor_changed", 409)
+    return render(raw, text, labels=method == "document-grid")
+
+
+def download(store, db, session, data):
+    plan = session.draft
+    check(plan and plan.get("originalHash") and plan["expiresAt"] > ms()
+          and plan["operationId"] == data.get("operationId"), "editor_changed", 409)
+    session.same(plan["binding"])
+    raw, _ = build(store, db, session, plan)
+    check(digest(raw) == plan["file"]["sha256"], "editor_changed", 409)
+    return Response(raw, media_type="application/octet-stream",
+                    headers={"Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"})

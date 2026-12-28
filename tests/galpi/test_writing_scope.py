@@ -39,10 +39,10 @@ def test_partial_guidance_and_same_turn_upgrade(key):
     assert obj.read(dict(args, method="press-release" if key != "press-release" else "speaking-notes"))["already_provided"]
     whole = obj.read(dict(args, scope="document"))
     guide, proof = writing.builtin(obj.methods[key], "auto")
-    assert whole["guidance"] == obj.plans[key].content and guide.startswith(obj.methods[key]["shared"])
+    assert whole["guidance"] == obj.plans[key].writing and guide.startswith(obj.methods[key]["shared"])
     assert obj.plans[key].method == obj.methods[key]["principles"]
     assert obj.methods[key]["method"] in whole["guidance"]
-    assert obj.plans[key].method not in whole["guidance"]
+    assert (obj.plans[key].method in whole["guidance"]) == (key == "press-release")
     obj.plans[key].record(proof)
     obj.observe([dict(type="function_call_output", output=dump(whole))])
     assert obj.delivered == {key: dict(proof, delivery="document")}
@@ -136,7 +136,7 @@ def test_full_document_can_switch_method(luna):
     assert writing.REPORT not in str(luna.model.inputs[-2])
     assert writing.POLICY_SHAPE not in str(luna.model.inputs[-2])
     assert writing.POLICY_SHAPE in luna.model.inputs[-1][-1]["content"]
-    luna.model.replies = [action("writing_method", "p", method="press-release"), "발표 초안", "보도자료"]
+    luna.model.replies = [action("writing_method", "p", method="press-release"), "보도자료"]
     send(luna, luna.chat, "이 내용으로 보도자료 작성", target=tid, writing_mode="auto")
     assert writing.REPORT not in str(luna.model.inputs[-2])
     assert "보도자료" in str(luna.model.inputs[-1])
@@ -211,7 +211,7 @@ def test_luna_selects_only_a_method_and_ignores_duplicate_requests(key):
     menu = obj.offer(None, {}, None)
     assert obj.read({"method": key, "scope": "multiple"}).get("error")
     value = obj.read({"method": key})
-    assert "scope" not in value and value["guidance"] == obj.plans[key].content
+    assert "scope" not in value and value["guidance"] == obj.plans[key].writing
     assert obj.read({"method": key})["already_provided"]
     obj.observe([dict(type="function_call_output", output=dump(value))])
     assert obj.read({"method": key})["already_provided"]
@@ -241,7 +241,7 @@ def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
     assert item["method"] not in str(menu) and item["method"] not in author.method
     assert author.method == writing.POLICY_SHAPE == obj.plans[item["key"]].method
     for key, other in obj.methods.items():
-        if key != item["key"]:
+        if key not in (item["key"], "press-release"):
             assert other["shared"] == SHARED
 
 

@@ -96,7 +96,7 @@ def action(store, db, owner, name, data):
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         return [describe(db,row) for row in db.execute(LIST+" AND t.workspace=? ORDER BY t.rowid DESC", (owner, scope))]
     method=ident(data["method"])
-    check(method in PROFILES,"editor_template",422)
+    check(method in PROFILES or method in ("document", "document-grid"),"editor_template",422)
     db.execute("BEGIN IMMEDIATE")
     file=record(db,owner,ident(data["source"]))
     check(linked(db,file["id"]) in ("",scope),"different_work_scope")
@@ -132,3 +132,4 @@ def validate(db, session, plan):
         ON t.id=c.head AND t.owner=c.owner WHERE c.owner=? AND c.id=?""",
         (session.owner,session.chat)).fetchone()
     check(turn and (not turn["head"] or turn["workspace"]==plan["scope"]),"different_work_scope")
+    return row["method"]

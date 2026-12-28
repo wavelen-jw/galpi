@@ -119,3 +119,35 @@ def test_excerpt_opens_only_matching_owner_passage_and_checks_deletion(browsers,
         assert notebook(a, "excerpt", id=source, quote=bad).status_code == 422
     a.delete(LUNA + "/files/" + source).raise_for_status()
     assert notebook(a, "excerpt", **query).status_code == 404
+
+
+def test_press_starter_trial_and_private_skill(browsers, site):
+    from tests.galpi.test_skill_creation import request, completed
+    from tests.galpi.test_application import action
+    c = browsers()
+    register(c)
+    model = site.models[0]
+    item = next(s for s in c.post(LUNA+"/onedit/writing-skills",json={}).json() if s["key"]=="press-release")
+    prompt = item["starterPrompt"]
+    spec = dict(documentStyle="press", prompt=prompt)
+    state = snapshot()
+    state.update(market=dict(documentStyle="press"), draft=dict(
+        rules=[dict(text=line) for line in prompt.splitlines()], sources={}))
+    version = checkpoint(c, state)
+    model.replies = ["## 제목\n\n시험"]
+    payload = request(text="소식 발표")
+    payload["onedit"] = compose(studio="test", **spec)
+    assert completed(c, payload)["receipts"][-1]["writingSkill"]["style"] == "press"
+    saved = act(c,"save",studioRevision=version,title="새 소식",description="새 정책을 발표할 때",**spec)
+    saved.raise_for_status()
+    skill = saved.json()
+    assert skill["documentStyle"] == "press"
+    for auto in (False, True):
+        chat = _thread(c)
+        model.replies = ([action("writing_method","pick",method=skill["key"])] if auto else []) + ["## 제목\n\n완성"]
+        opts = dict(writing_mode="auto") if auto else dict(onedit=compose(**pin(skill)))
+        say(c, chat, "luna", "소식 발표", **opts)
+        result = c.get(chat).json()["turns"][-1]
+        assert result["answer"] == "## 제목\n\n완성"
+        assert result["receipts"][-1]["writingSkill"]["style"] == "press"
+        assert "핵심 메시지" in str(model.inputs[-1])

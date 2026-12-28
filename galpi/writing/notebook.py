@@ -57,7 +57,7 @@ def _market(data):
     check(isinstance(tags, list) and all(isinstance(tag, str) for tag in tags), "editor_input", 422)
     connection = data.get("connection")
     return (list(dict.fromkeys(tag.strip() for tag in tags if tag.strip())),
-            data.get("outputType", "").strip(),
+            data.get("outputType", "").strip(), data.get("documentStyle"),
             personal.Connection.model_validate(connection) if connection is not None else None)
 
 

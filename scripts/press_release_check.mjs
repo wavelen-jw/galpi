@@ -83,3 +83,9 @@ assert.equal(pressDraft({answer:"**알림**\n\n- 하나\n- 둘"}).body,"- 하나
 assert.equal(pressDraft({answer:"본문입니다.\n\n둘째 문장입니다."}).title,"");
 assert.equal(pressDraft({answer:"**제목**\n- 하나\n\n- 둘\n\n본문"}).subheads,"하나\n둘");
 console.log('PASS press · 3 layouts, plain alternatives, attachment boundaries, citations, no silent content loss');
+const labelled=pressDraft({answer:"보도시점: 즉시\n배포일: 3월 4일\n발표 기관: 가상시\n## 발표\n- 부제\n\n주요 내용\n\n담당부서: 자료과\n담당자: 김예시\n연락처: 000\n\n붙임 1 안내"});
+assert.equal(labelled.agency,"가상시");
+assert.equal(labelled.body,"주요 내용");
+assert.equal(labelled.appendix,"붙임 1 안내");
+assert.deepEqual(labelled.contacts,[["자료과","담당자","","김예시","000"]]);
+assert.deepEqual(pressSpec(labelled).blocks[2].rows,[["배포일","3월 4일"]]);
