@@ -1,4 +1,3 @@
-import {documentMath} from "./documentMath";
 import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
 import { answerView, documentBody, citedNumbers } from "./citations";
@@ -141,7 +140,7 @@ const plainCalendarBullet = new RegExp(
 export function publicReport(turn:{id:string;answer:string;refs?:unknown[]}): Report {
   const {id, answer} = turn;
   const body=documentBody(answerView(answer,turn.refs?.length ?? 0).body);
-  const raw = documentMath(fencedMarkdown(body) || body).replace(/\r\n?/g, "\n").trim();
+  const raw = (fencedMarkdown(body) || body).replace(/\r\n?/g, "\n").trim();
   const detached:string[] = [], uncertain:string[] = [], out:string[] = [];
   let previousRow = false;
   let titleDepth = 2, chapterDepth = 3;
