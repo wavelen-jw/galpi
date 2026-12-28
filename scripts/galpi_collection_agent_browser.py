@@ -252,7 +252,7 @@ def verify_collection_agent(browser, host, code, site, out):
     expect(page.locator("#collection-example")).to_have_count(0)
     expect(btn(page, "기관 자료 취합")).to_be_visible()
     shot("home-restored")
-    if not live and ("--agent-roster" in sys.argv or "--agent-dispatch" in sys.argv or "--dispatch-compact" in sys.argv):
+    if not live and {"--agent-roster","--agent-dispatch","--agent-directory","--dispatch-compact"}.intersection(sys.argv):
         from galpi_roster_browser import verify
         return verify(page, site, out, FORM, model, docs if "--agent-roster" not in sys.argv else None)
     if live or "--agent-followup" in sys.argv:

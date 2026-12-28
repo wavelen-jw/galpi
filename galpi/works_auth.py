@@ -199,6 +199,12 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
         raise Interrupted(UNAVAILABLE) from None
 
 
+def scopes(value):
+    if not isinstance(value, str):
+        raise Rejected(LOGIN)
+    return set(value.replace(",", " ").split())
+
+
 def exchange(config, expected="mail.read", **grant):
     answer = request(
         config,
@@ -214,7 +220,7 @@ def exchange(config, expected="mail.read", **grant):
         access = answer["access_token"]
         refresh = answer.get("refresh_token") or grant.get("refresh_token")
         if (
-            answer.get("scope", expected) != expected
+            scopes(answer.get("scope", expected)) != scopes(expected)
             or str(answer.get("token_type", "bearer")).lower() != "bearer"
             or not all(isinstance(s, str) and s and s.isprintable() for s in (access, refresh))
             or int(lifetime) <= 0
@@ -281,16 +287,18 @@ def status(store, workspace, host, login=""):
     with store.db() as db:
         row = grant_row(db, (workspace, config.namespace))
         step = login_step(db, workspace, config.namespace, login)
-    connected = can_send = False
+    connected = can_send = contacts = False
     if row and row["sealed"]:
         try:
-            can_send = config.unseal(workspace, row["sealed"]).get("scope") == "mail"
+            rights = scopes(config.unseal(workspace, row["sealed"]).get("scope", "mail.read"))
+            can_send = "mail" in rights
+            contacts = "contact.read" in rights
             connected = True
         except Interrupted:
             pass
     return dict(
         available=True,
-        connected=connected, canSend=can_send,
+        connected=connected, canSend=can_send, canReadContacts=contacts,
         generation=row["generation"] if row else "",
         reauth=bool(row and not connected),
         step=step,
@@ -314,9 +322,20 @@ def disconnect(store, workspace, host):
     return not row or revoke(config, workspace, row["sealed"])
 
 
-def begin(store, workspace, login, host, send=False):
+SCOPES = {
+    "read": "mail.read", "send": "mail",
+    "contacts": "mail.read contact.read", "both": "mail contact.read",
+}
+
+
+def begin(store, workspace, login, host, send=False, contacts=False):
     config = settings(host)
-    state = ("send_" if send else "read_") + secrets.token_urlsafe(32)
+    if send or contacts:
+        current = status(store, workspace, host)
+        send = send or current.get("canSend", False)
+        contacts = contacts or current.get("canReadContacts", False)
+    mode = ("both" if send else "contacts") if contacts else ("send" if send else "read")
+    state = mode + "_" + secrets.token_urlsafe(32)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         db.execute(
@@ -341,7 +360,7 @@ def begin(store, workspace, login, host, send=False):
             dict(
                 client_id=config.client_id,
                 redirect_uri=config.redirect_uri,
-                scope="mail" if send else "mail.read",
+                scope=SCOPES[mode],
                 response_type="code",
                 state=state,
             )
@@ -374,7 +393,7 @@ def land(store, host, query):
             "UPDATE collection_works_state SET ticket=?,pending=?,expires=? WHERE ticket=?",
             (
                 digest(receipt.encode()),
-                config.seal(row[0], [query["code"], query["state"].startswith("send_")]),
+                config.seal(row[0], [query["code"], SCOPES.get(query["state"].partition("_")[0], "mail.read")]),
                 now() + 90,
                 ticket,
             ),
@@ -407,12 +426,14 @@ def finish(store, host, login, receipt):
         )
     try:
         pending = config.unseal(workspace, row["pending"])
-        code, send = pending if isinstance(pending, list) else (pending, False)
+        code, expected = pending if isinstance(pending, list) else (pending, False)
+        if isinstance(expected, bool):  # callbacks already in progress before the upgrade
+            expected = "mail" if expected else "mail.read"
         token = exchange(
             config,
             grant_type="authorization_code",
             redirect_uri=config.redirect_uri,
-            code=code, expected="mail" if send else "mail.read",
+            code=code, expected=expected,
         )
     except WorksError:
         with store.db() as db:
@@ -564,11 +585,16 @@ class Session:
             raise Interrupted(LOGIN)
         return value["access"]
 
-    def get(self, path, params=None):
+    def get(self, path, params=None, *, directory=False):
+        base = self.config.mail_url
+        if directory:
+            if not base.endswith("/mail") or path not in ("/contacts", "/contact-tags"):
+                raise Interrupted(UNAVAILABLE)
+            base = base.removesuffix("/mail")
         token = self.access()
         for attempt in range(2):
             try:
-                data = request(self.config, self.config.mail_url + path, params=params, token=token)
+                data = request(self.config, base + path, params=params, token=token)
                 with self.store.db() as db:
                     self.check(db)
                 return data

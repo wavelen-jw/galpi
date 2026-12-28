@@ -1,6 +1,7 @@
 """Real form controls, clipboard, original HWPX and a fixture chat response."""
 
 import json
+import sys
 from playwright.sync_api import expect
 from galpi_panel_browser import btn
 from galpi_collection_review_browser import _native
@@ -53,20 +54,24 @@ doc.free();
     with page.expect_file_chooser() as picker:
         btn(dialog,"기기에서 선택").click()
     picker.value.set_files(out/form)
-    page.evaluate("(s)=>navigator.clipboard.writeText(s)", "기관명\n"+"\n".join(names))
-    field.focus()
-    page.keyboard.press("Control+v")
-    expect(modal).to_contain_text("대상 47곳")
-    btn(modal,"닫기").click()
-    expect(field).to_have_value("")
-    table = "번호\t기관명\t담당자\t이메일\n"+"\n".join(
-        f"{i}\t{name}\t담당\t{email}" for i,(name,email) in enumerate((*AGENCIES,AGENCIES[0]),1))
-    page.evaluate("(s)=>navigator.clipboard.writeText(s)",table)
-    field.focus()
-    page.keyboard.press("Control+v")
-    expect(modal).to_contain_text("중복 1개 제외")
-    shot("01-sheet")
-    btn(modal,"명단 가져오기").click()
+    if "--agent-directory" in sys.argv:
+        from galpi_directory_browser import select_directory
+        select_directory(page, site, out, dialog, field)
+    else:
+        page.evaluate("(s)=>navigator.clipboard.writeText(s)", "기관명\n"+"\n".join(names))
+        field.focus()
+        page.keyboard.press("Control+v")
+        expect(modal).to_contain_text("대상 47곳")
+        btn(modal,"닫기").click()
+        expect(field).to_have_value("")
+        table = "번호\t기관명\t담당자\t이메일\n"+"\n".join(
+            f"{i}\t{name}\t담당\t{email}" for i,(name,email) in enumerate((*AGENCIES,AGENCIES[0]),1))
+        page.evaluate("(s)=>navigator.clipboard.writeText(s)",table)
+        field.focus()
+        page.keyboard.press("Control+v")
+        expect(modal).to_contain_text("중복 1개 제외")
+        shot("01-sheet")
+        btn(modal,"명단 가져오기").click()
     expect(field).to_have_value("\n".join(names))
     shot("02-ready")
     first = start("교육 조사 1차")

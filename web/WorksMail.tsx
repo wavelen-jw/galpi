@@ -4,7 +4,7 @@ import {Icon} from "./ui";
 
 export type Provider="imap"|"works";
 type Step="waiting"|"returned"|"exchange"|"rejected"|"failed"|"expired"|"";
-type Status={imap:boolean;works:{canSend?:boolean;available:boolean;connected:boolean;reauth:boolean;generation:string;revokeFailed?:boolean;step?:Step}};
+type Status={imap:boolean;works:{canSend?:boolean;canReadContacts?:boolean;available:boolean;connected:boolean;reauth:boolean;generation:string;revokeFailed?:boolean;step?:Step}};
 const problems={
   rejected:"네이버웍스에서 연결이 승인되지 않았습니다. 권한을 확인하고 다시 연결해 주세요.",
   failed:"네이버웍스 응답을 받았지만 연결을 마치지 못했습니다. 다시 연결해 주세요.",
@@ -75,7 +75,7 @@ export function useMailbox(client:TeamClient){
     };
   },[client,pending,busy,retry,generation]);
 
-  async function connect(send=false){
+  async function connect(send=false,contacts=false){
     fail("");show("");
     const popup=window.open("about:blank","_blank",pending?"":"popup,width=520,height=720");
     if(!popup){fail("이 사이트의 팝업을 허용한 뒤 다시 연결해 주세요.");return;}
@@ -83,7 +83,7 @@ export function useMailbox(client:TeamClient){
     popup.opener=null;
     lock(true);
     try{
-      const {url}=await request(client,path+"/works/connect"+(send?"?send=true":""),"POST");
+      const {url}=await request(client,path+"/works/connect"+(contacts?"?contacts=true":send?"?send=true":""),"POST");
       if(popup.closed||new URL(url).protocol!=="https:")throw Error();
       popup.location.replace(url);
       wait({generation,expires:Date.now()+600000});

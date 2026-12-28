@@ -268,7 +268,8 @@ async def dashboard(store, panel, user, job):
 
 def install(app, routes, user_auth):
     from .collection_submit import submit
-    from . import collection_dispatch
+    from . import collection_dispatch, collection_directory
+    collection_directory.install(app, routes, user_auth)
     collection_dispatch.install(app, routes, user_auth)
 
     store = app.state.store

@@ -165,7 +165,7 @@ def install(app, routes, user_auth):
             require(session.generation == change.generation and session.config == auth.settings(host), 409)
             with store.db() as db:
                 grant = session.check(db)
-            require(session.config.unseal(user, grant["sealed"]).get("scope") == "mail", 403)
+            require("mail" in auth.scopes(session.config.unseal(user, grant["sealed"]).get("scope", "mail.read")), 403)
         except WorksError:
             raise HTTPException(403) from None
         results = dict.fromkeys(change.keys, "skipped")

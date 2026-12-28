@@ -87,3 +87,20 @@
 .roster-picker li+li {border-top:1px solid var(--line)}
 .roster-picker small {color:var(--sub)}
 .collection .roster-picker input[type=checkbox] {width:auto;margin:0 6px 0 0}
+
+.directory .roster-actions {align-items:center;flex-wrap:wrap}
+.directory select {padding:9px;max-width:100%;border:1px solid var(--line);border-radius:8px}
+.directory .roster-picker li {align-items:center}
+.directory .roster-picker li label {flex:1 1 90px}
+.directory .roster-picker li input:not([type=checkbox]) {flex:1 1 110px;min-width:0;margin:0;padding:6px}
+.directory .roster-picker li input:last-child {flex-grow:2}
+.directory summary {cursor:pointer}
+.directory footer {border-top:1px solid var(--line);display:flex;flex:none;align-items:center;justify-content:space-between;gap:10px;padding:14px 22px;flex-wrap:wrap}
+.directory footer small {display:block;color:var(--sub)}
+.directory footer [role=alert] {color:var(--strong)}
+.directory .roster-picker li label {overflow-wrap:anywhere}
+@media(max-width:560px){
+  .directory footer {padding:10px 16px}
+  .directory footer button {width:100%}
+  .directory .roster-picker li input:last-child {flex-basis:100%}
+}

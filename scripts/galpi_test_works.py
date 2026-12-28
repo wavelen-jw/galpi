@@ -47,7 +47,7 @@ class _Handler(BaseHTTPRequestHandler):
             token = self.headers.get("Authorization", "").removeprefix("Bearer ")
             if token not in lab.access or token in lab.expired:
                 return self.respond(401)
-            if lab.scopes.get(token) != "mail":
+            if "mail" not in lab.scopes.get(token, "").split():
                 return self.respond(403)
             if self.headers.get_content_type() != "application/json":
                 return self.respond(415)
@@ -103,7 +103,7 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         args = dict(parse_qsl(url.query))
         if url.path == _AUTH + "authorize":
-            if (args.get("client_id") != lab.client or args.get("scope") not in ("mail.read", "mail")
+            if (args.get("client_id") != lab.client or args.get("scope") not in ("mail.read", "mail", "mail.read contact.read", "mail contact.read")
                     or args.get("redirect_uri") != lab.redirect or args.get("response_type") != "code"
                     or not args.get("state") or "client_secret" in args):
                 return self.respond(400)
@@ -127,6 +127,22 @@ class _Handler(BaseHTTPRequestHandler):
         if scheme != "Bearer" or not account or token in lab.expired:
             lab.calls["unauthorized"] += 1
             return self.respond(401, {"code": "UNAUTHORIZED", "description": "Token expired"})
+        if url.path in ("/v1.0/users/me/contacts", "/v1.0/users/me/contact-tags"):
+            if "contact.read" not in lab.scopes[token].split():
+                return self.respond(403)
+            key = "contacts" if url.path.endswith("contacts") else "contactTags"
+            data = lab.contacts[account] if key == "contacts" else lab.tags[account]
+            if "contactTagId" in args:
+                data = [r for r in data if args["contactTagId"] in r["contactTagIds"]]
+            index = int(args.get("cursor", "0"))
+            lab.calls[key] += 1
+            if index and lab.directory_fault == "fail":
+                return self.respond(500)
+            end = index + lab.page_size
+            cursor = str(end) if end < len(data) else None
+            if index and lab.directory_fault == "loop":
+                cursor = str(index)
+            return self.respond(200, {key:data[index:end], "responseMetaData":{"nextCursor":cursor}})
         if not url.path.startswith(_MAIL):
             return self.respond(404)
         path = url.path.removeprefix(_MAIL)
@@ -240,6 +256,8 @@ class WorksLab:
         self.expired, self.limited, self.broken = set(), set(), set()
         self.mail = defaultdict(dict)
         self.files, self.cursors = {}, {}
+        self.contacts, self.tags = defaultdict(list), defaultdict(list)
+        self.directory_fault = ""
         self.throttle = set()
         self.sent, self.scopes, self.reject, self.drop = [], {}, set(), set()
         self.calls = Counter()

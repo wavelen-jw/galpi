@@ -8,6 +8,7 @@ import type {Board,Props} from "./Collections";
 import {MailPicker,Recipients,agency,attachmentName,failure,mappings,staleSelection,type Sent} from "./CollectionMail";
 import {MailStart,type Mailbox,type Provider} from "./WorksMail";
 import {RosterPicker,type PriorForm,type Source} from "./CollectionRoster";
+import {Directory} from "./CollectionDirectory";
 import "./CollectionCreate.css";
 
 export function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
@@ -51,6 +52,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const defaultForm=plan?.rosterSource!=="document"&&files.length===1&&(!plan||plan.files.length===1)?"chat:"+files[0].id:"";
   const [roster,openRoster]=useState<Source|undefined>(reuse?"previous":plan?.rosterSource);
   const [prior,setPrior]=useState<PriorForm>();
+  const [directory,setDirectory]=useState(false);
   const [contacts,setContacts]=useState<Map<string,Set<string>>>(new Map());
   const [manual,pick]=useState<File|Doc>();
   const [choice,chooseSource]=useState(initialProvider&&!plan?"":defaultForm);
@@ -159,6 +161,18 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     }
     finally{lock(false);}
   }
+  function addRows(rows:{name:string;email:string}[]){
+    requestId.current="";openRoster(undefined);fail("");
+    const next=new Map(contacts);
+    const additions=new Set<string>();
+    for(const {name,email} of rows){
+      const key=agency(name);
+      if(!unique.has(key))additions.add(key);
+      if(email)next.set(key,new Set([...(next.get(key)??[]),email]));
+    }
+    write([text.trim(),...additions].filter(Boolean).join("\n"));
+    setContacts(next);
+  }
   const count=<span aria-live="polite">{names.length}곳{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
   const merged=duplicates.size>0&&<small className="collection-duplicates">한 곳으로 합칠 기관명 · {[...duplicates].join(", ")}</small>;
   const extra=<label>{mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
@@ -223,6 +237,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
               <button type="button" className="collection-more" onClick={()=>due(mail.deadline)}>메일 기한 {mail.deadline} 적용</button>
             </div>}
           <div className="roster-actions">
+            <button type="button" className="secondary" onClick={()=>setDirectory(true)}>주소록·수신처 그룹</button>
             <button type="button" className="secondary" onClick={()=>openRoster("previous")}>이전 취합 불러오기</button>
             <button type="button" className="secondary" onClick={()=>openRoster("document")}>공문·명단에서 가져오기</button>
           </div>
@@ -268,19 +283,14 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     </form>
     {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox}
       choose={loadMail} close={()=>provider===undefined&&!plan?home():browse(null)}/>}
+    {directory&&<Directory key={mailbox.works?.generation} client={client} mailbox={mailbox} excluded={excluded}
+      current={names.flatMap(name=>[...new Set([...(contacts.get(name)??[]),...recipients.filter(r=>r.name===name).map(r=>r.email)])]
+        .map(email=>({name,email})).concat(!contacts.has(name)&&!recipients.some(r=>r.name===name)?[{name,email:""}]:[]))}
+      close={()=>setDirectory(false)} apply={rows=>{addRows(rows);setDirectory(false);}}/>}
     {roster&&!mailPicker&&<RosterPicker source={roster} client={client} files={files} excluded={excluded}
       hasForm={!!(source||selected||previous)} close={()=>openRoster(undefined)}
       apply={({rows,previous:old})=>{
-        requestId.current="";openRoster(undefined);fail("");
-        const next=new Map(contacts);
-        const additions=new Set<string>();
-        for(const {name,email} of rows){
-          const key=agency(name);
-          if(!unique.has(key))additions.add(key);
-          if(email)next.set(key,new Set([...(next.get(key)??[]),email]));
-        }
-        write([text.trim(),...additions].filter(Boolean).join("\n"));
-        setContacts(next);
+        addRows(rows);
         if(old&&!source&&!selected&&!previous){setPrior(old);chooseSource("previous");}
       }}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
