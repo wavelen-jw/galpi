@@ -1,6 +1,10 @@
 import type {Doc} from "./chatTypes";
 
 const scanMessages: Record<string,string> = {
+  preview_incomplete_body_used: "미리보기 대신 본문을 읽었습니다. 표와 배치는 원본에서 확인하세요.",
+  review_boundary_unknown: "본문과 검토 메모의 경계가 불분명한 부분이 있습니다. 해당 문장은 원본을 확인하세요.",
+  review_metadata_incomplete: "일부 검토 메모 정보를 읽지 못했습니다. 메모는 원본에서 확인하세요.",
+  underline_metadata_incomplete: "일부 밑줄 정보를 읽지 못했습니다. 강조 표시는 원본에서 확인하세요.",
   visual_content_not_extracted: "그림·도형 속 글자는 본문 추출에서 제외됩니다. 그림은 원본에서 확인하세요.",
   speaker_notes_not_extracted: "발표자 노트는 제외됩니다.",
   hwp_layout_and_styles_unverified: "본문은 읽었지만 원본의 배치와 글자 서식은 확인하지 못했습니다.",
@@ -39,4 +43,18 @@ export function attachmentNotice(doc?: Doc) {
   if (!doc.warnings.includes("xlsx_display_cached_v1")) return "이전 추출본입니다. 셀 표시 형식과 수식 저장값을 읽으려면 원본을 다시 첨부하세요. 차트는 제외됩니다.";
   return (doc.status === "partial" ? "일부만 읽었습니다. " : "") +
     "엑셀 수식은 저장된 결과만 읽으며 최신 여부는 확인할 수 없습니다. 일부 표시 형식과 차트는 지원하지 않습니다.";
+}
+
+export function sameDocument(a:Doc,b:Doc) {
+  if(a.id===b.id)return true;
+  if(a.workspace!==b.workspace || a.sharedTeam!==b.sharedTeam)return false;
+  return (a.newest??a.id)===(b.newest??b.id) || (!!a.series && a.series===b.series);
+}
+
+export function exclusionNotice(doc:Doc,remaining:Doc[]) {
+  const versions=remaining.filter(d=>sameDocument(doc,d)&&d.id!==doc.id).map(d=>"v"+d.version);
+  return doc.name+" v"+doc.version+"를 첨부에서 제외했습니다. "+
+    (versions.length?versions.join(", ")+"는 계속 첨부되어 있습니다. ":"")+
+    (doc.approved ? "업무공간에는 남아 자동 참조될 수 있습니다."
+      : "업무공간에 보관되며 현재 자동 참조되지 않습니다.");
 }

@@ -804,3 +804,13 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
   .member-list summary {grid-template-columns:minmax(0,1fr) 92px 16px}
   .member-search {grid-template-columns:minmax(0,1fr) 115px}
 }
+
+.attachment-caption { flex:1; min-width:0; overflow-wrap:anywhere; padding:3px 0; }
+.attachment-caption>div { display:flex; gap:6px; }
+.attachment-caption>div>span { flex:0 1 auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.attachment-caption b,.edition-contrast { color:var(--strong); font-weight:700; }
+.edition-contrast { display:block; margin-bottom:5px; }
+.attachment-caption>small { margin-right:8px; }
+.attachment-caption summary,.file-warning summary { cursor:pointer; color:var(--bad); font-size:12px; font-weight:600; }
+.attachment-caption details,.file-warning { display:inline-block; vertical-align:top; max-width:100%; }
+.attachment-caption details[open],.file-warning[open] { display:block; }

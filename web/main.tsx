@@ -37,7 +37,8 @@ import {QuickStart,SearchRow} from "./ChatDiscovery";
 import "./searchScope.css";
 
 import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
-import { FileLibrary, fileStatus, AttachmentFormats, attachmentNotice, sameFiles } from "./FileLibrary";
+import { exclusionNotice, sameDocument } from "./attachmentNotice";
+import { FileLibrary, fileStatus, AttachmentFormats, sameFiles } from "./FileLibrary";
 import {Coauthor,GuestPage,invitationPanel,type JoinedDocument} from "./Coauthor";
 import {useLiveStandby} from "./LiveEditorFrame";
 import type {Props as CollectionProps} from "./Collections";
@@ -141,11 +142,7 @@ function Progress({step,start,background=false}:{step:string;start:number;backgr
       다른 대화로 이동해도 계속 작성합니다. 완료되면 상단 작업 알림에서 확인하세요.
     </span>}</span>;
 }
-function exclusionNotice(doc:Doc) {
-  return doc.name+" 파일을 첨부에서 제외했습니다. "+(doc.approved
-    ? "업무공간에는 남아 자동 참조될 수 있습니다."
-    : "업무공간에 보관되며 현재 자동 참조되지 않습니다.");
-}
+
 
 type FailedAttachment=DraftGap & {file?:File;error?:string};
 
@@ -1324,6 +1321,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   };
   const wrongSource = !!skillSource && selectedSources.some(item=>item.id!==skillSource.id);
   const outgoing = linked && !selected.includes(linked) ? [...selected,linked] : selected;
+  const [removed,setRemoved]=useState<Doc>();
+  useEffect(()=>{setRemoved(undefined);},[chat?.id,settings,busy,workspace]);
+  useEffect(()=>{
+    if(!removed)return;
+    const timer=setTimeout(()=>setRemoved(undefined),8000);
+    return ()=>clearTimeout(timer);
+  },[removed]);
+  const references=outgoing.flatMap(id=>{
+    const file=filesById.get(id), restored=restoredById.get(id);
+    return file && (!restored||restored.version===file.version)?[file]:[];
+  });
+  const editing=work.attached && work.intent==="working"?work.current:null;
+  const different=editing?references.filter(f=>sameDocument(editing,f)&&f.version!==editing.version):[];
   const awaitingPermission = !!needsReview || gaps.length>0 || checkingFiles || lostSkill || outgoing.some(unavailable);
   const summaryMissing=input.trim()===weeklyRequest && !!weekly.summaryIds?.some(id=>!selected.includes(id));
   const canSend = !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
@@ -2277,6 +2287,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               </div>}
               {lostSkill&&<div role="alert" className="compose-help">초안의 스킬을 확인할 수 없습니다. 스킬을 다시 선택하세요.
                 <button type="button" onClick={()=>setLostSkill(false)}>자동으로 전환</button></div>}
+              {removed && !outgoing.includes(removed.id) && <small role="status" className="sheet-notice">{exclusionNotice(removed,references)}</small>}
+              {editing && !!different.length && <small className="edition-contrast">
+                편집 대상 v{editing.version}{work.editor?.unsaved?" 기준":""} · 참고용 첨부 {different.map(f=>"v"+f.version).join(", ")}
+              </small>}
               {checkingFiles && <small role="status">첨부 판본과 권한 확인 중…</small>}
               {(!!outgoing.length || uploading || !!failedFiles.length) && <div ref={uploadList} className="uploads" aria-label="선택한 첨부 자료">
               {outgoing.map((id,index) => {
@@ -2288,9 +2302,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 return <div className="upload" key={id}>
                   <Icon name="file" size={18}/>
                   {mismatch ? <span className="failed" title={previous.name}>{previous.name} · v{previous.version}</span> : d ? <>
-                    <span title={d.name + " · v" + d.version}>{d.name}</span>
-                    <small>{workspaceTitle(me?.workspaces,d.workspace)} · v{d.version}</small>
-                    {extraction && <small className={"state " + extraction.state} title={extraction.detail}>{extraction.label}</small>}
+                    <div className="attachment-caption">
+                      <div><span title={d.name}>{d.name}</span><b>v{d.version}</b></div>
+                      <small>{id===linked?"작성 자료":"참고용 첨부"} · {workspaceTitle(me?.workspaces,d.workspace)}</small>
+                      {extraction && <small className={"state " + extraction.state}>{extraction.label}</small>}
+                      {extraction?.detail && <details open={d.status==="failed"}>
+                        <summary><span aria-hidden="true">⚠ </span>원본 확인 필요</summary>
+                        <small>{extraction.detail}</small>
+                      </details>}
+                    </div>
                     {directChat ? unavailable(id) && !scopeIssue(d) &&
                       <button className="needs-approval" disabled={blocked} onClick={() => showSettings("library")}>
                         사용 차단됨
@@ -2303,7 +2323,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <button className="icon-btn remove-attachment" aria-label={label?label.name+" v"+label.version+" 제외":"첨부 "+(index+1)+" 제외"} title="첨부에서 제외" disabled={blocked}
                     onClick={() => { if (id===linked) work.unpin(); select(selected.filter(k => k !== id));
                       if(previous)setRestoredFiles(old=>old.filter(f=>f.id!==id));
-                      if(d) E(exclusionNotice(d));
+                      setRemoved(mismatch?undefined:d);
                       requestAnimationFrame(()=>{
                         const remaining=uploadList.current?.querySelectorAll<HTMLButtonElement>(".remove-attachment");
                         (remaining?.[index]??remaining?.[index-1]??inputEl.current)?.focus();
@@ -2350,8 +2370,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               <button type="button" className="secondary" disabled={blocked} onClick={()=>{
                 setCheckingFiles(true);retryLookup(n=>n+1);
               }}>첨부 판본·권한 다시 확인</button>}
-            {[...new Set(outgoing.map(id => attachmentNotice(filesById.get(id))))].map(note =>
-              note && <small key={note} role="status" className="sheet-notice">{note}</small>)}
             {work.enabled&&<SelectionCard d={work} disabled={blocked} settings={()=>showSettings("library")}/>}
             {skillSource && canConsult && (!selectedSources.length || wrongSource) &&
               <div className="skill-source-callout" role="group" aria-label="스킬 연결 자료원">
@@ -2587,8 +2605,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           attach={id=>{
             showSettings(null);
             requestComposerFocus(true);
-            const doc=filesById.get(id);
-            if (doc && error===exclusionNotice(doc)) E("");
+            setRemoved(undefined);
             select(old=>[...new Set([...old,id])]);
           }}
           remove={async id=>{

@@ -931,6 +931,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           {d.final && <span className="version-final">확정본</span>}
           {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && localTime(d.created*1000)}</small>}
           <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {scopeIssue?"현재 대화에 첨부 불가":subtitle}</small>
+          {detail&&<details className="file-warning"><summary>⚠ 원본 확인 필요</summary><small>{detail}</small></details>}
           {scopeIssue&&p.picking&&<small>{scopeIssue}</small>}
         </div>
       </div>
@@ -984,7 +985,6 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           </>}
           {referenceHint(p,d,index)}
         </small>}
-        <small className="warnings">{detail}</small>
         <div className="data-actions">
           {p.directChat ? <button disabled={p.blocked} onClick={()=>p.permit(d.id,(!d.approved && !(p.directChat && d.pending)))}>
             {(!d.approved && !(p.directChat && d.pending)) ? "사용 차단 해제" : "대화에서 사용 차단"}

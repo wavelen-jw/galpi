@@ -1388,7 +1388,8 @@ export function SelectionCard({
           </small>
         </> : <>
           <Icon name="file" size={16} />
-          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? "편집 중 · "+d.editor?.displayLabel :
+          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? <>편집 중 · {d.current ?
+              <>{d.current.name} · <b>v{d.current.version}{d.editor?.unsaved?" 기준":""}</b></> : d.editor?.displayLabel}</> :
             d.intent === "form" ? "서식 채우기 · "+d.editor?.displayLabel : d.intent === "file" ? "현재 저장본 참조" : "한글 문서 작성"}</strong>
         </>}
         <button className="icon-btn" disabled={disabled} aria-label={d.writing?"작성 스킬 해제":pin?"선택 영역 해제":"문서 연결 해제"} onClick={d.unpin}>

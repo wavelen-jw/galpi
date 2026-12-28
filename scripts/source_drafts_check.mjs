@@ -1,4 +1,4 @@
-import {attachmentNotice} from "../web/attachmentNotice.ts";
+import {attachmentNotice,exclusionNotice,sameDocument} from "../web/attachmentNotice.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {composerDrafts,decodeDraft,fileScopeIssue} from "../web/composerDraft.ts";
@@ -89,4 +89,23 @@ test("draft context keeps exact edition order, skill revision and account scope"
   assert.match(fileScopeIssue(file,"other",spaces,true),/시험 공간/);
   assert.equal(fileScopeIssue({workspace:""},"w33",spaces),"");
   assert.ok(fileScopeIssue({workspace:null},"",spaces,true));
+});
+
+test("excluding one edition identifies only surviving references from the same document",()=>{
+  const old={id:"b",name:"보고.hwpx",newest:"c",version:2,workspace:"one",approved:true,series:"report"};
+  const latest={...old,id:"c",version:3};
+  const unrelated={...latest,id:"other",newest:"other",series:"separate",version:9};
+  assert.equal(sameDocument(old,unrelated),false);
+  assert.equal(sameDocument(old,{...latest,workspace:"two"}),false);
+  assert.equal(sameDocument(old,{...latest,sharedTeam:"team"}),false);
+  assert.match(exclusionNotice(old,[latest,unrelated]),/보고.hwpx v2를 .*v3는 계속 첨부되어 있습니다.*자동 참조/);
+  assert.doesNotMatch(exclusionNotice(old,[unrelated]),/계속 첨부/);
+  assert.match(exclusionNotice({...old,approved:false},[]),/자동 참조되지 않습니다/);
+});
+
+test("HWPX extraction caveats describe what to verify without declaring missing body text",()=>{
+  const note=attachmentNotice({name:"문서.hwpx",status:"extracted",warnings:'["preview_incomplete_body_used","review_metadata_incomplete"]'});
+  assert.match(note,/미리보기/);
+  assert.match(note,/검토 메모/);
+  assert.doesNotMatch(note,/_incomplete/);
 });
