@@ -5,7 +5,7 @@ import re
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 from fastapi import HTTPException, Response
-from lxml import etree
+import lxml.etree as etree
 from PIL import Image
 
 from ..backend.store import digest
@@ -120,7 +120,7 @@ def compatible_image(name, data, resized):
         # copy's static PNG may need fewer pixels for guarded editor open.
         with Image.open(BytesIO(data), formats=["PNG"]) as image:
             if max(image.size) > 4096:
-                check(image.width * image.height <= 4_000_000 and not image.is_animated,
+                check(image.width * image.height <= 4_000_000 and not getattr(image, "is_animated", False),
                       "editor_size", 413)
                 image.thumbnail((4096,4096), Image.Resampling.LANCZOS)
                 buffer = BytesIO()
@@ -196,7 +196,8 @@ def render(raw, answer, *, labels=False, slots=None):
                             continue
                         run = t.getparent()
                         p = run.getparent() if run is not None else None
-                        check(p is not None and etree.QName(p).localname == "p", "editor_template", 422)
+                        if run is None or p is None or etree.QName(p).localname != "p":
+                            raise HTTPException(422, "editor_template")
                         for cached in p.findall("{*}linesegarray"):
                             p.remove(cached)
                         parts = text.splitlines() or [""]
@@ -220,7 +221,7 @@ def render(raw, answer, *, labels=False, slots=None):
         raise HTTPException(422, "editor_template") from exc
     check(used, "editor_template_slots", 422)
     check(result.tell() <= LIMIT, "editor_size", 413)
-    summary = dict(filled=list(used), pending=sorted(pending))
+    summary: dict[str, object] = dict(filled=list(used), pending=sorted(pending))
     if slots:
         summary.update(mapped=True, resized=len(resized))
     return result.getvalue(), summary

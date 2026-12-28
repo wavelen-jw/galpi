@@ -91,7 +91,10 @@ def _publish(db, owner, data, store):
         validate(store, db, owner, layout)
     result = personal.action(db, owner, "personal-save", fields)
     # Private index only. The market edition and shared/copy paths never receive a file grant.
-    name = "studio.layout." + result["key"]
+    skill_key = result["key"]
+    if not isinstance(skill_key, str):
+        raise ValueError("Invalid saved skill key")
+    name = "studio.layout." + skill_key
     if layout is None:
         db.execute("DELETE FROM settings WHERE name=?", (name,))
     else:

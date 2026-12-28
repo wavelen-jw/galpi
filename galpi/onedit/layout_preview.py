@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
-from lxml import etree
+import lxml.etree as etree
 from PIL import Image
 
 from . import layout_map, weekly

@@ -4,7 +4,7 @@ import re
 from zipfile import ZipFile, BadZipFile
 
 from fastapi import HTTPException
-from lxml import etree
+import lxml.etree as etree
 
 from ..backend.store import digest
 from .policy import check, ident, record

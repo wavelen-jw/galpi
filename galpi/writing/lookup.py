@@ -336,7 +336,7 @@ class Lookup:
             if scope:
                 value["scope"] = scope
             if proof.get("style") == "press" and (self.revising or scope in ("revision", "multiple")):
-                proof["delivery"] = "revision" if self.revising else scope
+                proof = dict(proof, delivery="revision" if self.revising else scope)
             if self.revising:
                 value["edit_scope"] = "사용자가 지정한 부분만 바꾸고, 나머지 문구와 공백, 줄바꿈은 그대로 유지합니다."
             else:

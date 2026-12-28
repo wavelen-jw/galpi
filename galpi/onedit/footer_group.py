@@ -1,7 +1,7 @@
 """Keep a short, mapped closing table with an adjacent strip of artwork."""
 from copy import deepcopy
 
-from lxml import etree
+import lxml.etree as etree
 
 
 def _number(value):

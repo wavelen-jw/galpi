@@ -285,12 +285,16 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
                 assert REPORT_SHAPE not in str(layout)
                 assert settings["draft_press-release"] not in str(author)
                 press = _thread(client, f"/work/{spec.id}/api")
+                start = len(adapter.inputs)
                 adapter.replies = [action("writing_method", "press", method="press-release"),
-                                   "보도자료 원고", "## 보도자료\n\n행사를 열었다."]
+                                   "## 보도자료\n\n행사를 열었다."]
                 send(client, press, "보도자료를 작성해줘", **opts)
-                assert settings["draft_press-release"] in str(adapter.inputs[-2])
-                assert settings["report"] not in str(adapter.inputs[-2])
-                assert adapter.inputs[-1][-1]["content"] == settings["finish"] + "\n" + settings["format_press-release"]
+                _, press_author = adapter.inputs[start:]
+                guide = settings["draft_press-release"] + "\n" + settings["format_press-release"]
+                press_result = next(i for i in press_author if i.get("type") == "function_call_output")
+                assert json.loads(press_result["output"])["guidance"] == guide
+                assert settings["report"] not in str(press_author)
+                assert settings["finish"] not in str(press_author)
             adapter.replies = ["확인", "제한됨"]
             send(client, path, "공식 발표", web_first=True, **opts)
             assert "search_web" in adapter.trace[-1][1]
