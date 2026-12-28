@@ -45,13 +45,14 @@ def private(root, luna, solar, *, skills=()):
     return private_models(root, ((LUNA, luna), (SOLAR, solar)), skills=skills)
 
 
-def private_models(root, bindings, *, skills=()):
+def private_models(root, bindings, *, skills=(), editor=None):
     models = Destinations(bindings)
     from .live import configured
     from .sharing import SharedFiles
     reader = SharedFiles(lambda: app.state.store)
     app = build(root, models, skills=(*skills,*configured(models),reader))
     models.bind(app.state.store)
+    app.state.store.document_editor = editor
     @app.exception_handler(StorageUnavailable)
     async def storage_unavailable(_request, _error):
         return JSONResponse({"detail": "storage_unavailable"}, status_code=503)
@@ -571,8 +572,11 @@ class Site:
             access.lock(db, name, expiry)
 
 
-def create_site(*, bindings=None, skills=()):
+def create_site(*, bindings=None, skills=(), editor=None):
     """Load the pinned preview under its own namespace, with its original static tree."""
+    from .core import gemma
+    if editor is None:
+        editor = gemma.configured() or False
     from .pg_primary import check_work_store
     check_work_store(Path(os.environ["GALPI_WORK_DATA"]))
     legacy = Path(os.environ["GALPI_PREVIEW_DIR"]).resolve(strict=True)
@@ -609,9 +613,9 @@ def create_site(*, bindings=None, skills=()):
             setattr(module, "solar", solar)
             web_models = importlib.import_module(".web_models", spec.name)
             from .core.inkling import optional as inkling
-            work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills)
+            work = private_models(root, ((LUNA,Luna()), (SOLAR,web_models.mini()), *inkling()), skills=skills, editor=editor)
         else:
-            work = private_models(root, bindings, skills=skills)
+            work = private_models(root, bindings, skills=skills, editor=editor)
     finally:
         os.environ["CHATNEXT_PREVIEW_EXAMPLES"] = preview_file
     return Site.members(preview, work, archive)

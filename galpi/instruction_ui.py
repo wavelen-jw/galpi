@@ -118,7 +118,7 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
     {notice}
     <div class="flow" role="radiogroup" aria-label="작성 단계">{tabs[0]}<div class="chain">
     {tabs[1]}{icon("arrow")}{tabs[2]}{icon("arrow")}{tabs[3]}</div>{tabs[4]}</div>
-    <p class="route">{icon("info")}<span>일반 질문은 바로 답변합니다. 스킬을 직접 지정하면 1차 집필부터 시작하며, 2차 서식 적용 후 사용자가 검토합니다.</span></p>
+    <p class="route">{icon("info")}<span>일반 질문은 바로 답변합니다. 스킬을 직접 지정하면 1차 집필부터 시작하며, Gemma 4 31B의 2차 편집 후 사용자가 검토합니다.</span></p>
     <div class="workspace"><aside hidden><button id="toggle" type="button" aria-expanded="false">{icon("list")}<span></span>{icon("arrow")}</button>
     <div class="browser"><label class="search">{icon("search")}<input type="search" placeholder="전체 지침 검색" aria-label="전체 지침 검색"></label>
     <div class="list">{"".join(links)}<p hidden>일치하는 지침이 없습니다.</p></div></div></aside>

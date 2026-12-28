@@ -1890,6 +1890,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   disabled={blocked} title="이번 요청의 작성법 선택" onClick={work.pickSkill}>
                   <Icon name="book" size={16}/><span>스킬</span><small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>
                 </button>}
+              {hosted && !work.off && <small title="2차 편집 시 사용자 요청과 1차 원고, 편집 지침을 OpenRouter를 통해 PrimeIntellect에 전송합니다.">문서 편집 · Gemma 4</small>}
               {hosted ? <label className="model work-model" title="다음 답변에 사용할 모델">
                 <span aria-hidden="true">{currentModel}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}

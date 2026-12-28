@@ -101,10 +101,10 @@ class Plan:
         proof.update(singlePass=False, deliveredSha256=digest(self.content.encode()),
                      formatSha256=digest(self.method.encode()))
 
-    def compose(self, items, question, draft, info):
+    def compose(self, items, question, draft, info, *, isolated=False):
         cite = bool(re.search(r"\[S\d+\]", draft) or
                     re.search(r"출처|인용|근거\s*(?:번호|표시|표기)|각주|참고\s*문헌|\bcit(?:e|ation)", question, re.I))
-        prior, data = ([], []) if self.key == "policy-report" else self._context(items, cite)
+        prior, data = ([], []) if isolated or self.key == "policy-report" else self._context(items, cite)
         parts = []
         if data:
             parts.append(dict(type="input_text", text=BOUNDARY + dump(data)))

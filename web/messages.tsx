@@ -174,7 +174,10 @@ function Message(p: Props) {
         {!p.readOnly && <button className="edit-question icon-btn" title="이 질문을 현재 대화에서 다시 쓰기" aria-label="질문 다시 쓰기"
           disabled={p.blocked} onClick={() => p.repeat(false)}><Icon name="pen" size={16}/></button>}
       </div>
-      <div className="author"><Brand size={22}/>{p.author}</div>
+      <div className="author"><Brand size={22}/>{p.author}
+        {t.receipts?.some(r=>r.operation==="policy_format" && r.result==="completed" &&
+          r.editor==="google/gemma-4-31b-it") && <small> · Gemma 4 편집</small>}
+      </div>
       {full ? <Body text={preview ?? answer} source={p.readOnly?undefined:p.source} refs={t.refs}/> : <PlainBody text={preview ?? answer}/>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {(!congestion || formatFailure) && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error,t) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}

@@ -616,7 +616,7 @@ class Run(engine.Run):
         return self.document_plan
 
     async def measure(self, items, caps, bound, *, formatting=False):
-        if formatting and self.managed:
+        if formatting and (self.managed or getattr(self.store, "document_editor", None)):
             # The per-turn adapter copy keeps author-only additions out of editing.
             self.provider.instructions = self.common_guide
         elif self.conditional_citations:
@@ -782,7 +782,35 @@ class Run(engine.Run):
                     draftChars=len(draft), result="not_started")
         self.receipts.append(info)
         self.save("initial_draft", [dict(text=draft)])
-        items = self.active_plan.compose(self.author_input, self.row["question"], draft, info)
+        editor = getattr(self.store, "document_editor", None)
+        if editor is None:  # Single-provider applications with no separate editor binding.
+            return await self._edit_document(draft, info)
+        from .core.gemma import GemmaEditor
+        info.update(editor=GemmaEditor.profile.model, route=GemmaEditor.profile.route)
+        if not editor:
+            self.error = "document_editor_unavailable"
+            info["result"] = "unavailable"
+            return
+        author, overhead = self.provider, self.overhead
+        self.provider = copy(editor)
+        self.provider.instructions = self.common_guide
+        self.overhead = 2048 + limits(self.common_guide)
+        try:
+            health = getattr(self.store, "model_health", None)
+            if health and (reason := health.pause_reason(editor.key)):
+                self.error = reason
+                info["result"] = "paused"
+                return
+            await self._edit_document(draft, info, isolated=True)
+        except ProviderProblem:
+            self.failed_provider_key = editor.key
+            raise
+        finally:
+            self.provider, self.overhead = author, overhead
+
+    async def _edit_document(self, draft, info, *, isolated=False):
+        items = self.active_plan.compose(self.author_input, self.row["question"], draft, info,
+                                         isolated=isolated)
         caps, _, _ = policy(self.provider)
         cap = caps.output
         available = min(self.remaining, caps.window) - cap

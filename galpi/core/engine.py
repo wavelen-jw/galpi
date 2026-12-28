@@ -519,7 +519,7 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
         # Never return provider response bodies, query contents or credentials in diagnostics.
         safe = getattr(exc, "code", None)
         if health:
-            health.failure(provider.key,safe)
+            health.failure(getattr(run, "failed_provider_key", provider.key),safe)
         if safe == "provider_rate_limit":
             run.receipts.append(dict(operation="provider_rate_limit",
                                      seconds=round(time.monotonic()-run.started,3),

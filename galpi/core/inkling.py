@@ -265,7 +265,7 @@ class Inkling:
         reason = "max_output_tokens" if finish=="length" else finish
         raw = dump(body).encode()
         yield "response", {"output":output,"model":model,"provider":actual_provider,"route":self.profile.route,
-            "reasoning_request":body["reasoning"]["effort"],"usage":tokens,"finish_reason":finish,"id":response_id,
+            "reasoning_request":body["reasoning"].get("effort", self.effort),"usage":tokens,"finish_reason":finish,"id":response_id,
             "request_id":request_id,"status":"completed" if finish in {"stop","tool_calls"} else "incomplete",
             "incomplete_details":{"reason":reason},"wire_input_sha256":hashlib.sha256(raw).hexdigest(),
             "wire_input_bytes":len(raw),"visible_input_sha256":hashlib.sha256(dump(messages).encode()).hexdigest(),

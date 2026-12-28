@@ -51,7 +51,7 @@ type MethodReceipt = {
 export type Turn = {
   parent?: string | null;
   id: string;
-  receipts?: {documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string; onePage?:boolean; method?:string;
+  receipts?: {editor?:string; documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string; onePage?:boolean; method?:string;
     seconds?:number; generationSeconds?:number; contextSeconds?:number; toolSeconds?:number; postSeconds?:number; currentOnly?:boolean; sourceLimit?:"conversation"|"files"; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
     attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];

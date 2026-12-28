@@ -73,7 +73,8 @@ export function responseNotice(reason: string) {
 
 export function policyFormatNotice(reason?:string, turn?:{answer:string;initialDraft?:string}) {
   if (turn?.initialDraft) {
-    const message=reason==="time_budget" ? "서식 적용 시간이 초과됐습니다." :
+    const message=reason==="document_editor_unavailable" ? "Gemma 4 편집 연결이 설정되지 않았습니다." :
+      reason==="time_budget" ? "서식 적용 시간이 초과됐습니다." :
       reason==="max_output_tokens" ? "최종안 작성 중 출력 한도에 도달했습니다." :
       "최종안을 완성하지 못했습니다.";
     return message+" ‘최초 원고 보기’에서 원고를 확인하거나 입력창으로 복구할 수 있습니다.";
@@ -121,8 +122,8 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
           break;
         case "phase":
           if (value==="policy_content") phase="1/2 내용 작성 중";
-          else if (value==="policy_format") phase="2/2 서식 적용 중";
-          else if (value==="policy_format_retry") phase="2/2 서식 적용 재시도 중";
+          else if (value==="policy_format") phase="2/2 Gemma 4 편집 중";
+          else if (value==="policy_format_retry") phase="2/2 Gemma 4 편집 재시도 중";
           else break;
           view.progress(phase);
           break;

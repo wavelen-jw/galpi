@@ -92,6 +92,8 @@ class ThreadView:
     def __init__(self, store, db, owner, params, epoch, provider, workspace, pair, thread_only):
         self.store = store
         self.model_profiles = getattr(store, "model_profiles", DEFAULTS)
+        self.document_editor = getattr(store, "document_editor", None)
+        self.model_health = getattr(store, "model_health", None)
         self.root = store.root
         self.file_dir = store.file_dir
         self.add_items = store.add_items

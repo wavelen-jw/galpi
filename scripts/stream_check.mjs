@@ -73,14 +73,15 @@ test("two-stage writing reports the current step, with only the final answer vis
   assert.equal(text,"정정한 문단");
   assert.equal(labels[1],"1/2 내용 작성 중");
   assert.match(labels[2],/^1\/2 .*원문 읽는 중/);
-  assert.equal(labels[3],"2/2 서식 적용 중");
-  assert.ok(labels.slice(4,-1).every(label=>label==="2/2 서식 적용 재시도 중"));
+  assert.equal(labels[3],"2/2 Gemma 4 편집 중");
+  assert.ok(labels.slice(4,-1).every(label=>label==="2/2 Gemma 4 편집 재시도 중"));
   assert.equal(labels.at(-1),"대화 저장 확인 중");
 });
 
 test("a stored first draft is recoverable without presenting it as the final answer", () => {
   const turn={answer:"",initialDraft:"작성한 원고"};
   assert.match(policyFormatNotice("time_budget",turn),/시간이 초과.*최초 원고 보기.*복구/);
+  assert.match(policyFormatNotice("document_editor_unavailable",turn),/Gemma 4.*최초 원고 보기/);
   assert.doesNotMatch(policyFormatNotice("internal_detail",turn),/internal_detail|원고를 표시/);
   assert.doesNotMatch(policyFormatNotice("permissions_changed",{answer:""}),/원고 보기|원고를 표시/);
 });
