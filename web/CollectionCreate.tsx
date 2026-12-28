@@ -69,9 +69,11 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const deadline=editedDeadline??mail?.deadline??"";
   const reselect=choice==="manual"&&!manual?saved?.reselect:undefined;
   const dirty=!!(manual||mail||reselect||editedTitle||editedDeadline||text||openAi||choice&&choice!==defaultForm);
+  const [storageFailed,setStorageFailed]=useState(false);
   useEffect(()=>{
-    draft.save(dirty?{choice,manual,mail,editedTitle,editedDeadline,text,openAi,reselect,requestId:requestId.current}:undefined);
-  },[draft,dirty,choice,manual,mail,editedTitle,editedDeadline,text,openAi,reselect]);
+    const stored=draft.save(dirty?{choice,manual,mail,editedTitle,editedDeadline,text,openAi,reselect,requestId:requestId.current}:undefined);
+    setStorageFailed(dirty && !stored && !mail && !initialProvider);
+  },[draft,dirty,choice,manual,mail,editedTitle,editedDeadline,text,openAi,reselect,initialProvider]);
   const [today,updateDay]=useState(()=>koreanToday());
   useEffect(()=>{
     const refresh=()=>updateDay(koreanToday());
@@ -154,7 +156,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
           <MailStart mailbox={mailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
         </div>
         <fieldset disabled={busy} onChange={()=>{requestId.current="";}}>
-          {dirty&&<small className="collection-saving">{mail||initialProvider?"목록에 다녀와도 유지됩니다. 새로고침하면 메일 요청은 초기화됩니다.":manual instanceof File?"임시 저장됨 · 새로고침 후 기기 파일은 다시 선택하세요.":"이 탭에 임시 저장됨"}</small>}
+          {storageFailed?<small role="alert">기기에 임시 저장하지 못했습니다. 새로고침하면 작성 내용이 사라집니다.</small>:dirty&&<small className="collection-saving">{mail||initialProvider?"목록에 다녀와도 유지됩니다. 새로고침하면 메일 요청은 초기화됩니다.":manual instanceof File?"임시 저장됨 · 새로고침 후 기기 파일은 다시 선택하세요.":"이 탭에 임시 저장됨"}</small>}
           {reselect&&<small role="status">기기에서 ‘{reselect}’ 파일을 다시 선택하세요.</small>}
           {choice.startsWith("chat:")&&!source&&<small role="status">이전 대화의 첨부가 없습니다. 원본을 다시 선택하세요.</small>}
           {mail&&<div className="collection-request">
