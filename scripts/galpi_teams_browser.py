@@ -42,6 +42,7 @@ pin = json.loads((KIT / "PIN.json").read_bytes())
 assert pin["app"] == pin["sdkEditor"] == (OUT / "dist/onedit-live.app").read_text().strip()
 if "--open" in sys.argv:
     plain_hwp = (Path(".onedit/releases") / KIT_VERSION / "sdk/fixtures/plain.hwp").read_bytes()
+DROP_FILE = Path(os.environ["GALPI_EDITOR_DROP_FILE"]).resolve() if "--editor-drop" in sys.argv and os.getenv("GALPI_EDITOR_DROP_FILE") else None
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
 FIXTURE = Path(
     os.environ.get(
@@ -318,7 +319,7 @@ def run(kit, host, code, site, browser):
         )
         assert r == 201, r
         p.goto(host + "/", wait_until="domcontentloaded")
-        if existing or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv:
+        if existing or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv or "--editor-drop" in sys.argv:
             return p
         launcher = btn(p, "업무공간")
         launcher.press("Enter")
@@ -341,6 +342,13 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if "--editor-drop" in sys.argv:
+        from scripts.galpi_editor_drop import check_drop, check_limits
+
+        check_limits(kit)
+        check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
 
     if AGENT:
         from galpi_collection_agent_browser import verify_collection_agent

@@ -218,6 +218,28 @@ if (window !== parent && location.pathname === '/galpi-connect') {
     if (event.source!==parent || event.origin!==host || event.data?.type!=='galpi-editor-focus') return;
     focusDocument();
   });
+  // The standalone drop handler cannot replace a host-owned document.
+  // Forward only a single local document, never a URL, text or picture.
+  // Galpi asks for confirmation before it reads/uploads the file.
+  if (location.pathname==='/ai/editor/') {
+    // The editor allows pictures only on body text. Documents can also
+    // land on the surrounding canvas or ribbon. Names are hidden until drop.
+    addEventListener('dragover', event=>{
+      const dt=event.dataTransfer;
+      if (!event.isTrusted || !dt?.types.includes('Files') || document.querySelector('dialog[open]') ||
+          [...dt.items].some(item=>item.type.startsWith('image/'))) return;
+      event.preventDefault();
+      dt.dropEffect='copy';
+    });
+    addEventListener('drop', event=>{
+      const files=event.dataTransfer?.files;
+      if (!event.isTrusted || files?.length!==1 || !/\\.hwpx?$/i.test(files[0].name) ||
+          document.querySelector('dialog[open]')) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      parent.postMessage({type:'galpi-editor-drop',file:files[0]},host);
+    },true);
+  }
   // The SDK reserves Save As for standalone documents. Request only the
   // host's name dialog. No export or write is authorized by this shortcut.
   if (location.pathname==='/ai/editor/') addEventListener('keydown', event=>{

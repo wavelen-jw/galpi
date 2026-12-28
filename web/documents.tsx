@@ -91,7 +91,8 @@ export function useDocuments(o: Options) {
     screen.addEventListener("change",restore);
     return ()=>screen.removeEventListener("change",restore);
   },[solo]);
-  const [chooser, choose] = useState<false|"skill"|"weekly"|"open"|"library"|"studio"|"newSkill"|{skill:string}>(false);
+  const [dialog, choose] = useState<false|"skill"|"weekly"|"open"|"library"|"studio"|"newSkill"|{skill:string}|File>(false);
+  const chooser=dialog instanceof File?"open":dialog;
   // Retain only the return address. Re-read the current skill and the
   // private draft after leaving the editor, including any changed grants.
   const [trialOrigin,rememberTrial]=useState<{chat:string;key:string}>();
@@ -1186,7 +1187,7 @@ export function useDocuments(o: Options) {
     frame: e ?? standby, standby,
     visible: available && visible,
     show,
-    chooser, trialOrigin, rememberTrial, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
+    chooser, dropped:dialog instanceof File?dialog:undefined, trialOrigin, rememberTrial, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
@@ -1458,7 +1459,17 @@ function OpenDocument({d}:{d:Control}){
     finally{setUploading(false);}
   }
   return <Modal title={library?"업무공간에서 열기":"불러오기"} variant="doc-library" close={()=>{if(!uploading)d.choose(false);}}>
-    <div className="panel-body">
+    <div className="panel-body" onDragOver={ev=>{
+      if(ev.dataTransfer.types.includes("Files")){ev.preventDefault();ev.dataTransfer.dropEffect=uploading?"none":"copy";}
+    }} onDrop={ev=>{
+      if(!ev.dataTransfer.types.includes("Files"))return;
+      ev.preventDefault();
+      if(uploading||!d.importLocal)return;
+      const files=ev.dataTransfer.files;
+      setLibrary(false);
+      if(files.length!==1||!isFile(files[0].name)){setError("HWP 또는 HWPX 파일 한 개를 놓으세요.");return;}
+      setError("");d.choose(files[0]);
+    }}>
       {!library ? <>
         {d.shared&&<p>선택한 문서를 개인 편집으로 엽니다. 다른 참여자는 계속 공동편집할 수 있습니다.</p>}
         {d.importLocal&&<>
@@ -1467,8 +1478,11 @@ function OpenDocument({d}:{d:Control}){
           <input ref={input} hidden type="file" accept=".hwp,.hwpx" onChange={ev=>{
             const file=ev.target.files?.[0];ev.target.value="";if(file)void local(file);
           }}/>
+          {d.dropped&&<button className="doc-line" disabled={uploading} onClick={()=>{if(d.dropped)void local(d.dropped);}}>
+            <Icon name="file"/><span><b>{d.dropped.name}</b><small>{workspaceTitle(d.spaces,localSpace)}에 올려 열기</small></span>
+          </button>}
           <button className="doc-line" disabled={uploading} onClick={()=>input.current?.click()}>
-            <Icon name="file"/><span><b>이 기기에서</b><small>HWP·HWPX 파일을 {workspaceTitle(d.spaces,localSpace)}에 올려 엽니다.</small></span>
+            <Icon name="file"/><span><b>{d.dropped?"다른 파일 선택":"이 기기에서"}</b><small>HWP·HWPX 파일을 선택하거나 여기에 놓으면 {workspaceTitle(d.spaces,localSpace)}에 올려 엽니다.</small></span>
           </button>
         </>}
         <button className="doc-line" disabled={uploading} onClick={()=>setLibrary(true)}>
@@ -1714,9 +1728,11 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     setSaveMode(mode);pickPlace(savePlace);
     setSaveName(mode==="copy"?e.name.replace(/\.hwpx?$/i," 사본.hwpx"):e.name);
   }
+  const canOpen=active&&!locked&&!d.chooser&&!e.pendingSave&&!state?.composition&&saveName===undefined;
   useHostSave(frame,e.session.editorOrigin,e.session.sessionId,
     active && !saveDisabled && saveName===undefined ? requestSave : undefined,
-    active&&e.caps?.notes.includes("host-open-request-v1")&&!locked&&!d.chooser&&saveName===undefined ? ()=>d.choose("open") : undefined,
+    canOpen&&e.caps?.notes.includes("host-open-request-v1")
+      ? file=>d.choose(file&&d.importLocal?file:"open") : undefined,
     active&&!locked&&!d.chooser&&!e.pendingSave&&!state?.composition&&saveName===undefined
       ? ()=>showNameDialog(e.versionBase&&e.source?"copy":"first") : undefined);
   const stored = d.current || d.links.find(l=>l.id===e.source);
@@ -1746,6 +1762,17 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
         aria-label="한글 문서 편집기"
         aria-hidden={!active}
         inert={!active||!!d.candidate||!!d.standby}
+        onDragOver={ev=>{
+          if(!ev.dataTransfer.types.includes("Files"))return;
+          ev.preventDefault();
+          ev.dataTransfer.dropEffect=canOpen&&d.importLocal?"copy":"none";
+        }}
+        onDrop={ev=>{
+          if(!ev.dataTransfer.types.includes("Files"))return;
+          ev.preventDefault();
+          const files=ev.dataTransfer.files;
+          if(canOpen&&d.importLocal&&files.length===1&&isFile(files[0].name))d.choose(files[0]);
+        }}
       >
         {d.standby!==e&&<div className={"editor-status" + (warning ? " warn" : "")}>
           <button className="mobile-back" aria-label="대화로 돌아가기" onClick={() => d.show(false)}>
