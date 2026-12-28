@@ -191,6 +191,7 @@ export class MemoBatch {
 }
 // The default public SDK types predate these two optional methods.
 type MemoClient={
+  request(method:"editMemo",data:{action:"create",selectionRevision:number,text:string},opt:{binding:Binding}):Promise<unknown>;
   request(method:"listMemos",data:{start:number},opt:{binding:Binding}):Promise<MemoPage>;
   request(method:"selectMemo",data:{id:string},opt:{binding:Binding}):Promise<{state:State}>;
 };
@@ -731,7 +732,7 @@ export class Editor {
     const current=await this.sync();
     if (!this.canCreateMemo || !current.hasSelection || current.selectionRevision!==selectionRevision ||
         !same(current.binding,binding)) throw Error("STALE_DOCUMENT");
-    await this.client.request("editMemo",{action:"create",selectionRevision,text},{binding});
+    await (this.client as unknown as MemoClient).request("editMemo",{action:"create",selectionRevision,text},{binding});
     await this.sync();
   }
   async sync() {
