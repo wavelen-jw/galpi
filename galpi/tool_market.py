@@ -43,9 +43,12 @@ BUILTIN_USAGE = {
 }
 
 
+FIELD_WORDS = [(word, field) for field in FIELDS[:-1] for word in field.split("·")]
+
+
 def _field(name, tags):
-    for field in FIELDS[:-1]:
-        if any(word in name or word in tags for word in field.split("·")):
+    for word, field in FIELD_WORDS:
+        if word in name or word in tags:
             return field
     return "기타"
 
@@ -119,7 +122,7 @@ def _skill_material(a):
     return a["name"] + " · " + ROLES[a["role"]]
 
 
-def _skills(db, owner, uid, rows, allowed):
+def _skills(db, owner, uid, rows, allowed, detail=None):
     for skill in writing.catalog():
         if skill.get("styleTitle") or skill.get("operation") == "compile-hwpx":
             field, description, example = BUILTIN_USAGE.get(skill["key"], (
@@ -128,14 +131,19 @@ def _skills(db, owner, uid, rows, allowed):
             yield _entry("skill", skill["key"], skill["sha256"], skill["title"], description,
                          "갈피", field=field, builtin=True, installed=True, conditions=["기본 제공 스킬"],
                          example=example, permissions=["사용자가 선택한 자료"])
-    names = db.execute("SELECT display_name FROM galpi_accounts WHERE workspace=?", (uid,)).fetchone()
     visible = list(personal._visible(db, owner, discovery=True))
-    global_share = store.allow_global_sharing(db)
+    author = "사용자"
+    global_share = False
+    if any(s["owned"] for s in visible):
+        names = db.execute("SELECT display_name FROM galpi_accounts WHERE workspace=?", (uid,)).fetchone()
+        author = (names and names[0]) or author
+        global_share = store.allow_global_sharing(db)
     # Read metadata in batches. Never look up the author's newer private
     # attachments for the recipient of a different, published edition.
     assets: dict[str, list] = {}
-    current = [s["key"] for s in visible if s["attached"] and not s.get("_snapshot")]
-    snapshots = [s for s in visible if s["attached"] and s.get("_snapshot")]
+    detailed = visible if detail is None else [s for s in visible if "skill/"+s["key"] == detail]
+    current = [s["key"] for s in detailed if s["attached"] and not s.get("_snapshot")]
+    snapshots = [s for s in detailed if s["attached"] and s.get("_snapshot")]
     if current:
         for a in db.execute("""SELECT skill,id,role,name,published FROM galpi_skill_assets
                 WHERE skill=ANY(?::text[]) ORDER BY skill,position""", (current,)):
@@ -152,19 +160,25 @@ def _skills(db, owner, uid, rows, allowed):
         key = s["key"]
         row = rows.get(("skill", key))
         own = s["owned"]
+        item = _entry("skill", key, s["sha256"], s["title"], s["description"],
+                      author if own else s["author"], installed=own or s["added"], owned=own,
+                      direct=s.get("direct", False), available=s["available"], _offerTime=s.get("_offerTime", 0),
+                      updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"],
+                      example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.")
+        if detail is not None and "skill/"+key != detail:
+            # Keep availability accurate, but only resolve materials for the opened edition.
+            conn = s.get("connection")
+            if conn and conn["required"] and conn["id"] not in allowed:
+                item["available"] = False
+            yield item
+            continue
         offer = (row["review"] or row) if row and own else row
         selected = offer["assets"] if offer and offer["version"] == s["sha256"] else []
         materials = [_skill_material(a) for a in assets.get(key, [])
                      if (a["id"] in selected if own else
                          ((s.get("direct") and a["published"]) or a["id"] in s.get("_marketAssets", [])))]
-        item = _entry("skill", key, s["sha256"], s["title"], s["description"],
-                      (names[0] or "사용자") if own else s["author"], installed=own or s["added"], owned=own,
-                      direct=s.get("direct", False), available=s["available"],
-                      _offerTime=s.get("_offerTime", 0),
-                      updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"], materials=materials,
-                      example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.",
-                      conditions=["대화에 적용하면 지침과 허용한 자료만 사용합니다."],
-                      permissions=["작성 지침", *(["공유 자료의 관련 구간"] if materials else [])])
+        item.update(materials=materials, conditions=["대화에 적용하면 지침과 허용한 자료만 사용합니다."],
+                    permissions=["작성 지침", *(["공유 자료의 관련 구간"] if materials else [])])
         if own:
             item["sharing"] = s["audience"] != "private" and (s["audience"] != "all" or global_share)
             item["assetChoices"] = [dict(id=a["id"], name=_skill_material(a), selected=a["id"] in selected)
@@ -180,7 +194,7 @@ def _skills(db, owner, uid, rows, allowed):
 
 def _plugins(registry, db, uid):
     directory = _Directory(registry.site.plugins, db)
-    apps = plugin_store.catalog(db, uid, registry.organizations, allow_url=directory.allowed)
+    apps = plugin_store.catalog(db, uid, registry.organizations, allow_url=directory.allowed, market_only=True)
     for app in apps["items"]:
         if not directory.allowed(uid, app.get("url")) and not app["owned"]:
             continue
@@ -241,7 +255,7 @@ def _records(db, uid=None):
         m WHERE ?=1 OR kind<>'bundle'""", (int(uid is None),uid,int(uid is None),uid,int(bundles)))}
 
 
-def _visible_tools(registry, db, uid, model, rows):
+def _visible_tools(registry, db, uid, model, rows, detail=None):
     org = registry.organizations.get(uid, "")
     owner = shared.principal(uid, model, registry.site.models.allowed)
     owner.organizations = registry.organizations
@@ -255,16 +269,16 @@ def _visible_tools(registry, db, uid, model, rows):
         row = rows.get(("connector", c["id"]))
         if row and _permitted(row, org) and row["version"] == str(c["revision"]):
             items.append(_decorate(_connector(registry, c), row, org))
-    for item in (*_skills(db, owner, uid, rows, allowed), *_plugins(registry, db, uid)):
+    for item in (*_skills(db, owner, uid, rows, allowed, detail), *_plugins(registry, db, uid)):
         row = rows.get((item["kind"], item["id"]))
         items.append(_decorate(item, row, org))
     return items
 
 
-def _catalog(registry, db, uid, model) -> dict:
+def _catalog(registry, db, uid, model, detail=None) -> dict:
     rows = _records(db, uid)
     org = registry.organizations.get(uid, "")
-    items = _visible_tools(registry, db, uid, model, rows)
+    items = _visible_tools(registry, db, uid, model, rows, detail)
     payload: dict = dict(items=items, fields=FIELDS, org=org, admin=registry.site.ops.admin(uid),
                          marketDuty=access.role(registry, db, uid),
                          toolBundles=store.bundles_enabled())
@@ -426,6 +440,12 @@ def user(registry, db, uid, model, data):
     if action == "market.shortcuts":
         items = _visible_tools(registry, db, uid, model, _records(db, uid))
         return tool_bundles.shortcuts(db, uid, registry.organizations.get(uid, ""), items, data.get("id"))
+    if action == "market.list" and "view" in data and not store.bundles_enabled():
+        from .market_page import paginate
+        view = data["view"]
+        if not isinstance(view, dict):
+            raise Problem("검색 조건을 확인하세요.")
+        return paginate(_catalog(registry, db, uid, model, view.get("detail", "")), view)
     payload = _catalog(registry, db, uid, model)
     if action == "market.list":
         return payload

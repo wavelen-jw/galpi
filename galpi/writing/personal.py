@@ -237,6 +237,8 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
                               discover=int(discovery), market=_MARKET, manual=_MANUAL,
                               global_share=int(tool_market_store.allow_global_sharing(db))))
     for r in rows:
+        if discovery:
+            r = dict(zip(r.keys(), r))  # Avoid repeated named tuple lookups on large catalogs.
         summary = _summary(r, False)
         if not auto and not r["direct"]:
             summary["viaMarket"] = True

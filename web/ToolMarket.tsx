@@ -6,6 +6,7 @@ import {ShareTargets} from "./PluginLibrary";
 import {EditionCompatibility} from "./PluginCompatibility";
 import {MarketNotifications,ReviewStatus,SubmissionBoard,statuses,version,type MarketNotice} from "./MarketActivity";
 import {BundleAdd,BundleEditor,BundleMembers,Badge,labels,identity,type Reference} from "./ToolBundle";
+import {marketRequest} from "./marketRequest";
 import "./toolMarket.css";
 
 export type Kind="skill"|"plugin"|"connector"|"bundle";
@@ -24,7 +25,7 @@ export type MarketItem={
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };
-type Catalog={marketDuty?:string;reviewRequired?:string[];toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;approvalAll:boolean;admin:boolean;
+type Catalog={total?:number;offset?:number;pageSize?:number;criteria?:string;detail?:MarketItem;marketDuty?:string;reviewRequired?:string[];toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;approvalAll:boolean;admin:boolean;
   notifications?:MarketNotice[];unread?:number};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin">&{permissions?:string[]};
@@ -305,7 +306,12 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
   const fromBundle=useRef(entry?.plugin?"bundle/"+entry.bundle:"");
   const [drafts]=useState(()=>recentWork(account));
   const continued=(item:MarketItem)=>!!item.workKey&&(!!item.workUpdated||drafts.has(item.workKey));
-  const item=catalog?.items.find(it=>identity(it)===selection);
+  const item=catalog?.detail&&identity(catalog.detail)===selection?catalog.detail:catalog?.items.find(it=>identity(it)===selection);
+  const filters={term,tab,type,owned,pinned,order,field};
+  const criteria=JSON.stringify(filters);
+  const offset=catalog?.criteria===criteria?catalog.offset??0:0;
+  const size=catalog?.pageSize??0;
+  const stale=page==="list"&&!catalog?.toolBundles&&criteria!==catalog?.criteria;
 
   function go(next:Page){
     open(next);fail("");notify("");
@@ -323,25 +329,23 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
       (target??panel.querySelector("input")??panel).focus();
       backTo.current="";
     }else if(page!=="list")panel.focus();
-  },[page,selection]);
-  const send=useAction(async(data:RequestData={action:"market.list"},detailKey?:string,question?:string)=>{
+  },[page,selection,offset]);
+  const send=useAction(async(data:RequestData={action:"market.list"},detailKey?:string,question?:string,position=offset,full=false)=>{
     current.current?.abort();
     const controller=new AbortController();
     current.current=controller;
     wait(true);fail("");notify("");
     try {
-      const response=await fetch("/work/connectors",{
-        method:"POST",cache:"no-store",redirect:"error",signal:controller.signal,
-        headers:{"X-Galpi-Workspace":account,"Content-Type":"application/json"},
-        body:JSON.stringify({model,workspace,...data}),
-      });
-      const result=await response.json();
+      const partial=data.action==="market.list"&&page==="list"&&!full;
+      const view=partial?{...filters,offset:position,detail:detailKey??selection}:undefined;
+      const {response,result}=await marketRequest(account,{model,workspace,...data,view},controller.signal);
       if(controller.signal.aborted)return;
       if(!response.ok){
         if([401,403,404,409,410].includes(response.status)){load(undefined);go("list");}
         fail(typeof result?.error==="string"&&result.error||"이용 권한과 게시 상태를 다시 확인하세요.");
         return;
       }
+      if(partial)result.criteria=criteria;
       load(result);
       if(data.action==="market.read"&&!detailKey){
         if(!data.notification)notify("알림을 모두 읽음으로 표시했습니다.");
@@ -352,7 +356,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
       }
       const next=result.bundleId?"bundle/"+result.bundleId:detailKey??selection;
       if(next){
-        const fresh=(result as Catalog).items.find(it=>identity(it)===next);
+        const fresh=result.pageSize?result.detail:(result as Catalog).items.find(it=>identity(it)===next);
         if(!fresh){
           go(origin.current);fail("사용할 수 없는 도구입니다. 목록을 갱신했습니다.");return;
         }
@@ -374,15 +378,22 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
       if(data.action==="market.stop")notify("마켓 게시를 중지했습니다. 직접 공유 설정은 유지됩니다.");
       if(data.action==="market.withdraw")notify("신청을 취소했습니다. 현재 게시 중인 판본과 범위가 유지됩니다.");
     }catch{
-      if(!controller.signal.aborted)fail("업무도구에 연결할 수 없습니다. 다시 시도하세요.");
+      if(!controller.signal.aborted)fail(data.action==="market.list"?
+        "업무도구에 연결할 수 없습니다. 다시 시도하세요.":"처리 결과를 확인할 수 없습니다. 다시 시도하기 전에 목록을 새로고침하세요.");
     }finally{
       if(!controller.signal.aborted)wait(false);
     }
   });
   useEffect(()=>{
-    void send();
-    return ()=>current.current?.abort();
-  },[send]);
+    if(page!=="list"||!stale)return;
+    let pending:AbortController|null=null;
+    const timer=window.setTimeout(()=>{
+      void send();
+      pending=current.current;
+    },term?180:0);
+    return ()=>{window.clearTimeout(timer);pending?.abort();};
+  },[criteria,term,page,stale,send]);
+  useEffect(()=>()=>current.current?.abort(),[]);
 
   function mutate(data:RequestData){
     if(busy||!item)return;
@@ -393,11 +404,11 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
     filter("");search("");setField("");onlyMine(false);onlyPinned(false);sort("인기순");
   }
   const words=term.trim().split(/\s+/).map(compact).filter(Boolean);
-  const items=catalog?.items.filter(it=>
+  const items=stale?[]:size?catalog!.items:catalog?.items.filter(it=>
     (tab==="공유받음"?it.direct:tab==="내 도구"?mine(it)||it.pinned||it.updatedEdition:true)&&
     (!pinned||it.pinned)&&(order!=="관리자 추천"||it.recommended)&&
     (!owned||it.owned)&&(!type||type===it.kind)&&(!field||field===it.field)&&matches(it,words))??[];
-  items.sort((a,b)=>(tab==="내 도구"&&a.pinned!==b.pinned?(a.pinned?-1:1):0)||
+  if(!size)items.sort((a,b)=>(tab==="내 도구"&&a.pinned!==b.pinned?(a.pinned?-1:1):0)||
     (order==="신규순"?b.created-a.created:b.popularity-a.popularity)||
     b.users-a.users||b.created-a.created||a.name.localeCompare(b.name,"ko"));
   const filtered=!!(type||field||owned||pinned||term||order!=="인기순");
@@ -415,11 +426,11 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
       {page==="list"&&catalog?.toolBundles&&<button className="tm-link" disabled={busy} onClick={()=>go("create")}>묶음 만들기</button>}
       {page==="list"&&catalog&&<button className="tm-link tm-alert-link" aria-label="알림"
         aria-description={"읽지 않은 알림 "+(catalog.unread??0)+"건"} disabled={busy}
-        onClick={()=>{go("notifications");void send();}}><Icon name="mail" size={17}/>알림
+        onClick={()=>{go("notifications");void send(undefined,undefined,undefined,0,true);}}><Icon name="mail" size={17}/>알림
         {!!catalog.unread&&<strong>{catalog.unread>99?"99+":catalog.unread}</strong>}</button>}
       {page==="list"&&catalog?.marketDuty&&<button className="tm-link" disabled={busy}
         onClick={()=>onAction("manage","connector")}>게시 검수</button>}
-      {page==="list"&&catalog&&<button className="tm-link" disabled={busy} onClick={()=>go("manage")}><Icon name="plus" size={17}/>등록·관리</button>}
+      {page==="list"&&catalog&&<button className="tm-link" disabled={busy} onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}><Icon name="plus" size={17}/>등록·관리</button>}
       {page==="manage"&&catalog&&<button className="icon-btn" disabled={busy} aria-label="심사 현황 새로고침"
         title="심사 현황 새로고침" onClick={()=>void send()}><Icon name="refresh" size={17}/></button>}
     </>}>
@@ -431,7 +442,7 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
       {catalog&&page==="list"&&<>
         <label className="tm-search">
           <Icon name="search"/>
-          <input type="search" aria-label="업무도구 검색" placeholder="이름, 설명, 등록자, 키워드 검색" value={term}
+          <input type="search" maxLength={256} aria-label="업무도구 검색" placeholder="이름, 설명, 등록자, 키워드 검색" value={term}
             onChange={e=>search(e.target.value)}/>
           <button type="button" className="icon-btn" disabled={busy} aria-label="목록 새로고침" title="목록 새로고침" onClick={()=>void send()}>
             <Icon name="refresh" size={17}/></button>
@@ -457,10 +468,10 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
           <div className="tm-order" role="group" aria-label="도구 정렬">
             {orders.map(label=><button key={label} aria-pressed={order===label} onClick={()=>sort(label)}>{label}</button>)}
           </div>
-          <span role="status">{busy?"권한 확인 중…":items.length+"개 도구"}</span>
+          <span role="status">{busy||stale&&!error?"권한 확인 중…":(catalog.total??items.length)+"개 도구"}</span>
           {filtered&&<button onClick={reset}>초기화</button>}
         </div>
-        <div className="tm-grid" aria-busy={busy}>
+        <div className="tm-grid" aria-busy={busy||stale&&!error}>
           {items.map(it=><button className="tm-card" aria-label={it.name} aria-description={labels[it.kind]+" · "+it.author+" · "+it.description} key={identity(it)} data-key={identity(it)}
             disabled={busy} onClick={()=>{backTo.current=identity(it);void send(undefined,identity(it));}}>
             <Badge kind={it.kind}/>
@@ -472,11 +483,16 @@ function MarketSession({account,model,workspace,skills,close,onAction,start,entr
             </span>
           </button>)}
         </div>
-        {!items.length&&!busy&&<div className="tm-empty">
+        {!!size&&(catalog.total??0)>size&&!stale&&<nav className="tm-actions" aria-label="업무도구 페이지">
+          <button className="secondary" disabled={busy||!offset} onClick={()=>void send(undefined,undefined,undefined,offset-size)}>이전 페이지</button>
+          <span aria-live="polite">{offset+1}–{offset+items.length} / {catalog.total}</span>
+          <button className="secondary" disabled={busy||offset+size>=catalog.total!} onClick={()=>void send(undefined,undefined,undefined,offset+size)}>다음 페이지</button>
+        </nav>}
+        {!items.length&&!busy&&!stale&&<div className="tm-empty">
           <Icon name={filtered?"search":"book"} size={29}/>
           <b>{filtered?"조건에 맞는 도구가 없습니다.":tab==="공유받음"?"직접 공유받은 도구가 없습니다.":"표시할 도구가 없습니다."}</b>
           {filtered?<button className="secondary" onClick={reset}>검색과 필터 지우기</button>:
-            <button className="secondary" onClick={()=>go("manage")}>도구 등록하기</button>}
+            <button className="secondary" onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}>도구 등록하기</button>}
         </div>}
       </>}
       {catalog?.toolBundles&&(page==="create"||page==="edit")&&<BundleEditor item={page==="edit"?item:undefined} items={catalog.items} busy={busy}

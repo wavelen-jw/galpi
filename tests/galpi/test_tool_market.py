@@ -101,6 +101,8 @@ def test_asset_grants_independent_of_direct_and_owner(four, site):
     publish(a, item, status=409)
     for user, target, excluded in ((b, "market.txt", "direct.txt"), (c, "direct.txt", "market.txt")):
         card = find(user, source)
+        assert target not in str(market(user, view={})["items"])
+        assert market(user, view={"detail":"skill/"+source})["detail"] == card
         assert card["published"] == (user is b)
         assert target in str(card) and "assetChoices" not in card
         assert all(s not in str(card) for s in (excluded, EMAIL, "private.txt", SKILL["prompt"], *files))
@@ -116,6 +118,7 @@ def test_asset_grants_independent_of_direct_and_owner(four, site):
     assert "320만원" in wire and SKILL["prompt"] in wire
     assert all(x not in wire for x in ["비밀 자료", "직접 공유만", "비목을 대조합니다."])
     market(a, "stop", find(a, source))
+    assert "detail" not in market(b, view={"detail":"skill/"+source})
     assert not find(b, source) and act(b, "get", key=source).status_code == 403
     assert find(c, source)["direct"]
     assert act(a, "delete", **pin(skill)).is_success
@@ -130,6 +133,8 @@ def test_published_skill_never_exposes_revised_contents(four):
     assert find(b, source) and find(c, source)
     changed = act(a, "save", **pin(skill), **{**SKILL, "title": "미게시 원고"}).json()
     assert find(b, source)["name"] == SKILL["title"]
+    assert not market(b, view={"term":"미게시 원고"})["total"]
+    assert market(b, view={"detail":"skill/"+source})["detail"]["version"] == skill["sha256"]
     assert find(a, source)["marketVersion"] == skill["sha256"]
     assert find(a, source)["draftChanged"]
     assert act(c, "get", key=source).json()["title"] == SKILL["title"]
@@ -487,3 +492,30 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
         if attempt == 0:
             pg.execute("""UPDATE galpi_market_bundles SET name='비공개 수정본',version=version+1,
                 questions=ARRAY['새 질문']""")
+
+
+def test_market_pages_authorized_search_and_detail(four):
+    a, b, c, _ = four
+    source = act(a, "save", **SKILL, audience="people", emails=[SECOND]).json()["key"]
+    with b.web.db() as db:
+        db.executemany("""INSERT INTO galpi_writing_skills
+            (id,owner,title,description,prompt,audience,team,pin,cost,updated)
+            VALUES(?,?,?,'월간','내부 지침','private','','test',1,1)""",
+            [(f"personal-case-{i}", "@account-"+account(b), f"집행 검토 {i:03}") for i in range(77)])
+    view = dict(term="월간 집행", type="skill", owned=True, field="기타")
+    first = market(b, view=view)
+    assert first["total"] == 77 and first["offset"] == 0 and len(first["items"]) == 36
+    second = market(b, view=dict(view, offset=36))
+    last = market(b, view=dict(view, offset=999))
+    combined = first["items"] + second["items"] + last["items"]
+    assert last["offset"] == 72 and len({i["id"] for i in combined}) == 77
+    assert not any("내부 지침" in str(i) for i in combined)
+    assert market(b, view=dict(view, term="０７６"))["items"] == [combined[-1]]
+    assert not market(c, view=view)["items"]
+    requested = dict(tab="공유받음", detail="skill/"+source)
+    assert market(b, view=requested)["detail"] == find(b, source)
+    assert "detail" not in market(c, view=requested)
+    assert not market(c, view=requested)["total"]
+    market(b, view={"offset": -1}, status=400)
+    market(b, view={"term": ["0"]}, status=400)
+    market(b, view={"term": "x"*257}, status=400)

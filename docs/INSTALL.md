@@ -186,7 +186,7 @@ export OPENAI_API_KEY UPSTAGE_API_KEY
 
 ```bash
 python -m uvicorn galpi.standalone:create_site --factory \
-  --host 127.0.0.1 --port 8000 --workers 1 \
+  --host 127.0.0.1 --port 8000 --workers 1 --timeout-graceful-shutdown 30 \
   --proxy-headers --forwarded-allow-ips 127.0.0.1 --no-access-log
 ```
 

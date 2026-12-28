@@ -102,6 +102,9 @@ class Site:
 
     def __init__(self, preview, work, archive, *, accounts=None, institution=None):
         self.institution = institution
+        # Queue expensive catalog reads before borrowing a thread or DB connection.
+        # Keep headroom for revocations, saves and chat during a burst of opens.
+        self.market_reads = asyncio.Semaphore(3)
         # The three-argument form is the original code-only site used by offline
         # replays. The hosted factory always uses members(), with no code fallback.
         self.accounts = accounts
@@ -550,6 +553,9 @@ class Site:
                     return JSONResponse(await job)
                 finally:
                     cancelled.set()
+            if not admin and payload.get("action") == "market.list":
+                async with self.market_reads:
+                    return JSONResponse(await asyncio.to_thread(operation, name, uid, payload))
             return JSONResponse(await asyncio.to_thread(operation, name, uid, payload))
         except Problem as error:
             return JSONResponse({"error":str(error)}, status_code=error.status)

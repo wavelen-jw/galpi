@@ -244,7 +244,7 @@ def _item(uid, row) -> dict:
     return item
 
 
-def catalog(db, uid, orgs, *, allow_url=None):
+def catalog(db, uid, orgs, *, allow_url=None, market_only=False):
     _ready(db)
     rows = _visible(db, uid, orgs).fetchall()
     # The library needs only a timestamp. Do not load work contents, expose
@@ -254,7 +254,7 @@ def catalog(db, uid, orgs, *, allow_url=None):
         WHERE i.account=? GROUP BY i.plugin""", (uid,)))
     selected = {account for r in rows if r["owner"] == uid for account in r["recipients"]}
     labels = {}
-    if selected:
+    if selected and not market_only:
         for account, name in db.execute("""SELECT workspace,display_name FROM galpi_accounts
                 WHERE workspace=ANY(?::text[])""", (sorted(selected),)):
             labels[_person(uid, account)] = name or "사용자"
@@ -270,6 +270,8 @@ def catalog(db, uid, orgs, *, allow_url=None):
             if not any(v["version"] == item.get("marketVersion") for v in item["versions"]):
                 item.pop("marketVersion", None)
         items.append(item)
+    if market_only:
+        return {"items": items}
     mode, _ = market_access.direct(db, orgs, uid, "plugin")
     rules = market_access.policy(db)
     groups = sorted(g for g in set(orgs.values()) if market_access.permits(rules, orgs, uid, g, "plugin"))
