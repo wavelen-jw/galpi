@@ -27,6 +27,7 @@ from galpi.backend.runtime import Luna
 from galpi.website import Site, private
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
+TEAM_TIMINGS = os.getenv("GALPI_TEAM_TIMINGS") == "1"
 REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
@@ -293,6 +294,92 @@ def watch(p):
     )
 
 
+def seed_team(a):
+    # Seed a pre-existing team through the retained account API.
+    assert a.evaluate("""async () => {
+        const {workspace}=await (await fetch('/work/session')).json();
+        return (await fetch('/work/luna/api/teams',{method:'POST',
+            headers:{'Content-Type':'application/json','X-Galpi-Workspace':workspace},
+            body:JSON.stringify({title:'행정혁신팀'})})).ok;
+    }""")
+    btn(a,"공유 문서함 새로고침").click()
+
+
+def team_timings(p, fixture):
+    """Time verified owner reads on a synthetic v1 and a three-agency collection."""
+    def measure(trigger, selector, endpoint):
+        # Both clocks start at the click. Keep request URLs and document contents in Chrome.
+        p.evaluate("""([selector, endpoint]) => {
+          if (document.querySelector(selector)) throw Error("Result already mounted");
+          const path = new RegExp("/teams/" + endpoint + "$");
+          performance.clearResourceTimings();
+          let readySample;
+          window.teamSample = new Promise(resolve => { readySample = resolve; });
+          window.addEventListener("click", () => {
+            const start = performance.now();
+            function frame() {
+              const ready = document.querySelector(selector);
+              if (ready?.getClientRects().length) {
+                const entry = performance.getEntriesByType("resource").find(r =>
+                  r.startTime >= start && path.test(new URL(r.name).pathname));
+                if (entry) {
+                  readySample({responseMs:entry.responseEnd-start, readyMs:performance.now()-start});
+                  return;
+                }
+              }
+              requestAnimationFrame(frame);
+            }
+            requestAnimationFrame(frame);
+          }, {once:true, capture:true});
+        }""", [selector, endpoint])
+        trigger.click()
+        return p.evaluate("""() => Promise.race([
+            window.teamSample, new Promise((_, reject) =>
+              setTimeout(() => reject(Error("Team response or view missing")), 15000))
+        ])""")
+
+    seed_team(p)
+    folder = p.locator(".team-open").filter(has_text="행정혁신팀")
+    folder.click()
+    p.get_by_label("팀 파일 선택", exact=True).set_input_files(fixture)
+    title = p.locator(".team-title")
+    expect(title).to_contain_text(fixture.name)
+    btn(p, "‹ 공유 문서함").click()
+    samples = [{} for _ in range(6)]
+    for row in samples:
+        row["folder"] = measure(folder, ".team-title", "W[0-9a-f]+")
+        expect(title).to_contain_text("최신 저장본 v1")
+        row["history"] = measure(title, ".team-history summary", "[^/]+/docs/[^/]+")
+        p.locator(".team-history summary").click()
+        row["text"] = measure(btn(p, "v1 본문 보기"), ".team-text", "[^/]+/docs/[^/]+/[^/]+/text")
+        expect(p.locator(".team-text")).to_contain_text("주간업무계획")
+        btn(p, "‹ 공유 문서함").click()
+    p.keyboard.press("Escape")
+    btn(p, "자료 취합").click()
+    dialog = p.get_by_role("dialog", name="자료 취합", exact=True)
+    expect(dialog.locator(".collection-empty")).to_be_visible()
+    btn(dialog, "새 한글 서식으로 요청하기").click()
+    with p.expect_file_chooser() as choose:
+        btn(dialog, "기기에서 선택").click()
+    choose.value.set_files(fixture)
+    expect(dialog.get_by_label("취합명", exact=True)).to_have_value(fixture.stem)
+    dialog.get_by_label("대상 기관", exact=True).fill("가람시\n누리군\n다온구")
+    dialog.get_by_role("button", name="다음 영업일").click()
+    btn(dialog, "취합 시작").click()
+    tally = dialog.locator(".collection-total")
+    expect(tally).to_have_text("0/3", timeout=60000)
+    for row in samples:
+        row["jobs"] = measure(btn(dialog, "취합 목록"), ".collection-jobs .collection-job", "collections")
+        job = dialog.locator(".collection-job").filter(has_text=fixture.stem)
+        row["board"] = measure(job, ".collection-total", "collections/[^/]+")
+        expect(tally).to_have_text("0/3")
+        expect(dialog.locator(".collection-row")).to_have_count(3)
+    (OUT / "team-timings.json").write_text(json.dumps({
+        "chrome": p.context.browser.version, "first": samples[0], "samples": samples[1:],
+    }, indent=2))
+    print("PASS Chrome shared folder, v1 history and source, collection list and board timings")
+
+
 def run(kit, host, code, site, browser):
     def user(i, existing=None):
         c = existing.context if existing else browser.new_context(
@@ -342,6 +429,12 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if TEAM_TIMINGS:
+        if not TEST_PG or set(sys.argv[2:]) - {"--open"}:
+            raise ValueError("Run GALPI_TEAM_TIMINGS alone with isolated PostgreSQL")
+        team_timings(user("d"), kit / "공동작성.hwpx")
+        return
 
     if "--editor-drop" in sys.argv:
         from scripts.galpi_editor_drop import check_drop, check_limits
@@ -1595,14 +1688,7 @@ def run(kit, host, code, site, browser):
             if "--inbox" in sys.argv:
                 a.bring_to_front()
                 btn(a,"‹ 공유 문서함").click()
-                # Seed a pre-existing team through the retained account API.
-                assert a.evaluate("""async () => {
-                    const {workspace}=await (await fetch('/work/session')).json();
-                    return (await fetch('/work/luna/api/teams',{method:'POST',
-                        headers:{'Content-Type':'application/json','X-Galpi-Workspace':workspace},
-                        body:JSON.stringify({title:'행정혁신팀'})})).ok;
-                }""")
-                btn(a,"공유 문서함 새로고침").click()
+                seed_team(a)
                 a.locator(".team-open").filter(has_text="행정혁신팀").click()
                 expect(btn(a,"새 공동 문서")).to_be_visible()
                 print("legacy space visible")
@@ -2068,14 +2154,7 @@ def run(kit, host, code, site, browser):
             print(page.locator("body").inner_text()[-440:])
             raise
     a, b, c = user("a"), user("b"), user("c")
-    # Seed a pre-existing team through the retained account API.
-    assert a.evaluate("""async () => {
-        const {workspace}=await (await fetch('/work/session')).json();
-        return (await fetch('/work/luna/api/teams',{method:'POST',
-            headers:{'Content-Type':'application/json','X-Galpi-Workspace':workspace},
-            body:JSON.stringify({title:'행정혁신팀'})})).ok;
-    }""")
-    btn(a,"공유 문서함 새로고침").click()
+    seed_team(a)
     a.locator(".team-open").filter(has_text="행정혁신팀").click()
     a.get_by_role("button", name="구성원", exact=False).click()
     expect(a.get_by_text("이 공간의 모든 문서와 이전 버전", exact=False)).to_be_visible()
