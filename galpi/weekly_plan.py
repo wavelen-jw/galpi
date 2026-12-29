@@ -69,7 +69,7 @@ def reason(row, denied):
     return ""
 
 
-def present(row, saved, available):
+def present(row, saved, available) -> dict:
     packet = json.loads(saved["plan"])
     # Only the current owner, after a fresh permission check, may see a proposal.
     packet.pop("_discovery", None)
@@ -81,7 +81,7 @@ def present(row, saved, available):
                 edited=row["id"] != saved["source"] or bool(packet.get("keptEdits")), **packet)
 
 
-def catalog(store, db, user, scope=None):
+def catalog(store, db, user, scope=None) -> tuple[dict, object, str]:
     """Current heads only. An unapproved latest edition must never revive an older one."""
     owner = "@account-" + user
     calendar = period()
@@ -116,7 +116,7 @@ def catalog(store, db, user, scope=None):
     result = []
     member = owner
     for space in spaces:
-        name = space["name"]
+        name = str(space["name"])
         try:
             provider, member, denied = insight.model_access(store, db, user, pin, formatting=False, workspace=name)
         except insight.Unavailable:
@@ -272,7 +272,7 @@ def parse(answer, sources, data):
             if key == "tasks":
                 if not isinstance(item["details"], list) or not item["details"]:
                     raise ValueError
-                result = dict(title=line(item["title"]), details=list(map(line, item["details"])))
+                result: dict = dict(title=line(item["title"]), details=list(map(line, item["details"])))
                 text = " ".join([result["title"], *result["details"]])
                 validate_dates(text, cited, dates)
             else:
@@ -394,7 +394,7 @@ async def compose(bridge, request, provider, data, sources, template, recheck, *
         log.warning("Weekly plan generation failed (%s)", type(exc).__name__)
         raise HTTPException(422, "weekly_plan_render") from None
     require(request is None or not await request.is_disconnected())
-    packet = dict(**output, template=used, start=data["start"], end=data["end"])
+    packet: dict = dict(**output, template=used, start=data["start"], end=data["end"])
     return raw, packet
 
 
@@ -473,8 +473,7 @@ def install_writer(app, routes, user_auth, path, payload, saved_plan, generate):
     store = app.state.store
     pending = set()
 
-    @routes.post(path)
-    async def write(user: Annotated[str, user_auth], draft: payload, request: Request):
+    async def write(user: Annotated[str, user_auth], draft, request: Request):
         require(draft.fullText, "permission", 403)
         key = token(user, draft)
         require(key not in pending, "busy")
@@ -485,3 +484,7 @@ def install_writer(app, routes, user_auth, path, payload, saved_plan, generate):
             return await generate(store, getattr(app.state, "onedit", None), user, draft, request)
         finally:
             pending.discard(key)
+
+    # FastAPI inspects the concrete request model when registering each route.
+    write.__annotations__["draft"] = payload
+    routes.post(path)(write)

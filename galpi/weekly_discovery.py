@@ -188,6 +188,7 @@ def _snapshot(store, db, user, folder, *, source=None, key=None):
     config = json.loads(row["config"])
     state = packet.get("_discovery")
     require(state and state["grant"] == config.get("discover") and packet["start"] == start)
+    assert state is not None
     require(key is None or state.get("update", {}).get("key") == key)
     page, provider, owner = plan.catalog(store, db, user, folder)
     space = page["spaces"][0]
@@ -201,6 +202,7 @@ def _snapshot(store, db, user, folder, *, source=None, key=None):
         ids.insert(0, previous)
     draft = plan.Draft(workspace=folder, version=space["version"], sources=ids, previous=previous,
                        model=page["model"], fullText=True)
+    assert head is not None
     return Snapshot(user, source, head, packet, space, draft, provider, owner)
 
 
@@ -306,8 +308,9 @@ def _review(snap, answer, docs, raw, root):
         titles.add(task["title"])
         changes.append(dict(id=f"A{i+1}", before="", after="\n".join([task["title"], *task["details"]]),
                             evidence=task["evidence"], conflict=False))
-    return dict(key=snap.update["key"], changes=changes, notices=notices,
-                files=len(snap.draft.sources), questions=packet["questions"]), anchors, additions
+    preview: dict = dict(key=snap.update["key"], changes=changes, notices=notices,
+                files=len(snap.draft.sources), questions=packet["questions"])
+    return preview, anchors, additions
 
 
 def _load(store, snap, answer, docs=None):
@@ -384,8 +387,14 @@ def _apply(store, bridge, user, body):
     require(accept | keep == {c["id"] for c in preview["changes"]})
     require(keep <= {c["id"] for c in preview["changes"] if c["conflict"]})
     require({c["id"] for c in preview["changes"] if c.get("unplaced")} <= keep)
-    patches = {anchors[c["id"]]: c["after"] for c in preview["changes"]
-               if c["id"] in anchors and c["id"] in accept}
+    patches: dict[int, str] = {}
+    for change in preview["changes"]:
+        key = change["id"]
+        if key in accept and key in anchors:
+            position = anchors[key]
+            if position is None:
+                raise HTTPException(409, "weekly_plan_changed")
+            patches[position] = change["after"]
     packet = snap.packet
     grant = snap.state["grant"]
     packet["keptEdits"] = bool(keep or snap.source != snap.head or packet.get("keptEdits"))

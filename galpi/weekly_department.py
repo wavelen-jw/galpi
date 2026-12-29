@@ -193,13 +193,14 @@ def suggested_unit(name, *, filename, level: Level = "bureau"):
     return label
 
 
-def snapshot(store, db, user, job, space, level):
+def snapshot(store, db, user, job, space, level) -> tuple[dict, object, str]:
     require(bool(job) != bool(space), "material", 422)
     owner = "@account-" + user
     if job:
         collection.managed(db, user, job)
         info = weekly.info(db, job)
         team_access.require(info)
+        assert info is not None
         start = date.fromisoformat(info["week"]) + weekly.WEEK
         name = db.execute("SELECT title FROM weekly_series WHERE id=? AND manager=?",
                           (info["series"], user)).fetchone()
@@ -209,7 +210,8 @@ def snapshot(store, db, user, job, space, level):
         folder = next((s for s in workspace.catalog(db, owner) if s["name"] == space), None)
         require(folder, "permission", 403)
         start = weekly.monday(weekly.today()) + weekly.WEEK
-        title = folder.get("title", space)
+        assert folder is not None
+        title = str(folder.get("title", space))
     if not re.search(r"주간\s*(업무\s*)?(계획|보고)", title):
         title += " 주간업무계획"
 
@@ -430,6 +432,7 @@ async def generate(store, bridge, user, draft, request, *, guard=None):
     await asyncio.to_thread(weekly_plan.publish, store, user, stem, data["start"], raw, register, approval=0)
     result = await asyncio.to_thread(saved_plan, store, user, draft)
     require(result)
+    assert result is not None
     return result
 
 

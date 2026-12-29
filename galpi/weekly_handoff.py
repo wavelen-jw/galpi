@@ -68,7 +68,9 @@ def saved(store, db, user, source):
         check(page["start"] == row["week"] and all(current.get(k) == v for k, v in before.items())
               and (not job or current == before), "stale")
     sha = db.execute("SELECT hash FROM sources WHERE owner=? AND id=?", (owner, source)).fetchone()[0]
-    series = weekly.info(db, job)["series"] if job else ""
+    info = weekly.info(db, job) if job else None
+    check(not job or info, "stale")
+    series = info["series"] if info else ""
     return dict(root=root, space=row["space"], input_series=series, file=head["name"], number=head["version"], hash=sha, input_level=level,
                 week=row["week"], job=job)
 

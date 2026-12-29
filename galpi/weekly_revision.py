@@ -432,7 +432,10 @@ def rebase(packet, lines, edits, anchors, saved, prefixes=None):
                                 conflict=True, unplaced=True, evidence=proof))
             continue
         original = saved[n]
-        marker = _BULLET.match(original)[0]
+        match = _BULLET.match(original)
+        if match is None:
+            raise ValueError("weekly_plan_revision")
+        marker = match[0]
         local = original[len(marker):]
         after, conflict = _merge(prefix + text, local, new_prefix + updated)
         if marker + after != original:
@@ -550,7 +553,7 @@ def _proposal_id(user, body):
     return weekly_plan.token(user, Preview(**body.model_dump(include=set(Preview.model_fields))))
 
 
-def _reviewed(answer, loaded):
+def _reviewed(answer, loaded) -> dict:
     try:
         return _review(answer, *loaded[2:])
     except HTTPException:

@@ -30,7 +30,7 @@ def render(bridge, previous: bytes | None, title: str, period: str, tasks: list[
     def line(value):
         return " ".join(value.split())
 
-    plan = dict(title=line(title), period=line(period), tasks=[
+    plan: dict = dict(title=line(title), period=line(period), tasks=[
         dict(title=line(task["title"]), details=[line(row) for row in task["details"]])
         for task in tasks
     ])
@@ -44,7 +44,7 @@ def render(bridge, previous: bytes | None, title: str, period: str, tasks: list[
             worker = Path(__file__).with_suffix(".mjs")
             (root / worker.name).write_bytes(worker.read_bytes())
             (root / "plan.json").write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
-            if _template(previous):
+            if previous is not None and _template(previous):
                 (root / "previous.hwpx").write_bytes(previous)
             result = weekly._worker(root, worker.name)
             output = (root / "result.hwpx").read_bytes()
@@ -120,7 +120,9 @@ def _additions(before, shape, tasks, expected):
         if table:
             rows.append(len(task["details"]))
         for i, value in enumerate([task.get("title"), *task["details"]]):
-            check(isinstance(value, str) and value.strip() and all(ord(c) >= 32 for c in value),
+            if not isinstance(value, str):
+                raise HTTPException(422, "editor_weekly_file")
+            check(value.strip() and all(ord(c) >= 32 for c in value),
                   "editor_weekly_file", 422)
             prefix = ""
             if not table:

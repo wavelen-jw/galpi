@@ -97,6 +97,7 @@ def snapshot(store, db, user, job):
     managed(db, user, job)
     week = weekly.info(db, job)
     require(week)
+    assert week is not None
     prior = previous(db, job)
     if prior:
         managed(db, user, prior["job"])

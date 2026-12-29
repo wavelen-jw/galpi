@@ -39,7 +39,7 @@ def managed(store, db, user, row, plans):
            FROM weekly_department_plans w JOIN sources s ON s.id=w.source
            WHERE s.owner=? AND w.job=? ORDER BY w.rowid DESC LIMIT 1""", ("@account-" + user, job)
     ).fetchone()
-    item = dict(job=job, title=row["title"], deadline=row["deadline"] + " " + row["clock"],
+    item: dict = dict(job=job, title=row["title"], deadline=row["deadline"] + " " + row["clock"],
                 closed=bool(collection_close.receipt(db, job)), **dict(counts), plans=0, changed=[])
     level = authored[0] if authored else next(iter(levels)) if len(levels) == 1 else None
     schedule = weekly_manager.status(store, db, user, job, level)

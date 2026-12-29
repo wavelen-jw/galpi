@@ -309,7 +309,7 @@ def _claim(store, key):
         if space in weekly_tasks.personal_heads(db, user, week[2]):
             _record(db, week, "existing", instant)
             return
-        run = Run(*week, uid(), json.loads(row["config"]).get("discover", ""))
+        run = Run(user, space, week[2], uid(), json.loads(row["config"]).get("discover", ""))
         _record(db, week, "running", instant, run.token)
         return run
 

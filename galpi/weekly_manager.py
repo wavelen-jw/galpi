@@ -4,7 +4,7 @@ import asyncio
 from dataclasses import dataclass
 import json
 import logging
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Mapping
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -103,7 +103,7 @@ def install(app, routes, user_auth, path):
 class Snapshot:
     user: str
     job: str
-    schedule: object
+    schedule: Mapping
     config: dict
     page: dict
     latest: dict | None
@@ -114,7 +114,7 @@ class Snapshot:
         return self.latest["source"] if self.latest else ""
 
     def command(self, token):
-        common = dict(job=self.job, level=self.schedule["level"], version=self.page["version"],
+        common: dict = dict(job=self.job, level=self.schedule["level"], version=self.page["version"],
                       model=self.config["model"], fullText=True, requestId=token)
         if self.latest:
             return weekly_revision.Preview(**common, base=self.source)
@@ -219,7 +219,7 @@ def status(store, db, user, job, level, page=None, plans=None):
     state, problem, _ = _decision(store, db, snap, run)
     if state == "blocked" and run and run["fingerprint"] == snap.fingerprint and run["state"] == "blocked":
         result["questions"] = json.loads(run["questions"])
-    if state == "ready" and not snap.latest["edited"]:
+    if state == "ready" and snap.latest and not snap.latest["edited"]:
         tasks = snap.latest["tasks"]
         result.update(totalTasks=sum(len(t["details"]) for t in tasks),
                       merged=sum(len(t.get("mergedDetails", [])) for t in tasks),
