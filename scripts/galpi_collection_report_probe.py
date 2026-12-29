@@ -9,6 +9,7 @@ from typing import Any
 from galpi.backend.runtime import Luna, visible_answer_text
 from galpi.collection_analysis import analyze
 from galpi.collection_reading import MARKER
+from scripts.galpi_eval_store import isolated_host
 
 
 # The only attachments accepted from disk for a live run are the generated
@@ -24,8 +25,7 @@ TRIAL_HASHES = {
 class SyntheticReportModel(Luna):
     def __init__(self, out):
         super().__init__()
-        if os.getenv("GALPI_TEST_PG") != "1" or not os.getenv("PGHOST", "").startswith("/tmp/galpi-check."):
-            raise ValueError("Use scripts/isolated_postgres.sh")
+        isolated_host()
         self.path = out / "model-requests.json"
         self.calls = []
         self.allowed = set()

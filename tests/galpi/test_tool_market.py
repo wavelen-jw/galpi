@@ -670,7 +670,7 @@ def test_legacy_import_preserves_removal_manual_mode_and_approved_text(four):
     from galpi.writing import preferences, starters
     from galpi.backend.store import dump
     from tests.galpi.test_personal_skills import member
-    from galpi.instruction_settings import KEY
+    from galpi.instruction_settings import SETTINGS_NAME
     a, b = four[:2]
     with a.web.db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -679,7 +679,7 @@ def test_legacy_import_preserves_removal_manual_mode_and_approved_text(four):
         db.execute("DELETE FROM galpi_writing_skills")
         db.execute("DELETE FROM settings WHERE name IN (?,?) OR name LIKE 'galpi.signup.skills.applied.%' OR name LIKE 'galpi.skill.market.%'",
                    (starters.SELECTION, starters.MIGRATION))
-        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (KEY,dump(dict(revision="legacy",overrides={"report":"이전 지침", "purpose_policy-report":"이전 선택 설명"}))))
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (SETTINGS_NAME,dump(dict(revision="legacy",overrides={"report":"이전 지침", "purpose_policy-report":"이전 선택 설명"}))))
         preferences.automatic(db, member(a), "policy-report", False)
         preferences.register(db, member(a), "press-release", False)
         db.execute("INSERT INTO galpi_market_pins VALUES(?,'skill','policy-report')", (account(a),))

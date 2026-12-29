@@ -12,6 +12,7 @@ for key in tuple(os.environ):
         del os.environ[key]
 from fastapi.testclient import TestClient
 from PIL import Image
+from defusedxml import ElementTree as ET
 from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
@@ -20,8 +21,9 @@ from galpi.writing.profiles import POLICY_SHAPE
 from galpi.models import LUNA, SOLAR, Model
 from galpi.backend import runs
 from galpi.backend.store import uid, now, dump
+from galpi.core.gemma import GemmaEditor
 from tests.core.test_app import Recorder
-from tests.galpi.test_application import action
+from tests.galpi.test_application import action, result as call_result
 from tests.galpi.test_personal import change
 from tests.galpi.test_projection import package
 
@@ -163,7 +165,7 @@ def save_doc(page, name=None, before_confirm=None):
 
 
 
-def check_versions(page,library,visits):
+def check_versions(page,library,visits,workspace_title):
     picker=library.get_by_label("업무공간 파일 첨부",exact=True)
     def sample(name,price):
         return {"name":name, "mimeType":"text/plain",
@@ -190,6 +192,25 @@ def check_versions(page,library,visits):
     anchor=len(visits)
     btn(doc,"버전 2개").click()
     expect(doc.locator(".version-list")).to_contain_text(before)
+    # A new space is outside a general conversation's scope. Test both
+    # versions before permission, during a cancelled move and after revocation.
+    def discovery(action, notice):
+        folders = library.locator(".folder-switch")
+        if folders.get_attribute("aria-expanded") != "true":
+            folders.click()
+        btn(library, workspace_title+" 옵션").click()
+        btn(library, action).click()
+        expect(library.locator(".workspace-feedback")).to_contain_text(notice)
+        # A permission change refreshes the library, which may close the history.
+        versions = btn(doc,"버전 2개")
+        if versions.get_attribute("aria-expanded") == "false":
+            versions.click()
+        expect(doc.locator(".version-list")).to_contain_text(before)
+
+    outside = doc.locator('.file-attach:disabled[title*="업무 범위와 다릅니다"]')
+    expect(outside).to_have_count(2)
+    discovery("일반 대화에서도 자동 참조", "일반 대화에서도 이 공간의 자료를 참조합니다.")
+    expect(doc.locator(".file-attach:enabled")).to_have_count(2)
     # Confirmation must not block Chrome or lock version actions on cancellation.
     doc.locator("summary").first.click()
     btn(doc.locator(".file-entry").first,"이동").click()
@@ -199,6 +220,9 @@ def check_versions(page,library,visits):
     btn(confirm,"취소").click()
     expect(doc.locator(".file-attach:enabled")).to_have_count(2)
     doc.locator("summary").first.click()
+    discovery("일반 대화에서 자동 참조 끄기", "일반 대화에서 자동 참조를 껐습니다.")
+    expect(outside).to_have_count(2)
+    print("PASS both versions outside scope, enabled after permission and cancellation, blocked after revocation")
     assert any(u.endswith("/versions") for m,u in visits[anchor:] if m=="GET")
     assert not any(u.endswith("/versions/compare") for _,u in visits[start:])
     btn(doc,"변경 내용 비교").click()
@@ -258,7 +282,29 @@ def expect_no_document_previews(page):
     expect(page.locator(".doc-review,.press-panel")).to_have_count(0)
 
 
-def check_formatted_manuscript(p, solar, editor, manual=False):
+class RecordedEditor(GemmaEditor):
+    """Preserve the editor-only accounting route without a network transport."""
+    key = "fixture/editor"
+
+    def __init__(self):
+        self.inputs = []
+        self.replies = []
+
+    def client(self, **kwargs):
+        raise AssertionError("browser_fixture_is_offline")
+
+    def format_stream(self, inputs, cap):
+        return Recorder.stream(self, inputs, [], True, cap)
+
+
+def check_formatted_manuscript(p, solar, editor, site, manual=False):
+    def calls():
+        with site.work.state.store.db() as db:
+            return dict(db.pg.execute("""
+                SELECT model, sum(calls) FROM galpi_model_usage
+                WHERE account_id = (SELECT workspace FROM galpi_accounts WHERE email = %s)
+                GROUP BY model""", (EMAIL,)))
+
     msg = p.get_by_label("메시지", exact=True)
     combo = p.get_by_role("combobox", name="대화 모델")
     btn(p, "새 대화 시작").click()
@@ -277,6 +323,7 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
     else:
         solar.replies.insert(0, action("writing_method", "fixture-method", method=published_key("policy-report")))
     count_before = p.locator(".doc-card").count()
+    before = calls()
     msg.fill("독서 모임 기획보고서를 작성해 줘.")
     btn(p, "전송").click()
     expect(p.locator(".doc-card")).to_have_count(count_before+1)
@@ -284,6 +331,12 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
     expect(p.locator("article .author").last).to_have_text("모행AI · Gemma 4 편집")
     assert len(solar.inputs)-start == (1 if manual else 2)
     assert len(editor.inputs) == edits + 1
+    after = calls()
+    delta = {m: int(after.get(m, 0) - before.get(m, 0)) for m in before.keys() | after.keys()}
+    assert {m: n for m, n in delta.items() if n} == {
+        "solar": len(solar.inputs) - start, "gemma": len(editor.inputs) - edits,
+    }, delta
+    print("PASS recorded calls match usage", "solar", delta["solar"], "gemma", delta["gemma"])
     assert POLICY_SHAPE.splitlines()[0] not in str(solar.inputs[-1])
     assert POLICY_SHAPE in editor.inputs[-1][-1]["content"]
     assert [item["role"] for item in editor.inputs[-1]]==["user","assistant","user"]
@@ -387,7 +440,6 @@ def check_press_release(p, luna, editor):
 
 def check_delivery(page, model, directory):
     """Provider fixtures, real Chromium editor and downloaded files. No XML edits."""
-    from xml.etree import ElementTree as ET
     directory.mkdir(exist_ok=True,parents=True)
     notice="현재 이 대화에서는 .hwp 파일을 직접 첨부할 수 없습니다. 아래는 최종안 본문입니다."
     cases=[
@@ -481,7 +533,6 @@ def check_download_edit(p, faults, held_download):
 def check_saved_selection(page, model):
     """Exercise the hosted-account path, including the scoped model retrieval view."""
     import json
-    from xml.etree import ElementTree
 
     status = page.locator(".editor-status")
     input_box = page.get_by_label("메시지", exact=True)
@@ -519,7 +570,7 @@ def check_saved_selection(page, model):
             btn(page, "한글 파일 받기").click()
         with ZipFile(download.value.path()) as archive:
             assert archive.testzip() is None
-            section = ElementTree.fromstring(archive.read("Contents/section0.xml"))
+            section = ET.fromstring(archive.read("Contents/section0.xml"))
         assert len(section.findall(".//{*}tbl")) == 1
         return [(el.tag, el.text, el.attrib) for el in section.iter()
                 if el.tag.endswith(("}t", "}run", "}p", "}cellSpan", "}cellAddr"))]
@@ -706,7 +757,6 @@ def check_saved_selection(page, model):
 
 def check_original(page, model, directory):
     """Synthetic model output, actual editor, private account and downloaded HWPX."""
-    from xml.etree import ElementTree as ET
     directory.mkdir(exist_ok=True, parents=True)
     msg = page.get_by_label("메시지", exact=True)
     status = page.locator(".editor-status")
@@ -1654,7 +1704,7 @@ def check_draft_library(p):
 
 
 def check_press_fields(p, luna, editor):
-    import zipfile,xml.etree.ElementTree as ET
+    import zipfile
     title="새봄시 공무원 87명, 3월 실습교육 받는다"
     sub="누리관서 1·2차 진행…1인당 교육 단가 3만원"
     body="새봄시는 3월 공무원 실습교육을 1차 41명, 2차 46명 등 총 87명을 대상으로 누리관에서 진행한다. 총예산은 261만원이다."
@@ -1795,8 +1845,7 @@ def run(root, browser):
     inkling = Recorder()
     inkling.key = "fixture/inkling-account"
     private_inkling = Model("inkling","Inkling 2 Small","OpenRouter",inkling.key,accounts=frozenset({EMAIL}))
-    mock_editor = Recorder()
-    mock_editor.key = "fixture/editor"
+    mock_editor = RecordedEditor()
     site = create_site(editor=mock_editor, bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
     institution = None
     if os.getenv("CHECK_INSTITUTION"):
@@ -1932,6 +1981,9 @@ def run(root, browser):
             page = ctx.new_page()
             page.on("pageerror", lambda error: issues.append(error.name))
             page.goto(SITE)
+            # Inspect effective permissions without requesting access to devices.
+            assert page.evaluate("""() => ['camera','microphone','geolocation'].every(
+                feature => !document.featurePolicy.allowsFeature(feature))""")
             return page
 
         p = visit()
@@ -2312,6 +2364,18 @@ def run(root, browser):
             assert not issues, issues
             print("PASS local HWPX plugin merge, download, reopen and explicit summary on the saved submission set")
             return
+        if os.getenv("CHECK_VERSION_ACCESS"):
+            btn(p, "업무공간").click()
+            library = p.locator("#library")
+            title = "판본 범위 시험"
+            btn(library, "새 업무공간").click()
+            library.get_by_label("업무공간 이름", exact=True).fill(title)
+            btn(library, "만들기").click()
+            expect(library.get_by_role("heading", name=title, exact=True)).to_be_visible()
+            check_versions(p, library, visits, title)
+            assert not issues and not sends
+            close_profile(p)
+            return
         if os.getenv("CHECK_ACCESS_HINTS"):
             def picker():
                 btn(p,"첨부").click()
@@ -2555,8 +2619,8 @@ def run(root, browser):
             assert not issues, issues
             return
         if os.getenv("CHECK_WRITING_FLOW"):
-            check_formatted_manuscript(p, solar, mock_editor, manual=True)
-            check_formatted_manuscript(p, solar, mock_editor)
+            check_formatted_manuscript(p, solar, mock_editor, site, manual=True)
+            check_formatted_manuscript(p, solar, mock_editor, site)
             check_recoverable_manuscript(p, solar, mock_editor, sends)
             check_speaking_notes(p, luna, mock_editor)
             check_press_release(p, luna, mock_editor)
@@ -2808,7 +2872,7 @@ def run(root, browser):
         expect(library.locator(".file-inspector").first).to_be_visible()
         btn(library,"파일 정보").first.click()
         expect(library.locator(".account-index").first).to_contain_text("개 구간")
-        expect(library.locator(".account-index").first).to_contain_text("현재 대화에서 필요할 때 검색할 수 있습니다.")
+        expect(library.locator(".account-index").first).to_contain_text("AI 사용 허용 · 자동 검색 가능 · 직접 첨부 가능")
         expect(btn(library,"자동 참조 허용")).to_have_count(0)
         details.click()
         library.get_by_role("searchbox").fill("hwpx")
@@ -2925,10 +2989,16 @@ def run(root, browser):
         print("PASS visual-only HWPX distinguished from incomplete review extraction",flush=True)
         combo.select_option("solar")
         original = "파도마을 강좌는 10월 개강으로 결정했어."
-        solar.replies = [change(original, kind="adopt"), "결정을 기록했어요."]
+        solar.replies = [
+            action("request_tools", "open-memory", group="memory"),
+            change(original, kind="adopt"), "결정을 기록했어요.",
+        ]
         msg.fill(original)
         btn(p, "전송").click()
         expect(p.locator("article .markdown").last).to_contain_text("결정을 기록했어요.")
+        # A scripted model reply alone does not prove a memory was accepted.
+        memory_result = call_result(solar, "m")
+        assert memory_result.get("status") == "on_completion", memory_result.get("error")
         phone = visit(True)
         expect(phone.locator(".intro-nav .wordmark")).to_be_visible()
         phone.emulate_media(reduced_motion="reduce")
@@ -2975,6 +3045,7 @@ def run(root, browser):
         expect(phone.locator("#chat-sidebar a[href='/model-assessment/']")).to_have_count(0)
         expect(phone.locator(".context-menu a[href='/about/']")).to_be_visible()
         btn(phone, "개인화").click()
+        expect(phone.locator("#memories")).to_be_visible()
         expect(phone.locator("#memories").get_by_text("계정 복구",exact=True)).to_have_count(0)
         history = phone.locator(".work-history")
         history.locator("summary").click()
@@ -3028,7 +3099,10 @@ def run(root, browser):
         expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
         assert not issues, issues
         print("PASS mobile login and personalization")
-        check_formatted_manuscript(p, solar, mock_editor)
+        # Keep the signed-in profile and the same tab, but release its preloaded
+        # editor while the desktop and the other member exercise their sessions.
+        phone.goto("about:blank")
+        check_formatted_manuscript(p, solar, mock_editor, site)
         watch_document_previews(p)
         p.locator(".doc-card").last.click()
         expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다", timeout=60000)
@@ -3109,6 +3183,9 @@ def run(root, browser):
             expect(btn(answer,"마크다운 보기")).to_be_visible()
             expect(answer.get_by_text("작성 스킬 세부 정보")).to_have_count(0)
         print("PASS collapsed citations and Markdown label across all three models",flush=True)
+        # Leave the original account offline during mobile recovery. Its editor
+        # must neither consume the completion notice nor share the second editor's peak.
+        p.goto("about:blank")
         btn(denied,"온편집 열기").click()
         expect(denied.locator("iframe")).to_be_visible()
         save_doc(denied,"모바일 저장 파일")
@@ -3139,7 +3216,7 @@ def run(root, browser):
                        values(?,?,null,?,?,'completed',?,?,?,?, '')""",
                        (completed,owner,"문서 작성","돌아온 초안 본문",dump([]),epoch,solar.key+"/history=1/web=0",now()))
             runs.watch(db, owner, other, completed, {"mode":"compose"})
-        phone.reload()
+        phone.goto(SITE)
         expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
         phone.locator(".task-updates").click()
         expect(phone.locator(".task-entry").filter(has_text=title)).to_contain_text("답변 작성 중")
@@ -3170,6 +3247,8 @@ def run(root, browser):
             assert other not in runs.pending(db, owner)
         assert len(sends)==offset
         print("PASS fresh mobile device resumes a running turn and displays stored answer without resending",flush=True)
+        p.goto(SITE)
+        expect(msg).to_be_enabled()
         check_recoverable_manuscript(p, solar, mock_editor, sends)
         check_press_release(p, luna, mock_editor)
         p.locator("#chat-sidebar .new-chat").click()
@@ -3258,7 +3337,7 @@ def run(root, browser):
         btn(library,"저장").click()
         expect(library.get_by_role("heading",name="새 검토 공간",exact=True)).to_be_visible()
         expect(file).to_be_visible()
-        check_versions(p,library,visits)
+        check_versions(p,library,visits,"새 검토 공간")
         p.set_viewport_size({"width":390,"height":844})
         assert library.evaluate("el => el.scrollWidth <= el.clientWidth")
         file.locator("summary").click()

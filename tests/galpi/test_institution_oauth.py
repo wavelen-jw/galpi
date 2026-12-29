@@ -30,7 +30,7 @@ class Portal:
     issuer = "https://portal.internal:8444"
 
     def __init__(self):
-        self.signing = rsa.generate_private_key(public_exponent=65537,key_size=2048)
+        self.signing = rsa.generate_private_key(public_exponent=65537,key_size=3072)
         self.codes, self.tokens, self.refresh = {}, {}, {}
         self.rotations = 0
         self.fault = ""

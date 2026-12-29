@@ -157,6 +157,39 @@ def test_withdrawal_mid_tool_stops_followup(tmp_path):
         assert "never send this" not in str(p.inputs)
 
 
+@pytest.mark.parametrize("with_editor_links", [False, True])
+def test_link_migration_scopes_attachments_and_editor_files_by_owner(tmp_path, with_editor_links):
+    from galpi.workspace import _derive_work_files
+
+    with opened(create_app(tmp_path/"links",Recorder())) as (c,st,_,path):
+        attached=file(c,"own.txt","SINGLE")
+        mixed=file(c,"two.txt","MULTIPLE")
+        saved=file(c,"editor.txt","EDITOR")
+        first=send(c,path,"one",workspace="a",files=[attached,mixed])
+        other=chat(c)
+        send(c,other,"two",workspace="b")
+        c.headers["Authorization"]="Bearer "+st.identity("other")
+        foreign=file(c,"other.txt","OTHER")
+        with st.db() as db:
+            db.execute("DELETE FROM galpi_work_files")
+            # A stale reference from another owner must not confer a workspace.
+            db.execute("UPDATE turns SET attachments=? WHERE id=?",
+                       (json.dumps([attached,mixed,foreign]),first))
+            if with_editor_links:
+                for sid in (mixed,saved,foreign):
+                    db.execute("INSERT INTO galpi_file_links(source,chat) VALUES(?,?)",
+                               (sid,other.rsplit("/",1)[-1]))
+            else:
+                # Exercise the legacy schema entirely inside this test transaction.
+                db.execute("ALTER TABLE galpi_file_links RENAME TO hidden_editor_links")
+            _derive_work_files(db)
+            expected={attached:"a",mixed:"a"}
+            if with_editor_links:
+                expected.update({saved:"b",mixed:""})
+            assert dict(db.execute("SELECT source,workspace FROM galpi_work_files"))==expected
+            db.rollback()
+
+
 def test_existing_17_links_are_derived_once_and_shared_versions_are_not_global(tmp_path):
     from fastapi.testclient import TestClient
     p=Recorder()

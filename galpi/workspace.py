@@ -327,6 +327,27 @@ def delete_space(db, o, change, store):
     return {"ok":True}
 
 
+def _derive_work_files(db):
+    # Old installations may have no editor link table. Keep each migration
+    # statement fixed and require all participants in a link to agree on owner.
+    if db.execute("SELECT 1 WHERE to_regclass('galpi_file_links') IS NOT NULL").fetchone():
+        db.execute("""INSERT OR IGNORE INTO galpi_work_files
+                   SELECT file,CASE WHEN min(workspace)=max(workspace) THEN max(workspace) ELSE '' END
+                   FROM (
+                       SELECT a.value AS file,t.workspace FROM turns t CROSS JOIN json_each(t.attachments) a
+                       JOIN sources s ON s.id=a.value AND s.owner=t.owner
+                       UNION SELECT l.source,t.workspace FROM galpi_file_links l
+                       JOIN chats c ON l.chat=c.id JOIN turns t ON t.id=c.head
+                       JOIN sources s ON s.id=l.source AND s.owner=t.owner AND s.owner=c.owner
+                   ) GROUP BY file HAVING max(workspace)<>''""")
+    else:
+        db.execute("""INSERT OR IGNORE INTO galpi_work_files
+                   SELECT a.value,CASE WHEN min(t.workspace)=max(t.workspace) THEN max(t.workspace) ELSE '' END
+                   FROM turns t CROSS JOIN json_each(t.attachments) a
+                   JOIN sources s ON s.id=a.value AND s.owner=t.owner
+                   GROUP BY a.value HAVING max(t.workspace)<>''""")
+
+
 def install(app):
     from . import decisions, daily
     store = app.state.store
@@ -336,17 +357,7 @@ def install(app):
         db.executescript(SCHEMA + decisions.SCHEMA + editions.SCHEMA + edition_review.SCHEMA)
         db.execute("BEGIN IMMEDIATE")
         if not db.execute("SELECT 1 FROM settings WHERE name='galpi.links.v1'").fetchone():
-            origins = """SELECT a.value AS file,t.workspace FROM turns t CROSS JOIN json_each(t.attachments) a
-                       JOIN sources s ON s.id=a.value AND s.owner=t.owner"""
-            if db.execute("SELECT 1 WHERE to_regclass('galpi_file_links') IS NOT NULL").fetchone():
-                origins += """ UNION SELECT l.source,t.workspace FROM galpi_file_links l
-                            JOIN chats c ON l.chat=c.id JOIN turns t ON t.id=c.head
-                            JOIN sources s ON s.id=l.source AND s.owner=t.owner AND s.owner=c.owner"""
-            # Migration selects from fixed internal tables only.
-            # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-            db.execute("""INSERT OR IGNORE INTO galpi_work_files
-                       SELECT file,CASE WHEN min(workspace)=max(workspace) THEN max(workspace) ELSE '' END
-                       FROM (""" + origins + """) GROUP BY file HAVING max(workspace)<>''""")
+            _derive_work_files(db)
             db.execute("INSERT INTO settings VALUES('galpi.links.v1','1')")
     with store.db() as db:
         edition_review.backfill(db)

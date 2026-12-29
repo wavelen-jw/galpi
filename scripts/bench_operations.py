@@ -1,7 +1,6 @@
 """Measure synthetic diagnostic writes on a disposable local PostgreSQL cluster."""
 import asyncio
 import json
-import os
 import resource
 import statistics
 import time
@@ -9,11 +8,11 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from galpi.ops_log import Operations
+from scripts.galpi_eval_store import isolated_host
 
 
 async def run():
-    if os.getenv('GALPI_TEST_PG')!='1' or os.getenv('PGDATABASE')!='postgres' or not os.getenv('PGHOST','').startswith('/tmp/'):
-        raise SystemExit("requires a disposable local PG cluster")
+    isolated_host()
     schema='bench_'+uuid4().hex
     store=SimpleNamespace(connections=SimpleNamespace(marker={'schema':schema}))
     ops=Operations(store,'benchmark')

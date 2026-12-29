@@ -9,3 +9,10 @@ condition = "AND"
 paths = ['''(^|/)((galpi/backend|chatnext)/embeddings\.py|(galpi/core|astra_agent)/nemotron\.json)$''']
 regexTarget = "line"
 regexes = ['''^\s*"tokenizer(_config)?\.json":\s*"[a-f0-9]{64}",?\s*$''']
+
+[[rules.allowlists]]
+description = "Exact historical instructions settings row name, never a credential"
+condition = "AND"
+paths = ['''(^|/)galpi/instruction_settings\.py$''']
+regexTarget = "line"
+regexes = ['''^KEY = "galpi\.instructions\.v1"$''']

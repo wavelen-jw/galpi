@@ -22,6 +22,7 @@ from galpi.collection_reading import MARKER, notes
 from galpi.models import LUNA
 from galpi.pg_primary import initialize, postgres
 from galpi.website import private_models
+from scripts.galpi_eval_store import isolated_host
 from scripts.galpi_collection_report_samples import AGENCIES, TITLE, cases, samples
 
 
@@ -320,8 +321,7 @@ if __name__ == "__main__":
     parser.add_argument("--long", action="store_true")
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
-    if os.getenv("GALPI_TEST_PG") != "1" or not os.getenv("PGHOST", "").startswith("/tmp/galpi-check."):
-        parser.error("Use scripts/isolated_postgres.sh")
+    isolated_host()
     os.environ.update(
         GALPI_ONEDIT_HOST_ORIGIN="https://galpi.test",
         GALPI_ONEDIT_EDITOR_ORIGIN="https://editor.galpi.test",

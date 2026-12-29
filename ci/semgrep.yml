@@ -22,3 +22,14 @@ rules:
       - pattern: $EL.innerHTML = $X
       - pattern: $EL.insertAdjacentHTML(...)
       - pattern: document.write(...)
+  # GHSA-rr9w-vmjp-9cg9 has no fixed release yet. Normal PIL.Image
+  # decoding remains available. Revisit this restriction after upgrading.
+  - id: avoid-pillow-imagemath
+    languages: [python]
+    severity: ERROR
+    message: Keep PIL.ImageMath out of the application and its document processors.
+    pattern-either:
+      - pattern: from PIL import ImageMath
+      - pattern: import PIL.ImageMath
+      - pattern: from PIL.ImageMath import $NAME
+      - pattern: PIL.ImageMath.$NAME

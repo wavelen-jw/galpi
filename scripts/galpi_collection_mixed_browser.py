@@ -32,8 +32,8 @@ def run(page, site, model, out, form, file, dialog, shot):
     def state():
         with site.db() as db:
             jobs = [r[0] for r in db.execute("SELECT request_id FROM hwpx_collections ORDER BY rowid")]
-            for table in ("collection_dispatch", "collection_closures"):
-                assert not db.execute("SELECT 1 FROM "+table).fetchone()
+            assert not db.execute("SELECT 1 FROM collection_dispatch").fetchone()
+            assert not db.execute("SELECT 1 FROM collection_closures").fetchone()
         assert not site.works_lab.sent
         return jobs
 
