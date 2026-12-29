@@ -448,7 +448,8 @@ class Run(engine.Run):
             if model and model.scoped_writing:
                 self.document_plan = self.manual_plan(context)
         self.form = context if context and context.get("mode") in ("form", "working") else None
-        if getattr(self.store, "common", False) and not getattr(self.store, "studio", False):
+        transcript = getattr(self.store, "private_transcript", False)
+        if not transcript and getattr(self.store, "common", False) and not getattr(self.store, "studio", False):
             from .partial import stream
             self.emit = stream(self)
         if self.form or (context and context.get("_autoSelection")):
@@ -460,6 +461,9 @@ class Run(engine.Run):
                 if event != "delta":
                     await emit(event, value)
             self.emit = progress
+        if transcript:
+            from .clovanote_source import committed_stream
+            self.emit = committed_stream(self)
 
     def _prepare_guidance(self, context):
         profile = features(self.store, self.provider)
@@ -765,7 +769,9 @@ class Run(engine.Run):
         if previous := getattr(self.store, "partial_answer", None):
             from .partial import joined
             events = joined(events, previous["unfinished_answer"])
-        return await super().consume_stream(events, replace_partial)
+        result = await super().consume_stream(events, replace_partial)
+        await self._check_transcript()
+        return result
 
     async def attempt(self, items, final, cap, count, **options):
         if getattr(self, "context_refs", None) and items[-1].get("role") == "user":
@@ -843,7 +849,21 @@ class Run(engine.Run):
         terminal = await self._attempt(recovery, True, cap, size, omit_tools=True)
         return terminal | {"recovery_exhausted": True}
 
+    async def _check_transcript(self, *, final=False):
+        if not getattr(self.store, "private_transcript", False):
+            return
+        if not getattr(self, "_transcript_denied", False):
+            from .clovanote_source import revalidate
+            try:
+                await asyncio.to_thread(revalidate, self, final)
+                return
+            except PermissionError:
+                self._transcript_denied = True
+        if not final:
+            raise PermissionError("permissions_changed")
+
     async def _attempt(self, *args, buffer=False, **kwargs):
+        await self._check_transcript()
         # Do not concatenate the private working draft and the formatted answer in SSE.
         if not (self.drafting or buffer):
             return await super().attempt(*args, **kwargs)
@@ -865,6 +885,7 @@ class Run(engine.Run):
             self.emit = send
 
     async def save(self, kind, items):
+        await self._check_transcript()
         if kind == "input" and items:
             self.evidence.reading = Reading(items[-1], self.evidence.readable_files)
         if kind == "tool" and items:
@@ -889,6 +910,8 @@ class Run(engine.Run):
 
     def guard(self, db):
         super().guard(db)
+        if getattr(self, "_transcript_denied", False):
+            raise PermissionError("permissions_changed")
         if self.active_plan and db.execute(
                 "SELECT 1 FROM run_leases WHERE turn=? AND cancelled=1", (self.turn,)).fetchone():
             raise PermissionError("stopped")
@@ -1089,6 +1112,7 @@ class Run(engine.Run):
             self.receipts[0]["resumeOf"] = self.params.resume_of
         if self.receipts:
             self.receipts[-1]["postSeconds"] = round(time.monotonic()-post_start, 3)
+        await self._check_transcript(final=True)
         await super().finish()
 
 

@@ -8,17 +8,29 @@ from . import market_access
 LIFETIME = 3600
 
 
+def _login(registry, db, uid, item):
+    return db.execute("""SELECT handle,grant_id,expires FROM galpi_connector_logins
+        WHERE connector=? AND account=? AND org=? AND revision=? AND expires>?""",
+        (item["id"],uid,registry.organizations.get(uid,""),item["revision"],now())).fetchone()
+
+
 def current(registry, db, uid, item):
     if not item.get("personal"):
         return item
-    row = db.execute("""SELECT handle,grant_id,expires FROM galpi_connector_logins
-        WHERE connector=? AND account=? AND org=? AND revision=? AND expires>?""",
-        (item["id"],uid,registry.organizations.get(uid,""),item["revision"],now())).fetchone()
+    row = _login(registry, db, uid, item)
     if row:
         if item.get("oauth") and not db.execute("""SELECT 1 FROM galpi_oauth WHERE id=? AND account=?
             AND connector=? AND expires>? AND checked_until>?""",(row[0],uid,item["id"],now(),now())).fetchone():
             return None
         return dict(item, _secret=row[0], _grant=row[1], _expires=row[2])
+    return None
+
+
+def renewal(registry, db, uid, item, grant):
+    """Return only the handle for renewing this exact live grant, never read authority."""
+    row = _login(registry, db, uid, item)
+    if row and row[1] == grant and item.get("oauth"):
+        return row[0]
     return None
 
 

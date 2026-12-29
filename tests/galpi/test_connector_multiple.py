@@ -45,6 +45,7 @@ def test_file_and_several_results_have_independent_exact_citations(operator, sit
              for part in entry["content"] if part["text"].startswith(BOUNDARY)
              for r in json.loads(part["text"][len(BOUNDARY):]) if "body" in r and r.get("ref")]
     assert [r["body"] for r in batch] == [r["body"] for r in records[:3]]
+    assert [r["source_name"] for r in batch] == [first["name"], first["name"], second["name"]]
     assert len({r["ref"] for r in batch}) == 3
     urls = []
     for response, hit in zip(batch, records):
@@ -52,7 +53,8 @@ def test_file_and_several_results_have_independent_exact_citations(operator, sit
         urls.append(url)
         data = c.get(url).json()
         assert data["excerpt"] == response["body"] == hit["body"]
-        assert data["title"] == response["title"]
+        assert response["title"] == hit["title"]
+        assert data["title"] == response["source_name"] + " · " + hit["title"]
         for field in ("version", "url", "updated"):
             assert data[field] == response[field] == hit[field]
         assert not other.get(url).is_success
