@@ -284,16 +284,24 @@ class Bridge(Policy):
                 expected.pop('fileName',None)
             return self.issue_receipt(s,row,expected)
         if name=='discard':
-            if s.review and d['reviewId']==s.review['handle']:
-                # Only the verified, not yet approved proposal can be discarded.
-                if turn := s.review['grant'].get('editTurn'):
+            discarded = None
+            if 'operationId' in d:
+                # Approval can arrive after a resync cleared the dialog. Only
+                # withdraw this grant before its first SDK write authorization.
+                permit = s.permit
+                if (permit and permit.get('unusedReview') and d.get('reviewId') == permit['unusedReview']
+                        and d['operationId'] == permit['operation']['id'] and d.get('binding') == s.current):
+                    discarded, s.permit = permit, None
+            elif s.review and d['reviewId']==s.review['handle']:
+                discarded, s.review = s.review['grant'], None
+            if discarded:
+                if turn := discarded.get('editTurn'):
                     db.execute("""UPDATE turns SET receipts=json_insert(receipts,'$[#]',
                         json_object('operation','edit_discarded'))
                         WHERE id=? AND owner=? AND status='completed'
                         AND NOT EXISTS (SELECT 1 FROM json_each(turns.receipts)
                           WHERE json_extract(value,'$.operation')='edit_discarded')""",
                         (turn,owner))
-                s.review=None
             return {'ok':True}
         raise HTTPException(404)
 

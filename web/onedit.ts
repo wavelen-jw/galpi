@@ -1260,8 +1260,12 @@ export class Editor {
       ...(item.kind==="open"&&item.location ? {context:item.location} : {}) });
     // An explicit review can be cancelled while the server grants approval.
     // The blank-document path has no review dialog.
-    if (this.closed || !this.state || this.operation || this.review !== pendingReview) throw Error("PREVIEW_EXPIRED");
-    requireSame(binding, this.state.binding);
+    if (this.closed || !this.state || this.operation || this.review !== pendingReview ||
+        !same(binding, this.state.binding)) {
+      await this.call("discard",{reviewId:grant.reviewId,operationId:op,binding}).catch(()=>{});
+      if (this.state) requireSame(binding,this.state.binding);
+      throw Error("PREVIEW_EXPIRED");
+    }
     this.review = undefined;
     this.operation = { id: op, check: item };
     if(item.kind==="edit"){

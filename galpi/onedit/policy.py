@@ -230,6 +230,9 @@ class Session:
                         check(record(db,self.owner,self.draft['source'])['hash']==self.draft.get("originalHash", permit['file']['sha256']))
                     if permit['remaining']==1:
                         self.incoming=self.draft
+                # Open may authorize twice. Once the SDK has started, only
+                # operation recovery can resolve its outcome.
+                permit.pop('unusedReview', None)
                 permit['remaining']-=1
             elif method=='releaseExport':
                 export=ident(data.get('exportId'))

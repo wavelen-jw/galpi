@@ -229,6 +229,7 @@ test("cancelling a review while the host approves never applies it", async t=>{
   };
   await assert.rejects(editor.approve(),/PREVIEW_EXPIRED/);
   assert.equal(seen("approve").length,1);
+  assert.deepEqual(seen("discard"),[{sessionId:"session",reviewId:"review-1",operationId:"op-1",binding:editor.state.binding}]);
   assert.deepEqual(seen("applyProposal"),[]);
 });
 
@@ -244,4 +245,51 @@ test("a released selection cannot publish a late preview", async t=>{
   assert.equal(editor.review,undefined);
   assert.deepEqual(seen("discardProposal"),[{proposalId:"proposal-1"}]);
   assert.deepEqual(seen("discard").map(x=>x.reviewId),["review-1"]);
+});
+
+test("a snapshot for the wrong working copy is released before reading text", async t=>{
+  const {editor,sdk,seen} = await fixture(t);
+  const capture = sdk.captureSelection;
+  sdk.captureSelection = () => {
+    const snap = capture();
+    snap.binding.workingCopyId = "different-copy";
+    return snap;
+  };
+  await assert.rejects(editor.capture(undefined, undefined, "ask"), /STALE_DOCUMENT/);
+  assert.equal(editor.pin,undefined);
+  assert.deepEqual(seen("readSelection"),[]);
+  assert.deepEqual(seen("releaseSnapshot"),[{snapshotId:"snap-1"}]);
+});
+
+for (const field of ["before","after","formatDigest","targetId","sourceSha256"]) {
+  test("an edit preview with mismatched "+field+" is discarded before review", async t=>{
+    const {editor,sdk,seen} = await fixture(t);
+    const preview = sdk.previewEdits;
+    sdk.previewEdits = request => ({...preview(request),[field]:"wrong"});
+    const pin = await editor.capture(undefined,undefined,"edit");
+    await assert.rejects(editor.propose(pin,revised), /SOURCE_MISMATCH/);
+    assert.deepEqual(seen("review"),[]);
+    assert.deepEqual(seen("discardProposal"),[{proposalId:"proposal-1"}]);
+    assert.equal(editor.review,undefined);
+  });
+}
+
+test("a lost SDK save response requires the new host edition before clearing dirty state", async t=>{
+  const {editor,sdk,host,seen,move,state} = await fixture(t);
+  sdk.acknowledgeSave = () => { throw Object.assign(Error("timeout"), {code:"TIMEOUT"}); };
+  await assert.rejects(editor.save(), /편집기 확인에 실패/);
+  assert.equal(editor.pendingSave.exportId,"export-1");
+  assert.equal(editor.unsaved,true);
+  const {hostVersion}=saved;
+  sdk.acknowledgeSave = () => {
+    move({hostVersion});
+    state.dirty=false;
+    throw Object.assign(Error("timeout"), {code:"TIMEOUT"});
+  };
+  // Resolve the original receipt without creating another edition.
+  host["save-state"]=()=>saved;
+  await editor.save();
+  assert.equal(editor.pendingSave,undefined);
+  assert.equal(editor.source,hostVersion);
+  assert.equal(seen("save").length,1);
 });

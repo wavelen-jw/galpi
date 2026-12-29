@@ -128,8 +128,7 @@ def test_head_change_invalidates_unconfirmed_target(api):
     assert not gate('previewEdits',binding=req['binding'])
 
 
-@pytest.mark.parametrize("advance", [False, True])
-def test_approval_matches_the_preview_and_still_requires_the_same_head(api, advance):
+def approved_edit(api):
     req, gate, ctx = linked(api)
     done = request(api, ctx, [read(), dump(FIX)])
     details = pin(api, req, gate, done)
@@ -147,10 +146,32 @@ def test_approval_matches_the_preview_and_still_requires_the_same_head(api, adva
     assert not post(api, "approve", **req, **review, confirmed=False).is_success
     proof = post(api, "approve", **req, **review, confirmed=True).json()
     assert not post(api, "approve", **req, **review, confirmed=True).is_success
+    auth = dict(binding=req["binding"], operation=op, approval=proof)
+    return gate, auth, dict(**req, reviewId=review["reviewId"], operationId=review["operationId"])
+
+
+@pytest.mark.parametrize("advance", [False, True])
+def test_approval_matches_the_preview_and_still_requires_the_same_head(api, advance):
+    gate, auth, discard = approved_edit(api)
     if advance:
         send(api, api.chat, "먼저 새로운 대화를 이어 가자.")
-    auth = dict(binding=req["binding"], operation=op, approval=proof)
     assert gate("applyProposal", **auth) is (not advance)
+    post(api, "discard", **discard).raise_for_status()
+    assert not gate("applyProposal", **auth)
+    if not advance:
+        # An applied operation must finish resyncing before a new memo is allowed.
+        assert not gate("editMemo", binding=auth["binding"])
+
+
+def test_resync_after_approval_releases_only_this_unused_write(api):
+    gate, auth, discard = approved_edit(api)
+    current = auth["binding"]
+    for wrong in [dict(operationId="another"), dict(reviewId="other"),
+                  dict(binding=dict(current, mutationRevision=current["mutationRevision"] + 1))]:
+        post(api, "discard", **(discard | wrong))
+        assert not gate("editMemo", binding=current)
+    post(api, "discard", **discard).raise_for_status()
+    assert gate("editMemo", binding=current)
     assert not gate("applyProposal", **auth)
 
 
