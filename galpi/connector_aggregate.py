@@ -8,7 +8,7 @@ from time import monotonic
 
 import httpx
 
-from . import connector_operations as ops
+from . import connector_evidence, connector_operations as ops
 from .connector_adapter import _row
 from .connector_statistics import summarize
 
@@ -58,7 +58,8 @@ def plan(item, network, data):
     group = data.get("group", "series")
     if not spec or group not in ("series", "period"):
         raise ops.InvalidInput("이 자료원의 전체 집계 설정과 집계 기준을 확인하세요.")
-    args = ops.values(spec, data.get("values", {}))
+    profile = item.get("operations", {}).get("search", {}).get("profile", "")
+    args = ops.values(dict(spec, profile=profile), data.get("values", {}))
     if item["kind"] != "worldbank":
         op = item["operations"]["search"]
         conditions = " · ".join(f"{i.get('label') or i['name']}={args[i['name']]}"
@@ -164,6 +165,8 @@ def _observations(query, transport, headers, check):
             raise ValueError("statistics_incomplete")
         if len(rows) == total:
             url = str(address.copy_with(query=None))
+            if op.get("profile") == "kosis-data":
+                url = connector_evidence.citation(op["profile"], records[0].get("url")) or url
             if query.countries:
                 if len(bank_keys) != len(query.countries) * (query.years[1] - query.years[0] + 1):
                     raise ValueError("statistics_incomplete")

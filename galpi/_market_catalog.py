@@ -72,15 +72,21 @@ def decorate(item, row, org, *, admin=False):
 
 
 def connector(registry, c):
-    auth = "서버에 등록된 인증 사용" if c["auth"] != "none" else "별도 인증 없음"
-    if c.get("personal"):
-        auth = "본인의 자료원 인증 필요 · 관리자 시험 계정은 사용하지 않음"
+    # Describe the required credential, never the operator's test key or a member's session.
+    personal = bool(c.get("personal"))
+    server_auth = c["auth"] != "none" and not personal
+    conditions = ["허용된 계정·조직과 모델에서만 조회", "자료를 고른 뒤 전송할 때 대화에 첨부"]
+    if personal:
+        auth = "기관 계정 연결 필요" if c.get("oauth") else "본인 인증값 필요"
+        conditions.append("관리자 시험 계정은 사용하지 않음")
+    else:
+        auth = "기관 공통 인증" if server_auth else "별도 인증 없음"
     mode = "MCP" if c["kind"] in ("learn", "mcp") else "API"
     enabled = bool(c["enabled"] and registry.configuration.permitted(c))
     return entry("connector", c["id"], c["revision"], c["name"], c["description"], "기관 관리자",
-                  available=enabled, serverAuth=c["auth"] != "none", permissions=[mode + " 자료 조회", auth],
-                  conditions=["허용된 계정·조직과 모델에서만 조회", "자료를 고른 뒤 전송할 때 대화에 첨부"],
-                  example="조회 조건을 입력하고 원문과 출처를 확인하세요.")
+                  available=enabled, serverAuth=server_auth, authLabel=auth,
+                  permissions=[mode + " 자료 조회", auth], conditions=conditions,
+                  example="조회 조건을 입력하고 결과와 출처를 확인하세요.")
 
 
 def skill_material(a):

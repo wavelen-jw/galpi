@@ -359,7 +359,7 @@ function responseEditor(role, target, op, sample) {
   const area=node('div','','response-editor');
   area.id=role+'-response';
   area.append(node('h4','응답 필드'));
-  if (sample!==undefined) area.append(inspect('직전 시험의 '+roles[role]+' 원본 응답 일부',sample,!!current.error));
+  if (sample!==undefined) area.append(inspect('직전 시험의 '+roles[role]+(current.template?' 처리 결과 일부':' 원본 응답 일부'),sample,!!current.error));
   if (op.paths?.length) area.append(inspect('반환 구조 보기',op.paths.map(p=>[p.path,p.label,p.type].filter(Boolean).join(' · ')).join('\n')));
   area.append(node('small','목록은 응답 전체에서 찾고 다른 필드는 각 항목에서 찾습니다. 중첩 경로는 점으로 구분하고 배열은 0부터 셉니다. 목록 밖의 값은 @.로 시작하세요.'));
   const grid=node('div','','fields operation-fields');
@@ -575,13 +575,13 @@ function sameOrigin(a,b) {
 }
 function selectOperations(operations, item=null, result={}) {
   catalog=operations;
-  const openapi=current.kind==='openapi';
+  const openapi=current.kind==='openapi' && !item?.template;
   const enabled=openapi || catalog.length>0;
   el('mappingBox').hidden = !enabled;
   el('readOnly').checked = !!item?.read_only;
   el('readOnly').required = enabled;
-  el('tools').hidden = current.kind!=='mcp' || enabled;
-  el('parameters').hidden = !['get','mcp'].includes(current.kind) || enabled;
+  el('tools').hidden = !!item?.template || current.kind!=='mcp' || enabled;
+  el('parameters').hidden = !!item?.template || !['get','mcp'].includes(current.kind) || enabled;
   el('search_tool').required = !el('tools').hidden;
   for (const role of Object.keys(roles)) {
     const select = el('operation-'+role);
@@ -628,7 +628,7 @@ function selectOperations(operations, item=null, result={}) {
   }
 }
 function prepareDiscovery(item) {
-  const openapi=item.kind==='openapi', mcp=item.kind==='mcp';
+  const openapi=!item.template && item.kind==='openapi', mcp=!item.template && item.kind==='mcp';
   el('endpointLabel').textContent = openapi ? '명세 주소 또는 파일의 기준 주소' : '연결 주소';
   el('endpoint').required = !openapi;
   el('schemaChanges').textContent='';
@@ -644,6 +644,7 @@ function prepareDiscovery(item) {
     '입력한 주소와 인증정보로 도구 목록을 요청합니다. 직접 입력한 검색·조회 설정 대신 목록에서 작업을 선택할 수 있습니다.';
   const result = lastTest?.id===item.id && lastTest?.revision===item.revision ? lastTest : null;
   // Keep field suggestions for this review only, apart from the saved configuration.
+  if(item.template) return selectOperations([], {...item,operations:{}});
   const operations={};
   for (const [role,op] of Object.entries(item.operations || {}))
     operations[role]={...op,paths:reviewedSchema?.paths[role] || []};
@@ -755,7 +756,7 @@ function testInputs(item, last={}) {
   tester.hidden=!item.operations;
   el('query').parentElement.hidden=!!item.operations;
   el('testHint').textContent=item.operations ?
-    '입력한 시험 조건을 전송합니다.'+(item.operations.read?' 첫 검색 결과의 식별자로 원문 조회도 시험합니다.':'')+' 비공개 정보는 넣지 마세요.' :
+    '입력한 시험 조건을 전송합니다.'+(guidance(item)?' 첫 결과의 이용 안내도 확인합니다.':item.operations.read?' 첫 검색 결과의 식별자로 원문 조회도 시험합니다.':'')+' 비공개 정보는 넣지 마세요.' :
     '시험 검색어를 등록한 주소로 보냅니다. 개인정보와 비공개 정보는 입력하지 마세요.';
   if (!item.operations) return;
   const search=new Map();
@@ -793,10 +794,10 @@ function renderSamples(result) {
   for (const role of Object.keys(roles)) {
     const sample=role==='search'?result.sample:result.read_sample;
     if (sample===undefined) continue;
-    const view=inspect(roles[role]+' 원본 응답 일부',sample,!!current.error);
+    const view=inspect((role==='read' && guidance(current)?'이용 안내':roles[role])+(current.template?' 처리 결과 일부':' 원본 응답 일부'),sample,!!current.error);
     view.id='sample-'+role;
     area.append(view);
-    if (!current.managed) {
+    if (!current.managed && !current.template) {
       const button=actionButton(roles[role]+' 응답에서 항목 고르기',()=>{
         edit(current);
         el(role+'-response').scrollIntoView({block:'start'});
@@ -814,6 +815,7 @@ function exportSettings(item) {
   const row={key};
   for (const prop of ['kind','name','description','endpoint','auth','header','personal','oauth','audience','users','orgs','models','operations','read_only'])
     if (Object.hasOwn(item,prop)) row[prop]=item[prop];
+  if (item.template) {row.template=item.template; delete row.operations;}
   if (item.auth!=='none') row.secret_file='secrets/'+key+'.token';
   const view=inspect('서버 설정용 JSON 보기',row);
   view.querySelector('pre').before(node('p',

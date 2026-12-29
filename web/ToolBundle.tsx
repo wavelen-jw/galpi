@@ -25,7 +25,7 @@ function canAdd(tool:MarketItem|undefined,skills:boolean):tool is MarketItem{
 function status(tool:MarketItem,skills:boolean){
   if(tool.removed)return tool.kind==="plugin"?"내 도구 등록 필요":"내 스킬 등록 필요";
   if(tool.kind==="skill"&&!skills)return "현재 대화에서 사용 불가";
-  if(tool.kind==="connector")return "사용 가능"+(tool.serverAuth?" · 서버 인증":"")+(tool.pinned?" · 고정됨":"");
+  if(tool.kind==="connector")return (tool.authLabel||"인증 방식 확인")+(tool.pinned?" · 고정됨":"");
   const extra=tool.requiresLogin?"인증 필요":"";
   if(tool.kind==="plugin"&&!tool.installed)return extra?"설치 필요 · "+extra:"설치 필요";
   if(tool.updatedEdition)return "새 판본 확인";

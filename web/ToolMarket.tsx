@@ -23,7 +23,7 @@ export type MarketItem={
   latest?:string;workKey?:string;workUpdated?:number|null;revision:number;
   uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
   removed?:boolean;updatedEdition?:boolean;automatic?:boolean;
-  questions?:string[];requiresLogin?:boolean;serverAuth?:boolean;blocked?:boolean;
+  questions?:string[];requiresLogin?:boolean;authLabel?:string;blocked?:boolean;
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };

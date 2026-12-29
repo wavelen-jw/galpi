@@ -16,7 +16,7 @@ from . import shared, web_access, market_access, tool_market_store, connector_lo
 from .backend.postgres import StorageUnavailable
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
-from . import connector_aggregate as aggregate, institution_oidc, oauth_sessions
+from . import connector_aggregate as aggregate, connector_kosis, institution_oidc, oauth_sessions
 from .connector_projection import project
 from . import connector_operations as operations
 from .connector_adapter import fetch, request_bytes
@@ -117,7 +117,7 @@ def _validate(raw, options, network):
         raise Problem("세계은행의 국가별 지표 URL과 format=json을 확인하세요.")
     if c["kind"] == "learn" and c["endpoint"] != LEARN:
         raise Problem("Microsoft Learn 공식 MCP 주소를 사용하세요. 다른 서버는 일반 MCP로 등록하세요.")
-    if c["kind"] == "mcp" and not c["search_tool"] and "operations" not in raw:
+    if c["kind"] == "mcp" and not c["search_tool"] and "operations" not in raw and "template" not in raw:
         raise Problem("읽기 전용 검색 도구 이름을 입력하세요.")
     for name in ("search_tool", "read_tool", "search_param", "read_param"):
         if c[name] and not FIELD.fullmatch(c[name]):
@@ -127,7 +127,7 @@ def _validate(raw, options, network):
         raise Problem("개인 인증에는 Bearer 토큰이나 API 키가 필요합니다.")
     if raw.get("personal"):
         c["personal"] = True
-    if c["kind"] == "openapi" or "operations" in raw:
+    if c["kind"] == "openapi" or "operations" in raw or "template" in raw:
         try:
             operations.validate(c,raw,network)
         except operations.InvalidInput as exc:
@@ -431,6 +431,7 @@ class Registry:
                 item["expiringLogins"] = due[row["id"]]
             items.append(item)
         return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
+                    templates=operations.template_options(self.network.allow_public),
                     allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
 
     def _discover(self, data):
@@ -776,6 +777,7 @@ class Registry:
                          **logins.state(self,db,uid,c), fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
                     for c in sorted(eligible, key=lambda c:c["name"]) if not self.network.offline(c["endpoint"])
                 ])
+                connector_kosis.link_tables(eligible, result["items"])
                 if len(eligible) > len(result["items"]):
                     result["offline"] = True
                 if "tokens" in data:
@@ -866,6 +868,8 @@ class Registry:
             return info
         ops = item["operations"]
         info["inputs"] = operations.public_inputs(ops["search"])
+        if ops.get("read", {}).get("profile", "").endswith("-detail"):
+            info["guidance"] = True
         if ops["search"]["fields"].get("cursor"):
             info["cursorInput"]=operations.cursor_input(ops["search"])
         if "read" in ops:

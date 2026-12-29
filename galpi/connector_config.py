@@ -109,7 +109,7 @@ class Configuration:
                     "key", "kind", "name", "description", "endpoint", "search_tool", "read_tool",
                     "search_param", "read_param", "models", "audience", "users", "orgs", "auth",
                     "header", "secret_file", "personal", "oauth", "auto_enable", "test_query",
-                    "operations", "read_only", "test_values", "test_read_values",
+                    "operations", "template", "read_only", "test_values", "test_read_values",
                 }:
                     raise ValueError
                 name = raw["key"]

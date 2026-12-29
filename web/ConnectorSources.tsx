@@ -10,13 +10,13 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
 type Values = Record<string,string>;
 type Group = "series" | "period";
 type Source = Binding & {personal?:boolean; oauth?:string; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
-  cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
+  guidance?:boolean; kosisDataId?:string; cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
   can_read:boolean; statistics?:StatisticsPreview};
-export type ConnectorPick = Binding & Passage & {name:string; host:string; original?:boolean};
+export type ConnectorPick = Binding & Passage & {name:string; host:string; original?:boolean; guidance?:boolean};
 
 function selectionTitle(item:ConnectorPick) {
-  const kind=item.original?"원문 · ":item.can_read?"검색 결과 · ":"";
+  const kind=item.original?(item.guidance?"이용 안내 · ":"원문 · "):item.can_read?"검색 결과 · ":"";
   return kind+item.name+" · "+item.title;
 }
 type Props = {uploadOriginal?:(file:File)=>void;openLibrary?:()=>void;recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
@@ -164,6 +164,7 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
   const active = useRef<AbortController|null>(null);
   const opener = useRef<HTMLButtonElement|null>(null);
   const source = sources.find(s=>s.id===selected);
+  const kosisTarget = source?.kosisDataId && sources.find(s=>s.id===source.kosisDataId && s.statistics);
   const aggregate = aggregateMode && source?.statistics;
   const fields = aggregate ? aggregate.inputs : source?.cursorInput?
     source.inputs?.filter(f=>f.name!==source.cursorInput):source?.inputs;
@@ -304,10 +305,18 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
     if (results && fields) count.current?.scrollIntoView({block:results[0]?.statistics?"start":"nearest"});
   }, [results,fields]);
 
-  function choose(id:string) {
+  function choose(id:string,initial:Values={}) {
     active.current?.abort();
     setAggregateMode(false);
-    setPrevious([]);setBinary(undefined);select(id); setBusy(undefined); setQuery(""); setConditions({}); show(undefined); warn("");
+    setPrevious([]);setBinary(undefined);select(id); setBusy(undefined); setQuery(""); setConditions(initial); show(undefined); warn("");
+  }
+
+  function tableAction(row:Passage) {
+    if (!kosisTarget || expired(row)) return null;
+    const code=/^https:\/\/kosis\.kr\/statHtml\/statHtml\.do\?orgId=([0-9]{1,12})&tblId=([A-Za-z0-9_-]{1,100})$/.exec(row.url||"");
+    if (!code) return null;
+    return <button className="secondary" type="button" disabled={!!busy} title={kosisTarget.name}
+      onClick={()=>choose(kosisTarget.id,{orgId:code[1],tblId:code[2]})}>통계값 조회 조건 채우기</button>;
   }
 
   function back() {
@@ -323,7 +332,7 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
     const limit=!existing && selection.length>=maxPicks;
     if (!chosen && expired(row)) return <small role="status">만료된 자료입니다. 다시 검색하세요.</small>;
     const attach=()=>{
-      const item={...row,id:s.id, revision:s.revision, name:s.name, original,
+      const item={...row,id:s.id, revision:s.revision, name:s.name, original, guidance:s.guidance,
         host:original && s.read_host || s.host, url:sourceUrl(row.url)?.href};
       if (pick) { pick(item); close(); return; }
       if (chosen) remove(existing);
@@ -333,7 +342,7 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
     return <button type="button" className="connector-attach" disabled={!!busy || limit}
       aria-pressed={pick?undefined:!!chosen} onClick={attach}>
       <Icon name={chosen?"check":"clip"} size={16}/>
-      {pick?(recipient?"앱에 전달":"대화에 첨부"):chosen?"선택 해제":existing?"다시 선택":original?"원문 선택":row.can_read?"검색 결과 선택":"자료 선택"}
+      {pick?(recipient?"앱에 전달":"대화에 첨부"):chosen?"선택 해제":existing?"다시 선택":original?(s.guidance?"이용 안내 선택":"원문 선택"):row.can_read?"검색 결과 선택":"자료 선택"}
     </button>;
   }
 
@@ -342,7 +351,8 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
       ? "질문을 입력한 뒤 입력창에서 자료 이름을 누르면 모델에 전달할 집계 내용을 미리 볼 수 있습니다. "
       : "답변의 출처 원문에서 전체 행을 확인하고 저장할 수 있습니다. ")
   }{
-    !detail && results?.some(row=>row.can_read) && "검색 결과만 선택하면 표시된 내용만 전달됩니다. 전문이 필요하면 원문을 조회해 선택하세요. "
+    !detail && results?.some(row=>row.can_read) && (source?.guidance ?
+      "이용 안내에는 실제 데이터나 원문이 포함되지 않습니다. " : "검색 결과만 선택하면 표시된 내용만 전달됩니다. 전문이 필요하면 원문을 조회해 선택하세요. ")
   }{
     change && "다른 자료원을 검색해도 선택은 유지됩니다. "
   }조회 후 30분 동안 유효하며 이번 질문을 보낼 때 현재 모델에 전달됩니다.</small>;
@@ -409,7 +419,7 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
               source.inputs?.length ? "에 검색 조건을 보냅니다." :
               source.fixed || source.inputs ? "에서 등록된 주소의 자료를 불러옵니다." :
               source.kind==="worldbank" ? "에 연도 조건만 보냅니다." : "에 검색어만 보냅니다."} {!aggregate && source.can_read && <>
-              원문 조회 시 {source.read_host && source.read_host!==source.host && <><b>{source.read_host}</b>에 </>}
+              {source.guidance?"이용 안내 확인":"원문 조회"} 시 {source.read_host && source.read_host!==source.host && <><b>{source.read_host}</b>에 </>}
               선택한 자료의 식별 정보{source.read_inputs?.length ? "와 조회 조건을" : "만"} 보냅니다. </>}
               대화 내용과 첨부파일은 보내지 않습니다.</span>
           </div>
@@ -491,7 +501,8 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
               if (source.read_inputs?.length) { warn(""); confirmRead(row); }
               else void send({action:"read",id:source.id,revision:source.revision,token:row.token,
                 values:source.inputs?{}:undefined});
-            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":"원문 조회"}</button>}
+            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":source.guidance?"이용 안내":"원문 조회"}</button>}
+            {tableAction(row)}
             {attachButton(source,row)}
           </div>
         </article>)}
@@ -519,7 +530,7 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
         {binary?.token===detail.token?<><small>저장하거나 첨부한 사본에는 이후 자료원 권한 회수가 적용되지 않습니다.</small>{uploadOriginal&&<button type="button" className="secondary"
           disabled={!!busy||expired(detail)} onClick={()=>void downloadText(detail,true)}>원본 파일을 대화에 첨부</button>}</>:attachButton(source,detail,true)}
         {!pick&&<button type="button" className="secondary" disabled={!!busy||expired(detail)}
-          onClick={()=>void downloadText(detail)}>{binary?.token===detail.token?"원본 파일 저장":"표시한 원문 TXT 저장"}</button>}
+          onClick={()=>void downloadText(detail)}>{binary?.token===detail.token?"원본 파일 저장":source.guidance?"이용 안내 TXT 저장":"표시한 원문 TXT 저장"}</button>}
       </div>
       {notice}
       <article>

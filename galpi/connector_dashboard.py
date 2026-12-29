@@ -70,6 +70,8 @@ const root = el('manager'), form = el('editor'), detail = el('detail');
 let data = JSON.parse(root.dataset.initial), current, dirty = false, busy = false;
 root.removeAttribute('data-initial');
 const labels = {openapi:'OpenAPI 명세', worldbank:'세계은행 지표 API', learn:'Microsoft Learn MCP', get:'GET API', json:'표준 JSON API', mcp:'일반 MCP'};
+const templates=data.templates||{};
+const guidance=item=>!!templates[item.template]?.guidance;
 const methods = {none:'인증 없음', bearer:'Bearer 토큰', header:'API 키 헤더'};
 const fields = ['name','description','endpoint','auth','header','search_tool','read_tool','search_param','read_param','audience'];
 const known = key => Object.hasOwn(labels, key);
@@ -97,7 +99,7 @@ function features(item) {
   const read=item.operations ? item.operations.read :
     (item.kind!=='mcp' || item.read_tool) && (item.kind!=='get' || item.read_param);
   const aggregate=item.operations ? item.operations.search?.statistics : item.supports_statistics;
-  return '검색'+(read?' · 원문 조회':'')+(aggregate?' · 전체 집계':'');
+  return '검색'+(read?(guidance(item)?' · 이용 안내':' · 원문 조회'):'')+(aggregate?' · 전체 집계':'');
 }
 function list() {
   const target = el('list');
@@ -155,6 +157,7 @@ function show(item, trial={}) {
     if (value) summary.append(node('dt',title), node('dd',value));
   }
   line('연결 방식', labels[item.kind]);
+  line('행정자료 서식', templates[item.template]?.name);
   line('제공 기능', features(item));
   if(item.expiringLogins)line('개인 연결 만료 예정','15분 이내 '+item.expiringLogins+'건 · 사용자에게 재인증이 필요할 수 있습니다.');
   if(item.error)line('확인 순서','연결 상태와 사용자 인증, 입력 조건, 명세·응답 경로 순으로 확인하고 다시 시험하세요.');
@@ -163,9 +166,10 @@ function show(item, trial={}) {
   line('연결 주소', item.endpoint);
   if (item.operations) {
     for (const [role,op] of Object.entries(item.operations)) {
-      line(roles[role]+' 기능',op.method==='MCP'?op.tool:op.method+' '+op.endpoint);
-      line(roles[role]+' 항목',op.inputs.map(p=>(p.label || p.name)+(p.required?' (필수)':'')).join(', '));
-      if (op.attributes?.length) line(roles[role]+' 본문',op.attributes.map(a=>a.label).join(' · '));
+      const label=guidance(item)&&role==='read'?'이용 안내':roles[role];
+      line(label+' 기능',op.method==='MCP'?op.tool:op.method+' '+op.endpoint);
+      line(label+' 항목',op.inputs.map(p=>(p.label || p.name)+(p.required?' (필수)':'')).join(', '));
+      if (op.attributes?.length) line(label+' 본문',op.attributes.map(a=>a.label).join(' · '));
     }
   }
   exportSettings(item);
@@ -235,7 +239,8 @@ function auth() {
     '관리자 값은 연결 시험에만 사용합니다. 사용자는 본인의 인증값으로 조회합니다.' :
     '이 인증값으로 모든 허용 사용자가 조회합니다. 공통 권한 자료에만 사용하세요.';
   const keep = (current.oauth||"")===profile && current.has_secret && !!current.personal === el('personal').checked && !current.blocked && kind === current.auth && current.endpoint === effectiveAddress()
-    && (current.operations?.read?.endpoint || '') === (el('read-endpoint')?.value.trim() ||
+    && (current.operations?.read?.endpoint || '') === (current.template && current.operations?.read ?
+      effectiveAddress() : el('read-endpoint')?.value.trim() ||
       (el('read-tool') ? effectiveAddress() : ''))
     && (kind !== 'header' || current.header === el('header').value.trim());
   el('secret').required = kind !== 'none' && !keep;
@@ -249,8 +254,8 @@ function routeSelection() {
   el('endpoint').setCustomValidity(data.allow_public===false && address && !baseOnly && !allowed ?
     '서버 설정에 등록한 내부 주소를 경로까지 정확히 입력하세요.' : '');
 }
-function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
-  const source = item || data.presets[kind];
+function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank', template='') {
+  const source = item || (template ? {...templates[template],template,models:[],audience:'selected'} : data.presets[kind]);
   current = item || {...source, kind, id:'', revision:0, has_secret:false};
   form.hidden = false;
   detail.hidden = true;
@@ -259,9 +264,11 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
   el('heading').textContent = item ? '커넥터 수정' : '새 커넥터 등록';
   el('cancel').hidden = !item && !data.items.length;
   el('presets').hidden = Boolean(item);
+  el('templateBox').hidden=!!item || !Object.keys(templates).length;
+  el('template').value=current.template||'';
   el('typeText').textContent = item ? labels[item.kind] : '';
   for (const b of el('presets').querySelectorAll('button'))
-    b.setAttribute('aria-pressed',String(b.dataset.kind === current.kind));
+    b.setAttribute('aria-pressed',String(!current.template && b.dataset.kind === current.kind));
   for (const key of fields) el(key).value = source[key] || '';
   el('auth').value = source.auth || 'none';
   el('personal').checked=!!source.personal;
@@ -275,7 +282,15 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank') {
   const mcp=current.kind==='mcp';
   if (!item) lastTest=reviewedSchema=undefined;
   prepareDiscovery(source);
-  el('methodHint').textContent = {
+  el('templateReview').hidden=!source.template;
+  el('templateConsent').required=!!source.template;
+  el('templateConsent').checked=!!source.template && !!source.read_only;
+  if(source.template){
+    const spec=templates[source.template];
+    el('templateSummary').textContent=spec.name+' · '+spec.tools.join(' → ');
+  }
+  el('methodHint').textContent = source.template ?
+    '등록한 서버가 아래 작업을 지원하는지 확인하세요. 등록 후 연결 시험을 통과해야 활성화할 수 있습니다.' : {
     openapi:'명세 파일 또는 주소를 불러오고 검색·원문 조회에 사용할 작업을 고르세요.',
     worldbank:'지표 주소에 format=json을 포함하세요. 공개 기본 주소를 인증 없이 등록하면 여러 국가와 연도를 함께 집계할 수 있습니다.',
     learn:'Microsoft Learn 문서를 검색하고 검색 결과에서 원문을 조회합니다.',
@@ -301,7 +316,10 @@ function config() {
   if (c.personal && c.auth==='bearer' && el('oauth').value) c.oauth=el('oauth').value;
   c.users = c.audience === 'all' ? [] : checked('users');
   c.orgs = c.audience === 'all' ? [] : checked('orgs');
-  collectOperations(c);
+  if(current.template){
+    c.template=current.template;
+    c.read_only=el('templateConsent').checked;
+  } else collectOperations(c);
   return c;
 }
 function previews(records) {
@@ -360,13 +378,13 @@ async function send(action, extra={}) {
       updated.items.find(item=>!data.items.some(old=>old.id===item.id));
     if(action==='save' && current.id && item?.id===current.id){
       const old=data.items.find(i=>i.id===current.id);
-      if(old)priorMapping={id:old.id,kind:old.kind,values:Object.fromEntries(technical.map(k=>[k,old[k]]))};
+      if(old && !old.template)priorMapping={id:old.id,kind:old.kind,values:Object.fromEntries(technical.map(k=>[k,old[k]]))};
     }
     if(action==='delete' && priorMapping?.id===current.id)priorMapping=undefined;
     delete updated.result;
     data = updated;
     root.inert = false;
-    if (action==='save' && item?.operations) {
+    if (action==='save' && item?.operations && !item.template) {
       reviewedSchema={id:item.id, revision:item.revision, paths:{}};
       for (const [role,op] of Object.entries(item.operations)) {
         const selected=selectedOp(role);
@@ -397,7 +415,7 @@ async function send(action, extra={}) {
       }
       previews(result.records || []);
       if (result.read_record) {
-        el('records').append(node('h4','원문 미리보기'));
+        el('records').append(node('h4',guidance(item)?'이용 안내 미리보기':'원문 미리보기'));
         previews([result.read_record]);
       }
     }
@@ -416,6 +434,14 @@ for (const kind of Object.keys(data.presets).filter(known)) {
   button.onclick = () => change(() => edit(null, kind));
   el('presets').append(button);
 }
+for(const [key,spec] of Object.entries(templates))
+  el('template').add(new Option(spec.name,key));
+el('template').oninput=event=>event.stopPropagation();
+el('template').onchange=()=>{
+  const key=el('template').value;
+  el('template').value=current.template||'';
+  change(()=>key?edit(null,templates[key].kind,key):edit());
+};
 const routes = data.routes || [];
 el('network').textContent = data.allow_public===false ?
   (routes.length ? '폐쇄망 · 서버 설정에서 허용한 내부 HTTPS 주소로만 연결합니다.' :
@@ -430,6 +456,7 @@ for (const address of routes) {
 function sourceChanged() {
   el('secret').value='';
   el('readOnly').checked=false;
+  el('templateConsent').checked=false;
   if (current.kind==='openapi' && catalog.length) {
     selectOperations([]);
     notice('명세가 바뀌어 작업 선택과 인증값을 초기화했습니다. 명세를 다시 불러오세요.');
@@ -558,7 +585,7 @@ CSP = ("default-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
                        auth header personal oauth audience users orgs models enabled has_secret tested error checked_at
-                       internal managed blocked offline read_only expiringLogins supports_statistics""".split())
+                       internal managed blocked offline read_only expiringLogins supports_statistics template""".split())
 
 
 def dashboard(uid: str, data: dict) -> str:
@@ -587,6 +614,9 @@ def dashboard(uid: str, data: dict) -> str:
     state: dict = dict(items=[config(item) for item in data["items"]],
                        models=data["models"], orgs=data["orgs"], accounts=data["accounts"],
                        presets={kind: config(row) for kind, row in data["presets"].items()})
+    if "templates" in data and not data.get("marketOnly"):
+        state["templates"] = {name: {k: spec[k] for k in ("kind", "name", "description", "endpoint", "tools", "guidance")}
+                              for name, spec in data["templates"].items()}
     if data.get("oauthProfiles"):
         state["oauthProfiles"] = data["oauthProfiles"]
     if data.get("marketOnly"):
@@ -641,7 +671,13 @@ def dashboard(uid: str, data: dict) -> str:
 </article>
 <form id="editor" autocomplete="off" hidden><article>
 <div class="line split"><h2 id="heading" tabindex="-1">새 커넥터 등록</h2><b id="typeText"></b></div>
+<label id="templateBox" hidden>행정자료 서식<select id="template">
+<option value="">직접 설정</option></select></label>
 <div class="line" id="presets"></div><p id="methodHint"></p>
+<div id="templateReview" class="inspector" hidden>
+<b id="templateSummary"></b>
+<label class="line"><input type="checkbox" id="templateConsent">이 서버에서 해당 작업이 읽기 전용임을 확인했습니다.</label>
+</div>
 <div class="fields">
 <label class="span">커넥터 이름<input id="name" required maxlength="60"></label>
 <label class="span">설명 (선택)<input id="description" maxlength="180"></label>

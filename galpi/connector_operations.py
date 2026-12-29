@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from . import connector_evidence, connector_kosis, connector_law
 from .connector_adapter import (
     MAX_RESULTS, _number, _row, _safe_url, format_columns, numeric_body, request_bytes, tool_output,
 )
@@ -25,6 +26,24 @@ PRIVATE = re.compile(r"pass(word|wd)|credential|secret|authorization|api[-_]?key
 FIELDS = {"list", "id", "title", "body", "url", "version", "updated", "cursor"}
 STATISTICS_KEYS = {"subject", "period", "value", "indicator", "unit", "source", "fixed_unit",
                    "total", "pages", "page", "page_size"}
+
+
+# Only these server-owned templates can enable response transformations. Neither
+# discovered schemas nor manually submitted operations can select a profile.
+_TEMPLATES = {**connector_law.templates(), **connector_kosis.templates(), **connector_evidence.templates()}
+
+
+def template_options(allow_public):
+    options = {}
+    for key, spec in _TEMPLATES.items():
+        operations = spec["operations"]
+        public_kosis = allow_public and key.startswith("kosis-")
+        options[key] = dict(name=spec["name"], description=spec["description"],
+                            kind="mcp" if operations["search"]["method"] == "MCP" else "openapi",
+                            endpoint="https://kosismcp2026.vercel.app/api/mcp" if public_kosis else "",
+                            tools=[op.get("tool", op["method"]) for op in operations.values()],
+                            guidance=key in connector_evidence.DETAILS)
+    return options
 
 
 class InvalidInput(ValueError):
@@ -178,6 +197,19 @@ def _statistics(op, raw):
 def validate(config, raw, network):
     """Store only the fields we execute. The discovery document is never saved."""
     ops = raw.get("operations")
+    profiles = {}
+    if "template" in raw:
+        key = raw["template"]
+        if (not isinstance(key, str) or key not in _TEMPLATES or "operations" in raw
+                or any(raw.get(k) for k in ("search_tool", "read_tool", "search_param", "read_param"))):
+            raise InvalidInput("행정자료 서식과 직접 입력한 작업은 함께 사용할 수 없습니다.")
+        config["template"] = key
+        config["description"] = config.get("description") or _TEMPLATES[key]["description"]
+        ops = {}
+        for role, operation in _TEMPLATES[key]["operations"].items():
+            op = dict(operation, endpoint=config["endpoint"])
+            profiles[role] = op.pop("profile")
+            ops[role] = op
     if (not isinstance(ops, dict) or ops.keys() - {"search","read"} or "search" not in ops
             or config["kind"] not in ("openapi","mcp") or raw.get("read_only") is not True):
         raise InvalidInput("검색 기능을 지정하고 읽기 전용 여부를 확인하세요.")
@@ -228,6 +260,8 @@ def validate(config, raw, network):
             if role != "search":
                 raise InvalidInput("전체 집계는 검색 기능에만 지정할 수 있습니다.")
             out["statistics"] = _statistics(out, op["statistics"])
+        if role in profiles:
+            out["profile"] = profiles[role]
         saved[role] = out
     config.update(operations=saved, read_only=True)
 
@@ -267,6 +301,13 @@ def values(op, raw, *, locator=None):
         except (ValueError, OverflowError):
             raise InvalidInput("조회 조건의 자료형과 허용값을 확인하세요.") from None
         result[name] = value
+    if op.get("profile") == "kosis-data":
+        try:
+            connector_kosis.validate_args(result)
+        except ValueError:
+            raise InvalidInput("통계표·분류 코드와 조회 주기, 시작·종료 시점을 확인하세요.") from None
+    if op.get("profile", "").startswith("law-") and len(result.get("query", "")) > 200:
+        raise InvalidInput("법령 검색어는 200자까지 입력하세요.")
     return result
 
 
@@ -355,7 +396,9 @@ def _map(data, op, address, locator, need_id, *, selected=None):
         if need_id and "://" in key and not _safe_url(key,host):
             raise ValueError("mapping")
         raw_url = get("url","url","contentUrl")
-        url = _safe_url(raw_url,host) or _safe_url(locator,host)
+        # A citation URL is display-only. Never pass it to operation_url or
+        # reuse it as a read locator, even if the official source is recognized.
+        url = connector_evidence.citation(op.get("profile"), raw_url) or _safe_url(raw_url,host) or _safe_url(locator,host)
         body = _body(data,record,op,get("body","body","content","text",default=record))
         if not body.strip():
             raise ValueError("mapping")
@@ -467,7 +510,15 @@ def response(op, args, headers, transport, *, parse_float=None, document_list=Fa
                 raise ValueError("mapping") from None
         else:
             data = json.loads(raw,parse_float=parse_float)
-    return _scrub(data,headers), address
+    data = _scrub(data, headers)
+    if profile := op.get("profile"):
+        if profile.startswith("law-"):
+            data = connector_law.normalize(profile, data, args)
+        elif profile.startswith("kosis-"):
+            data = connector_kosis.normalize(profile, data, args, aggregate=parse_float is not None)
+        else:
+            data = connector_evidence.normalize(profile, data, args)
+    return data, address
 
 
 def execute(item, action, args, headers, transport, sample, *, selected=None):

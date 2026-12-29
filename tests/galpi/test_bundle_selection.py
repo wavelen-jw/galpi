@@ -1,7 +1,11 @@
 """Bulk consent uses the same signed-in catalog, grants and transaction as individual additions."""
+from types import SimpleNamespace
+
+import pytest
 from starlette.exceptions import HTTPException
 
 from galpi import plugin_store
+from galpi._market_catalog import connector as connector_card
 from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_connector_admin import operator
 from tests.galpi.test_connector_use import setup
@@ -53,6 +57,25 @@ def test_bulk_choices_reviewed_before_add_and_rolled_back_together(four, monkeyp
     market(owner, "stop", find(owner, group["id"]))
     market(member, "addSelected", bundle, selected=[first], status=403)
     assert find(member, app["id"])["installed"]
+
+
+@pytest.mark.parametrize("auth,personal,oauth,label,server_auth", [
+    ("none", False, False, "별도 인증 없음", False),
+    ("bearer", False, False, "기관 공통 인증", True),
+    ("header", True, False, "본인 인증값 필요", False),
+    ("bearer", True, False, "본인 인증값 필요", False),
+    ("bearer", True, True, "기관 계정 연결 필요", False),
+])
+def test_connector_auth_for_bundle_matches_detail(auth, personal, oauth, label, server_auth):
+    registry = SimpleNamespace(configuration=SimpleNamespace(permitted=lambda item: True))
+    source = dict(id="sample", revision=1, enabled=True, name="자료", kind="mcp", description="",
+                  auth=auth, personal=personal, _secret="private-test-key")
+    if oauth:
+        source["oauth"] = "private-profile-id"
+    item = connector_card(registry, source)
+    assert item["authLabel"] == label and label in item["permissions"]
+    assert item["serverAuth"] is server_auth
+    assert "private-" not in str(item)
 
 
 def test_selected_connector_only_pins_it_without_queries_or_other_installations(operator, browsers):

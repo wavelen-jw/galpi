@@ -1,0 +1,40 @@
+{
+  "allow_public": false,
+  "routes": [
+    {"endpoint": "https://law.internal/mcp", "ip": "10.20.30.40"},
+    {"endpoint": "https://data.internal/mcp", "ip": "10.20.30.41"},
+    {"endpoint": "https://kosis.internal/mcp", "ip": "10.20.30.42"}
+  ],
+  "connectors": [
+    {
+      "key": "law", "kind": "mcp", "template": "law", "read_only": true,
+      "name": "국가법령정보 · 법령", "endpoint": "https://law.internal/mcp",
+      "auth": "none", "audience": "selected", "orgs": ["가상기관"], "models": ["luna"]
+    },
+    {
+      "key": "cases", "kind": "mcp", "template": "law-cases", "read_only": true,
+      "name": "국가법령정보 · 판례", "endpoint": "https://law.internal/mcp",
+      "auth": "none", "audience": "selected", "orgs": ["가상기관"], "models": ["luna"]
+    },
+    {
+      "key": "interpretations", "kind": "mcp", "template": "law-interpretations", "read_only": true,
+      "name": "국가법령정보 · 법령해석례", "endpoint": "https://law.internal/mcp",
+      "auth": "none", "audience": "selected", "orgs": ["가상기관"], "models": ["luna"]
+    },
+    {
+      "key": "data", "kind": "mcp", "template": "public-data", "read_only": true,
+      "name": "공공데이터", "endpoint": "https://data.internal/mcp",
+      "auth": "none", "audience": "selected", "orgs": ["가상기관"], "models": ["luna"]
+    },
+    {
+      "key": "kosis-search", "kind": "mcp", "template": "kosis-search", "read_only": true,
+      "name": "국가통계 · 통계표 찾기", "endpoint": "https://kosis.internal/mcp",
+      "auth": "none", "audience": "selected", "orgs": ["가상기관"], "models": ["luna"]
+    },
+    {
+      "key": "kosis-data", "kind": "mcp", "template": "kosis-data", "read_only": true,
+      "name": "국가통계 · 통계값 조회", "endpoint": "https://kosis.internal/mcp",
+      "auth": "none", "audience": "selected", "orgs": ["가상기관"], "models": ["luna"]
+    }
+  ]
+}
