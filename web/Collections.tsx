@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
+import type {PlanActions} from "./WeeklyPlan";
 import {WeeklyReports} from "./WeeklyReports";
 import {WeeklyComparison} from "./WeeklyComparison";
 import {collectionDrafts} from "./collectionDraft";
@@ -28,7 +29,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {weekly?:{series:string;week:string;time:string};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-export type Props={weekly?:boolean;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={weekly?:boolean;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -125,7 +126,7 @@ export function Collections(props:Props){
     {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
       creating?<Create weeklyToday={weekly?period:undefined} key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{if(creating!=="previous"&&(!entry||chatStep!=="form"))draft.save();props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
-      weekly?<><WeeklyReports client={props.client} home={()=>showWeekly(false)} jobs={jobs} busy={loading} lock={lock}
+      weekly?<><WeeklyReports client={props.client} planActions={props.planActions} refresh={props.refresh} home={()=>showWeekly(false)} jobs={jobs} busy={loading} lock={lock}
         visit={id=>void visit(id,"board")} create={(day,reuse)=>{startWeek(day);create(reuse?"previous":"hwpx");}}/>
         {error&&<div role="alert">{error}</div>}</>:
       <div className="panel-body collection-jobs">
@@ -145,7 +146,7 @@ export function Collections(props:Props){
           </button>
         </div>
         <button className="weekly-open" aria-label="주간업무보고" disabled={loading}
-          onClick={()=>{resume(undefined);showWeekly(true);}}>주간업무보고 · 매주 반복<Icon name="right" size={16}/></button>
+          onClick={()=>{resume(undefined);showWeekly(true);}}>주간업무보고 · 다음 주 계획 작성과 매주 취합<Icon name="right" size={16}/></button>
         {savedFile&&<button type="button" className="collection-more" disabled={loading} onClick={()=>{
           if(!confirm("작성 중인 취합 요청을 지우고 새로 시작할까요? 원본 파일과 이미 시작한 취합은 유지됩니다."))return;
           props.drafts.file.save();

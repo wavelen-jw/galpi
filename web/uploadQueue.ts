@@ -38,7 +38,7 @@ export async function uploadFiles(files:File[], send:Transfer, update:(items:Upl
 
 // Upload completion and successful document extraction are separate events.
 export function transfer(url:string, headers:Record<string,string>, limit?:number):Transfer {
-  return (file, progress)=>new Promise<Receipt>((resolve,reject)=>{
+  const send=(file:File,progress:(percent:number)=>void,retry:boolean):Promise<Receipt>=>new Promise<Receipt>((resolve,reject)=>{
     const req = new XMLHttpRequest();
     req.open("POST",url);
     for (const [name,value] of Object.entries(headers)) req.setRequestHeader(name,value);
@@ -51,6 +51,14 @@ export function transfer(url:string, headers:Record<string,string>, limit?:numbe
     req.onerror=req.onabort=()=>reject(Error("연결을 확인한 뒤 다시 시도하세요."));
     req.onload=()=>{
       if (req.status>=200 && req.status<300 && typeof req.response?.id==="string") resolve(req.response);
+      // A busy extractor rejected the file before storing it. Only retry this
+      // explicit response, never a lost connection or an uncertain write.
+      else if(req.status===503&&req.response?.detail==="office_extraction_busy"){
+        const seconds=Number(req.getResponseHeader("Retry-After"));
+        if(retry&&Number.isFinite(seconds)&&seconds>0){
+          window.setTimeout(()=>resolve(send(file,progress,false)),seconds*1000);
+        }else reject(Error("다른 문서를 읽고 있습니다. 잠시 후 다시 시도하세요."));
+      }
       else if (req.status===409 && req.response?.detail==="history_draft") reject(Error("온편집 임시본을 먼저 저장해 주세요."));
       else if (req.status===409 && headers["X-Version-Base"]) reject(Error("버전이 변경되었습니다. 업무공간을 다시 열고 등록해 주세요."));
       else if (req.status===413) reject(Error(limit ? "문서 처리 한도("+limit/1048576+"MiB)를 초과했습니다." : "파일 크기 제한을 초과했습니다."));
@@ -58,4 +66,5 @@ export function transfer(url:string, headers:Record<string,string>, limit?:numbe
     };
     req.send(file);
   });
+  return (file,progress)=>send(file,progress,true);
 }

@@ -120,7 +120,7 @@ class OutputLimit(Unavailable):
         self.partial = partial
 
 
-def authorized(store, db, manager, job, destination, *, formatting=True):
+def model_access(store, db, manager, destination, *, formatting=True, workspace=""):
     """Check the same account, provider and source restrictions for every use."""
     from .collection_report import model
 
@@ -141,7 +141,7 @@ def authorized(store, db, manager, job, destination, *, formatting=True):
     if provider.key not in owner.destinations or models.get(owner) is not provider:
         raise Unavailable
     blocked = shared.blocked(db, owner, model_id) | shared.blocked_live(
-        db, owner, getattr(store, "live_sources", ()), provider.key, ""
+        db, owner, getattr(store, "live_sources", ()), provider.key, workspace
     )
     editor = getattr(store, "document_editor", None) if formatting else None
     if editor is not None:
@@ -152,6 +152,11 @@ def authorized(store, db, manager, job, destination, *, formatting=True):
         blocked |= shared.blocked(db, owner, "gemma") | shared.blocked_live(
             db, owner, getattr(store, "live_sources", ()), editor.key, ""
         )
+    return provider, owner, blocked
+
+
+def authorized(store, db, manager, job, destination, *, formatting=True):
+    provider, owner, blocked = model_access(store, db, manager, destination, formatting=formatting)
     # The full-text grant is bound to the current application set and model.
     # It never grants general library access. Individual revocations take priority.
     permitted = {

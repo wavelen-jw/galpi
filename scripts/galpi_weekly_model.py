@@ -46,9 +46,9 @@ class WeeklyTrialModel(Luna):
             lines = collection_text.paragraphs(collection_text.roots(raw))
             self.allowed.add(digest(dump(lines).encode()))
 
-    async def stream(self, inputs, tools, final, cap):
-        if tools or not final or len(inputs) != 1 or inputs[0]["role"] != "user":
-            raise ValueError("Unexpected model use")
+    mock_answer = staticmethod(fixture)
+
+    def packet(self, inputs):
         text = inputs[0]["content"]
         prefix = weekly_evidence.PROMPT + weekly_evidence.MARKER
         if not text.startswith(prefix):
@@ -63,6 +63,12 @@ class WeeklyTrialModel(Luna):
                 or any(date.fromisoformat(data[k]).isoformat() != data[k] for k in ("week","previousWeek","today"))
                 or inputs != [dict(role="user", content=prefix + dump(data))]):
             raise ValueError("Unexpected source outside the synthetic weekly test")
+        return data, dict(documents=hashes, progress=data["progress"])
+
+    async def stream(self, inputs, tools, final, cap):
+        if tools or not final or len(inputs) != 1 or inputs[0]["role"] != "user":
+            raise ValueError("Unexpected model use")
+        data, scope = self.packet(inputs)
         started = time.monotonic()
 
         async def response():
@@ -72,14 +78,14 @@ class WeeklyTrialModel(Luna):
             else:
                 yield "response", dict(model="fixture", status="completed", usage={"total_tokens": 0},
                     output=[dict(type="message", role="assistant",
-                                 content=[dict(type="output_text", text=fixture(data))])])
+                                 content=[dict(type="output_text", text=self.mock_answer(data))])])
 
         async for event, payload in response():
             if event == "response":
                 answer = "".join(visible_answer_text(item) for item in payload["output"] if item["type"] == "message")
-                trace = dict(model=payload["model"], status=payload["status"], documents=hashes,
+                trace = dict(model=payload["model"], status=payload["status"], **scope,
                              seconds=round(time.monotonic() - started, 2), tokens=payload["usage"]["total_tokens"],
-                             progress=data["progress"], output_sha256=digest(answer.encode()))
+                             output_sha256=digest(answer.encode()))
                 self.calls.append(trace)
                 (self.out / "model-calls.json").write_text(json.dumps(self.calls, indent=2) + "\n")
                 (self.out / f"synthetic-answer-{len(self.calls)}.txt").write_text(answer)

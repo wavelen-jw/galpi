@@ -1,6 +1,7 @@
-.weekly-compare {width:100%;padding:11px 14px;background:var(--tint);color:var(--strong);border-radius:12px;gap:10px;flex-wrap:wrap}
-.weekly-compare:hover {box-shadow:inset 0 0 0 1px var(--brand)}
-.weekly-compare span {font-size:13px;color:var(--sub);margin-left:auto}
+.weekly-compare {padding:7px 0;color:var(--sub);font-size:14px;gap:6px;flex-wrap:wrap}
+.weekly-compare:hover {color:var(--strong)}
+.weekly-compare span {font-size:13px}
+.weekly-compare span::before {content:"· ";}
 .panel.weekly-comparison {width:min(900px,96vw);word-break:keep-all;line-height:1.65}
 .weekly-comparison .panel-body {font-variant-numeric:tabular-nums}
 .weekly-comparison .panel-body>div.weekly-pairing {padding-bottom:14px;border-bottom:1px solid var(--line)}
@@ -42,4 +43,4 @@
   .weekly-conflict,.weekly-dept,.weekly-transfer {padding:10px 12px}
   .weekly-question button {display:flex;margin:8px 0 0}
 }
-@media(max-width:390px){.weekly-compare span {display:none}.weekly-compare b {margin-right:auto}}
+@media(max-width:390px){.weekly-compare span {display:none}}

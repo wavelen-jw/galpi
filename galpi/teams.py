@@ -21,6 +21,9 @@ from .backend.store import digest, now, uid
 from .storage import checksum
 
 TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS weekly_plans(
+ source TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+ space TEXT NOT NULL, week TEXT NOT NULL, request TEXT NOT NULL UNIQUE, plan TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS weekly_departments(
  target TEXT PRIMARY KEY, origin TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS weekly_comparisons(

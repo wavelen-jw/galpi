@@ -2656,6 +2656,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </div>
     </Modal>}
     {collections && directory && <Collections key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
+      planActions={{
+        library:space=>{showCollections(false);openHub(space);},
+        download:fileDownload,
+        edit:work.enabled?async plan=>{
+          showCollections(false);
+          await work.openWorkspace({id:plan.source,name:plan.name,openDirect:true},undefined,plan.workspace);
+        }:undefined
+      }}
       editReport={work.enabled&&work.importLocal?async file=>{
         const id=await work.importLocal!(file,"");
         showCollections(false);
