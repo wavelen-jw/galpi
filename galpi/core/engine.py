@@ -143,8 +143,13 @@ class Run:
                         raise RuntimeError("invalid_response")
                     self.response_at = time.monotonic()
                     result = value
-                    # Stream teardown may fail or hang after the final report.
-                    await self.account_attempt(value.get("usage"))
+                    if getattr(self, "usage_attempt", None):
+                        # Preserve usage before stream cleanup. Keep local
+                        # fsync and DB wait out of provider/teardown metrics.
+                        try:
+                            await self.account_attempt(value.get("usage"))
+                        finally:
+                            self.usage_wait = time.monotonic() - self.response_at
                 elif event == "delta":
                     if not isinstance(value, str):
                         raise RuntimeError("invalid_text_delta")
@@ -180,6 +185,7 @@ class Run:
                 token = meter.attempts.start(db, self.owner, self.provider, self.row["created"], self.turn)
                 if token:
                     self.usage_attempt = meter.attempts, token
+        self.usage_wait = 0.
         start = time.monotonic()
         try:
             formatter = getattr(self.provider, "format_stream", None) if formatting else None
@@ -192,11 +198,11 @@ class Run:
             # time already spent waiting for the provider.
             self.receipts.append(dict(operation="stream_interrupted",
                                       modelStartSeconds=round(start - self.started, 4),
-                                      seconds=round(time.monotonic() - start, 4)))
+                                      seconds=round(time.monotonic() - start - self.usage_wait, 4)))
             raise
         finally:
             await self.account_attempt()  # interrupted before any usage report
-        stream_end = time.monotonic()
+        stream_end = time.monotonic() - self.usage_wait
         usage = result.get("usage") or {}
         self.remaining -= usage.get("total_tokens") or (count + cap)
         self.receipts.append(dict(
