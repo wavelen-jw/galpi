@@ -195,7 +195,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
                 WHERE audience IN ('all','people','workspace') AND :key='' AND :auto=0
             UNION SELECT source FROM grants WHERE :discover=1),
         entitled AS (
-        SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,p.updated,u.display_name,
+        SELECT p.id,p.title,p.description,p.pin,p.audience,p.cost,p.updated,u.display_name,u.workspace,
         m.value AS market, disabled.name IS NULL AS automatic, removed.name IS NOT NULL AS removed, x.pin AS added,
         g.version,g.title AS public_title,g.description AS public_description,g.meta AS public_meta,
         g.cost AS public_cost,g.updated AS public_updated,g.assets,
@@ -219,7 +219,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
             SELECT *,version IS NOT NULL AND version<>pin AND
                 (NOT direct OR coalesce(version=added,false)) AS snapshot FROM entitled),
         visible AS (
-            SELECT id,display_name,automatic,removed,added,snapshot,
+            SELECT id,display_name,workspace,automatic,removed,added,snapshot,
                 CASE WHEN snapshot THEN public_title ELSE title END AS title,
                 CASE WHEN snapshot THEN public_description ELSE description END AS description,
                 CASE WHEN snapshot THEN public_meta ELSE market END AS market,
@@ -250,7 +250,7 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
                 if names := SEARCH_NAMES.get(summary["key"]):
                     summary["command"], summary["short"] = names
         if discovery:
-            summary.update(direct=bool(r["direct"]), author=r["display_name"] or "사용자",
+            summary.update(direct=bool(r["direct"]), author=tool_market_store.publisher_name(r["workspace"], r["display_name"]),
                            _offerTime=r["updated"])
         if (key or discovery) and r["granted"] is not None:
             summary["_marketAssets"] = r["granted"]

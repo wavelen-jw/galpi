@@ -37,10 +37,12 @@ def removed_setting(uid, key):
 
 def registered(db, uid):
     """Registration controls discovery. The document action still checks its own ACL."""
+    from .tool_market_store import PUBLISHER_NAME
+
     settings = {removed_setting(uid, key): key for key in OPERATIONS}
     removed = {settings[r[0]] for r in db.execute(
         "SELECT name FROM settings WHERE name=ANY(?::text[])", (list(settings),))}
     for key, app in OPERATIONS.items():
         version = app["version"](key, app["operation"])
         if version:
-            yield dict(app, id=key, version=version, installed=key not in removed)
+            yield dict(app, id=key, version=version, installed=key not in removed, author=PUBLISHER_NAME)

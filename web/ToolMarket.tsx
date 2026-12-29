@@ -220,7 +220,7 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
   return <article className="tm-stack">
     <div className="tm-title">
       <Badge kind={kind}/>
-      <div><h3>{item.name}</h3><small>{labels[kind]} · {item.author}{!item.builtin&&" · "+version(item)}</small></div>
+      <div><h3>{item.name}</h3><small>{labels[kind]} · 게시자 {item.author}{!item.builtin&&" · "+version(item)}</small></div>
     </div>
     <div className="tm-social">
       <Tags item={item} automatic={automatic} continued={continued} detail/>
@@ -502,7 +502,7 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
       {catalog&&page==="list"&&<>
         <label className="tm-search">
           <Icon name="search"/>
-          <input type="search" maxLength={256} aria-label="업무도구 검색" placeholder="이름, 설명, 등록자, 키워드 검색" value={term}
+          <input type="search" maxLength={256} aria-label="업무도구 검색" placeholder="이름, 설명, 게시자, 키워드 검색" value={term}
             onChange={e=>search(e.target.value)}/>
           <button type="button" className="icon-btn" disabled={busy} aria-label="목록 새로고침" title="목록 새로고침" onClick={()=>void send()}>
             <Icon name="refresh" size={17}/></button>

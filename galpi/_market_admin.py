@@ -13,7 +13,7 @@ from .writing import market_editions as skill_versions
 def _submitted(registry, db, rows):
     # Join only submitted editions. If a private skill was revised, the new
     # title, instructions and material names must not enter an operator view.
-    authors = {r[0]: r[1] or "사용자" for r in db.execute("""SELECT workspace,display_name FROM galpi_accounts
+    authors = {r[0]: store.publisher_name(*r) for r in db.execute("""SELECT workspace,display_name FROM galpi_accounts
         WHERE workspace IN (SELECT owner FROM galpi_market) AND (first_login IS NOT NULL OR workspace=?)
         AND NOT EXISTS(SELECT 1 FROM settings WHERE name='work.suspended.'||workspace AND value='1')""", (store.PUBLISHER,))}
     skills, attachments = skill_versions.submitted(db)

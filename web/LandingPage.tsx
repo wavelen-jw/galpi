@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { PageFlow } from "./PageFlow";
 import { SERVICE_NAME } from "./serviceName";
 import { Brand, Icon, Modal } from "./ui";
 import board from "./collection-example/board.png";
@@ -6,185 +7,228 @@ import interim from "./collection-example/interim.png";
 import updated from "./collection-example/updated.png";
 import "./landing.css";
 
-// A public, self-contained example. No workspace, model or editor session is opened.
-const features = [
+// Synthetic stories only. Advancing a scene never sends mail, edits files or calls a model.
+const stories = [
   {
-    title: "AI 보고서 작성",
-    text: "업무자료와 회의 내용을 바탕으로 공공보고서 형식에 맞춰 초안을 씁니다.",
-    request: "회의 자료를 토대로 공공도서관 야간 개방 추진계획을 작성해 줘.",
-    detail: "AI가 회의에서 정한 운영 시간과 대상 도서관, 시범 운영 기간을 찾아 초안을 작성합니다.",
+    id:"collection", label:"자료 취합", icon:"report", time:"오전 9시 50분", event:"10시 간부회의",
+    title:"민원 창구 교육 실적 보고", team:"교육지원과",
+    steps:[
+      {
+        heading:["보고 10분 전,", "정정 메일이 왔다."],
+        copy:"47개 기관의 회신을 모아 동료와 완성한 보고서. 마지막에 바뀐 숫자 하나, 어디까지 고쳐야 할까요?",
+        action:"정정 메일 열기", status:"회의 자료",
+        notice:["새봄시 교육과", "교육 이수 인원을 정정합니다."],
+      },
+      {
+        heading:["한 곳의 정정,", "합계가 달라진다."],
+        copy:"새봄시가 이수 인원을 38명에서 48명으로 정정했습니다. 전체 합계도 10명 늘었습니다. 보고서에 반영할까요?",
+        action:"변경안 채택", status:"변경안 검토",
+        notice:["새봄시 교육과 · 정정 회신", "38명 → 48명  (+10명)"],
+      },
+      {
+        heading:["숫자는 최신으로,", "내 문장은 그대로."],
+        copy:"교육 이수 인원을 2,031명으로 갱신했습니다. 동료와 함께 쓴 후속 조치는 그대로 남았습니다.",
+        action:"공동편집 체험하기", status:"검토 완료",
+        notice:["정정 회신 반영 완료", "47개 기관 · 2,031명"],
+      },
+    ],
   },
   {
-    title: "선택 영역 수정",
-    text: "선택한 문단만 AI로 다듬고, 원문과 수정안을 비교한 뒤 반영합니다.",
-    request: "운영 요일과 시간은 그대로 두고, 이 문장만 간결하게 다듬어 줘.",
-    detail: "온편집에서 선택한 문장의 수정안을 확인합니다. 적용을 누르기 전까지 원문은 그대로 유지됩니다.",
+    id:"coauthor", label:"공동편집", icon:"people", time:"오후 1시 40분", event:"2시 개방 준비 회의",
+    title:"공공도서관 야간 개방 계획", team:"도서관운영과",
+    steps:[
+      {
+        heading:["회의 20분 전,", "최종본이 세 개다."],
+        copy:"운영팀은 개방 시간을, 시설팀은 점검 일정을 고쳤습니다. 두 팀이 한 문서에서 마무리하면 어떨까요?",
+        action:"동료와 함께 열기", status:"회의 초안",
+        notice:["시설팀 이주무관", "어느 파일에 점검 일정을 넣을까요?"],
+      },
+      {
+        heading:["두 팀이 한 문서를", "동시에 고친다."],
+        copy:"운영팀이 폐관 시각을 오후 9시로 고치는 동안 시설팀은 출입구와 비상등 점검 일정을 입력합니다.",
+        action:"함께 쓴 문서 확인", status:"공동편집 중",
+        notice:["운영팀과 시설팀이 함께 편집 중", "각 팀의 수정 위치가 실시간으로 보입니다."],
+      },
+      {
+        heading:["회의 자료는", "이 한 부로 충분하다."],
+        copy:"평일 개방 시간과 시설 점검 일정이 한 문서에 담겼습니다. 두 팀 모두 같은 링크에서 최신 내용을 확인합니다.",
+        action:"AI 보고서 작성 체험", status:"저장 완료",
+        notice:["공동편집 내용 저장 완료", "운영팀 · 시설팀 변경 사항 반영"],
+      },
+    ],
   },
   {
-    title: "한글 문서 공동편집",
-    text: "동료의 검토 의견과 부서별 자료를 한 문서에 반영하고 HWPX로 저장합니다.",
-    request: "3월에 저희 팀이 야간 출입구와 비상등을 점검합니다. 일정에 추가해 주세요.",
-    detail: "시범 운영 기간은 유지하고 시설팀의 점검 일정을 추가했습니다. 온편집에서 최종 확인 후 HWPX로 저장합니다.",
+    id:"report", label:"AI 보고서 작성", icon:"pen", time:"오후 4시 30분", event:"5시 교육계획 보고",
+    title:"공무원 실습교육 계획", team:"인재개발과",
+    steps:[
+      {
+        heading:["자료는 세 건,", "보고는 한 쪽."],
+        copy:"당초 계획은 80명, 결재본은 87명, 어제 들어온 변경 요청은 100명입니다. 어떤 숫자로 보고해야 할까요?",
+        action:"AI에 초안 요청", status:"참고 자료",
+        notice:["보고서 작성 요청", "결재된 계획과 변경 요청을 구분해 줘."],
+      },
+      {
+        heading:["어제 온 요청은", "아직 검토 중이다."],
+        copy:"AI가 세 자료를 대조해 결재된 87명과 증원 요청 13명을 구분했습니다. 근거를 확인하고 보고서로 열어 보세요.",
+        action:"한 쪽 보고서 열기", status:"근거 확인",
+        notice:["모두의 행정AI", "최종 결재본의 87명을 기준으로 썼습니다."],
+      },
+      {
+        heading:["확정된 계획과", "검토할 일을 한눈에."],
+        copy:"누리관에서 진행할 교육의 인원과 예산을 정리했습니다. 13명 증원 요청은 별도 검토사항으로 남겼습니다.",
+        action:"처음부터 다시 보기", status:"보고서 초안",
+        notice:["한 쪽 보고서 초안 완성", "실습교육 계획.hwpx · 1쪽"],
+      },
+    ],
   },
-];
+] as const;
 
-function FeatureIcon({index}:{index:number}) {
-  return <svg width="28" height="28" viewBox="0 0 28 28" fill="none" stroke="currentColor"
-    strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    {index===0 ? <>
-      <path d="M13 3H6a2 2 0 0 0-2 2v18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-9M9 12h4m-4 5h8m-8 4h5"/>
-      <path d="M20 2c.8 4 2 5.2 6 6-4 .8-5.2 2-6 6-.8-4-2-5.2-6-6 4-.8 5.2-2 6-6Z" fill="currentColor" strokeWidth=".8"/>
-    </> : index===1 ? <>
-      <path d="M14 4H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-8"/>
-      <path d="m11 14 10-10a2.45 2.45 0 0 1 3.5 3.5l-10 10-5 1.5ZM19 6l3.5 3.5"/>
-    </> : <>
-      <circle cx="10.5" cy="9" r="4.5"/><path d="M2.5 23v-1.2c0-3.2 3.5-5.4 8-5.4s8 2.2 8 5.4V23M19 5a4.4 4.4 0 0 1 0 8.5m2 3.4c3 .8 4.5 2.6 4.5 5V23"/>
-    </>}
-  </svg>;
+type Scene = typeof stories[number]["id"];
+
+function CollectionPaper({step}:{step:number}) {
+  return <>
+    <strong>교육 이수 인원</strong>
+    <div className="story-total" key={step}>
+      {step===1 && <><del>2,021</del><Icon name="arrow" size={24}/></>}
+      {step===0?"2,021":"2,031"}<small>명</small>
+    </div>
+    <a className="story-detail" href="#collection-example" aria-label="자료 취합 화면 보기">
+      전체 47개 기관 제출 완료<Icon name="right" size={15}/>
+    </a>
+    <strong>후속 조치</strong>
+    <p><mark>대체 인력이 필요한 기관부터 우선 지원</mark>
+      <span className="story-author">김주무관</span>
+    </p>
+  </>;
 }
 
-function Spark() {
-  return <svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true" fill="currentColor">
-    <path d="M11 4c1.6 8.1 2.9 9.5 11 11-8.1 1.6-9.4 2.9-11 11C9.4 17.9 8.1 16.6 0 15 8.1 13.5 9.4 12.1 11 4Z"/>
-    <path d="M22 0q.8 5 6 6-5.2.8-6 6-.8-5.2-6-6 5-.9 6-6Z"/>
-  </svg>;
+function CoauthorPaper({step}:{step:number}) {
+  return <>
+    <strong>평일 개방 시간</strong>
+    <p>오전 9시부터 <mark>{step===0?"오후 6시":"오후 9시"}</mark>까지
+      {step===1 && <span className="story-author">운영팀</span>}
+    </p>
+    <strong>사전 시설 점검</strong>
+    <p>{step===0 ? "일정 협의 중" : <mark>3월 25일 출입구·비상등 점검</mark>}
+      {step===1 && <span className="story-author">시설팀</span>}
+    </p>
+    <strong>시범 운영</strong>
+    <p>4월부터 6월까지 시립도서관 3곳</p>
+  </>;
 }
 
-function Flow() {
-  return <svg className="intro-flow" viewBox="0 0 1440 660" preserveAspectRatio="none" aria-hidden="true">
-    <defs>
-      <linearGradient id="flow-light" x1="0" x2="1" y1="0" y2="0">
-        <stop stopColor="#98baff"/><stop offset=".38" stopColor="#bbb1ff"/><stop offset="1" stopColor="#8b76ff"/>
-      </linearGradient>
-      <linearGradient id="flow-tint" x2="0" y2="1">
-        <stop stopColor="#b4b9ff" stopOpacity=".64"/><stop offset="1" stopColor="#e9efff" stopOpacity="0"/>
-      </linearGradient>
-    </defs>
-    <path fill="url(#flow-tint)" d="M0 477C395 800 931 613 1440 131V660H0Z"/>
-    <g fill="none" stroke="url(#flow-light)" strokeWidth=".9">
-      {Array.from({length:42},(_,i)=><path key={i} opacity={.62-i*.009}
-        d={`M0 ${453+i*6.4}C355 ${830-i*6.5} 1020 ${675-i*6.2} 1440 ${116+i*10}`}/>)}
-    </g>
-    <g fill="none" stroke="white" strokeWidth="1.15" opacity=".82">
-      {Array.from({length:28},(_,i)=><path key={i}
-        d={`M0 ${512+i*7}C470 ${925-i*9} 924 ${150+i*13} 1440 ${546+i*6}`}/>)}
-    </g>
-  </svg>;
+function DraftPaper({step}:{step:number}) {
+  if (step===2) return <>
+    <strong>교육 개요</strong>
+    <p>3월 누리관에서 2회 운영</p>
+    <div className="story-totals">
+      <span>1차<b>41명</b></span><span>2차<b>46명</b></span><span>합계<b>87명</b></span>
+    </div>
+    <p>소요 예산 <b>261만 원</b> · 1인당 3만 원</p>
+    <strong>검토사항</strong>
+    <p>13명 증원 요청은 승인 여부 확인 필요</p>
+  </>;
+  return <>
+    {["당초 계획","최종 결재본","변경 요청"].map((label,i)=>
+      <div key={label} className="story-file" data-selected={step===1 && i===1}>
+        <Icon name="file"/>{label}{i===2 && <small>미승인</small>}
+        <b>{[80,87,100][i]}명</b>
+      </div>)}
+    {step===1 && <p className="story-source">보고 기준 <mark>87명 확정</mark> · 13명 추가 요청</p>}
+  </>;
 }
 
-function Marker({name,tone}:{name:string;tone:string}) {
-  return <span className={"report-marker "+tone}>
-    <svg viewBox="0 0 24 26" width="24" height="26" fill="currentColor">
-      <path d="M3 1.5 22 15a1 1 0 0 1-.5 1.8l-9 1.2-5.3 6.3a1 1 0 0 1-1.7-.6L1.4 2.5A1 1 0 0 1 3 1.5Z"
-        stroke="white" strokeWidth="1.5" strokeLinejoin="round"/>
-    </svg>
-    <span>{name}</span>
-  </span>;
+function StoryPaper({scene,step}:{scene:Scene;step:number}) {
+  if (scene==="collection") return <CollectionPaper step={step}/>;
+  if (scene==="coauthor") return <CoauthorPaper step={step}/>;
+  return <DraftPaper step={step}/>;
 }
 
-const title="공공도서관 야간 개방 추진계획";
-const before="평일 오후 6시인 폐관 시각을 오후 9시로 연장";
-const change="평일 폐관 시각 18시에서 21시로 연장";
-const reason="직장인과 학생의 평일 저녁 도서관 이용 기회 확대";
-const scope="시립도서관 3곳에서 시범 운영 후 단계적 확대";
-
-const scenes = ["draft", "edit", "review"] as const;
-
-function ReportArt({paused,toggle}:{paused:boolean;toggle:()=>void}) {
+function WorkStories() {
   const [index,setIndex]=useState(0);
-  const scene=scenes[index];
-  const label=paused?"예시 재생":"예시 일시정지";
-  return <div className="report-art" data-scene={scene} role="group" aria-label="기획보고서 작성 예시">
-    <div className="report-sheet">
-      <div className="report-file">
-        <span><Icon name="file" size={19}/>기획보고서.hwpx</span>
-        <div className="report-people" aria-hidden="true"><span>김</span><span>이</span><span>박</span></div>
-        <button type="button" className="report-toggle" onClick={toggle} title={label} aria-label={label}>
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-            {paused ? <path d="M4 2v12l10-6z"/> : <path d="M4 3h3v10H4zm5 0h3v10H9z"/>}
-          </svg>
-        </button>
-        {/* The progress animation is the only clock. Pausing it also holds the scene. */}
-        <div className="report-track" aria-hidden="true">
-          {scenes.map((name,i)=><span key={name} className={i<index?"done":""}>
-            {name===scene && <i onAnimationEnd={()=>setIndex((index+1)%scenes.length)}/>}
-          </span>)}
-        </div>
-      </div>
-      <div className="report-body" aria-hidden="true">
-        <div className="report-title">{title}</div>
-        <strong>추진 배경</strong>
-        <p>{reason}</p>
-        <strong>주요 추진 내용</strong>
-        <p><span className="report-revision">
-          {scene!=="review" && <span>{before}</span>}
-          {scene!=="draft" && <mark>{change}</mark>}
-        </span></p>
-        <p>{scope}</p>
-        <strong>추진 일정</strong>
-        <div className="report-table">
-          <b>단계</b><b>기간</b><b>주요 내용</b>
-          {scene==="review" && <><span>준비</span><span>3월</span><span>출입구·비상등 점검</span></>}
-          <span>시범 운영</span><span>4~6월</span><span>야간 개방 및 이용 조사</span>
-        </div>
-      </div>
-      <div aria-hidden="true">
-        <Marker name="김주무관" tone="mint"/>
-        <Marker name="이팀장" tone="purple"/>
-      </div>
-    </div>
-    <div className="report-suggestion" key={scene} aria-hidden="true">
-      {scene==="draft" && <>
-        <div><Spark/>AI 초안 작성</div>
-        회의 내용을 기획보고서로 정리해 줘.
-        <span className="report-source"><Icon name="clip" size={15}/>도서관 야간 개방 회의록.hwpx</span>
-      </>}
-      {scene==="edit" && <>
-        <div><Spark/>AI 수정 제안</div>
-        <del>{before}</del>
-        <span className="report-replacement">{change}</span>
-      </>}
-      {scene==="review" && <>
-        <div><Icon name="chat"/>시설팀 검토 의견</div>
-        3월에 야간 출입구와 비상등을 점검합니다.<br/>추진 일정에 추가해 주세요.
-      </>}
-    </div>
-  </div>;
-}
+  const [step,setStep]=useState(0);
+  const [paused,setPaused]=useState(false);
+  const [visible,setVisible]=useState(!document.hidden);
+  const hero=useRef<HTMLElement>(null);
+  const story=stories[index];
+  const {heading,copy,action,status,notice}=story.steps[step];
+  const scene=story.id;
+  const pauseLabel=paused?"예시 재생":"예시 일시정지";
+  useEffect(()=>{
+    let inView=true;
+    const sync=()=>setVisible(inView && !document.hidden);
+    const observer=new IntersectionObserver(([entry])=>{
+      inView=entry.isIntersecting;
+      sync();
+    });
+    observer.observe(hero.current!);
+    document.addEventListener("visibilitychange",sync);
+    return ()=>{
+      observer.disconnect();
+      document.removeEventListener("visibilitychange",sync);
+    };
+  },[]);
 
-function Example({step,select,close}:{step:number;select:(step:number)=>void;close:()=>void}) {
-  const feature=features[step];
-  return <Modal title="공공보고서 활용 예시" variant="intro-example" close={close}>
-    <div className="panel-body">
-      <div className="example-steps" role="group" aria-label="활용 단계">
-        {["초안 작성","부분 수정","공동편집"].map((label,i)=><button key={label} aria-pressed={i===step}
-          onClick={()=>select(i)}>{i+1}. {label}</button>)}
-      </div>
-      <div aria-live="polite" className="example-content">
-        <div key={step}>
-          <p className={"example-request"+(step===2?" from-colleague":"")}>
-            {step===2 && <b>시설팀 검토 의견</b>}{feature.request}
-          </p>
-          <div className="example-paper">
-            <h3>{title}</h3>
-            <b>□ 추진 배경</b>
-            <p>○ {reason}</p>
-            <b>□ 주요 추진 내용</b>
-            <p>{step<2 && <span className={step===1?"example-old":""}>○ {before}</span>}
-              {step>0 && <span className={step===1?"example-new":""}>○ {change}</span>}
-              <span>○ {scope}</span>
-            </p>
-            <b>□ 추진 일정</b>
-            <p>{step===2 && <span className="example-new">○ 3월 시설팀 주관 야간 출입구 및 비상등 점검</span>}
-              <span>○ 4~6월 야간 개방 및 이용자 만족도 조사</span></p>
-          </div>
-          <p>{feature.detail}</p>
+  function select(next:number) {
+    setIndex(next);
+    setStep(0);
+  }
+  function advance() {
+    if (step===story.steps.length-1) select((index+1)%stories.length);
+    else setStep(step+1);
+  }
+  function interact() {
+    setPaused(true);
+    advance();
+  }
+  return <section ref={hero} className="intro-hero" id="features" aria-labelledby="intro-heading"
+    data-scene={scene} data-step={step} data-paused={paused || !visible}>
+    <div className="story-stage intro-wrap">
+      <div className="story-copy">
+        <div className="story-time"><span>가상 업무 체험</span><Icon name="clock" size={17}/>{story.time}<i/>{story.event}</div>
+        <div aria-live={paused?"polite":"off"} aria-atomic="true">
+          <h1 id="intro-heading" key={heading[0]}>{heading[0]}{" "}<em>{heading[1]}</em></h1>
+          <p>{copy}</p>
+        </div>
+        <div className="intro-actions">
+          <button className="intro-action" onClick={interact}>{action}
+            <Icon name={scene==="report" && step===2?"refresh":"arrow"} size={20}/>
+          </button>
+          <a href="#login">시작하기</a>
         </div>
       </div>
-      {step<2 ? <button className="intro-action" onClick={()=>select(step+1)}>다음 단계<Icon name="arrow"/></button>
-        : <a className="intro-action" href="#login">시작하기<Icon name="arrow"/></a>}
+      <div className="story-art">
+        <PageFlow paused={!visible || paused}/>
+        <div className="story-paper" key={scene}>
+          <div className="story-meta">{story.team}<span>{status}</span></div>
+          <h2>{story.title}</h2>
+          <StoryPaper scene={scene} step={step}/>
+        </div>
+        <button className="story-notice" onClick={interact} aria-label={notice.join(". ")+" · "+action}>
+          <span className="story-icon"><Icon name={step===2?"check":scene==="collection"?"mail":story.icon} size={26}/></span>
+          <span key={notice[0]}><b>{notice[0]}</b>{notice[1]}</span>
+          {step===0 && <i/>}
+        </button>
+      </div>
     </div>
-  </Modal>;
+    <div className="story-controls intro-wrap">
+      <span>가상 업무 체험</span>
+      <div className="intro-features" role="group" aria-label="가상 업무 체험">
+        {stories.map(({id,label,icon},i)=>
+          <button key={id} aria-pressed={i===index} onClick={()=>{select(i); setPaused(true);}}>
+            <Icon name={icon} size={19}/>{label}
+            <span className="story-track" aria-hidden="true">
+              {index===i && <i key={step} onAnimationEnd={advance}/>}
+            </span>
+          </button>)}
+      </div>
+      <button className="story-toggle" onClick={()=>setPaused(!paused)} title={pauseLabel} aria-label={pauseLabel}>
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          {paused ? <path d="M4 2v12l10-6z"/> : <path d="M4 3h3v10H4zm5 0h3v10H9z"/>}
+        </svg>
+      </button>
+    </div>
+  </section>;
 }
 
 // Screens from one synthetic training survey, with no live mailbox or workspace access.
@@ -214,13 +258,14 @@ function CollectionExample() {
     <div className="intro-wrap">
       <div>
         <strong>자료 취합</strong>
-        <h2 id="collection-heading">갑자기 중간보고를{" "}<br/>요청받았다면?</h2>
-        <p>한글 서식 하나로 메일 회신과 공동편집 제출본을 모으세요. AI 작성을 켜면 새 자료가 들어올 때마다 한 쪽 보고서 초안도 갱신됩니다.</p>
+        <h2 id="collection-heading">부서별 회신을 모아{" "}<br/>한 쪽 보고서로</h2>
+        <p>메일 회신과 공동편집 제출본을 한곳에서 확인하세요. AI 작성을 켜면 새 자료가 들어올 때마다 보고서 초안도 갱신됩니다.</p>
         <div className="example-steps" role="group" aria-label="자료 취합 예시">
           {collectionSteps.map((item,i)=><button key={item.title} aria-pressed={i===index}
             onClick={()=>select(i)}>{item.title}</button>)}
         </div>
-        <p aria-live="polite">{detail}</p>
+        <p className="collection-detail" aria-live="polite">{detail}</p>
+        <a className="collection-start" href="#login">로그인하고 시작하기<Icon name="arrow" size={18}/></a>
       </div>
       <figure>
         <button className="collection-preview" onClick={()=>setView("fit")} aria-label={title+" 화면 크게 보기"}
@@ -233,7 +278,6 @@ function CollectionExample() {
         <figcaption>가상 기관 47곳의 교육 실적 취합 예시</figcaption>
       </figure>
     </div>
-    <a className="collection-start" href="#login">로그인하고 시작하기<Icon name="arrow" size={18}/></a>
     {view!=="preview" && <Modal title={title+" · 자료 취합 예시"} variant="intro-screen" close={()=>setView("preview")}>
       <button className="intro-zoom" onClick={()=>setView(view==="fit"?"zoom":"fit")}>
         <Icon name="expand" size={16}/>{view==="fit"?"화면 확대":"너비에 맞추기"}
@@ -244,64 +288,19 @@ function CollectionExample() {
 }
 
 export function LandingPage({institution}:{institution?:boolean}) {
-  const [step,setStep]=useState<number|null>(null);
-  const [paused,setPaused]=useState(false);
-  const [visible,setVisible]=useState(!document.hidden);
-  const hero=useRef<HTMLElement>(null);
-  useEffect(()=>{
-    let inView=true;
-    const sync=()=>setVisible(inView && !document.hidden);
-    const observer=new IntersectionObserver(([entry])=>{
-      inView=entry.isIntersecting;
-      sync();
-    });
-    observer.observe(hero.current!);
-    document.addEventListener("visibilitychange",sync);
-    return ()=>{
-      observer.disconnect();
-      document.removeEventListener("visibilitychange",sync);
-    };
-  },[]);
   return <div className="intro-page">
     <header className="intro-nav" id="home">
       <div className="intro-wrap">
         <a className="wordmark" href="#home"><Brand size={34}/>{SERVICE_NAME}</a>
         <div className="intro-access">
+          <a className="intro-about" href="/about/">서비스 소개</a>
           <a href="#login">{institution?"기관 로그인":"로그인"}</a>
           {!institution && <a className="intro-register" href="#signup">회원가입</a>}
         </div>
       </div>
     </header>
     <main>
-      <section ref={hero} className="intro-hero" aria-labelledby="intro-heading"
-        data-paused={paused || !visible || step!==null}>
-        <Flow/>
-        <div className="intro-wrap">
-          <div className="intro-copy">
-            <a className="intro-highlight" href="#collection-example">
-              <b>자료 취합</b>회신부터 한 쪽 보고서까지<Icon name="right" size={16}/>
-            </a>
-            <h1 id="intro-heading">공공보고서 작성부터<br/><span>공동편집까지</span></h1>
-            <p>AI가 초안을 쓰고, 원하는 부분만 다듬어 드립니다.{" "}<br/>
-              동료와 함께 한글 문서로 완성하세요.</p>
-            <div className="intro-actions">
-              <a className="intro-action" href="#login">시작하기<Icon name="arrow" size={21}/></a>
-              <button onClick={()=>setStep(0)}>
-                <svg aria-hidden="true" width="19" height="19" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6">
-                  <circle cx="10" cy="10" r="8.8"/><path d="m8.5 6.8 4.7 3.2-4.7 3.2Z" strokeLinejoin="round" fill="currentColor"/>
-                </svg>활용 예시 보기
-              </button>
-            </div>
-          </div>
-          <ReportArt paused={paused} toggle={()=>setPaused(value=>!value)}/>
-        </div>
-      </section>
-      <section id="features" className="intro-features intro-wrap" aria-label="주요 기능">
-        {features.map(({title,text},index)=><button key={title} onClick={()=>setStep(index)}>
-          <span className="intro-symbol"><FeatureIcon index={index}/></span>
-          <span><strong>{title}<Icon name="right" size={19}/></strong>{text}</span>
-        </button>)}
-      </section>
+      <WorkStories/>
       <CollectionExample/>
     </main>
     <footer className="intro-foot">
@@ -313,6 +312,5 @@ export function LandingPage({institution}:{institution?:boolean}) {
         <a href="/about/#architecture">기술 문서</a>
       </div>
     </footer>
-    {step!==null && <Example step={step} select={setStep} close={()=>setStep(null)}/>}
   </div>;
 }

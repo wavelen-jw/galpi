@@ -2,7 +2,7 @@
 import pytest
 
 from tests.core.test_app import send
-from tests.galpi.test_accounts import EMAIL, SECOND, LUNA, browsers, register
+from tests.galpi.test_accounts import EMAIL, SECOND, NAME, LUNA, browsers, register
 from tests.galpi.test_connector_admin import FIRST, operator
 from tests.galpi.test_connector_use import setup, user as query_source
 from tests.galpi.test_personal_skills import act, pin, upload
@@ -66,6 +66,34 @@ def publish(c, item, **kw):
 
 def publications(c):
     return {s["name"]: s for s in market(c)["items"] if s["kind"] == "skill"}
+
+
+def test_market_publisher_follows_source_not_registration_or_title(four, browsers):
+    from galpi.tool_market_store import PUBLISHER
+
+    owner, reader, _, admin = four
+    name = "행정안전부 정준우"
+    with admin.web.db() as db:
+        db.execute("UPDATE galpi_accounts SET display_name='갈피' WHERE workspace=?", (PUBLISHER,))
+    newcomer = browsers()
+    register(newcomer, "new-market@example.org")
+    original = publications(owner)["보고서"]
+    skill = act(owner, "get", key=original["id"]).json()
+    copy = act(owner, "copy", **pin(skill)).json()
+    personal = find(owner, copy["key"])
+    assert personal["author"] == NAME
+    publish(owner, personal)
+    assert find(reader, copy["key"])["author"] == NAME
+    for member in (owner, reader, newcomer):
+        page = market(member, view=dict(term=name, detail="skill/"+original["id"]))
+        assert {"보고서", "말씀자료", "보도자료", "파일 합치기", "자료 취합"} <= {c["name"] for c in page["items"]}
+        assert all(c["author"] == name and c["id"] != copy["key"] for c in page["items"])
+        assert page["detail"]["author"] == name
+        assert PUBLISHER not in str(page)
+    assert find(admin, original["id"], ops=True)["author"] == name
+    assert find(admin, copy["key"], ops=True)["author"] == NAME
+    with admin.web.db() as db:
+        assert db.execute("SELECT display_name FROM galpi_accounts WHERE workspace=?", (PUBLISHER,)).fetchone()[0] == "갈피"
 
 
 def test_ordinary_market_editions_keep_reviewed_guides(four):
@@ -270,6 +298,7 @@ def test_connector_listing_never_grants_access_or_exposes_secrets(operator, brow
     assert not find(c, key) and not find(b, key, model="solar")
     assert not calls and not find(c, skill["key"])["available"]
     listed = find(b, key)
+    assert listed["author"] == "기관 관리자"
     assert listed["published"] and not any(x in str(listed) for x in (FIRST, "Authorization", "example.org"))
     market(b, "stop", listed, status=403)
     query_source(c, "search", source, query="조회", status=403)
@@ -617,6 +646,7 @@ def test_signup_selection_is_admin_only_pinned_and_not_reapplied(four, browsers)
     assert a.get(url).status_code == 403
     page = admin.get(url)
     assert page.status_code == 200 and page.text.count(" checked") == 3
+    assert "행정안전부 정준우" in page.text
     rev = re.search('name="revision" value="([^"]+)"', page.text)[1]
     key = publications(admin)["말씀자료"]["id"]
     assert admin.post(url, data=dict(revision=rev, pick="nonexistent")).status_code == 409
@@ -742,6 +772,7 @@ def test_native_plugin_preserves_old_pins_and_usage_but_never_gets_a_frame(four)
     def native(c):
         catalog = c.post(URL, json=dict(action="list")).json()
         assert all(row["id"] != source for row in catalog["items"])
+        assert all(row["author"] == plugin["author"] == "행정안전부 정준우" for row in catalog["native"])
         return [row["id"] for row in catalog["native"]]
 
     assert native(a) == [source]

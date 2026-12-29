@@ -1,7 +1,8 @@
 import {noticeExcerpt} from "./attachmentNotice";
 import {localTime} from "./versionLabel";
 import {useState,type ReactNode} from "react";
-import {Icon,Popover,type SymbolName} from "./ui";
+import {Icon,Popover} from "./ui";
+import {quickStarts} from "./quickStart";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
 
@@ -47,16 +48,11 @@ export function QuickStart({report,open,join,collections,disabled,draft,hasForm}
       <Icon name="report" size={16}/>기관 자료 취합<small>{hint}</small><Icon name="right" size={14}/>
     </button>;
   }
-  const actions:[SymbolName,string,string,(()=>void)|undefined][]=[
-    ["editor","한글 문서 편집","기기나 업무공간의 한글 파일을 열어 편집합니다.",open],
-    ["pen","보고서 작성","예시 요청을 입력합니다. 수정한 뒤 Enter로 시작하세요.",report],
-    ["people","공동편집","동료를 초대해 한 문서를 함께 편집합니다.",join],
-    ["report","자료취합","기관별 자료를 받아 한 번에 정리합니다.",collections],
-  ];
+  const actions={editor:open,report,coauthor:join,collection:collections};
   return <nav className="quick-start" aria-label="빠른 시작">
     <div className="quick-actions">
-      {actions.map(([icon,label,description,run])=>run&&
-        <button key={label} disabled={disabled} onClick={run} aria-description={description}>
+      {quickStarts.map(({id,icon,label,description})=>actions[id]&&
+        <button key={label} disabled={disabled} onClick={actions[id]} aria-description={description}>
           <Icon name={icon} size={17}/>{label}
         </button>)}
     </div>

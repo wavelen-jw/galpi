@@ -7,6 +7,14 @@ from . import native_plugins
 
 
 PUBLISHER = "galpi-publisher"  # No email address, login, personal workspace or direct grants.
+PUBLISHER_NAME = "행정안전부 정준우"
+
+
+def publisher_name(workspace, display_name):
+    # The service account predates market attribution. Keep its identity and all
+    # member profiles intact, including copies of a service-published skill.
+    return PUBLISHER_NAME if workspace == PUBLISHER else display_name or "사용자"
+
 
 _CONNECTOR_LISTINGS = {
     "law": ("법령·제도", ["법제처", "법령", "조문"],

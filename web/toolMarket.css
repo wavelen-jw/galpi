@@ -34,7 +34,7 @@
 [data-theme=dark] .tm-connector {background:#243b5c;color:#a3c8ff}
 .tm-summary {display:grid;min-width:0;gap:4px;flex:1}
 .tm-summary b {font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tm-summary small {font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-summary small {font-size:13px;overflow-wrap:anywhere;word-break:keep-all;white-space:normal}
 .tm-description {color:var(--sub);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;word-break:keep-all}
 .tm-tags {gap:6px;font-size:12px;color:var(--sub);margin-top:4px}
 .tm-tags>span,.tm-tags>strong {border-radius:7px;background:var(--well);padding:3px 7px}

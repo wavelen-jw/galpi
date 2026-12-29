@@ -87,7 +87,7 @@ def connector(registry, c):
     builtin = c.get("_builtin") is True
     if builtin:
         conditions.append("조회할 때 입력한 조건을 인터넷 자료원에 전송")
-    return entry("connector", c["id"], c["revision"], c["name"], c["description"], "갈피" if builtin else "기관 관리자",
+    return entry("connector", c["id"], c["revision"], c["name"], c["description"], store.PUBLISHER_NAME if builtin else "기관 관리자",
                  builtin=builtin, installed=builtin, available=enabled, serverAuth=server_auth, authLabel=auth,
                  permissions=[mode + " 자료 조회", auth], conditions=conditions,
                  example="조회 조건을 입력하고 결과와 출처를 확인하세요.")
@@ -100,7 +100,7 @@ def skill_material(a):
 def _skills(db, owner, uid, rows, allowed, detail=None):
     for skill in directory.registered(db, owner, include_removed=True):
         yield entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
-                     "갈피", field=skill["field"], builtin=True, installed=not skill.get("removed"),
+                     store.PUBLISHER_NAME, field=skill["field"], builtin=True, installed=not skill.get("removed"),
                      removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
                      short=skill["short"], conditions=["대화에 적용하면 선택한 작성 지침을 사용합니다."],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
@@ -252,7 +252,7 @@ def visible_tools(registry, db, uid, model, rows, detail=None):
         for app in native_plugins.registered(db, uid):
             removed = not app["installed"]
             items.append(entry("plugin", app["id"], app["version"], app["name"], app["description"],
-                               "갈피", builtin=True, installed=not removed, removed=removed, revision=int(removed),
+                               app["author"], builtin=True, installed=not removed, removed=removed, revision=int(removed),
                                **{k: app[k] for k in ("operation", "field", "tags", "short", "example",
                                                       "permissions", "conditions")}))
     for item in (*_skills(db, owner, uid, rows, allowed, detail), *_plugins(registry, db, uid)):
@@ -272,7 +272,7 @@ def _agents(registry, db, uid):
     key = "collection"
     removed = db.execute("SELECT 1 FROM settings WHERE name=?", (agent_setting(uid, key),)).fetchone() is not None
     return [entry("agent", key, 1, "자료 취합",
-                   "기관별 제출을 요청하고 진행 상황과 종합보고서를 확인합니다.", "갈피",
+                   "기관별 제출을 요청하고 진행 상황과 종합보고서를 확인합니다.", store.PUBLISHER_NAME,
                    builtin=True, installed=not removed, removed=removed, revision=int(removed),
                    field="업무 자동화", tags=["기관별 제출", "한글 서식", "자동 집계", "종합보고서"],
                    example="교육 신청 서식을 선택하고 기관별 신청 인원과 예산을 취합합니다.",

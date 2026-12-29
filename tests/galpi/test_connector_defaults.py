@@ -45,6 +45,7 @@ def test_default_member_market_and_pause_are_durable(admin, browsers):
                 "law": "국가법령정보", "data": "공공데이터", "kosis": "국가통계"}
             assert {f["id"] for c in cards for f in c["features"]} == keys
             assert all(c["automatic"] and c["id"] == c["features"][0]["id"] for c in cards)
+            assert all(c["author"] == "행정안전부 정준우" for c in cards)
             assert all(c["builtin"] and c["installed"] and c["published"] and c["example"]
                        and c["available"] and c["authLabel"] == "별도 인증 없음" for c in cards)
     restart(admin)

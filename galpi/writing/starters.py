@@ -1,7 +1,7 @@
 """Import the last bundled editions once. New registrations use public market pins only."""
 import json
 
-from ..tool_market_store import PUBLISHER, ensure_publisher
+from ..tool_market_store import PUBLISHER, ensure_publisher, publisher_name
 from ..backend.store import digest, dump, now
 from . import directory, market_editions, personal, preferences, stages
 
@@ -96,8 +96,8 @@ def _publish(db):
 
 def eligible(db):
     # Never grant attachments, connectors or scoped shares at signup.
-    return {r[0]: (r[1], r[2], r[3]) for r in db.execute("""
-        SELECT m.source,m.version,s.title,a.display_name FROM galpi_market m
+    return {r[0]: (r[1], r[2], publisher_name(r[3], r[4])) for r in db.execute("""
+        SELECT m.source,m.version,s.title,m.owner,a.display_name FROM galpi_market m
         JOIN galpi_market_skills s ON (s.skill,s.version,s.owner)=(m.source,m.version,m.owner)
         JOIN galpi_accounts a ON a.workspace=m.owner
         JOIN galpi_writing_skills w ON w.id=m.source AND w.owner='@account-'||a.workspace

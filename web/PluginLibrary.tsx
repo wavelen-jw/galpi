@@ -367,7 +367,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
   const native=mine?catalog?.native?.filter(compilation)??[]:[];
   const included=(label:string)=>label==="전체"||label==="추가한 앱";
   const builtins=included(filter)?native.filter(it=>{
-    const text=normalize([it.name,it.description,"갈피",...it.tags].join(" "));
+    const text=normalize([it.name,it.description,it.author,"갈피",...it.tags].join(" "));
     return words.every(word=>text.includes(word));
   }):[];
   const items=tabItems.filter(it=>{
@@ -426,7 +426,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
             </div>:<div className="pl-grid">
               {builtins.map(it=><button className="pl-card" key={it.id} aria-label={it.name} onClick={()=>launch(it)}>
                 <Icon name="copy"/>
-                <span className="pl-summary"><b>{it.name}</b><small>갈피 · 직접 실행</small></span>
+                <span className="pl-summary"><b>{it.name}</b><small>{it.author} · 직접 실행</small></span>
                 <Icon name="right" size={16}/>
                 <span className="pl-description">{it.description}</span>
               </button>)}

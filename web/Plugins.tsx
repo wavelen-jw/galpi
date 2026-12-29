@@ -165,7 +165,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
       <small>내 플러그인</small>
       {choices?.map((item,i)=><button type="button" key={item.id} aria-current={index===i}
         onClick={()=>launch(item)}><Icon name="panel" size={18}/><strong>{item.name}</strong>
-        <small>{"operation" in item?"갈피 · 직접 실행":item.author+" · v"+item.version}</small></button>)}
+        <small>{item.author} · {"operation" in item?"직접 실행":"v"+item.version}</small></button>)}
       {!choices?.length && <span>{items?"일치하는 플러그인이 없습니다.":"플러그인을 찾고 있습니다."}</span>}
       <button type="button" onClick={()=>open(true)}><Icon name="search" size={17}/>플러그인 찾아보기</button>
     </div>,

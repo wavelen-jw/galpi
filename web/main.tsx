@@ -38,6 +38,7 @@ import { DocumentDivider } from "./DocumentDivider";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
+import {reportExample} from "./quickStart";
 import {QuickStart,SearchRow,SearchScope} from "./ChatDiscovery";
 import "./searchScope.css";
 
@@ -2557,7 +2558,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             <QuickStart collections={openCollections} key={demo.workspace} disabled={blocked||work.blocked}
               draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
               report={()=>{
-                I("공공기관의 민원 처리 시간을 단축하기 위한 개선 방안을 추진 배경, 현황과 문제점, 개선 방안, 향후 계획 순으로 한 쪽 보고서로 작성해 줘.");
+                I(reportExample);
                 requestComposerFocus(true);
               }} open={work.enabled?()=>work.choose("open"):undefined}
               join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
