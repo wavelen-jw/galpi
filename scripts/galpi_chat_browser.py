@@ -59,7 +59,7 @@ def check_turn_navigation(page, model, faults, sends):
     print("PASS turn navigation, independent drafts and interrupted stream without replay")
 
 
-def benchmark(page, model, sends, visits, dest, repeats=5, *, save=None):
+def benchmark(page, model, sends, visits, dest, repeats=5, *, save=None, market=False):
     """Time browser events to the first frame meeting each readiness condition."""
     landing = page.evaluate("""() => performance.getEntriesByName('first-contentful-paint')[0]?.startTime""")
     page.add_init_script("""
@@ -98,6 +98,21 @@ def benchmark(page, model, sends, visits, dest, repeats=5, *, save=None):
         button(page, "새 대화 시작").click()
         expect(msg).to_have_value("")
         page.get_by_role("combobox", name="대화 모델").select_option("luna")
+        if market:
+            page.evaluate("""window.markReady('catalogMs', () =>
+              document.querySelector('dialog[open] .tm-grid[aria-busy=false] button[aria-label="보고서"]:enabled'))""")
+            button(page, "업무도구").click()
+            timing["catalog"] = duration("catalogMs")
+            dialog = page.locator("dialog.tool-market")
+            page.evaluate("""window.markReady('detailMs', () =>
+              document.querySelector('dialog[open] .tm-options button[aria-pressed=true]:enabled'))""")
+            button(dialog.locator(".tm-grid"), "보고서").click()
+            timing["detail"] = duration("detailMs")
+            expect(button(dialog, "자동 선택")).to_have_attribute("aria-pressed", "true")
+            page.keyboard.press("Escape")
+            if dialog.is_visible():
+                page.keyboard.press("Escape")
+            expect(dialog).to_have_count(0)
         model.replies = ["누리관에서 교육을 진행합니다."]
         msg.fill(f"연수 일정 {i} 확인")
         page.evaluate("""window.markReady('replyMs', () =>

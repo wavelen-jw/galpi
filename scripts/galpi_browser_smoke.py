@@ -2206,6 +2206,12 @@ def run(root, browser):
             close_profile(p)
             assert not issues, issues
             return
+        if timings := os.getenv("CHECK_MARKET_TIMINGS"):
+            from scripts.galpi_chat_browser import benchmark
+            benchmark(p, luna, sends, visits, timings, market=True)
+            close_profile(p)
+            assert not issues, issues
+            return
         if timings := os.getenv("CHECK_EDITOR_TIMINGS") or os.getenv("CHECK_CHAT_TIMINGS"):
             from scripts.galpi_chat_browser import benchmark
             benchmark(p, luna, sends, visits, timings, save=save_doc if os.getenv("CHECK_EDITOR_TIMINGS") else None)

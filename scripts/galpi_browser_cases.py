@@ -26,6 +26,8 @@ CASES = {
     "memo-edit": ("CHECK_MEMO_EDIT", "PASS personal memo creation"),
     "download-edit": ("CHECK_DOWNLOAD_EDIT", "PASS typing during download cleanup"),
     "press-fields": ("CHECK_PRESS_FIELDS", "PASS press headline, subheading, duplicate cleanup and HWPX export"),
+    "market": ("CHECK_TOOL_FLOW", "PASS quick skill search, market handoff"),
+    "personal-skills": ("CHECK_PERSONAL_SKILLS", "PASS back from Onedit to original studio"),
     "writing": ("CHECK_WRITING_FLOW", "PASS press-release template opens and saves"),
     "turn-navigation": ("CHECK_TURN_NAVIGATION", "PASS turn navigation"),
     "default": (None, "PASS mobile opening during preload"),
