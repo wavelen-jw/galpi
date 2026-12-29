@@ -968,7 +968,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       await registered([{...receipt,file}]);
       return receipt.id;
     },
-    source:(turn,id)=>act(()=>see(turn,id)),
+    source:(turn,id)=>void see(turn,id),
     ensureChat:async(standalone,resume,space)=>{
       if(standalone){
         const id=resume ?? (await req("/chats?document=true","POST")).id;
@@ -1782,10 +1782,25 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     saveBlob(await r.blob(), d.name);
   }
   async function see(turn: string, number: number) {
+    // A newer selection, a denial or closing the dialog must win over a
+    // delayed response, including the secondary document and passage reads.
+    const id=++evidenceId.current;
+    E("");
+    try {
+      await readSource(turn,number,id);
+    } catch {
+      if (id===evidenceId.current)
+        EV("원문을 열 수 없습니다. 연결 상태와 자료 권한, 원본 보존 여부를 확인해 주세요.");
+    }
+  }
+
+  async function readSource(turn: string, number: number, id: number) {
     const r: Ref & ConnectorEvidence = await req("/turns/" + turn + "/references/" + number);
+    if (id!==evidenceId.current) return;
     let doc=filesById.get(r.source);
     if(common&&r.source.startsWith("D")){
       const [latest]=await lookup([r.source]);
+      if (id!==evidenceId.current) return;
       if(latest){remember([latest]);doc=latest;}
     }
     const version=doc?.version??r.version;
@@ -1812,6 +1827,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         const rows = await req(
           "/files/" + r.source + "/passages?start=" + start,
         );
+        if (id!==evidenceId.current) return;
         const matches =
           r.location === "file"
             ? rows
@@ -1832,6 +1848,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     } else {
       const row = await req("/turns/" + r.source);
+      if (id!==evidenceId.current) return;
       EV(r.location === "question" ? row.question : r.location === "answer" ? row.answer : row.question + "\n\n" + row.answer,r.source);
       return;
     }
@@ -2174,11 +2191,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               documents={work.enabled && !example ? documentActions : undefined}
               personal={directChat && !example && !studio && !threadOnly} memories={()=>openSettings("memories")}
               download={(d,archive)=>act(()=>fileDownload(d, archive))}
-              source={(t,i,combined)=>{
+              source={(t,i)=>{
                 const r = t.refs[i];
                 if (example) EV(r.title + " · " + r.location + "\n\n" + (r.excerpt || ""));
-                else if(combined) void see(t.id,i+1).catch(()=>EV("원문을 열 수 없습니다. 자료 권한과 원본 보존 여부를 확인해 주세요."));
-                else act(()=>see(t.id, i+1));
+                else void see(t.id, i+1);
               }}
               showText={body=>EV(body,undefined,"",undefined,true)}
               save={answer=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), "답변.md")}

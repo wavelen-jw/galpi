@@ -1,4 +1,5 @@
 """Loopback-only Chromium recovery lab for isolated_postgres.sh."""
+import argparse
 import asyncio
 from contextlib import ExitStack
 from collections import Counter
@@ -9,7 +10,6 @@ import os
 from pathlib import Path
 import socket
 import subprocess
-import sys
 from threading import Event
 from time import monotonic, sleep
 
@@ -33,7 +33,7 @@ PARTS = [" ".join(f"항목{i:03d}" for i in range(n, n+24)) for n in (1,25,49)]
 PARTS = [PARTS[0]+" [S", "2] "+PARTS[1]+" [S4] ", PARTS[2]+" [S6]"]
 
 
-def serve(port, index, calls, ready, delivery=None, soak=None):
+def serve(port, index, calls, ready, delivery=None, soak=None, members=None):
     class Model(Recorder):
         async def stream(self, inputs, *args):
             if delivery is not None:
@@ -52,19 +52,20 @@ def serve(port, index, calls, ready, delivery=None, soak=None):
             yield "response", dict(status="completed", output=[dict(type="message", role="assistant",
                                   content=[dict(type="output_text", text=text, annotations=[])])])
 
-    if soak:
-        from tests.galpi.ha_soak import Counted
+    if members:
+        from tests.galpi.ha_members import MemberModel, disrupt
+        app = server(MemberModel(members, index))
+        target = disrupt(app, members, index)
+    elif soak:
+        from tests.galpi.ha_soak import Counted, disrupt
         app = server(Model(), Counted(soak[1]))
-    else:
-        app = server(Model())
-
-    target = app
-    if soak:
-        from tests.galpi.ha_soak import disrupt
         target = disrupt(app, soak[0], index)
-    if delivery is not None:
+    elif delivery is not None:
         from tests.galpi.ha_delivery import disrupt
+        app = server(Model())
         target = disrupt(app, delivery)
+    else:
+        target = app = server(Model())
 
     async def web(scope, receive, send):
         if scope["type"] == "lifespan":
@@ -165,6 +166,21 @@ class Load:
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("seconds", type=int, nargs="?", default=0)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--members", type=int, metavar="N", help="concurrent members (at least 3)")
+    mode.add_argument("--delivery", action="store_true")
+    mode.add_argument("--browser-load", action="store_true")
+    args = parser.parse_args()
+    seconds = args.seconds
+    if args.members is not None and args.members < 3:
+        parser.error("--members needs at least three members")
+    if seconds < 0 or (args.browser_load and seconds < 45):
+        parser.error("invalid load duration (browser load requires at least 45 seconds)")
+    if seconds and (args.members or args.delivery):
+        parser.error("duration only applies to load tests")
+
     root = isolated_host()
     os.chdir(root)
     with socket.socket() as sock:
@@ -193,17 +209,18 @@ def main():
         register(c)
         ctx = multiprocessing.get_context("spawn")
         calls = ctx.Array("i", 3)
-        delivery = ctx.Array("i", 7) if "--delivery" in sys.argv else None
-
-        seconds = int(sys.argv[1]) if len(sys.argv)>1 and delivery is None else 0
+        delivery = ctx.Array("i", 7) if args.delivery else None
+        members = None
+        if args.members:
+            from tests.galpi.ha_members import setup
+            members = setup(ctx, args.members)
         soak = None
-        if "--browser-load" in sys.argv:
-            assert seconds >= 45
+        if args.browser_load:
             soak = ctx.RawArray("i", 3), ctx.Array("i", seconds+1)
 
         def launch(index):
             ready = ctx.Event()
-            proc = ctx.Process(target=serve, args=(port, index, calls, ready, delivery, soak))
+            proc = ctx.Process(target=serve, args=(port, index, calls, ready, delivery, soak, members))
             proc.start()
             stack.callback(kill, proc)
             assert ready.wait(20), "web startup"
@@ -216,6 +233,19 @@ def main():
             "--no-proxy-server", "--disable-background-networking", "--disable-extensions", "--disable-gpu"])
         stack.callback(browser.close)
         print("Chromium",browser.version, flush=True)
+
+        def replace(index, promote):
+            nonlocal proc
+            kill(proc)
+            if promote:
+                control(writer, "-m", "immediate", "stop")
+                control(replica, "promote")
+            proc = launch(index)
+
+        if members:
+            from tests.galpi.ha_members import run
+            run(stack, browser, host, c, members, replace)
+            return
         context = browser.new_context(ignore_https_errors=True,viewport={"width":1360,"height":920})
         context.add_cookies([dict(name=k,value=v,url=host,secure=True) for k,v in c.cookies.items()])
         page = context.new_page()
@@ -224,16 +254,7 @@ def main():
         page.on("pageerror", lambda e: print("JS error", e.name, flush=True))
         if delivery is not None:
             from tests.galpi.ha_delivery import run
-
-            def replace(phase):
-                nonlocal proc
-                kill(proc)
-                if phase == 2:
-                    control(writer, "-m", "immediate", "stop")
-                    control(replica, "promote")
-                proc = launch(phase)
-
-            run(context, page, host, c, delivery, replace)
+            run(context, page, host, c, delivery, lambda phase: replace(phase, phase == 2))
             return
         other = TestClient(app, base_url=host, headers={"Origin":host})
         stack.callback(other.close)

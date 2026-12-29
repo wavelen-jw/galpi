@@ -73,3 +73,49 @@ def test_expired_receipt_never_recreates(browsers, site, monkeypatch):
         assert not db.execute("SELECT 1 FROM settings WHERE name LIKE 'first.send.%'").fetchone()
     assert a.post(path, headers=headers, json=body).status_code == 409
     assert len(site.models[0].inputs) == 1
+
+
+def test_identical_uploads_and_openings_on_two_devices_per_owner(browsers, site):
+    """Equal content may share bytes, never a source ID, grant, chat or receipt."""
+    from tests.galpi.test_accounts import EMAIL
+
+    clients = [browsers() for _ in range(4)]
+    for i, email in ((0, EMAIL), (2, SECOND)):
+        login(clients[i+1], register(clients[i], email), email)
+    headers = {"X-Filename":"equal.txt", "X-Reuse-Identical":"1"}
+    payload = b"identical fixture"
+    barrier = Barrier(4, timeout=10)
+
+    def upload(c):
+        barrier.wait()
+        r = c.post(LUNA+"/files?workspace=", headers=headers, content=payload)
+        r.raise_for_status()
+        return r.json()["id"]
+
+    with ThreadPoolExecutor(4) as pool:
+        ids = list(pool.map(upload, clients))
+        assert ids[0] == ids[1] and ids[2] == ids[3] and ids[0] != ids[2]
+        tokens = [key(), key()]
+
+        def submit(i):
+            body = dict(text="같은 질문", model="luna", approve=True,
+                        files=[ids[i]], auto_tools=True, use_attached=True)
+            barrier.wait()
+            r = clients[i].post(LUNA+"/chats/new/once/send", headers=tokens[i//2], json=body)
+            r.raise_for_status()
+            return r.headers["X-Galpi-Chat"], r.headers["X-Galpi-Turn"]
+
+        saved = list(pool.map(submit, range(4)))
+    assert saved[0] == saved[1] and saved[2] == saved[3]
+    assert len({cid for cid,_ in saved}) == len({tid for _,tid in saved}) == 2
+    assert len(site.models[0].inputs) == 2
+    for i, c in enumerate(clients):
+        foreign = i ^ 2
+        assert c.get(LUNA+"/chats/"+saved[foreign][0]).status_code == 404
+        assert c.get(LUNA+"/files/"+ids[foreign]+"/download").status_code == 404
+        assert c.post(LUNA+"/runs/"+saved[foreign][1]+"/stop").status_code == 404
+        assert c.put(LUNA+"/files/"+ids[foreign]+"/permission", json={"enabled":False}).status_code == 404
+    clients[0].delete(LUNA+"/files/"+ids[0]).raise_for_status()
+    assert clients[1].get(LUNA+"/files/"+ids[1]+"/download").status_code == 404
+    assert clients[3].get(LUNA+"/files/"+ids[3]+"/download").content == payload
+    assert clients[2].get(LUNA+"/files").json()[0]["approved"]
