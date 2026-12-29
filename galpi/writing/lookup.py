@@ -8,7 +8,7 @@ from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
 from . import builtin, catalog, preferences, personal, semantic, PROFILES
-from . import stages
+from . import stages, speech
 from .profiles import (EDIT_BASIS, EDIT_SCOPE, PURPOSES, SELECT, REVISION, SHORTEN,
                        REMAINING, TARGET_PRIORITY, policy_followup)
 
@@ -144,6 +144,8 @@ class Lookup:
         self.system_draft = False
         self.config = {}
         self.local_edit = False
+        self.current_records = ()
+        self.query = ""
         self.preference_owner = None
         self.methods = {}
         self.failed = False
@@ -275,6 +277,7 @@ class Lookup:
                 check_selection(db, self.owner, item, "auto")
 
     def annotate(self, frames, *, document=False):
+        self.current_records = frames[-1].records
         # Untrusted names and descriptions belong in user data, never tool schemas.
         candidates = [{field: item[field] for field in ("key", "title", "description")}
                       for key, item in self.methods.items() if key not in PROFILES]
@@ -371,6 +374,7 @@ class Lookup:
             else:
                 value["output_scope"] = ("이번 요청을 우선하고 스킬의 서식과 분량을 지킵니다. 문장 수와 줄 수는 "
                                          "답변 전체에 적용합니다. 요청하지 않은 인사·설명·예시를 덧붙이지 마세요.")
+            value["guidance"] = speech.apply(value["guidance"], proof, self.query, self.current_records)
             self.returned[dump(value)] = proof
             return value
         try:
@@ -402,6 +406,7 @@ class Lookup:
         if scope == "revision":
             guide = self.config.get("revision_guide", REVISION)
             proof["deliveredSha256"] = digest(guide.encode())
+        guide = speech.apply(guide, proof, self.query, self.current_records)
         value = dict(writing_method=key, version=proof["version"], style=proof["style"],
                      not_a_source=True, guidance=guide)
         if scope is not None and not self.concise:

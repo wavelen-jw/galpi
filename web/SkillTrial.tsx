@@ -1,3 +1,4 @@
+import {SpeechTime} from "./SpeechTime";
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import type {Doc, Turn} from "./chatTypes";
@@ -49,6 +50,7 @@ function TrialOutput({auth,answer, title, open, disabled, result}:{
       </button>
     </div>
     {result.connection && <StudioCitation key={turn.id} auth={auth} turn={turn}/>}
+    <SpeechTime turn={turn}/>
     <Body text={body}/>
     {materials && (materials.length?<details className="trial-materials">
       <summary>스킬 자료 · {materials.length}개 구간</summary>

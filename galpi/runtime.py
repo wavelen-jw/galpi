@@ -27,7 +27,7 @@ from .packing import refill, select_passages
 from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup, check_selection
-from .writing import stages, catalog
+from .writing import stages, catalog, speech
 from .writing.editor import edit_draft
 from .writing.profiles import REPORT, REVISION, ATTACHMENT, draft_key, author_guide
 
@@ -731,6 +731,9 @@ class Run(engine.Run):
                 proof["deliveredSha256"] = digest(context["guide"].encode())
             elif context.get("writing", {}).get("style") == "press" and stages.local_edit(self.row["question"]):
                 context["writing"]["delivery"] = "revision"
+            if context.get("writing", {}).get("style") == "spoken" and "guide" in context:
+                context["guide"] = speech.apply(context["guide"], context["writing"],
+                                                self.row["question"], frames[-1].records)
             if context.get("writing", {}).get("studio") != "control":
                 frames[-1] = document_frame(frames[-1], context, config=self.config, lookup=bool(self.writing and self.writing.methods))
         if self.writing and self.writing.methods:
@@ -1143,6 +1146,8 @@ class Run(engine.Run):
                         receipt[field] = dict(receipt[field], initialExcerpts=self.weekly_excerpts)
         if self.status == "completed" and self.receipts and self.writing:
             self.writing.record(self.receipts, self.answer)
+        if self.status == "completed" and self.receipts:
+            speech.record(self.receipts, self.answer)
         if self.form:
             from .onedit.form_skill import finalize
             if self.status == "completed":

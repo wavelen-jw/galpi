@@ -1,3 +1,4 @@
+import {SpeechTime} from "./SpeechTime";
 import {CollectionCard,proposal,type CollectionCards} from "./CollectionCard";
 import {appendNote,NoteReview} from "./WorkspaceNote";
 import type {TeamClient} from "./Teams";
@@ -259,6 +260,7 @@ function Message(p: Props) {
         {t.receipts?.some(r=>r.operation==="policy_format" && r.result==="completed" &&
           r.editor==="google/gemma-4-31b-it") && <small> · Gemma 4 편집</small>}
       </div>
+      <SpeechTime turn={t}/>
       {!p.collection?.historical&&response}
       {p.collection?.card}
       {p.collection?.historical&&<details className="collection-original">
