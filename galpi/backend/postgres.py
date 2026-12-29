@@ -208,6 +208,7 @@ class Session:
         self.file_lookup = file_lookup
         self.locked = False
         self.scoped = False
+        self.thread_scoped = False
         self.before_commit = []
 
     @property
@@ -258,6 +259,7 @@ class Session:
 
     def scope(self, view, files, blocked, spaces, linked=()):
         self.scoped = True
+        self.thread_scoped = False
         view = view.replace("main.sources", ident(self.namespace) + ".sources")
         for fn, values in (
             ("in_thread", files),
@@ -279,6 +281,33 @@ class Session:
         # Validated schema identifier or internal view template with separately bound settings.
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         self.pg.execute("SET search_path=" + ident(self.namespace))
+
+    def thread_scope(self, view, files, blocked, spaces, linked):
+        # Only ThreadView's known temporary view and four bound settings are
+        # eligible for cleanup. Arbitrary scopes still retire the connection.
+        if self.in_transaction or self.scoped or not self.pg.autocommit:
+            raise RuntimeError("thread_scope_requires_fresh_lease")
+        with self.pg.pipeline():
+            self.scope(view, files, blocked, spaces, linked)
+        self.thread_scoped = True
+
+    def release_scope(self):
+        if not self.scoped:
+            return True
+        if not self.thread_scoped or self.in_transaction or not self.pg.autocommit:
+            return False
+        try:
+            # The caller's commit has already succeeded. A broken reset must
+            # retire the socket without turning that commit into a failed send.
+            self.pg.execute(
+                "DISCARD TEMP; RESET galpi.in_thread; RESET galpi.in_recall; "
+                "RESET galpi.previous_private; RESET galpi.in_space; "
+                "SET search_path=" + ident(self.namespace) + ",pg_temp",
+                prepare=False,
+            )
+        except (OSError, import_module("psycopg").Error):
+            return False
+        return not self.in_transaction
 
     def cursor(self):
         return import_module("psycopg").ClientCursor(self.pg, row_factory=records)
@@ -445,7 +474,7 @@ class Primary:
         except BaseException:
             conn.close()
             raise
-        if lease.scoped or nested:
+        if nested or not lease.release_scope():
             conn.close()
         else:
             try:
