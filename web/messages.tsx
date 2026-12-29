@@ -79,7 +79,8 @@ type Props = {
   noteReview?:{turn:string;revision:string};
   collection?:{card?:React.ReactNode;historical:boolean};
   documentActions?: React.ReactNode;
-  memories?: () => void;
+  memories?: (imported?:boolean) => void;
+  importLabels?: ReadonlyMap<string,string>;
   turn: Turn; index: number; files: ReadonlyMap<string,Doc>; readOnly: boolean; archiveFiles: boolean; author: string;
   copied: boolean; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
@@ -98,7 +99,8 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
   copied: string | null;
   web: boolean;
   personal: boolean;
-  memories: () => void;
+  memories: NonNullable<Props["memories"]>;
+  importLabels?: Props["importLabels"];
   copy: (id: string, answer: string, report?:boolean) => void;
   source: (turn: Turn, index: number) => void;
   repeat: (turn: Turn, regenerate: boolean|"continue") => void;
@@ -147,6 +149,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
+    importLabels={p.personal ? p.importLabels : undefined}
     copied={p.copied===t.id} blocked={p.blocked}
     collection={card(t)}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
@@ -188,6 +191,13 @@ function Message(p: Props) {
   }
   const formatFailure = (t.status==="incomplete" || t.status==="failed") && t.receipts?.find(r=>r.operation==="policy_format" && r.result!=="completed");
   const context = new Set(t.receipts?.flatMap(r=>r.contextReferences??[]));
+  const delivered=new Set(t.receipts?.flatMap(r=>r.memoryReferences??[]));
+  for(const index of delivered)context.delete(index);
+  const imports=!p.readOnly&&p.importLabels&&t.status==="completed"?Array.from(delivered).flatMap(n=>{
+    const ref=t.refs[n-1];
+    const label=ref?.location==="record"&&p.importLabels?.get(ref.source);
+    return label?[{n,label}]:[];
+  }):[];
   const methods = t.receipts?.flatMap(r=>r.writingSkills ?? (r.writingSkill ? [r.writingSkill] : []));
   const autoSkills = methods?.filter(m=>m.kind==="personal" && m.selection==="auto").map(m=>m.title);
   const limit = t.receipts?.find(r=>r.currentOnly || r.sourceLimit);
@@ -271,7 +281,7 @@ function Message(p: Props) {
       <div className="references">
         {!p.readOnly && <SourceComparison turn={t} source={p.source}/>}
         {p.memories && t.status === "completed" && !!changes?.length &&
-          <button className="ref" type="button" onClick={p.memories}>
+          <button className="ref" type="button" onClick={()=>p.memories?.()}>
             {changes.length === 1 && t.receipts?.some(r=>r.memoryReason==="repeated_preference")
               ? "반복한 작성 방식 기억됨"
               : changes.length === 1 ? {save:"기억 저장됨",update:"기억 정정됨",forget:"기억 삭제됨"}[changes[0]]
@@ -291,6 +301,14 @@ function Message(p: Props) {
             {g.status!=="extracted" && <div>{attachmentNotice(p.files.get(g.source)) || "일부 내용은 원본에서 확인하세요."}</div>}
             {!!g.missing.length && <div>미전달 구간 예시 {g.missing.map(([a,b])=>a===b?a:a+"–"+b).join(", ")}</div>}
           </div>)}
+        </details>}
+        {!!imports.length && <details className="context-sources memory-sources">
+          <summary>가져온 기억 {imports.length}개 전달됨</summary>
+          <small>답변을 작성할 때 AI에 제공한 기억입니다. 답변에 반영된 내용은 다를 수 있습니다.</small>
+          {imports.map(({n,label})=><button className="ref" key={n} onClick={()=>p.source(n-1)}>
+            <strong>S{n}</strong> · {label}
+          </button>)}
+          <button className="ref" onClick={()=>p.memories?.(true)}>가져온 기억 관리</button>
         </details>}
         {!p.readOnly && !!context.size && <details className="context-sources">
           <summary>이전 자료 {new Set(t.refs.filter((_,i)=>context.has(i+1)).map(r=>r.source)).size}개 전달됨</summary>

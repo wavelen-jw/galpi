@@ -710,11 +710,11 @@ def record_order(db, owner, epoch, query, rows, *, dense=True, check=None, seman
     # or the generic scope/type used as a record title.
     if semantic_floor is not None:
         words = [w for w in words if len(w) > 1]
-    bodies = {r["id"]: (r["body"] if semantic_floor is not None
-                         else r["title"] + " " + r["body"]) for r in rows}
-    scores = {
-        key: sum(w in text.casefold() for w in words) for key, text in bodies.items()
-    }
+    scores = {}
+    for r in rows:
+        text = (r["body"] if semantic_floor is not None else r["title"] + " " + r["body"]).casefold()
+        tokens = r.get("match_terms", words) if isinstance(r, dict) else words
+        scores[r["id"]] = sum(word in text for word in tokens)
     lexical = sorted((k for k, v in scores.items() if v), key=scores.__getitem__, reverse=True)
     fusion = {k: 1 / (20 + i) for i, k in enumerate(lexical)}
     vectors = {}

@@ -158,6 +158,15 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
              and (m.get("matchingWork") or not evidence.workspace or m["scope"].casefold() == evidence.workspace)]
     matches = []
     if facts and query:
+        # Imported statements often repeat polite request language. Use the
+        # existing topic tokens for their lexical scores, keeping the original
+        # question and vectors for semantic retrieval and all other records.
+        imported = [m for m in facts if (m["source"] or "").startswith(memory_import.ORIGIN)]
+        if imported:
+            from .recall import terms
+            topic = tuple(w for w in terms(query) if w.removesuffix("주세요").removesuffix("줘"))
+            for m in imported:
+                m["match_terms"] = topic
         index = getattr(evidence.store, "history_index", None)
         # Initialising the local encoder can take tens of seconds. For optional
         # first-request context, match by text while the index warms. Keep
@@ -183,7 +192,9 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
     for m in candidates:
         data = dict(memory=m["body"], record=m["id"], kind=m["kind"], scope=m["scope"] or "current_branch",
                     updated=m["updated"], source=m["source"])
-        if m["kind"] in WORK_FACTS:
+        if (m["source"] or "").startswith(memory_import.ORIGIN) and m.get("matchingWork"):
+            data.update(basis="imported_context", applies_to="matching_work_only")
+        elif m["kind"] in WORK_FACTS:
             data.update(basis="user_statement", applies_to="professional_context" if occupation(m) else "matching_work_only")
         elif m.get("daily") and not m.get("decision"):
             data["basis"] = "daily_user_pattern"

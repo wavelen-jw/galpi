@@ -12,6 +12,7 @@ from galpi.core.context import _cited_numbers
 from galpi.core.tools import Sources
 from galpi.backend.materials import _number_table_cell, document_format, model_passage, model_warnings
 from galpi.backend.runtime import limits
+from .memory_import import ORIGIN
 from .reading import Reading
 from .skills import BUILTINS, Scope, active, collect, record_fingerprint, resolve
 
@@ -299,7 +300,8 @@ class Library(Sources):
                 item["matchingWork"] = item["kind"]!="preference"
             elif item["id"] in repeated:
                 item["recurring"] = True
-            if item["kind"] in ("work_method", "role", "background", "progress"):
+            if item["kind"] in ("work_method", "role", "background", "progress") or (
+                    item["kind"] == "fact" and (item["source"] or "").startswith(ORIGIN)):
                 item["matchingWork"] = True
             key = item["source"] or ""
             if key in origins and key not in visible:

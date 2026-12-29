@@ -35,7 +35,8 @@ import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
 import { DocumentDivider } from "./DocumentDivider";
-import { MemoryTransfer } from "./MemoryTransfer";
+import { MemoryTransfer, MemoryUse } from "./MemoryTransfer";
+import { MEMORY_SECTIONS } from "./memoryImport";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
@@ -88,6 +89,8 @@ const memoryKind: Record<Memory["kind"],string> = {
   method:"작성 방식", work_method:"업무별 작성 방식", fact:"사용자 정보", experience:"업무 경험",
 };
 function memoryScope(m:Memory,spaces?:Space[]) {
+  if (m.imported) return (m.imported.usage==="default"?"기본으로 참고":"관련 질문만")+" · "+
+    (m.scope==="global"?"모든 업무":workspaceTitle(spaces,m.scope));
   if (m.scope==="global") return m.matchingWork?"관련 업무만":"전체 업무";
   return m.scope?"업무 · "+workspaceTitle(spaces,m.scope):"저장한 대화만";
 }
@@ -296,6 +299,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [memoryQuery,filterMemory]=useState("");
   const [memoryType,classifyMemory]=useState("");
   const [importingMemory,showMemoryImport]=useState(false);
+  const [importsOnly,showImportsOnly]=useState(false);
+  const importedMemories=useMemo(()=>mem.filter((m):m is Memory=>m.kind!=="decision"&&!!m.imported),[mem]);
+  const importLabels=useMemo(()=>new Map(importedMemories.filter(m=>m.active&&m.confirmed)
+    .map(m=>[m.id,m.imported!.source+" · "+MEMORY_SECTIONS[m.imported!.section-1]])),[importedMemories]);
   const [importNotice,reportImport]=useState("");
   const [rewrite,setRewrite]=useState<{id:string;text:string;context:DraftContext}>();
   useEffect(()=>setRewrite(undefined),[chat?.id]);
@@ -1873,6 +1880,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     } else if (r.source.startsWith("M")) {
       const m = mem.find((x) => x.id === r.source);
+      if (m && m.kind!=="decision" && m.imported) {
+        EV([m.source,memoryScope(m,me?.workspaces),m.body].join("\n\n"),m.source);
+        return;
+      }
       if (m) {
         EV((m.scope==="global"?"공통":m.scope||"해당 업무")+"\n"+m.body,m.source);
         return;
@@ -2117,8 +2128,20 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const restrictTo=homeProject?.space || editorPlace;
   const allowChatOnly=hosted && directChat && !studio;
   const showScope=!example && !web && !studio && !!(allowChatOnly||canConsult||searchSpace||restrictTo||editorPlace!==undefined||me?.workspaces?.length);
+  const viewingImports=importsOnly&&importedMemories.length>0;
   const filteredMemories=settings==="memories"?mem.filter((m):m is Memory=>m.kind!=="decision")
-    .filter(m=>(!memoryType||m.kind===memoryType)&&m.body.toLowerCase().includes(memoryQuery.trim().toLowerCase())):[];
+    .filter(m=>!viewingImports||m.imported)
+    .filter(m=>!memoryType||(viewingImports?String(m.imported?.section):m.kind)===memoryType)
+    .filter(m=>[m.body,...(m.imported?[m.source,memoryScope(m,me?.workspaces)]:[])]
+      .some(value=>value.toLowerCase().includes(memoryQuery.trim().toLowerCase()))):[];
+  const memoryGroups=viewingImports?[
+    {name:"기본으로 참고",entries:filteredMemories.filter(m=>m.active&&m.imported?.usage==="default")},
+    {name:"관련 질문만",entries:filteredMemories.filter(m=>m.active&&m.imported?.usage==="related")},
+    {name:"사용 중지",entries:filteredMemories.filter(m=>!m.active)},
+  ]:[{name:"",entries:filteredMemories}];
+  function viewMemories(imported:boolean) {
+    showImportsOnly(imported);filterMemory("");classifyMemory("");
+  }
   const automaticSearch=!!me?.personalize&&!threadOnly;
   const scopeHelp=sourceLimit ? "이번 질문에서는 업무공간을 자동 검색하지 않습니다." :
     !automaticSearch ? "업무공간 자동 검색이 꺼져 있습니다. 필요한 파일은 ＋에서 첨부하세요." :
@@ -2252,7 +2275,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               readOnly={!!example} studio={studio} archiveFiles={example?.kind==="reference"}
               copied={copied} blocked={blocked || !!backgroundTurn} web={web}
               documents={work.enabled && !example ? documentActions : undefined}
-              personal={directChat && !example && !studio && !threadOnly} memories={()=>openSettings("memories")}
+              personal={directChat && !example && !studio && !threadOnly}
+              importLabels={me?.personalize?importLabels:undefined}
+              memories={imported=>{
+                viewMemories(!!imported);openSettings("memories");
+                if(imported)requestAnimationFrame(()=>document.getElementById("memory-query")?.focus());
+              }}
               download={(d,archive)=>act(()=>fileDownload(d, archive))}
               source={(t,i)=>{
                 const r = t.refs[i];
@@ -2643,7 +2671,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     {settings && me && !demo.enabled && <Modal docked={docked} key={settings} title={settings==="library"?"업무공간":"개인화"}
       close={()=>{
         if(settings==="library"&&picking)requestAnimationFrame(()=>attachButton.current?.focus());
-        resetMemory();setSharedVersion(undefined);setTeamView(false);showSettings(null);
+        resetMemory();if(importsOnly)viewMemories(false);setSharedVersion(undefined);setTeamView(false);showSettings(null);
       }} variant={"settings "+settings+(settings==="library"&&!picking?" hub-full":"")}>
       <div className="panel-body" ref={libraryBody} key={settings}>
         {notice}
@@ -2766,6 +2794,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 body:memoryBody.trim(),kind:prior?.kind??"preference",scope:prior?.scope??"global",
                 active:prior?.confirmed?!!prior.active:true,confirmed:true,
               });
+              if(!prior)viewMemories(false);
               resetMemory();
               await refresh();
             });
@@ -2774,26 +2803,48 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               <textarea id="memory-body" autoFocus placeholder="예) 결론을 먼저 쓰고 수치는 표로 보여 줘." rows={3}
                 value={memoryBody} onChange={e=>MB(e.target.value)}/>
             </label>
-            <small>{editingMemory==="new"?"이 계정의 모든 업무에 적용할 선호만 적어 주세요.":
-              "적용 범위 · "+memoryScope(editingMemory,me.workspaces)}</small>
+            {editingMemory!=="new"&&editingMemory.imported ? <>
+              <MemoryUse label="기억" usage={editingMemory.imported.usage}
+                workspace={editingMemory.scope==="global"?"":editingMemory.scope} spaces={me.workspaces??[]} disabled={blocked}
+                change={({usage,workspace})=>{
+                  const imported=editingMemory.imported!;
+                  setEditingMemory({...editingMemory,imported:{...imported,usage},scope:workspace||"global",
+                    kind:usage==="default"?"preference":imported.section===4?"progress":"fact"});
+                }}/>
+              <small>지정한 범위의 대화에서만 참고합니다. 내 기억은 업무공간 구성원과 공유되지 않습니다.</small>
+            </> : <small>{editingMemory==="new"?"이 계정의 모든 업무에 적용할 선호만 적어 주세요.":
+              "적용 범위 · "+memoryScope(editingMemory,me.workspaces)}</small>}
             <div className="organize-actions"><button className="secondary" type="button" onClick={()=>{resetMemory();requestAnimationFrame(()=>document.getElementById("memory-"+(editingMemory==="new"?"new":editingMemory.id))?.focus());}}>취소</button>
               <button className="primary" disabled={blocked||!memoryBody.trim()}>저장</button></div>
-          </form>:<p>답변 방식은 대화 중에도 “기억해 줘”라고 알려 줄 수 있습니다. 기억을 삭제해도 원래 대화는 남습니다.</p>}
-          <p>대화를 이동하거나 삭제한 뒤에도 저장된 기억은 여기에서 확인하고 관리할 수 있습니다.</p>
-          <input type="search" id="memory-query" aria-label="기억 검색" placeholder="기억 검색" value={memoryQuery} onChange={e=>filterMemory(e.target.value)}/>
-          <select aria-label="기억 분류" value={memoryType} onChange={e=>classifyMemory(e.target.value)}>
-            <option value="">모든 기억</option>{Object.entries(memoryKind).map(([key,name])=><option key={key} value={key}>{name}</option>)}
-          </select>
+          </form>:viewingImports?
+            <p>{me.personalize?"수정에서 활용 방식과 업무공간을 바꿀 수 있습니다. 내 기억은 나에게만 보입니다.":
+              "기억 활용이 꺼져 있어 저장한 항목은 답변에 쓰이지 않습니다."}</p>:
+            <p>대화 중에도 “기억해 줘”라고 알려 줄 수 있습니다. 대화를 옮기거나 삭제해도 기억은 남고, 기억을 삭제해도 원래 대화는 남습니다.</p>}
+          {!!importedMemories.length&&<div className="memory-tabs" role="group" aria-label="기억 목록">
+            <button aria-pressed={!viewingImports} onClick={()=>viewMemories(false)}>전체 기억</button>
+            <button aria-pressed={viewingImports} onClick={()=>viewMemories(true)}>가져온 기억 {importedMemories.length}</button>
+          </div>}
+          <div className="memory-filters">
+            <input type="search" id="memory-query" aria-label="기억 검색" placeholder={viewingImports?"내용, 출처, 업무공간 검색":"기억 검색"} value={memoryQuery} onChange={e=>filterMemory(e.target.value)}/>
+            <select aria-label="기억 분류" value={memoryType} onChange={e=>classifyMemory(e.target.value)}>
+              <option value="">모든 기억</option>{viewingImports?
+                MEMORY_SECTIONS.map((name,i)=><option key={name} value={i+1}>{name}</option>):
+                Object.entries(memoryKind).map(([key,name])=><option key={key} value={key}>{name}</option>)}
+            </select>
+          </div>
           {!filteredMemories.length&&!memoryError&&!blocked&&(memoryQuery.trim()||memoryType)&&<div>
             <p role="status">검색 조건에 맞는 기억이 없습니다.</p>
             <div className="organize-actions">
               {memoryQuery&&<button type="button" className="secondary" onClick={()=>{filterMemory("");document.getElementById("memory-query")?.focus();}}>검색어 지우기</button>}
-              <button type="button" className="secondary" onClick={()=>{filterMemory("");classifyMemory("");document.getElementById("memory-query")?.focus();}}>전체 기억 보기</button>
+              <button type="button" className="secondary" onClick={()=>{viewMemories(false);document.getElementById("memory-query")?.focus();}}>전체 기억 보기</button>
             </div>
           </div>}
-          {filteredMemories.map(m=><div key={m.id} className="data-row">
-            <small className="memory-origin">{memoryKind[m.kind]} · {memoryScope(m,me.workspaces)}
-              {m.source?.startsWith("가져온 기억 · ")&&" · "+m.source}
+          {memoryGroups.map(({name,entries})=>!!entries.length&&<React.Fragment key={name}>
+            {name&&<h4 className="memory-group">{name} <span>{entries.length}</span></h4>}
+            {entries.map(m=><div key={m.id} className={m.imported?"data-row imported-record":"data-row"}>
+            {m.imported&&<span className="memory-placement">{viewingImports&&m.active?
+              (m.scope==="global"?"모든 업무":workspaceTitle(me.workspaces,m.scope)+"에서만"):memoryScope(m,me.workspaces)}</span>}
+            <small className="memory-origin">{m.imported?m.source:memoryKind[m.kind]+" · "+memoryScope(m,me.workspaces)}
               {m.dailyModel?" · 매일 기억 정리 · "+(info(m.dailyModel)?.name||m.dailyModel):!!m.basis?.length && " · 반복 요청으로 자동 저장"}
               {m.updated ? " · "+new Date(m.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}):""}
               {!m.confirmed?" · 확인 대기":!m.active?" · 사용 중지":""}</small>
@@ -2812,24 +2863,27 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               <button className="danger" disabled={blocked||!!editingMemory} onClick={()=>{
                 if(confirm("이 기억을 삭제할까요? 원래 대화는 유지됩니다."))void navigate(async()=>{
                   await req("/memories/"+m.id,"DELETE");
+                  if(viewingImports&&importedMemories.length===1)viewMemories(false);
                   await refresh();
                 });
               }}>삭제</button>
             </div>
-          </div>)}
-          {me.workspaces&&<Decisions chat={studio?null:chat} account={!!common} items={mem.filter((m):m is Decision=>m.kind==="decision")}
+          </div>)}</React.Fragment>)}
+          {!viewingImports&&me.workspaces&&<Decisions chat={studio?null:chat} account={!!common} items={mem.filter((m):m is Decision=>m.kind==="decision")}
             docs={docs} spaces={me.workspaces} home={common ? undefined : storage} origin={returnToSource} save={saveLink} enabled={!!me.personalize} disabled={blocked}/>}
         </section>}
       </div>
     </Modal>}
     {settings==="memories"&&me&&common&&!threadOnly&&importingMemory&&<MemoryTransfer
       key={demo.workspace} enabled={!!me.personalize} close={()=>showMemoryImport(false)}
+      spaces={me.workspaces??[]}
       memories={mem.filter((m):m is Memory=>m.kind!=="decision")}
       save={async batch=>{
         const {added,skipped}=await req("/memories/import","POST",batch);
         const latest=await req("/memories").catch(()=>null);
         if(latest) setMem(latest);
-        filterMemory("");classifyMemory("");showMemoryImport(false);
+        viewMemories(true);showMemoryImport(false);
+        requestAnimationFrame(()=>document.querySelector(".memory-heading")?.scrollIntoView({block:"start"}));
         reportImport(`기억 ${added}개를 저장했습니다.`+(skipped?` 중복 ${skipped}개는 건너뛰었습니다.`:"")+
           (latest?"":" 목록을 다시 확인하려면 개인화를 닫았다가 열어 주세요."));
       }}/>}

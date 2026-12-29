@@ -46,7 +46,7 @@ export async function workspaceRequest(
     }
     if (demoEnabled && r.status === 429) throw Error("테스트 웹의 요청 한도에 도달했습니다. 저장된 대화와 예시는 계속 볼 수 있습니다.");
     if (r.status === 401) throw Error(hosted ? "로그인 시간이 지나거나 계정이 바뀌었습니다. 새로고침 후 다시 접속하세요." : "접속 정보를 확인해 주세요.");
-    if (path.includes("workspace") && [404,409,422].includes(r.status)) {
+    if ((path.includes("workspace") || path.startsWith("/memories/")) && [404,409,422].includes(r.status)) {
       const {detail}=await r.clone().json().catch(()=>({}));
       if(moving&&detail==="history_changed")throw Error("버전이 변경되어 이동하지 않았습니다. 최신 버전을 확인한 뒤 다시 이동하세요.");
       if(moving&&detail==="work_link_changed")throw Error("파일 위치가 이미 변경됐습니다. 현재 위치를 확인하세요.");
@@ -56,6 +56,7 @@ export async function workspaceRequest(
       if(detail==="workspace_has_children")throw Error("하위 업무공간이 남아 있어 삭제할 수 없습니다.");
       if(detail==="workspace_not_empty")throw Error("연결된 파일·대화·기억이 있는 업무공간은 삭제할 수 없습니다.");
       if(detail==="work_scope_unavailable")throw Error("업무공간을 찾을 수 없습니다. 목록을 다시 불러와 주세요.");
+      if(detail==="duplicate_imported_memory")throw Error("이 범위에 같은 기억이 있습니다. 내용이나 적용 범위를 바꿔 주세요.");
       if(detail==="invalid_workspace_title")throw Error("사용할 수 있는 업무공간 이름을 입력해 주세요.");
     }
     if (r.status === 409 && (path.includes("workspace") || path.startsWith("/decisions"))) {

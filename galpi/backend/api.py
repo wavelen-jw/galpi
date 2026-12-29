@@ -898,6 +898,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     AND m.id IN (SELECT id FROM active_memories WHERE owner=m.owner)
                     ORDER BY m.updated DESC,m.rowid DESC""", (o,))]
                 if getattr(o, "destinations", None):
+                    from galpi.memory_import import metadata
                     basis = {}
                     daily = {r["memory"]:r for r in db.execute("""SELECT d.memory,d.model,d.location
                         FROM galpi_daily_memory d JOIN memories m ON m.id=d.memory WHERE m.owner=?""",(o,))}
@@ -908,7 +909,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                         basis.setdefault(mid, []).append(tid)
                     for entry in entries:
                         entry["basis"] = basis.get(entry["id"], [])
-                        if entry["kind"] in app.state.personal.ACCOUNT_KINDS:
+                        if imported := metadata(entry["source"], entry["kind"]):
+                            entry["imported"] = imported
+                            entry["matchingWork"] = imported["usage"] == "related"
+                        elif entry["kind"] in app.state.personal.ACCOUNT_KINDS:
                             entry["matchingWork"] = True
                         if row:=daily.get(entry["id"]):
                             entry["matchingWork"] = entry["kind"]!="preference"
@@ -976,9 +980,12 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                             db.execute("""INSERT INTO galpi_daily_memory(memory,location,model)
                                 SELECT ?,NULL,model FROM galpi_daily_memory WHERE memory=?""",
                                 (mid,prior["id"]))
-                    personal.retire(db, o, prior)
-                    if m.scope and (m.body != prior["body"] or m.scope != prior["scope"]):
+                    from galpi import memory_import
+                    if (source or "").startswith(memory_import.ORIGIN):
+                        source = memory_import.edit_source(db, o, prior, m)
+                    elif m.scope and (m.body != prior["body"] or m.scope != prior["scope"]):
                         source = "사용자 직접 입력"
+                    personal.retire(db, o, prior)
                 elif source.startswith("T") and (not m.active or m.body != prior["body"]):
                     db.execute(
                         "insert or ignore into withheld values(?,?)", (o, source)

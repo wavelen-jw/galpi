@@ -430,6 +430,7 @@ class Run(engine.Run):
         self.context_seconds = 0.0
         self.weekly_excerpts = None
         self.source_comparison = None
+        self.memory_refs = []
 
         super().__init__(*args, sources=partial(Library, skills=skills), menu=self._prepare_tools, access=Access)
         context = getattr(self.params, "onedit", None)
@@ -871,8 +872,8 @@ class Run(engine.Run):
             if self.writing:
                 self.writing.accept(items[0])
         if kind == "input" and items and getattr(self.store, "common", False):
-            from .recall import receipt
-            self.context_refs = receipt(items[-1])
+            from .recall import input_receipts
+            self.context_refs, self.memory_refs = input_receipts(self.evidence, items[-1])
         if self.drafting and kind == "output" and not any(x.get("type") == "function_call" for x in items):
             # Do not replay an intermediate assistant version or its opaque
             # reasoning. The visible draft has a separate, owner-bound item.
@@ -1002,6 +1003,8 @@ class Run(engine.Run):
         context = getattr(self.params, "onedit", None)
         if context and "_review" in context:
             context["writing"].update(materials=context["_review"], deliveredSha256=digest(context["guide"].encode()))
+        if self.status == "completed" and self.receipts and self.memory_refs:
+            self.receipts[-1]["memoryReferences"] = self.memory_refs
 
     async def finish(self):
         post_start = time.monotonic()

@@ -2,19 +2,43 @@ import {useRef, useState} from "react";
 import type {Memory} from "./chatTypes";
 import {MEMORY_IMPORT_PROMPT, MEMORY_SECTIONS, parseMemoryImport} from "./memoryImport";
 import {Icon, Modal} from "./ui";
+import {WorkspaceOptions, type Space} from "./workspace";
 import "./memoryTransfer.css";
 
 const services = ["ChatGPT", "Claude", "Gemini", "Grok", "Copilot", "Perplexity", "DeepSeek", "기타"];
 const keyOf = (value:string) => value.normalize().trim().replace(/\s+/g, " ").toLowerCase();
-type Review = ReturnType<typeof parseMemoryImport>["items"][number] & {selected:boolean};
+type Usage = NonNullable<Memory["imported"]>["usage"];
+type Choice = {usage:Usage;workspace:string};
+type Review = ReturnType<typeof parseMemoryImport>["items"][number] & Choice & {selected:boolean};
+const recordKey = (scope:string,body:string)=>JSON.stringify([scope,keyOf(body)]);
+const initialUsage = (section:number):Usage=>section===5?"default":"related";
+const selectableTogether = (item:Review)=>item.section!==5 && item.usage==="related";
 type Props = {
   memories: Pick<Memory,"body"|"scope"|"kind">[];
+  spaces: Space[];
   enabled: boolean;
   close: () => void;
-  save: (batch:{source:string,items:{section:number,body:string}[]}) => Promise<void>;
+  save: (batch:{source:string,items:{section:number,body:string,usage?:Usage,workspace?:string}[]}) => Promise<void>;
 };
 
-export function MemoryTransfer({memories, enabled, close, save}:Props) {
+export function MemoryUse({label,usage,workspace,spaces,disabled,change}:Choice & {
+  label:string;spaces:Space[];disabled:boolean;change:(choice:Choice)=>void;
+}) {
+  return <div className="memory-use">
+    <select aria-label={label+" 활용 방식"} value={usage} disabled={disabled}
+      onChange={e=>change({usage:e.target.value as Usage,workspace})}>
+      <option value="related">관련 질문만</option>
+      <option value="default">기본으로 참고</option>
+    </select>
+    <select aria-label={label+" 적용 범위"} value={workspace} disabled={disabled}
+      onChange={e=>change({usage,workspace:e.target.value})}>
+      <WorkspaceOptions spaces={spaces} defaultLabel="모든 업무"/>
+      {workspace&&!spaces.some(s=>s.name===workspace)&&<option value={workspace}>{workspace}</option>}
+    </select>
+  </div>;
+}
+
+export function MemoryTransfer({memories, spaces, enabled, close, save}:Props) {
   const [pasted, paste] = useState("");
   const [copied, copyStatus] = useState("");
   const [items, setItems] = useState<Review[]>([]);
@@ -49,22 +73,22 @@ export function MemoryTransfer({memories, enabled, close, save}:Props) {
     if (result.items.length > 100) return setError("한 번에 100개까지 검토할 수 있습니다. 분류 제목을 포함해 나누어 붙여넣어 주세요.");
     setSource(services.find(s=>keyOf(s)===keyOf(result.source)) ?? "기타");
     setSkipped(result.skipped);
-    setItems(result.items.map(item=>({...item, selected:false})));
+    setItems(result.items.map(item=>({...item, selected:false,usage:initialUsage(item.section),workspace:""})));
     review(true);
     setError("");
   }
 
-  const known = new Set(memories.filter(m=>m.scope==="global").map(m=>keyOf(m.body)));
+  const known = new Set(memories.map(m=>recordKey(m.scope,m.body)));
   const rows = items.map((item,id)=>{
-    const key = keyOf(item.body);
-    const issue = !key ? "내용을 입력해 주세요." :
+    const key = recordKey(item.workspace||"global",item.body);
+    const issue = !item.body.trim() ? "내용을 입력해 주세요." :
       item.body.length>4000 ? "4,000자 이내로 줄여 주세요." :
-      known.has(key) ? "이미 있는 기억" : "";
+      known.has(key) ? "이 범위에 이미 있는 기억입니다." : "";
     if (!issue) known.add(key);
     return {...item,id,issue};
   });
   const chosen = rows.filter(r=>r.selected && !r.issue);
-  const info = rows.filter(r=>r.section!==5 && !r.issue);
+  const info = rows.filter(r=>selectableTogether(r) && !r.issue);
   const allInfo = info.length>0 && info.every(r=>r.selected);
   function update(id:number, patch:Partial<Review>) {
     setItems(old=>old.map((item,i)=>i===id ? {...item,...patch} : item));
@@ -75,7 +99,9 @@ export function MemoryTransfer({memories, enabled, close, save}:Props) {
     setError("");
     try {
       // Serialize the reviewed fields only. Never forward the paste, quotations or dates.
-      await save({source, items:chosen.map(({section,body})=>({section,body:body.trim()}))});
+      await save({source, items:chosen.map(({section,body,usage,workspace})=>({
+        section,body:body.trim(),usage:usage===initialUsage(section)?undefined:usage,workspace:workspace||undefined
+      }))});
     } catch (err) {
       setError(err instanceof Error ? err.message : "저장하지 못했습니다. 다시 시도해 주세요.");
       setSaving(false);
@@ -107,27 +133,29 @@ export function MemoryTransfer({memories, enabled, close, save}:Props) {
             </select>
           </label>
           {info.length>0 && <button disabled={saving} onClick={()=>setItems(items.map((item,i)=>
-            item.section===5 || rows[i].issue ? item : {...item,selected:!allInfo}))}>
+            !selectableTogether(item) || rows[i].issue ? item : {...item,selected:!allInfo}))}>
             {allInfo?"정보 선택 해제":"정보 전체 선택"}</button>}
         </div>
-        <p>저장할 항목을 선택하고 내용을 고칠 수 있습니다. 근거와 날짜는 저장하지 않습니다.
-          {rows.some(r=>r.section===5)&&" 요청 사항은 하나씩 선택해 주세요."}</p>
+        <p>질문과 관련된 정보만 찾아봅니다. 말투나 작성 방식은 <b>기본으로 참고</b>를 선택하세요.
+          업무공간을 지정하면 그곳에서만 쓰며 구성원에게 공유되지 않습니다.</p>
         {skipped>0 && <p role="status">목록 형식이 아니거나 내용이 없는 {skipped}개 줄은 제외했습니다.</p>}
-        <p className="transfer-note">{enabled?"저장한 기억은 이후 대화에서 답변을 만드는 AI에 전달될 수 있습니다.":
+        <p className="transfer-note">{enabled?"선택한 기억은 이후 AI에 전달될 수 있습니다. 근거와 날짜는 저장하지 않습니다.":
           "기억 활용이 꺼져 있습니다. 저장해도 직접 켜기 전에는 답변에 사용하지 않습니다."}</p>
         {MEMORY_SECTIONS.map((title,i)=>{
           const group = rows.filter(r=>r.section===i+1);
           if (!group.length) return null;
           return <section key={title}>
             <h3>{title}</h3>
-            {i===4 && <p className="transfer-note">선택한 요청은 모든 업무에서 답변 방식에 영향을 줍니다. 계속 적용할 규칙만 선택하세요.</p>}
-            {group.map(({id,body,issue,date,evidence,selected})=>
+            {i===4 && <p>계속 참고할 요청을 하나씩 선택하세요.</p>}
+            {group.map(({id,body,issue,date,evidence,selected,usage,workspace})=>
               <div key={id} className="transfer-row">
                 <input type="checkbox" checked={selected&&!issue} disabled={saving||!!issue}
                   aria-label={body+" 선택"} onChange={e=>update(id,{selected:e.target.checked})}/>
                 <div>
                   <textarea aria-label={title+" 기억 "+(id+1)} disabled={saving} rows={Math.min(6,Math.ceil(body.length/34)||1)}
                     spellCheck={false} autoComplete="off" value={body} onChange={e=>update(id,{body:e.target.value})}/>
+                  <MemoryUse label={title+" 기억 "+(id+1)} usage={usage} workspace={workspace} spaces={spaces} disabled={saving}
+                    change={choice=>update(id,choice)}/>
                   {issue && <small>{issue}</small>}
                   {(evidence || date) && <details><summary>근거 보기{date && " · "+date}</summary>
                     <blockquote>{evidence}</blockquote></details>}

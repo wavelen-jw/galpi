@@ -36,12 +36,16 @@ def btn(p, name):
     return p.get_by_role("button", name=name, exact=True)
 
 
-def check_memory_import(p, dest):
+def check_memory_import(p, dest, luna, sends):
     """Synthetic account only. Check the wire payload as well as the restored UI."""
     p.context.grant_permissions(["clipboard-read", "clipboard-write"])
     imports = []
     p.on("request", lambda req: imports.append(req.post_data_json)
          if req.url.endswith("/memories/import") else None)
+    btn(p, "새 업무공간").click()
+    p.get_by_placeholder("업무공간 이름").fill("독서회")
+    btn(p, "만들기").click()
+    expect(btn(p, "독서회")).to_be_visible()
     p.locator("#chat-sidebar .identity").click()
     btn(p, "개인화").click()
     launch = btn(p, "기억 가져오기")
@@ -78,7 +82,9 @@ def check_memory_import(p, dest):
         expect(btn(modal, "0개 저장")).to_be_disabled()
 
     review()
+    modal.get_by_label("인구통계 정보 기억 1 활용 방식").select_option("default")
     btn(modal, "정보 전체 선택").click()
+    expect(modal.get_by_role("checkbox").first).not_to_be_checked()
     expect(modal.get_by_role("checkbox").last).not_to_be_checked()
     p.keyboard.press("Escape")
     expect(launch).to_be_focused()
@@ -91,13 +97,15 @@ def check_memory_import(p, dest):
     modal.get_by_role("checkbox").first.check()
     modal.get_by_role("checkbox").last.check()
     modal.get_by_role("textbox").first.fill("별칭은 가람입니다.")
+    modal.get_by_label("인구통계 정보 기억 1 적용 범위").select_option(label="독서회")
     btn(modal, "다시 붙여넣기").click()
     expect(pasted).to_have_value(sample)
     btn(modal, "기억 검토").click()
     expect(modal.get_by_role("textbox").first).to_have_value("별칭은 가람입니다.")
+    expect(modal.get_by_label("인구통계 정보 기억 1 적용 범위")).to_have_value("독서회")
     expect(btn(modal, "2개 저장")).to_be_enabled()
     modal.locator("summary").first.click()
-    modal.get_by_role("combobox").focus()
+    modal.get_by_role("combobox", name="가져온 위치").focus()
     modal.screenshot(path=dest / "memory-review.png")
     p.set_viewport_size({"width": 390, "height": 844})
     assert modal.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && el.querySelector('.panel-body').scrollWidth<=el.clientWidth+1")
@@ -110,7 +118,8 @@ def check_memory_import(p, dest):
     btn(modal, "2개 저장").click()
     expect(p.get_by_text("기억 2개를 저장했습니다.", exact=True)).to_be_visible()
     assert imports == 2 * [dict(source="ChatGPT", items=[
-        dict(section=1, body="별칭은 가람입니다."), dict(section=5, body="항상 결론을 먼저 적어 주세요.")])]
+        dict(section=1, body="별칭은 가람입니다.", workspace="독서회"), dict(section=5, body="항상 결론을 먼저 적어 주세요.")])]
+    expect(btn(p, "가져온 기억 2")).to_have_attribute("aria-pressed", "true")
     p.set_viewport_size({"width": 1363, "height": 936})
     p.reload()
     p.locator("#chat-sidebar .identity").click()
@@ -118,13 +127,52 @@ def check_memory_import(p, dest):
     records = p.locator("#memories .data-row").filter(has_text="가져온 기억 · ChatGPT")
     expect(records).to_have_count(2)
     expect(records.filter(has_text="별칭은 가람입니다.")).to_have_count(1)
+    btn(p, "가져온 기억 2").click()
+    expect(p.locator(".memory-group")).to_have_count(2)
+    p.locator(".memory-heading").evaluate("e=>e.scrollIntoView()")
+    p.locator("dialog.memories").screenshot(path=dest / "memory-list.png")
+    query = p.get_by_label("기억 검색", exact=True)
+    query.fill("독서회")
+    expect(records).to_have_count(1)
+    query.fill("")
+    p.get_by_label("기억 분류", exact=True).select_option("1")
+    expect(records).to_have_count(1)
+    btn(records, "수정").click()
+    form = p.locator(".preference-form")
+    form.get_by_label("기억 활용 방식").select_option("default")
+    form.locator("textarea").fill("별칭은 가람으로 씁니다.")
+    btn(form, "저장").click()
+    expect(records).to_contain_text("직접 수정")
+    expect(records).to_contain_text("독서회에서만")
+    expect(p.locator(".memory-group")).to_have_text("기본으로 참고 1")
+    p.get_by_label("기억 분류", exact=True).select_option("")
     launch.click()
     review()
     expect(modal.get_by_role("checkbox").last).to_be_disabled()
     btn(modal, "취소").click()
     expect(launch).to_be_focused()
-    assert len(imports) == 2
-    print("PASS memory prompt, paste, validation, cancel, review, approved payload, retry, mobile, reload and duplicate prevention")
+    assert len(imports) == 2 and not sends
+    p.keyboard.press("Escape")
+    p.get_by_role("combobox", name="대화 모델").select_option("luna")
+    luna.replies = ["회의 일정은 내일입니다."]
+    p.get_by_label("메시지", exact=True).fill("회의 일정 확인")
+    btn(p, "전송").click()
+    evidence = p.locator("article .memory-sources")
+    expect(evidence).to_have_count(1, timeout=20000)
+    assert "결론을 먼저" in str(luna.inputs[-1]) and "가람으로" not in str(luna.inputs[-1])
+    evidence.locator("summary").click()
+    expect(evidence).to_contain_text("가져온 기억 1개 전달됨")
+    evidence.screenshot(path=dest / "memory-delivery.png")
+    evidence.get_by_role("button").filter(has_text="ChatGPT").click()
+    expect(p.locator("dialog.evidence")).to_contain_text("결론을 먼저")
+    p.keyboard.press("Escape")
+    btn(evidence, "가져온 기억 관리").click()
+    expect(btn(p, "가져온 기억 2")).to_have_attribute("aria-pressed", "true")
+    btn(records.filter(has_text="결론을 먼저"), "사용 중지").click()
+    expect(records.filter(has_text="결론을 먼저")).to_contain_text("다시 사용")
+    p.keyboard.press("Escape")
+    expect(evidence).to_have_count(0)
+    print("PASS memory import, mobile, retry, dedup, scope, edit, mock input, answer references and deactivation")
 
 
 def check_editor_clipboard(p):
@@ -2387,8 +2435,8 @@ def run(root, browser):
             assert not issues, issues
             return
         if dest := os.getenv("CHECK_MEMORY_IMPORT"):
-            check_memory_import(p, Path(dest))
-            assert not sends and not issues, issues
+            check_memory_import(p, Path(dest), luna, sends)
+            assert len(sends) == 1 and not issues, issues
             return
         if os.getenv("CHECK_TOOL_FLOW"):
             offset = len(visits)

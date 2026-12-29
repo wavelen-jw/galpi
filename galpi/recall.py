@@ -879,6 +879,10 @@ def comparison_receipt(ev, items, delivered):
 
 def receipt(item):
     """Only the references in the actual post-budget outgoing record."""
+    return _context_references(_records(item))
+
+
+def _context_references(records):
     refs = []
     def scan(value):
         if not isinstance(value, dict):
@@ -888,9 +892,34 @@ def receipt(item):
             refs.append(int(ref[1:]))
         for child in value.get("passages",()):
             scan(child)
-    for record in _records(item):
+    for record in records:
         if "memory" in record and record.get("kind") in ("fact","decision","background","progress","role"):
             scan(record)
         for candidate in record.get("related_work",()):
             scan(candidate)
     return list(dict.fromkeys(refs))
+
+
+def input_receipts(ev, item):
+    """Report delivered imports separately from the references used for follow-ups."""
+    from .memory_import import ORIGIN
+
+    records = list(_records(item))
+    imported = []
+    # The reference table also contains prior turns and pre-compaction candidates.
+    # Only an intact personal record in the current packed header is evidence.
+    for record in records:
+        source = record.get("source")
+        key = record.get("record")
+        ref = record.get("ref")
+        if not (isinstance(source, str) and source.startswith(ORIGIN)
+                and isinstance(record.get("memory"), str) and record["memory"].strip()
+                and isinstance(key, str) and key.startswith("M") and key in ev.used_memories
+                and isinstance(ref, str) and re.fullmatch(r"S[1-9][0-9]*", ref)):
+            continue
+        number = int(ref[1:])
+        if number <= len(ev.refs):
+            address = ev.refs[number - 1]
+            if address["source"] == key and address["location"] == "record":
+                imported.append(number)
+    return _context_references(records), list(dict.fromkeys(imported))

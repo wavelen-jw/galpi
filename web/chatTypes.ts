@@ -33,6 +33,7 @@ export type Doc = {
 export type Memory = {
   id: string;
   source: string;
+  imported?: {source:string;section:number;usage:"default"|"related";edited:boolean};
   basis?: string[];
   dailyModel?: Model;
   matchingWork?: boolean;
@@ -71,6 +72,7 @@ export type Turn = {
   receipts?: {editor?:string;collectionPlan?:CollectionPlan;resumeOf?:string;retryOf?:string; documentStart?:{body:number;cell:number}; documentMode?: "ask"|"edit"|"working"|"compose"; presentation?: string; onePage?:boolean; method?:string;
     seconds?:number; generationSeconds?:number; contextSeconds?:number; toolSeconds?:number; postSeconds?:number; currentOnly?:boolean; sourceLimit?:"conversation"|"files"; first_delta_seconds?:number|null; retryAfter?:number; operation?:string; result?:string; error?:string; reportMethodSha256?:string;
     contextReferences?:number[];
+    memoryReferences?:number[];
     sourceComparison?:{original:number;correction:number};
     attachmentGaps?:{source:string; version:number; status:string; total:number; provided:number; missing:number[][]}[];
     memoryActions?: ("save"|"update"|"forget")[];
