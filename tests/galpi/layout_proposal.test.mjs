@@ -30,3 +30,8 @@ test("unknown locations, single fields, explicit duplication and unsafe topics a
   const one=suggestions(JSON.stringify({groups:{P0_1:"교육"},P0_1:{key:"장소"}}),scan);
   assert.deepEqual(one.properties,{});
 });
+
+test("only an explicit supported outline option changes the original alignment",()=>{
+  const map=suggestions(JSON.stringify({P0_4:{key:"본문",indent:"outline"},P0_1:{key:"제목",indent:"bogus"}}),scan);
+  assert.deepEqual(map.properties,{P0_4:{indent:"outline"}});
+});

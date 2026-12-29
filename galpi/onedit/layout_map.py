@@ -127,11 +127,11 @@ def validate(store, db, owner, mapping):
         for key, value in rule.items():
             check(isinstance(value, str) and (
                 value in OPTIONS.get(key, ()) or
-                (key in ("prefix", "suffix", "headings") and len(value) <= (80 if key=="headings" else 32)
+                (key in ("prefix", "suffix", "headings", "listLabel", "endMark") and len(value) <= (80 if key=="headings" else 32)
                  and value.isprintable())), "editor_input", 422)
 
 
-OPTIONS = dict(label=("auto","hide","show"), duplicate=("exclude","keep"),
+OPTIONS = dict(repeated=("original","join"), indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
                missing=("blank","remove","original"), size=("auto","fixed"),
                next=("auto","link","split"))
 
@@ -141,11 +141,12 @@ def _compact(label):
 
 
 _TAG = re.compile(r"^\(([^()\n]{1,24})\)\s*[:：]?\s*(\S.*)$")
+_STRUCTURAL_FIELDS = {"비우기", "전체", "본문", "제목", "부제"}
 
 
 def named_values(values, slots, groups=None):
     """Resolve one-to-one labels from the approved map, without guessing from prose."""
-    names = {_compact(k) for k in slots.values()} - {"비우기", "전체", "본문", "제목", "부제"}
+    names = {_compact(k) for k in slots.values()} - _STRUCTURAL_FIELDS
     exact = {}
     for label, value in values.items():
         key = _compact(label)
@@ -264,7 +265,8 @@ def _trim_body(lines, slots, fields, properties, aliases):
         name = re.sub(r"\s+", "", key)
         rule = properties.get(pos, {})
         titles = exclusions.setdefault(name, set())
-        if rule.get("duplicate") == "keep":
+        # A field read only above the title cannot be a duplicate of a body line.
+        if rule.get("duplicate") == "keep" or rule.get("repeated") == "join":
             exclusions[name] = None
         elif titles is not None:
             titles.update(h.strip() for h in rule.get("headings", "").split(",") if h.strip())
@@ -313,7 +315,7 @@ def _decorate(key, info, rule, text):
     return ("" if text.startswith(prefix) else prefix), text + ("" if text.endswith(suffix) else suffix)
 
 
-def apply(root, section, slots, values, used, pending, remaining, properties=None, links=None, retained=None):
+def apply(root, section, slots, values, used, pending, remaining, properties=None, links=None, retained=None, body=None):
     properties = properties or {}
     groups = {}
     for p, info in targets(root, section):
@@ -321,8 +323,23 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
         if key:
             groups.setdefault(key, []).append((p,info))
     fields, aliases = named_values(values, slots, groups)
+    # An opt-in header list may span several labelled lines. Only combine
+    # values above the title, never conflicting labels in a document body.
+    header = re.split(r"(?m)^#{1,2}\s+", values.get("전체", ""), maxsplit=1)
+    header_lines = header[0].splitlines() if len(header) == 2 else []
     for key, nodes in groups.items():
-        value = fields.get(re.sub(r"\s+", "", key), "")
+        name = _compact(key)
+        value = fields.get(name, "")
+        if name not in _STRUCTURAL_FIELDS and all(
+            properties.get(info["id"], {}).get("repeated") == "join" for _, info in nodes
+        ):
+            entries = []
+            for line in header_lines:
+                parts = re.split("[:：]", line, maxsplit=1)
+                if len(parts) == 2 and _compact(parts[0]) == name and parts[1].strip():
+                    entries.append(parts[1].strip())
+            # Never fall back to a similarly named item in the body or a table.
+            value = ", ".join(dict.fromkeys(entries))
         if key == "비우기":
             value = ""
         elif value:
@@ -330,11 +347,17 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
         else:
             pending.add(key)
         lines = [s for s in value.splitlines() if s.strip()]
+        check(len(lines) <= 500, "editor_size", 413)
+        grids = {}
+        if body and all(properties.get(info["id"], {}).get("size") != "fixed" for _,info in nodes):
+            lines, grids = body.blocks(value, [p for p,_ in nodes], skip_empty=True)
         # Do not repeat a separate labelled footer in the body.
         if key == "본문":
             _trim_body(lines, slots, fields, properties, aliases)
+        if body and len(nodes) == 1 and nodes[0][0].getparent() is root:
+            body.align_ending(lines, grids, properties.get(nodes[0][1]["id"], {}))
         remaining[0] -= len(value)
-        check(remaining[0] >= 0 and len(lines) <= 500, "editor_size", 413)
+        check(remaining[0] >= 0, "editor_size", 413)
         first = nodes[0][0]
         body_styles = {info["hint"]: runs[0].get("charPrIDRef")
                        for p, info in nodes if (runs := p.findall("{*}run")) and info["hint"] in ("소제목형", "문자")}
@@ -377,6 +400,7 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
             texts[0].text = prefix
             index = 1 if info["hint"] in ("온라인시점","지면시점") and len(texts)>1 else 0
             texts[index].text += content
+            expanded = [p]
             if len(parts) > 1:
                 # Preserve the outer field delimiters once around the whole replacement.
                 tail = p.findall("{*}run/{*}ctrl/{*}fieldEnd")
@@ -386,10 +410,14 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
                     run = etree.SubElement(new, runs[0].tag, runs[0].attrib)
                     etree.SubElement(run, texts[0].tag).text = ("".join(_decorate(key, info, rule, line))
                                                                if rule else line)
+                    expanded.append(new)
                     prev.addnext(new)
                     prev = new
                 if links is not None and p in links:
                     links[prev] = links.pop(p)
                 for end in tail:
                     run.append(end.getparent())
+            if body and not fixed:
+                for j, paragraph in enumerate(expanded, i):
+                    body.place(paragraph, grids.get(j), rule)
     return {p for nodes in groups.values() for p, _ in nodes}

@@ -1,6 +1,6 @@
 import {options,type Rule} from "./layoutProposal";
 
-const titles={label:"항목명",duplicate:"본문 중복",missing:"값이 없을 때",size:"영역 크기",next:"다음 영역"};
+const titles={repeated:"제목 앞 같은 항목",indent:"항목 정렬",label:"항목명",duplicate:"본문 중복",missing:"값이 없을 때",size:"영역 크기",next:"다음 영역"};
 export function PositionProperties({rule,change}:{rule:Rule;change:(r:Rule)=>void}){
   function patch(values:Rule){
     const next={...rule,...values};
@@ -23,6 +23,14 @@ export function PositionProperties({rule,change}:{rule:Rule;change:(r:Rule)=>voi
     {rule.duplicate!=="keep"&&<label>묶음 제목<input maxLength={80} placeholder="쉼표로 구분" value={rule.headings??""}
       onChange={e=>patch({headings:e.target.value||undefined})}/></label>}
     <small>묶음 제목은 본문 끝에 별도 배치한 항목들 바로 앞에서만 제외합니다. 표의 다음 영역 설정은 표 전체에 적용됩니다.</small>
+    {rule.indent==="outline"&&<small>가변 본문에서 번호와 기호 뒤에 이어지는 줄을 내용 시작점에 맞춥니다. 표의 셀과 고정 문단은 원본 정렬을 유지합니다.</small>}
+    {rule.indent==="outline"&&rule.size!=="fixed"&&<>
+      <label>말미 목록명<input maxLength={32} placeholder="선택" value={rule.listLabel??""}
+        onChange={e=>patch({listLabel:e.target.value||undefined})}/></label>
+      <label>맺음 표시<input maxLength={32} placeholder="선택" value={rule.endMark??""}
+        onChange={e=>patch({endMark:e.target.value||undefined})}/></label>
+      <small>원고에 있는 목록 번호를 정렬하고 맺음 표시 앞을 두 칸 띄웁니다. 없는 문구는 추가하지 않습니다.</small>
+    </>}
     {rule.missing==="original"&&<strong>원고에 값이 없으면 이전 문서의 정보가 남습니다.</strong>}
     {rule.size==="fixed"&&<small>넘치는 문단은 마지막 칸에 이어 씁니다. 글자 수와 쪽수는 달라질 수 있습니다.</small>}
   </div>;

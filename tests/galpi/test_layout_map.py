@@ -64,7 +64,7 @@ def test_map_reuse_does_not_touch_source(api):
         args=dict(sessionId=sid,kind="open",binding=LOCAL,workspace="",source=source,template=handle,
                   turn=tid,hash=digest(text.encode()),fill=True)
         assert post(api,"plan",**args,layoutMap=dict(layout,sha256="0"*64)).status_code==409
-        for bad in ({"P0_4": {}}, {"P0_1": {"missing":"keep"}}, {"P0_1":{"prefix":"a\n"}}):
+        for bad in ({"P0_4": {}}, {"P0_1": {"missing":"keep"}}, {"P0_1":{"prefix":"a\n"}}, {"P0_1":{"repeated":"force"}}, {"P0_1":{"endMark":"x"*33}}):
             assert post(api,"plan",**args,layoutMap=dict(layout,properties=bad)).status_code == 422
         layout["properties"] = {"P0_1":{"prefix":"[시험] "}}
         plan=post(api,"plan",**args,layoutMap=layout).json()

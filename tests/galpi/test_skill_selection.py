@@ -55,10 +55,18 @@ def test_shortlist_and_live_selection(api):
     changed = post(api, "personal-save", **pin(first), title="여권 안내", prompt="NEW_BODY").json()
     send(api, api.chat, "첫 줄만 수정", target=tid, writing_mode="auto")
     assert changed["key"] not in dump([methods[-1], api.model.inputs[-1]])
-    for more, status in (({}, 409), ({"current_only": True}, 400)):
+    # A stale edition fails the pin check before the scope of a valid skill
+    # can be inspected. Also exercise current-only with the refreshed pin.
+    calls = len(api.model.inputs)
+    for item, more, status, reason in (
+        (first, {}, 409, "editor_writing_changed"),
+        (first, {"current_only": True}, 409, "editor_writing_changed"),
+        (changed, {"current_only": True}, 400, "conflicting_source_scope"),
+    ):
         response = api.post(api.chat + "/send", json=dict(
-            text="작성", parent=last(api)["id"], approve=True, onedit=compose(**pin(first)), **more))
-        assert response.status_code == status
+            text="작성", parent=last(api)["id"], approve=True, onedit=compose(**pin(item)), **more))
+        assert (response.status_code, response.json()["detail"]) == (status, reason)
+        assert len(api.model.inputs) == calls
 
 
 def test_account_model_change_and_revision_read_fresh_guidance(browsers, site, global_skill_sharing):
