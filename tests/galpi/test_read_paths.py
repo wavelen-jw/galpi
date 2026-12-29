@@ -194,6 +194,7 @@ def test_startup_is_private_and_matches_the_authorized_model(browsers):
 
 
 def test_rapid_download_retains_headers_and_streaming(tmp_path):
+    from hashlib import sha256
     from starlette.requests import Request
     from starlette.responses import FileResponse
     from galpi.backend.download import attachment_response
@@ -203,19 +204,23 @@ def test_rapid_download_retains_headers_and_streaming(tmp_path):
     scope = dict(type="http", method="GET", headers=[])
     for size in (0, 1, FileResponse.chunk_size, FileResponse.chunk_size + 1):
         file.write_bytes(b"x" * size)
-        response = attachment_response(Request(scope), file, name)
+        response = attachment_response(Request(scope), file, name, sha256(file.read_bytes()).hexdigest())
         standard = FileResponse(file, filename=name, media_type="application/octet-stream",
                                 stat_result=file.stat())
+        standard.headers["X-Galpi-SHA256"] = sha256(file.read_bytes()).hexdigest()
         assert dict(response.headers) == dict(standard.headers)
         if size <= FileResponse.chunk_size:
             assert not isinstance(response, FileResponse)
             assert response.body == file.read_bytes()
         else:
             assert isinstance(response, FileResponse)
+            response.stream.close()
     file.write_bytes(b"short")
     for overrides in (dict(method="HEAD"), dict(headers=[(b"range", b"bytes=1-2")]),
                       dict(extensions={"http.response.pathsend": {}})):
-        assert isinstance(attachment_response(Request(scope | overrides), file, name), FileResponse)
+        response = attachment_response(Request(scope | overrides), file, name, sha256(b"short").hexdigest())
+        assert isinstance(response, FileResponse)
+        response.stream.close()
 
 
 def test_download_rechecks_library_session_and_ranges(browsers):

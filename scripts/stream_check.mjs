@@ -226,3 +226,36 @@ test("discard truncated bytes and stop on revoked access or cancellation",async 
   await assert.rejects(downloadFile("/download",{},downloadBlob,AbortSignal.abort()),{name:"AbortError"});
   assert.equal(calls,4);
 });
+
+test("attachment rejection is explicit and reuses the receipt only for the same send",async t=>{
+  let elapsed=0;
+  const receipt=openingReceipt({read:()=>"",write:()=>true});
+  const ids=[];
+  t.mock.method(performance,"now",()=>elapsed+=16000);
+  t.mock.method(globalThis,"fetch",async (_,init)=>{
+    ids.push(new Headers(init.headers).get("X-Galpi-Request"));
+    return Response.json({detail:"attachment_storage_unavailable"},{status:503});
+  });
+  for(const opening of [true,true,false]){
+    await assert.rejects(postTurn(opening?"/chats/new/send":"/chats/one/send",{},
+      {text:"확인",files:["one"]},{common:true,opening,preview:false,receipt}),/첨부 원본/);
+  }
+  assert.ok(ids[0]);
+  assert.deepEqual(ids,[ids[0],ids[0],null]);
+});
+
+test("same-length changed download is never saved and the next GET still checks authorization",async t=>{
+  const bytes=new TextEncoder().encode("sample");
+  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+    n=>n.toString(16).padStart(2,"0")).join("");
+  const headers={"Content-Length":"6","X-Galpi-SHA256":hash};
+  let requests=0;
+  t.mock.method(globalThis,"fetch",async ()=>{
+    requests++;
+    if(requests===2) return new Response(null,{status:404});
+    return new Response("broken",{headers});
+  });
+  await assert.rejects(downloadFile("/download",{},downloadBlob),/원본/);
+  assert.equal(requests,2);
+  assert.equal(await (await downloadBlob(new Response(bytes,{headers}))).text(),"sample");
+});

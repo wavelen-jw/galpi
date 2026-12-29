@@ -6,9 +6,10 @@ import time
 from .embeddings import contract
 from .extraction import MAX_BLOCKS, MAX_CHARS, novel_lines
 from .materials import embedding_input, insert_blocks
+from .objects import InvalidOriginal, open_verified
 from .ocr import ScanBudget
 from .postgres import StorageUnavailable
-from .store import digest, dump
+from .store import dump
 
 KEY = "ocr.pdf.v1."
 FAILED = "ocr.retry.v1."
@@ -72,8 +73,17 @@ def step(store):
     started=time.monotonic()
     scans, notes = ScanBudget(), set()
     try:
-        data = (store.file_dir / fingerprint).read_bytes()
-        text = scans.read(data, notes, page) if digest(data)==fingerprint else ""
+        with open_verified(store.file_dir / fingerprint, fingerprint) as original:
+            data = original.read()
+    except OSError:
+        # No recognition ran. Keep the page and release only this claim,
+        # without reviving deleted jobs or overwriting a newer worker.
+        with store.db() as db:
+            db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
+                       (dump([[page, *pages], failed, time.time()+4]), KEY+sid, stamp))
+        return False
+    try:
+        text = scans.read(data, notes, page)
     except OSError:
         text = ""
     with store.db() as db:
@@ -170,9 +180,13 @@ def preview(store,owner,sid,location):
                             WHERE s.id=? AND s.owner=? AND b.loc=?""",(sid,owner,location)).fetchone()
         if not row:
             raise HTTPException(404)
-    data = (store.file_dir / row[0]).read_bytes()
-    if digest(data)!=row[0]:
-        raise HTTPException(409,"original_file_changed")
+    try:
+        with open_verified(store.file_dir / row[0], row[0]) as stream:
+            data = stream.read()
+    except InvalidOriginal:
+        raise HTTPException(409, "original_file_changed") from None
+    except OSError:
+        raise HTTPException(503, "attachment_storage_unavailable") from None
     if match[1]:
         budget = ScanBudget()
         budget.deadline = time.monotonic()+12

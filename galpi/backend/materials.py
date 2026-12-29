@@ -10,7 +10,7 @@ from pathlib import Path
 from PIL import Image
 from .ocr import ScanBudget
 from .spreadsheets import decode_table, read_excel
-from .objects import staged
+from .objects import intact, open_verified, require_volume, staged
 from .extraction import extract, valid_empty_hwpx
 from .store import uid, now, dump, digest
 
@@ -266,10 +266,12 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
         raise ValueError("file_too_large")
     h = digest(data)
     path = store.file_dir / h
+    volume = getattr(store, "store", store).file_volume
+    require_volume(path.parent, volume)
 
     def identical_latest(db):
         if reuse_lookup is not None:
-            return reuse_lookup(db,h) if path.is_file() else None
+            return reuse_lookup(db,h)
         if reuse_workspace is None:
             row = db.execute(
                 "select id,hash from sources where owner=? and name=? order by version desc limit 1", (owner,name)
@@ -278,9 +280,9 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
             row = db.execute("""SELECT s.id,s.hash FROM sources s LEFT JOIN galpi_work_files f ON f.source=s.id
                 WHERE s.owner=? AND s.name=? AND (CASE WHEN f.source IS NULL THEN '' ELSE nullif(f.workspace,'') END)=?
                 ORDER BY s.version DESC LIMIT 1""",(owner,name,reuse_workspace)).fetchone()
-        return row["id"] if row and row["hash"] == h and path.is_file() else None
+        return row["id"] if row and row["hash"] == h else None
 
-    if reuse_latest:
+    if reuse_latest and intact(path, h):
         with store.db() as db:
             existing = identical_latest(db)
             if existing:
@@ -308,12 +310,21 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
          key if vec is not None else "", *embedding_input(b))
         for n, (b, vec) in enumerate(zip(blocks, vectors), 1)
     ]
-    with staged(path, data) as publish, store.db() as db:
+    with staged(path, data) as install, store.db() as db:
+        def publish():
+            require_volume(path.parent, volume)
+            install()
+            require_volume(path.parent, volume)
+
         db.execute("begin immediate")
         # Another upload can finish during extraction and embedding.
         if reuse_latest:
             existing = identical_latest(db)
             if existing:
+                # The upload proves the exact bytes. Restore a missing or
+                # damaged object under the publication lock, keeping its
+                # original source ID, citations, version and access decisions.
+                publish()
                 return existing
         if reserve_version is not None:
             # A trusted host may reserve a revision and its chat link under this write lock.
@@ -791,8 +802,14 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
     ).fetchone()
     if not s:
         raise PermissionError("attachment_not_approved")
+    with open_verified(store.file_dir / s["hash"], s["hash"]) as original:
+        return _attachment(store, db, owner, s, original, text_budget, model_view, select)
+
+
+def _attachment(store, db, owner, s, original, text_budget, model_view, select):
+    sid = s["id"]
     ext = Path(s["name"]).suffix.lower()
-    path = store.file_dir / s["hash"]
+    size = os.fstat(original.fileno()).st_size
     (count,) = db.execute(
         "select count(*) from blocks where source=?",
         (sid,),
@@ -821,9 +838,9 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
         length += len(dump({k: v for k, v in b.items() if k != "loc"}).encode()) + 18
         rows.append(b)
     if length <= text_budget:
-        if ext in {".md", ".markdown", ".txt"} and s["status"] == "extracted":
+        if ext in {".md", ".markdown", ".txt"} and s["status"] == "extracted" and size + length <= text_budget:
             # Retain exact whitespace for Markdown/table editing on small originals.
-            raw = path.read_bytes()
+            raw = original.read()
             if len(raw) + length <= text_budget:
                 text = raw.decode("utf-8-sig")
                 spacing = _text_spacing(text, rows) if model_view else None
@@ -874,7 +891,7 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
         info["passages"] = selected
     if ext in {".pptx", ".docx", ".hwpx"} and s["status"] in {"extracted", "partial"}:
         # Only bounded raster media. No external relationships or embedded programs.
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(original) as archive:
             images = [
                 i
                 for i in archive.infolist()
@@ -934,9 +951,9 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
                     "raster_count": len(images),
                     "layout": "unverified",
                 }
-    if path.stat().st_size <= 3_000_000 and (
+    if size <= 3_000_000 and (
         (s["status"] == "visual" or (ext in {".png", ".jpg", ".jpeg", ".webp"} and count))
-        or (ext == ".pdf" and path.read_bytes()[:5] == b"%PDF-")
+        or (ext == ".pdf" and original.read(5) == b"%PDF-")
     ):
         mime = {
             ".png": "image/png",
@@ -945,9 +962,8 @@ def attachment(store, db, owner, sid, text_budget=160_000, *, model_view=False, 
             ".webp": "image/webp",
             ".pdf": "application/pdf",
         }[ext]
-        data = (
-            "data:" + mime + ";base64," + base64.b64encode(path.read_bytes()).decode()
-        )
+        original.seek(0)
+        data = "data:" + mime + ";base64," + base64.b64encode(original.read()).decode()
         parts.append(
             dict(type="input_file", filename=s["name"], file_data=data)
             if ext == ".pdf"

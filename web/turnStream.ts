@@ -211,6 +211,13 @@ export async function downloadBlob(r:Response) {
   const size=r.headers.get("Content-Length");
   if(size!==null && !r.headers.has("Content-Encoding") && Number(size)!==data.size)
     throw new TypeError("incomplete_download");
+  const expected=r.headers.get("X-Galpi-SHA256");
+  if(expected!==null) {
+    if(!crypto.subtle)throw Error("원본 확인을 위해 보안 연결에서 다시 다운로드하세요.");
+    const bytes=await crypto.subtle.digest("SHA-256",await data.arrayBuffer());
+    const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+    if(hash!==expected)throw new TypeError("changed_download");
+  }
   return data;
 }
 
@@ -281,7 +288,9 @@ export async function postTurn(
     const once=opening.url.slice(0,-5)+"/once/send";
     try {
       res=await transfer(once,{...request,headers,redirect:"error"},async response=>response);
-      if([502,503,504].includes(res.status)) throw Error("unknown_acceptance");
+      if([502,503,504].includes(res.status) &&
+         (res.status!==503 || (await res.clone().json().catch(()=>null))?.detail!=="attachment_storage_unavailable"))
+        throw Error("unknown_acceptance");
     } catch {
       throw Error(options.receipt
         ? "접수 여부를 확인하지 못했습니다. 연결이 복구되면 내용을 바꾸지 않고 다시 전송하세요. 이미 접수된 경우 기존 대화가 열립니다."
@@ -293,6 +302,8 @@ export async function postTurn(
   if (options.preview && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
+    if (failure.detail==="attachment_storage_unavailable")
+      throw Error("첨부 원본을 확인할 수 없어 전송하지 않았습니다. 잠시 후 다시 시도하거나 같은 원본을 다시 첨부하세요.");
     if (failure.detail==="expired_request_id") throw Error("접수 번호가 만료됐습니다. 기기의 날짜와 시간, 최근 대화를 확인한 뒤 새 대화를 시작하세요.");
     if (failure.detail==="request_mismatch") throw Error("다른 요청과 접수 번호가 겹쳤습니다. 최근 대화를 확인하세요.");
     if (failure.detail==="conflicting_source_scope") throw Error(notices.conflicting_source_scope);

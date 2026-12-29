@@ -184,3 +184,48 @@ def test_archive_version_reservations_across_batches(store):
         work_bin._remember_versions(db,"A",dump([*ids,"secret"]))
         rows = {r[0]:r[1] for r in db.execute("SELECT name,value FROM settings WHERE name LIKE 'galpi.deleted.version.%'")}
         assert rows == {materials.file_version_key("A",sid):("7" if sid=="doc1" else "3") for sid in ids}
+
+
+def test_temporary_original_outage_does_not_consume_pending_ocr_page(store, monkeypatch):
+    import time
+
+    sid = materials.ingest(store, "owner", "sample.txt", b"one", initial_approval=1, defer_vectors=True)
+    with store.db() as db:
+        scan_jobs.save(db, sid, [2], [])
+    calls = []
+    monkeypatch.setattr(scan_jobs.ScanBudget, "read", lambda *a: calls.append(1) or "second page")
+    offline = store.file_dir.with_name("offline")
+    store.file_dir.rename(offline)
+    try:
+        scan_jobs.step(store)
+        with store.db() as db:
+            assert scan_jobs.info(db,sid) == {"remaining":1, "failed":0, "pages":[]}
+        assert not calls
+    finally:
+        offline.rename(store.file_dir)
+    monkeypatch.setattr(scan_jobs, "time", SimpleNamespace(time=lambda: time.time()+180, monotonic=time.monotonic))
+    assert scan_jobs.step(store)
+    assert not scan_jobs.step(store) and calls == [1]
+    with store.db() as db:
+        assert scan_jobs.info(db,sid) == {"remaining":0,"failed":0,"pages":[]}
+        assert db.execute("SELECT count(*) FROM blocks WHERE source=?", (sid,)).fetchone()[0] == 2
+
+
+def test_ocr_preview_unavailable_preserves_original_reference(store):
+    from fastapi import HTTPException
+
+    sid = materials.ingest(store, "owner", "sample.txt", b"one", initial_approval=1, defer_vectors=True)
+    location = "page 2/OCR 1"
+    with store.db() as db:
+        db.execute("UPDATE blocks SET loc=? WHERE source=?", (location, sid))
+    offline = store.file_dir.with_name("offline")
+    store.file_dir.rename(offline)
+    try:
+        for owner, status in (("other",404), ("owner",503)):
+            with pytest.raises(HTTPException) as blocked:
+                scan_jobs.preview(store, owner, sid, location)
+            assert blocked.value.status_code == status
+    finally:
+        offline.rename(store.file_dir)
+    with store.db() as db:
+        assert db.execute("SELECT loc FROM blocks WHERE source=?", (sid,)).fetchone()[0] == location

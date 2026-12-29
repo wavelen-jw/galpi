@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input
 from .store import DEFAULT_DATA_DIR, match_excerpt, search_text, Store, uid, dump, digest, now, studio_turn
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt
+from .objects import collect_file, intact, valid_key
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
 from .preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, Preview
@@ -442,9 +443,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                             for p in store.history(db, o, tid) if p["epoch"] == epoch)
                 ):
                     raise HTTPException(404, "reference_unavailable")
-                if work and doc["name"].lower().endswith(".pptx"):
+                if work and doc["name"].lower().endswith(".pptx") and valid_key(doc["hash"]):
                     from .citation_details import slide_details
-                    r = r | slide_details(store.file_dir / doc["hash"], r["location"])
+                    r = r | slide_details(store.file_dir / doc["hash"], r["location"], doc["hash"])
                 if work and r["location"] != "file":
                     # Resolve the exact cited block here. The old client fetched
                     # every preceding page just to locate a single paragraph.
@@ -498,6 +499,17 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 (id, o, c["title"] + " · 분기", row["parent"], now()),
             )
         return {"id": id, "target": target} if target else {"id": id}
+
+    def checked_attachments(owner, files, opening):
+        # Read without the global admission lock. Permission and the exact
+        # selected revision are checked again in the admission transaction.
+        with store.file_db() as db:
+            if opening and db.execute("SELECT 1 FROM settings WHERE name=?", (opening.name,)).fetchone():
+                return set()  # re-presenting a receipt never requires the original bytes
+            rows = db.execute("""SELECT DISTINCT hash FROM sources WHERE owner=? AND
+                (approved=1 OR approved IS NULL) AND id IN (SELECT value FROM json_each(?))""",
+                (owner, dump(files))).fetchall()
+        return {h for (h,) in rows if valid_key(h) and intact(store.file_dir / h, h)}
 
     async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False, request_id=None):
         timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
@@ -573,6 +585,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(400, "local_web_disabled")
         if p.web and (p.parent or p.files or p.history or p.target or p.workspace):
             raise HTTPException(400, "web_requires_fresh_public_context")
+        checked = await asyncio.to_thread(checked_attachments, o, p.files, opening) if common and p.files else None
         with store.db() as db:
             db.execute("begin immediate")
             # Account-only first send. A rejected turn rolls back the chat too.
@@ -636,8 +649,11 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     raise HTTPException(403, "previous_private")
                 if resume_of:
                     resume_blocked = masked | limited
+            originals = set()
             for sid in p.files:
-                access = one(db, "sources", sid, o)["approved"]
+                source = one(db, "sources", sid, o)
+                access = source["approved"]
+                originals.add(source["hash"])
                 if work:
                     work.attachment(db, sid, workspace, allowed, access is None)
                 if direct_chat and isinstance(p, DirectSend) and p.use_attached and access is None:
@@ -648,6 +664,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                                    (o, sid))
                 elif not access:
                     raise HTTPException(403, "file_transfer_not_approved")
+            if checked is not None and not originals.issubset(checked):
+                raise HTTPException(503, "attachment_storage_unavailable")
             if p.correction:
                 invalidate(db, o)
             epoch, personal = db.execute("select epoch,personalize from users where id=?", (o,)).fetchone()
@@ -898,6 +916,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(503, str(exc)) from None
         except ExtractionBusy:
             raise HTTPException(503, "office_extraction_busy", headers={"Retry-After": "1"}) from None
+        except StorageUnavailable:
+            raise
+        except OSError:
+            raise HTTPException(503, "attachment_storage_unavailable") from None
         except ValueError:
             raise HTTPException(422, "invalid_file") from None
         from ..ops_log import emit
@@ -952,7 +974,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             row = db.execute("SELECT hash, name FROM sources WHERE id=? AND owner=?", (sid, o)).fetchone()
             if not row:
                 raise HTTPException(404, "not_found")
-        return attachment_response(request, store.file_dir / row["hash"], row["name"])
+        if not valid_key(row["hash"]):
+            raise HTTPException(503, "attachment_storage_unavailable")
+        return attachment_response(request, store.file_dir / row["hash"], row["name"], row["hash"])
 
     @app.get("/api/files/{sid}/passages")
     def passages(sid: str, o: Annotated[str, authenticated], start: int = 1):
@@ -972,10 +996,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             db.execute("delete from blocks where source=?", (sid,))
             db.execute("delete from sources where id=?", (sid,))
             revoke_file(db, o, sid)
-            if not db.execute(
-                "select 1 from sources where hash=?", (s["hash"],)
-            ).fetchone():
-                (store.file_dir / s["hash"]).unlink(missing_ok=True)
+        try:
+            await asyncio.to_thread(collect_file, store, s["hash"])
+        except StorageUnavailable:
+            pass  # deletion is already committed, a later sweep owns the bytes
         return {"ok": True}
 
     @app.get("/api/memories")
