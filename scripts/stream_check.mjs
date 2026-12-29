@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { downloadBlob, downloadFile, postTurn, recoverTranscript, TemporaryReadFailure, readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
+import { downloadBlob, downloadFile, openingReceipt, postTurn, recoverTranscript, TemporaryReadFailure, readReply, turnEvents, StreamInterrupted, responseNotice } from "../web/turnStream.ts";
 import { explain } from "../web/editorErrors.ts";
 import { OpenRefusal } from "../.onedit/current/sdk/dist/ai-host-v1/open.js";
 
@@ -85,6 +85,34 @@ test("accepted transcript retries only transient reads", async () => {
   assert.equal(attempts,4);
 });
 
+test("an accepted chat waits for a visible tab and stops on navigation or denial", async t=>{
+  const timeout=AbortSignal.timeout;
+  t.mock.method(AbortSignal,"timeout",ms=>ms===15000
+    ? AbortSignal.abort(new DOMException("offline","TimeoutError")) : timeout(ms));
+  let visible=false, reads=0;
+  t.mock.method(globalThis,"setTimeout",(run,ms)=>{
+    assert.equal(ms,5000);
+    visible=true;
+    run();
+  });
+  const controller=new AbortController();
+  const watch=()=>({signal:controller.signal,visible:()=>visible});
+  const value=await recoverTranscript(async ()=>{
+    assert.ok(visible);
+    reads++;
+    return "stored";
+  },watch);
+  assert.equal(value,"stored");
+  await assert.rejects(recoverTranscript(async ()=>{
+    reads++;
+    throw Error("forbidden");
+  },watch),/forbidden/);
+  controller.abort();
+  await assert.rejects(recoverTranscript(async ()=>{reads++;},watch),{name:"AbortError"});
+  await assert.rejects(recoverTranscript(async ()=>{reads++;}),{name:"TimeoutError"});
+  assert.equal(reads,2);
+});
+
 test("only an opening retries with the same receipt and exact body",async t=>{
   const attempts=[];
   t.mock.method(globalThis,"fetch",async (url,init)=>{
@@ -103,6 +131,76 @@ test("only an opening retries with the same receipt and exact body",async t=>{
   assert.notEqual(attempts[0][1],attempts[3][1]);
 });
 
+test("unknown opening keeps the same receipt across manual retry and reload only for the same request",async t=>{
+  let saved="", elapsed=0, accepted=false;
+  const store={read:()=>saved,write:(_,s)=>{saved=s; return true;}};
+  const keys=[];
+  t.mock.method(performance,"now",()=>elapsed+=16000);
+  t.mock.method(globalThis,"fetch",async (_,init)=>{
+    keys.push(init.headers.get("X-Galpi-Request"));
+    if(!accepted) throw new TypeError("offline");
+    return new Response("ok",{headers:{"X-Galpi-Chat":"chat","X-Galpi-Turn":"turn"}});
+  });
+  const send=(receipt,opts={},account="a",root="/luna")=>postTurn(root+"/chats/new/send",
+    {"X-Galpi-Workspace":account,"X-Galpi-Trace":String(keys.length)},
+    {text:"첫 질문",model:"luna",files:["item"],workspace:"검토",...opts},
+    {common:true,opening:true,preview:false,receipt});
+  const receipt=openingReceipt(store);
+  await assert.rejects(send(receipt),/접수 여부/);
+  assert.match(saved,/^\d{10}-[a-f0-9]{32} [a-f0-9]{64}$/);
+  await assert.rejects(send(receipt),/접수 여부/);
+  accepted=true;
+  const reloaded=openingReceipt(store);
+  await send(reloaded);
+  assert.deepEqual(keys,[keys[0],keys[0],keys[0]]);
+  assert.equal(saved,"");
+  await send(reloaded);
+  assert.notEqual(keys[3],keys[0]);
+  accepted=false;
+  for(const args of [[{files:[]}],[{model:"solar"}],[{text:"다른 질문"}],[{workspace:"다른 업무"}],
+                     [{},"b"],[{},"a","/solar"]]) {
+    await assert.rejects(send(reloaded));
+    await assert.rejects(send(reloaded,...args));
+    assert.notEqual(keys.at(-1),keys.at(-2));
+  }
+  await assert.rejects(send(reloaded));
+  reloaded.clear();
+  await assert.rejects(send(reloaded));
+  assert.notEqual(keys.at(-1),keys.at(-2));
+});
+
+test("reloading a common model can recover only through a still authorized storage route",async t=>{
+  let saved="";
+  const store={read:()=>saved,write:(_,s)=>{saved=s;return true;}};
+  const luna="/work/luna/api/chats/new/send", solar="/work/solar/api/chats/new/send";
+  const seen=[];
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    seen.push([url,init.headers.get("X-Galpi-Request")]);
+    throw Error("offline");
+  });
+  const send=(url,commonOpenings)=>postTurn(url,{"X-Galpi-Workspace":"member"},
+    {text:"질문",files:[],model:"solar"},
+    {common:true,opening:true,preview:false,receipt:openingReceipt(store),commonOpenings});
+  await assert.rejects(send(luna,[luna,solar]));
+  await assert.rejects(send(solar,[luna,solar]));
+  assert.deepEqual(seen[0],seen[1]);
+  await assert.rejects(send(solar,[solar]));
+  assert.equal(seen[2][0],"/work/solar/api/chats/new/once/send");
+  assert.notEqual(seen[2][1],seen[0][1]);
+});
+
+test("an expired opening cannot silently replace the original receipt even if tab storage fails",async t=>{
+  const keys=[];
+  const receipt=openingReceipt({read:()=>"",write:()=>false});
+  t.mock.method(globalThis,"fetch",async (_,init)=>{
+    keys.push(init.headers.get("X-Galpi-Request"));
+    return Response.json({detail:"expired_request_id"},{status:409});
+  });
+  for(let i=0;i<2;i++) await assert.rejects(postTurn("/chats/new/send",{},
+    {text:"질문",files:[]},{common:true,opening:true,preview:false,receipt}),/만료/);
+  assert.deepEqual(keys,[keys[0],keys[0]]);
+});
+
 test("ordinary sends never retry, keyed sends never fall back to a legacy URL",async t=>{
   const urls=[];
   t.mock.method(globalThis,"fetch",async url=>{
@@ -117,6 +215,7 @@ test("ordinary sends never retry, keyed sends never fall back to a legacy URL",a
 });
 
 test("discard truncated bytes and stop on revoked access or cancellation",async t=>{
+  await assert.rejects(downloadBlob(new Response(null,{status:503})),/원본 다운로드를 다시/);
   let calls=0;
   t.mock.method(globalThis,"fetch",async ()=>{
     calls++;

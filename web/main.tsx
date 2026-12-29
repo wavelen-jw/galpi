@@ -6,7 +6,7 @@ import { composerDrafts, fileScopeIssue, type NeedsReview, type DraftContext, ty
 import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import { readChat, readOlder, recentChatPath, onAccountResume } from "./chatSync";
-import { downloadFile, downloadBlob, postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
+import { downloadFile, downloadBlob, openingReceipt, postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -126,6 +126,7 @@ const weeklyRequest="첨부한 부서별 제출본 전체를 바탕으로 주간
 
 type ChatStream = {
   detached:boolean; streaming:boolean; chatId?:string; retry:boolean;
+  checking?:AbortController;
   question:string; answer:string; step:string; startedAt:number;
 };
 
@@ -257,6 +258,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [correction, C] = useState(false);
   const directChat = demo?.enabled === false && me?.direct_chat === true;
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace]);
+  const receipt=useMemo(()=>openingReceipt(draftStore),[draftStore]);
   const streams=useMemo(()=>new Map<string,ChatStream>(),[demo?.workspace,token]);
   const foreground=useRef<ChatStream|null>(null);
   const regenerating=!!foreground.current?.retry;
@@ -605,7 +607,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     // Rejoin only the exact running turn confirmed by the account's transcript.
     const head=got.turns.at(-1);
     const active=!expected && head?.status==="running" && head.id===got.head ? streams.get(head.id) : undefined;
-    if(active?.detached && active.streaming && active.chatId===got.id && head){
+    if(active?.detached && !active.checking && active.streaming && active.chatId===got.id && head){
       active.detached=false;
       foreground.current=active;
       stick.current=true;
@@ -1129,6 +1131,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(navigationBlocked || !turn?.streaming || turn.detached)return false;
     // Keep consuming this stream without writing into the next chat.
     turn.detached=true;
+    turn.checking?.abort();
     foreground.current=null;
     setStreaming(false);
     setAcceptedChat(undefined);
@@ -1462,7 +1465,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setStartedAt(sentAt);
     foreground.current=stream;
     B(true);
-    let visible=false;
+    let visible=false, watchAccepted=false;
     const mark=(label:string)=>requestAnimationFrame(()=>performance.measure("대화 · "+label,{start:sentAt}));
     let started: string | undefined;
     let auto: Awaited<ReturnType<typeof work.beforeSend>> | undefined;
@@ -1487,6 +1490,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         : edit.context?.mode==="form" || edit.context?.mode==="working" || edit.exactReplacement!==undefined
           ? files.filter(id=>id!==edit.editor?.source) : files;
       const requestWeb = !retry && web, requestCorrection = !retry && correction;
+      watchAccepted=directChat && common && !edit.context && !selectedSources.length && !requestWeb;
       const pendingNote=noteTask.current;
       const turnHeaders={...auth,"X-Galpi-Trace":traceId()};
       const res = await postTurn(apiRoot + "/chats/" + (id ?? "new") + "/send", turnHeaders, {
@@ -1505,7 +1509,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         workspace: !parent && !requestWeb ? scope.trim() || null : null,
         retry_of:directChat && !continuing ? retry?.id : undefined,
         resume_of:continuing ? retry?.id : undefined,
-      }, {preview:!!demo?.enabled, common:!!common,
+      }, {preview:!!demo?.enabled, common:!!common, receipt:directChat ? receipt : undefined,
+        commonOpenings:firstSend ? me.commonModels?.filter(home=>info(home)).map(home=>apiFor(home)+"/chats/new/send") : undefined,
         opening:!!firstSend && !edit.context && !selectedSources.length && !requestWeb});
       if (firstSend) {
         id=res.headers.get("X-Galpi-Chat") ?? undefined;
@@ -1592,10 +1597,23 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         try {
           const path = recentChatPath(id);
           const restored: Chat = recover
-            ? await recoverTranscript(signal=>req(path,"GET",undefined,storage,signal))
+            ? await recoverTranscript(signal=>req(path,"GET",undefined,storage,signal),watchAccepted ? ()=>{
+                // Keep the already displayed text and next draft with this
+                // accepted chat. Navigation can now end the read-only wait.
+                stream.checking=new AbortController();
+                stream.streaming=true;
+                setStreaming(true);
+                G("저장된 대화 확인 중");
+                E("연결이 복구되면 저장된 답변을 불러옵니다. 다른 대화로 이동해도 됩니다.");
+                return {signal:stream.checking.signal,visible:()=>document.visibilityState==="visible" && navigator.onLine};
+              } : undefined)
             : await req(path);
+          if(stream.detached)return;
           setChat(restored);
-          if(recover) E("");
+          if(recover) {
+            E("");
+            void syncList().catch(()=>setListState("failed"));
+          }
           if ((interrupted || recover) && restored.head && (restored.head === started || (directChat && !started &&
             restored.turns.at(-1)?.parent===parent && restored.turns.at(-1)?.question===text))) {
             const last = restored.turns.at(-1);
@@ -1603,18 +1621,18 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               E("연결이 끊겨 서버에 저장된 답변을 불러왔습니다.");
               if(!directChat && !retry) I(current => current === text ? "" : current);
               if(!retry) select([]);
-              void syncList().catch(()=>setListState("failed"));
+              if(!recover) void syncList().catch(()=>setListState("failed"));
             } else if (last?.status === "running") {
               E(directChat ? "저장된 답변을 불러왔습니다. 작업 상태를 확인하고 있습니다."
                 : "서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
               if (directChat) {
                 if(!retry) select([]);
-                void syncList().catch(()=>setListState("failed"));
+                if(!recover) void syncList().catch(()=>setListState("failed"));
               }
             }
           }
         } catch {
-          if(recover) E("저장 상태를 확인하지 못했습니다. 다시 보내기 전에 대화를 열어 확인하세요.");
+          if(recover && !stream.detached) E("저장 상태를 확인하지 못했습니다. 다시 보내기 전에 대화를 열어 확인하세요.");
         }
       } else if (directChat) void syncList().catch(()=>setListState("failed"));
     } finally {
@@ -1768,7 +1786,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   async function fileDownload(d: Pick<Doc,"id" | "name">, archive = false) {
     const id = encodeURIComponent(d.id);
     if(!archive) {
-      const blob=await downloadFile(apiRoot + "/files/" + id + "/download",auth,downloadBlob);
+      const blob=await downloadFile(apiRoot + "/files/" + id + "/download",auth,downloadBlob).catch(e=>{
+        if(e instanceof TypeError) throw Error("다운로드가 중단됐습니다. 연결이 복구되면 원본 다운로드를 다시 누르세요.");
+        throw e;
+      });
       saveBlob(blob,d.name);
       return;
     }
@@ -1956,6 +1977,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           if(clearing || question || task || project){
             drafts.current.delete("");
             setNeedsReview(undefined);
+            receipt.clear();
             draftStore.save("","");
           }
           // Only keep the unsent draft's shortcuts when restoring that same draft.

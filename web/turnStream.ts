@@ -6,20 +6,26 @@ export class StreamInterrupted extends Error {}
 export class TemporaryReadFailure extends Error {}
 
 // Only the transcript GET of an already accepted turn may use this window.
-// A browser network failure is a TypeError. Auth and permission errors are final.
-export async function recoverTranscript<T>(read:(signal:AbortSignal)=>Promise<T>) {
+// After the fast window a visible chat can keep checking at a lower rate.
+// Leaving the chat cancels that read. Auth and permission errors are final.
+type ReadWait={signal:AbortSignal; visible:()=>boolean};
+export async function recoverTranscript<T>(read:(signal:AbortSignal)=>Promise<T>, onWait?:()=>ReadWait) {
   const deadline=AbortSignal.timeout(15000);
+  let waiting:ReadWait|undefined;
   let delay=250;
   while(true) {
-    deadline.throwIfAborted();
+    if(deadline.aborted && !waiting && onWait) waiting=onWait();
+    const signal=waiting?.signal ?? deadline;
+    signal.throwIfAborted();
     try {
-      return await read(AbortSignal.any([deadline,AbortSignal.timeout(4000)]));
+      if(!waiting || waiting.visible())
+        return await read(AbortSignal.any([signal,AbortSignal.timeout(4000)]));
     } catch(error) {
       if(!(error instanceof TemporaryReadFailure || error instanceof TypeError ||
         (error instanceof DOMException && error.name==="TimeoutError"))) throw error;
-      await new Promise(resolve=>setTimeout(resolve,delay));
-      delay=Math.min(delay*2,1500);
     }
+    await new Promise(resolve=>setTimeout(resolve,waiting ? 5000 : delay));
+    delay=Math.min(delay*2,1500);
   }
 }
 
@@ -199,6 +205,7 @@ export function downloadFile<T>(url:string, headers:Record<string,string>, read:
 }
 
 export async function downloadBlob(r:Response) {
+  if([502,503,504].includes(r.status)) throw Error("지금은 파일을 받을 수 없습니다. 잠시 후 원본 다운로드를 다시 누르세요.");
   if(r.status!==200) throw Error("원본을 열 수 없습니다");
   const data=await r.blob();
   const size=r.headers.get("Content-Length");
@@ -207,34 +214,86 @@ export async function downloadBlob(r:Response) {
   return data;
 }
 
+function newRequestId() {
+  const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+  return Math.floor(Date.now()/1000)+"-"+nonce;
+}
+
+// One unresolved first message per composer. Persist only an opaque receipt
+// and a salted fingerprint in the account's tab storage, never a send action.
+export function openingReceipt(store:{read:(id:string)=>string;write:(id:string,value:string)=>boolean}) {
+  const slot="pending/opening";
+  let saved=store.read(slot);
+  let volatile:{request:string;id:string}|undefined;
+  return {
+    clear() {
+      saved="";
+      volatile=undefined;
+      store.write(slot,"");
+    },
+    async claim(url:string, account:string|null, body:string, routes:string[]=[]) {
+      // A reload can change the default storage model. Try only routes
+      // currently offered by the server. Never load a URL from tab storage.
+      const candidates=new Set([url,...routes]);
+      const request=(path:string)=>JSON.stringify([path,account,body]);
+      if(!crypto.subtle) {
+        // Insecure development origins lack SubtleCrypto. Keep this tab only.
+        for(const path of candidates)
+          if(volatile?.request===request(path)) return {url:path,id:volatile.id};
+        volatile={request:request(url),id:newRequestId()};
+        return {url,id:volatile.id};
+      }
+      const old=/^(\d{10}-[a-f0-9]{32}) ([a-f0-9]{64})$/.exec(saved);
+      async function fingerprint(id:string,path:string) {
+        const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(id+request(path)));
+        return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
+      }
+      if(old) for(const path of candidates)
+        if(await fingerprint(old[1],path)===old[2]) return {url:path,id:old[1]};
+      const id=newRequestId();
+      saved=id+" "+await fingerprint(id,url);
+      store.write(slot,saved);
+      return {url,id};
+    },
+  };
+}
+
 export async function postTurn(
   url: string, auth: Record<string,string>,
   payload: {text:string; files:string[]; onedit?:unknown; [key:string]:unknown},
-  options: {preview:boolean; common:boolean; opening?:boolean},
+  options: {preview:boolean; common:boolean; opening?:boolean; receipt?:ReturnType<typeof openingReceipt>;
+            commonOpenings?:string[]},
 ) {
+  const body=JSON.stringify(payload);
   const request:RequestInit = {
     method: "POST",
     headers: {...auth, "Content-Type":"application/json"},
-    body: JSON.stringify(payload),
+    body,
   };
   let res:Response;
   if(options.opening && options.common && !options.preview && url.endsWith("/chats/new/send")) {
-    const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
     const headers=new Headers(request.headers);
-    headers.set("X-Galpi-Request",Math.floor(Date.now()/1000)+"-"+nonce);
+    const opening=options.receipt
+      ? await options.receipt.claim(url,headers.get("X-Galpi-Workspace"),body,options.commonOpenings)
+      : {url,id:newRequestId()};
+    headers.set("X-Galpi-Request",opening.id);
     // An older server must not treat a retry as a second unkeyed send.
-    const once=url.slice(0,-5)+"/once/send";
+    const once=opening.url.slice(0,-5)+"/once/send";
     try {
       res=await transfer(once,{...request,headers,redirect:"error"},async response=>response);
       if([502,503,504].includes(res.status)) throw Error("unknown_acceptance");
     } catch {
-      throw Error("접수 여부를 확인하지 못했습니다. 다시 보내기 전에 최근 대화를 확인하세요.");
+      throw Error(options.receipt
+        ? "접수 여부를 확인하지 못했습니다. 연결이 복구되면 내용을 바꾸지 않고 다시 전송하세요. 이미 접수된 경우 기존 대화가 열립니다."
+        : "접수 여부를 확인하지 못했습니다. 다시 보내기 전에 최근 대화를 확인하세요.");
     }
+    if(res.ok && res.body && res.headers.get("X-Galpi-Chat") && res.headers.get("X-Galpi-Turn"))
+      options.receipt?.clear();
   } else res=await fetch(url,request);
   if (options.preview && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
-    if (failure.detail==="expired_request_id") throw Error("기기의 날짜와 시간을 확인하세요. 요청을 접수하지 못했습니다.");
+    if (failure.detail==="expired_request_id") throw Error("접수 번호가 만료됐습니다. 기기의 날짜와 시간, 최근 대화를 확인한 뒤 새 대화를 시작하세요.");
     if (failure.detail==="request_mismatch") throw Error("다른 요청과 접수 번호가 겹쳤습니다. 최근 대화를 확인하세요.");
     if (failure.detail==="conflicting_source_scope") throw Error(notices.conflicting_source_scope);
     if (failure.detail==="skill_source_required") throw Error("이 스킬에서 지정한 자료원을 검색해 결과를 첨부하세요.");
