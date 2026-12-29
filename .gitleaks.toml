@@ -13,6 +13,10 @@ regexes = ['''^\s*"tokenizer(_config)?\.json":\s*"[a-f0-9]{64}",?\s*$''']
 [[rules.allowlists]]
 description = "Exact historical instructions settings row name, never a credential"
 condition = "AND"
+commits = [
+    "41eaf14f9920ca5516e1b70944c9fa27cf3d95d7",
+    "3d3340c821a54bde47dfa6e251df7eae34692bc6",
+]
 paths = ['''(^|/)galpi/instruction_settings\.py$''']
-regexTarget = "line"
+regexTarget = "match"
 regexes = ['''^KEY = "galpi\.instructions\.v1"$''']
