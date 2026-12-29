@@ -2,7 +2,7 @@
 
 기준은 2026-12-29의 로컬 main `v2.6.4` (`20dad14`), 온편집 2.1.18이다. 이 문서는 작업 제안이며 아래 검사는 구현 단계의 완료 조건이다.
 
-단계별 변경과 검증은 [P0~P2](GALPI-REFACTORING-P0-P2.md), [P3](GALPI-REFACTORING-P3.md), [P4](GALPI-REFACTORING-P4.md)에 기록했다.
+단계별 변경과 검증은 [P0~P2](GALPI-REFACTORING-P0-P2.md), [P3](GALPI-REFACTORING-P3.md), [P4](GALPI-REFACTORING-P4.md), [P5~P6](GALPI-REFACTORING-P5-P6.md)에 기록했다.
 
 ## 우선 결정
 
