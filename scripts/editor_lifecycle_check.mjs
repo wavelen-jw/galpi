@@ -219,3 +219,29 @@ test("a late named receipt acknowledges only the saved revision and leaves newer
   assert.equal(editor.state.binding.hostVersion,saved.hostVersion);
   await assert.rejects(editor.currentFile(),/저장/);
 });
+
+test("cancelling a review while the host approves never applies it", async t=>{
+  const {editor,host,seen} = await fixture(t);
+  await editor.propose(await editor.capture(undefined,undefined,"edit"),revised);
+  host.approve = () => {
+    editor.clearSelection();
+    return {reviewId:"review-1"};
+  };
+  await assert.rejects(editor.approve(),/PREVIEW_EXPIRED/);
+  assert.equal(seen("approve").length,1);
+  assert.deepEqual(seen("applyProposal"),[]);
+});
+
+test("a released selection cannot publish a late preview", async t=>{
+  const {editor,host,seen} = await fixture(t);
+  const pin = await editor.capture(undefined,undefined,"edit");
+  const review = host.review;
+  host.review = () => {
+    editor.clearSelection();
+    return review();
+  };
+  await assert.rejects(editor.propose(pin,revised),/STALE_DOCUMENT/);
+  assert.equal(editor.review,undefined);
+  assert.deepEqual(seen("discardProposal"),[{proposalId:"proposal-1"}]);
+  assert.deepEqual(seen("discard").map(x=>x.reviewId),["review-1"]);
+});
