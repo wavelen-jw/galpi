@@ -9,15 +9,27 @@ def test_offers_strict_tools_only_for_available_operations():
     tables, = inputs.offer({"kosis-search"})
     assert tables["name"] == "search_public"
     assert tables["parameters"]["properties"]["source"]["enum"] == ["kosis-search"]
-    lookup, detail, values = inputs.offer({"law", "public-data", "kosis-data", "retired"})
+    lookup, detail, values, analyse = inputs.offer({"law", "public-data", "kosis-data", "retired"})
     assert [tool["name"] for tool in (lookup, detail, values)] == ["search_public", "read_public", "kosis_values"]
     assert lookup["parameters"]["properties"]["source"]["enum"] == ["law", "public-data"]
     assert "통계표" not in detail["description"]
     assert inputs.offer({"kosis-data"}) == [values]
-    for tool in lookup, detail, values:
+    assert analyse["name"] == "analyze_public_file"
+    assert all(t["name"] != analyse["name"] for t in inputs.offer({"law", "kosis-search"}))
+    for tool in lookup, detail, values, analyse:
         params = tool["parameters"]
         assert tool["strict"] and not params["additionalProperties"]
         assert params["required"] == list(params["properties"])
+
+
+@pytest.mark.parametrize("args", [
+    {"url":"https://example.org"}, {"result":"../../secret"}, {"result":"S0"},
+    {"filter_column":"지역"}, {"filter_value":"가람"}, {"group_by":["지역"]},
+    {"numeric_column":""}, {"numeric_column":"열" * 81}, {"filter_column":"지역","filter_value":"010-1234-5678"},
+])
+def test_file_arguments_are_checked_before_download(args):
+    with pytest.raises(ValueError):
+        inputs.file_options({"result":"S1", **args})
 
 
 def test_kosis_code_lookup_requires_both_enabled_operations():
@@ -91,6 +103,19 @@ def test_kosis_preserves_table_and_checks_the_manual_contract():
     assert inputs.statistics(_ARGS, private_context="서울·부산 11+26 T20") == raw
     with pytest.raises(ValueError):
         inputs.statistics(_ARGS, private_context="서울·부산 자료, 첨부한 문서의 분류 조건 참고")
+
+
+def test_long_codes_only_from_the_verified_classification():
+    args = dict(_ARGS, objL1="6100100100+6200100100")
+    areas = {"6100100100": "샘물동", "6200100100": "바다동"}
+    verified = {"itmId":{"T20":"건수"}, "objL1":areas}
+    assert inputs.statistics(args, private_context="샘물동과 바다동", verified=verified) == args
+    for invalid in (None, {"objL2":areas}, {"objL1":{"6100100100":"샘물동"}}):
+        with pytest.raises(ValueError):
+            inputs.statistics(args, private_context="T20 6100100100+6200100100", verified=invalid)
+    for key, code in (("objL1", "0101234567"), ("itmId", "6100100100")):
+        with pytest.raises(ValueError):
+            inputs.statistics(dict(_ARGS, **{key:code}), verified={key:{code:"입력"}})
 
 
 @pytest.mark.parametrize("change", [

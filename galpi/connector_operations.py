@@ -44,7 +44,8 @@ _INTERNET = {
 
 
 def internet_endpoints():
-    return {endpoint for endpoint, _ in _INTERNET.values()} | {connector_datagokr.DETAIL_ENDPOINT}
+    return ({endpoint for endpoint, _ in _INTERNET.values()} |
+            {connector_datagokr.DETAIL_ENDPOINT, *connector_datagokr.DOWNLOAD_ENDPOINTS})
 
 
 def supported_template(key):

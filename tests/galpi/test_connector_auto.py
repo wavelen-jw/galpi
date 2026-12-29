@@ -65,12 +65,95 @@ def test_auto_public_lookup_and_read_have_distinct_persistent_citations(member):
     assert len(c.calls) == 2 and len(c.menus) == 3
     assert dict(c.calls[0].url.params) == {"keyword": QUERY}
     assert all(r.url.host == "www.data.go.kr" and "authorization" not in r.headers for r in c.calls)
-    assert all(set(menu) <= {"search_public", "read_public", "kosis_values"} for menu in c.menus[1:])
+    assert all(set(menu) <= {"search_public", "read_public", "kosis_values", "analyze_public_file"} for menu in c.menus[1:])
     model_input = str(c.primary.inputs[-1])
     assert "CSV" in model_input and "12345:FILE" not in model_input and "locator" not in model_input
     assert "설명에 없는 열 이름" in model_input
     assert "합성 위치 정보" in reference(c, turn, 1)["excerpt"]
     assert "CSV" in reference(c, turn, 2)["excerpt"]
+
+
+def test_file_analysis_reuses_only_this_turn_and_cites_the_actual_download(member, monkeypatch):
+    from hashlib import sha256
+    from galpi import connector_portal_attachment
+    c = member
+    downloads = []
+    data = "유형,면수,비고\n공영,10,원자료비공개문구\n민영,4,\n공영,5,\n".encode("cp949")
+
+    def fetch(number, transport_for, check):
+        check()
+        downloads.append(number)
+        return data, "csv"
+
+    monkeypatch.setattr(connector_portal_attachment, "download", fetch)
+    user(c, "auto.set", consent="granted")
+    name = "analyze_public_file"
+    totals_call = dict(call(name, result="S1", group_by="유형", numeric_column="면수"), call_id="call_totals")
+    c.primary.replies = [SEARCH, READ, call(name, result="S2"), totals_call, "공영 합계 15 [S4]"]
+    turn = say(c, _thread(c), "luna", QUESTION)
+    assert name not in c.menus[0] and name in c.menus[1]
+    assert downloads == ["12345"] and len(c.calls) == 2
+    preview, totals = reference(c, turn, 3), reference(c, turn, 4)
+    assert preview["version"] == totals["version"] == sha256(data).hexdigest()[:16]
+    assert totals["url"] == BASE + "/data/12345/fileData.do"
+    assert "공영 | 2건" in totals["excerpt"] and "합계 15" in totals["excerpt"]
+    assert "원자료비공개문구" not in str(c.primary.inputs) + str(totals) + str(preview)
+    c.primary.replies = [SEARCH, call(name, result="S1"), "자료 [S2]"]
+    say(c, _thread(c), "luna", QUESTION)
+    assert downloads == ["12345", "12345"]
+
+
+def test_manual_analysis_is_a_bound_member_selection(member, browsers, monkeypatch):
+    from galpi import connector_portal_attachment
+    from tests.galpi.test_accounts import SECOND
+    c = member
+    other = browsers()
+    register(other, SECOND)
+    requests = []
+
+    def download(number, transport_for, check):
+        check()
+        requests.append(number)
+        return "지역,수량\n가람,3\n누리,8\n".encode(), "csv"
+
+    monkeypatch.setattr(connector_portal_attachment, "download", download)
+    src = next(i for i in user(c, "list")["items"] if i["name"] == "공공데이터")
+    hit, = user(c, "search", src, values={"query":QUERY})["records"]
+    assert hit["can_analyze"]
+    token = hit["token"]
+    user(other, "analyze_file", src, token=token, status=409)
+    user(c, "analyze_file", src, token=token, model="solar", status=409)
+    user(c, "analyze_file", src, token=token, values={"url":"https://example.org"}, status=400)
+    assert not requests
+    row, = user(c, "analyze_file", src, token=token, values={"numeric_column":"수량"})["records"]
+    assert row["analysis_columns"] == ["지역", "수량"]
+    assert not row.get("can_analyze") and "합계 11" in row["body"]
+    user(c, "analyze_file", src, token=row["token"], status=409)
+    assert requests == ["12345"]
+    c.primary.replies = ["전체 수량은 11입니다. [S1]"]
+    turn = say(c, _thread(c), "luna", "합계는?", connectors=[row["token"]])
+    assert "합계 11" in reference(c, turn, 1)["excerpt"] and requests == ["12345"]
+    assert not other.get(f"{LUNA}/turns/{turn}/references/1").is_success
+
+
+def test_file_analysis_does_not_admit_unissued_or_api_links(member):
+    from galpi.connector_auto import PublicLookup
+    c = member
+    user(c, "auto.set", consent="granted")
+    c.web.connectors.transport = lambda endpoint: httpx.MockTransport(
+        lambda req: httpx.Response(200, text=FORM + card("/data/12345/openapi.do")))
+    c.primary.replies = [SEARCH, "목록 [S1]"]
+    say(c, _thread(c), "luna", QUESTION)
+    assert all("analyze_public_file" not in menu for menu in c.menus)
+    lookup = PublicLookup(None, (), {"public-data":{}})
+    for locator, link in [("12345:API", BASE+"/data/12345/openapi.do"),
+                          ("12345:FILE", BASE+"/data/12346/fileData.do"),
+                          ("12345:STD", "https://example.org/data/12345/standard.do")]:
+        lookup.hits["S1"] = "public-data", {"url":link, "locator":locator}
+        with pytest.raises(ValueError):
+            lookup._plan("analyze_public_file", {"result":"S1"}, QUESTION)
+    with pytest.raises(KeyError):
+        lookup._plan("analyze_public_file", {"result":"S2"}, QUESTION)
 
 
 def test_auto_uses_no_background_calls_and_respects_chat_and_member_choices(member):
@@ -241,7 +324,7 @@ untrusted footer"""
         expected.insert(1, "kosis_table_info")
         assert "kosis_values" not in c.menus[1] and "read_public" in c.menus[1]
         assert "통계표 안내만 제공" in str(c.primary.inputs[1])
-        assert c.calls[1]["arguments"] == dict(orgId="123", tblId="DT_TEST_123", type="ITM", pageSize=500)
+        assert c.calls[1]["arguments"] == dict(orgId="123", tblId="DT_TEST_123", type="ITM", pageSize=1000)
         assert "untrusted footer" not in str(c.primary.inputs)
     assert [r["name"] for r in c.calls] == expected
     assert reference(c, turn, 2)["statistics"]["count"]==4

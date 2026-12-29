@@ -542,7 +542,7 @@ class Site:
                     raise HTTPException(403)
                 return await asyncio.to_thread(oauth_sessions.begin,self.connectors,name,uid,
                     payload.get("model",""),payload.get("workspace",""),payload)
-            if not admin and payload.get("action") == "aggregate":
+            if not admin and payload.get("action") in ("aggregate", "analyze_file"):
                 cancelled = Event()
                 job = asyncio.create_task(asyncio.to_thread(
                     self.connectors.user, name, uid, payload, cancelled=cancelled))

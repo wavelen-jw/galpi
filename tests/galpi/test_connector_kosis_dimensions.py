@@ -1,7 +1,8 @@
-"""A synthetic public KOSIS ITM page. No external requests."""
+"""Synthetic public KOSIS ITM pages. No external requests."""
 import pytest
 
-from galpi.connector_kosis_dimensions import parse, select
+from galpi import connector_kosis_dimensions as dimensions
+from galpi.connector_kosis_dimensions import collect, parse, select
 
 
 TABLE = "DT_SYNTHETIC"
@@ -64,14 +65,101 @@ def test_reject_conflicting_or_untrusted_itm_page(text):
         parse(text, TABLE)
 
 
-def test_limit_applies_to_entire_page():
+def test_large_single_page_must_be_complete():
     def page(size):
         return (f"## 분류항목 [{TABLE}] — 전체 {size}건, 차원 1개\n"
                 f"- itmId ← ITEM(항목): {size}건\n### 항목 (OBJ_ID: ITEM → itmId)\n"
                 + "\n".join(f"- `T{i}` 시설 {i}" for i in range(size)))
-    assert len(parse(page(500), TABLE)["itmId"]) == 500
+    for n in (500, 501, 1000):
+        assert len(parse(page(n), TABLE)["itmId"]) == n
     with pytest.raises(ValueError):
-        parse(page(501), TABLE)
+        parse(page(1001), TABLE)
+    with pytest.raises(ValueError, match="statistics_size"):
+        parse(page(1).replace("전체 1건", "전체 50001건"), TABLE)
+
+
+HEADER = f"""## 분류항목 [{TABLE}] — 전체 1003건, 차원 3개
+- itmId ← ITEM(항목): 1건
+- objL1 ← A(행정구역별): 1001건
+- objL2 ← B(유형): 1건
+"""
+FIRST = HEADER + """### 항목 (OBJ_ID: ITEM → itmId)
+- `T1` 시설 수
+### 행정구역별 (OBJ_ID: A → objL1)
+- `61` 가람시
+""" + "".join(f"- `{n}` 예시구{n} (상위: 61)\n" for n in range(100, 1098)) + """
+📄 표시: 1–1000 / 필터 후 1003건(전체 1003건) — page 1/2
+다음 페이지 안내 (page: 87, pageSize: 1, filter: 다른 조건)
+"""
+SECOND = HEADER + """### 행정구역별 (OBJ_ID: A → objL1)
+- `61001` 바다구 (상위: 61)
+- `6100100100` 샘물동 (상위: 61001)
+### 유형 (OBJ_ID: B → objL2)
+- `0` 계
+📄 표시: 1001–1003 / 필터 후 1003건(전체 1003건) — page 2/2
+"""
+
+
+def test_pages_split_dimensions_and_keep_only_matching_codes_in_model_budget():
+    events = []
+
+    def fetch(page):
+        events.append(page)
+        return {1:FIRST, 2:SECOND}[page]
+
+    fields = collect(TABLE, fetch, lambda: events.append("check"))
+    assert events == ["check", 1, "check", 2]
+    assert {k:len(v) for k,v in fields.items()} == dict(itmId=1, objL1=1001, objL2=1)
+    selected = select(fields, "가람시 바다구 샘물동 시설 수")
+    assert sum(map(len, selected.values())) == 65
+    assert selected["objL1"]["6100100100"] == "샘물동 (상위: 61001)"
+    assert selected["objL2"] == {"0":"계"}
+    assert "filter" not in str(selected)
+
+
+@pytest.mark.parametrize("second", [
+    None,
+    FIRST,
+    SECOND.replace(TABLE, "DT_CHANGED"),
+    SECOND.replace("유형", "다른유형"),
+    SECOND.replace("1003건", "1004건").replace("1001건", "1002건"),
+    SECOND.replace("1001–", "1000–"),
+    SECOND.replace("필터 후 1003건", "필터 후 1002건"),
+    SECOND.replace("page 2/2", "page 1/2"),
+    SECOND.split("📄")[0],
+    SECOND.replace("`61001`", "`100`"),
+    SECOND.replace("상위: 61)", "상위: 62)"),
+    SECOND.replace("- `61001` 바다구 (상위: 61)\n", ""),
+    SECOND.replace("📄", "- `T2` 추가행\n📄"),
+    SECOND.replace("6100100100", "0101234567"),
+])
+def test_discard_all_on_partial_repeated_or_inconsistent_second_page(second):
+    with pytest.raises(ValueError):
+        parse(FIRST, TABLE, fetch_page=lambda page: second)
+    with pytest.raises(ValueError, match="statistics_incomplete"):
+        parse(FIRST, TABLE)
+
+
+def test_revoked_permission_and_timeout_abort_before_next_request(monkeypatch):
+    calls = []
+
+    def fetch(page):
+        calls.append(page)
+        return FIRST
+
+    def revoked():
+        if calls:
+            raise PermissionError
+
+    with pytest.raises(PermissionError):
+        collect(TABLE, fetch, revoked)
+    assert calls == [1]
+    calls.clear()
+    times = iter([0, 1, 2, dimensions.MAX_SECONDS])
+    monkeypatch.setattr(dimensions, "monotonic", lambda: next(times))
+    with pytest.raises(TimeoutError):
+        collect(TABLE, fetch, lambda: None)
+    assert calls == [1]
 
 
 def test_choice_budget_prioritizes_named_and_top_level_entries_in_all_fields():

@@ -10,7 +10,7 @@ _SEARCH = {
     "law": "법령명만 검색하고 조문 번호는 read_public에서 지정",
     "law-cases": "판례",
     "law-interpretations": "법제처 해석례",
-    "public-data": "파일·API·표준데이터 목록 및 이용 안내. 지역·범위 수식어를 뺀 핵심 명사로 검색",
+    "public-data": "파일·API·표준데이터 검색, 공개 파일 다운로드·분석. 지역·범위 수식어를 뺀 핵심 명사로 검색",
     "kosis-search": "국가통계 표 찾기. 지역·시점 없이 지표명만 검색",
 }
 _READ = set(_SEARCH) - {"kosis-search"}
@@ -56,7 +56,37 @@ def offer(templates: set[str]) -> list[dict]:
             "시점·단위와 [S#]를 표시한다.",
             {"orgId": text, "tblId": text, **{k: {"type": ["string", "null"]} for k in _DIMENSIONS},
              "prdSe": dict(text, enum=list(_PERIODS)), "startPrdDe": text, "endPrdDe": text}))
+    if "public-data" in templates:
+        tools.append(schema(
+            "analyze_public_file",
+            "can_analyze인 공공데이터 결과 번호로 포털 파일 또는 표준데이터 전체를 내려받아 분석한다. "
+            "처음에 열 이름을 모르면 result 외 모두 null로 파일의 실제 열과 건수를 확인한 뒤 같은 번호로 다시 호출한다. "
+            "filter_column과 filter_value는 열 이름과 정확히 일치시킬 값, group_by는 그룹별 건수를 구할 열, "
+            "numeric_column은 합계·평균·최소·최대를 구할 열이다. 필요 없는 조건은 null. 파일 내용은 파일 분석 결과 [S#]를 인용한다.",
+            {"result": text, **{k: {"type": ["string", "null"]} for k in _FILE_OPTIONS}}))
     return tools
+
+
+_FILE_OPTIONS = ("filter_column", "filter_value", "group_by", "numeric_column")
+
+
+def file_options(args: dict) -> dict:
+    if (not isinstance(args, dict) or not isinstance(args.get("result"), str)
+            or not re.fullmatch(r"S[1-9][0-9]{0,5}", args["result"])):
+        raise ValueError
+    return analysis_options({k: v for k, v in args.items() if k != "result"})
+
+
+def analysis_options(args: dict) -> dict:
+    if not isinstance(args, dict) or args.keys() - set(_FILE_OPTIONS):
+        raise ValueError
+    options = {k: args.get(k) for k in _FILE_OPTIONS}
+    if (any(v is not None and (not isinstance(v, str) or not 1 <= len(v) <= 80
+                               or v != v.strip() or not v.isprintable() or sensitive(v))
+            for v in options.values())
+            or bool(options["filter_column"]) != bool(options["filter_value"])):
+        raise ValueError
+    return options
 
 
 def sensitive(question: str) -> bool:
@@ -111,6 +141,10 @@ def read(args: dict, template: str, *, table_codes=False) -> dict:
     return {"articleNumber": article}
 
 
+# Long numeric identifiers (e.g. towns) are only valid as verified classifications.
+_CLASS_CODE = re.compile(r"[1-9][0-9]{9}")
+
+
 def statistics(args: dict, *, private_context: str | None = None, verified=None) -> dict:
     if (not isinstance(args, dict) or not _REQUIRED <= args.keys()
             or args.keys() - _REQUIRED - set(_DIMENSIONS)):
@@ -130,8 +164,10 @@ def statistics(args: dict, *, private_context: str | None = None, verified=None)
     for key in _DIMENSIONS:
         if key in data:
             codes = data[key].split("+")
-            if (len(codes) > 8 or not all(_CODE.fullmatch(c) for c in codes)
-                    or private_context is not None and not set(codes) <= explicit.union((verified or {}).get(key, {}))
+            allowed = (verified or {}).get(key, {})
+            if (len(codes) > 8 or not all(_CODE.fullmatch(c) or
+                    (key != "itmId" and c in allowed and _CLASS_CODE.fullmatch(c)) for c in codes)
+                    or private_context is not None and not set(codes) <= explicit.union(allowed)
                     or CONTACT.search("".join(codes))):
                 raise ValueError
             size *= len(codes)

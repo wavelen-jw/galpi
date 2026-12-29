@@ -1,12 +1,14 @@
 """Official Public Data Portal catalogue over HTTPS, without any login or API key."""
 
 from html.parser import HTMLParser
+from hashlib import sha256
 import json
 import re
 
 import httpx
 
-from .connector_adapter import request_bytes
+from . import connector_portal_attachment, connector_portal_standard
+from .connector_adapter import _row, request_bytes
 from .connector_network import operation_url
 
 
@@ -17,6 +19,54 @@ _TYPES = {"FILE": ("fileData", "파일데이터"), "API": ("openapi", "OpenAPI")
 _CODES = {path: code for code, (path, _) in _TYPES.items()}
 _LINK = re.compile(r"/data/([0-9]{1,20})/(fileData|openapi|standard)\.do")
 _LOCATOR = re.compile(r"([0-9]{1,20}):(FILE|API|STD)")
+DOWNLOAD_ENDPOINTS = (*connector_portal_attachment.ENDPOINTS,
+                      connector_portal_standard.COLUMNS, connector_portal_standard.DATA)
+FILE_DESCRIPTION = "공공데이터포털의 파일·API·표준데이터를 찾고 공개 CSV·XLSX 파일과 표준데이터의 내용을 분석합니다."
+
+
+def can_download(item):
+    return (item.get("_builtin") and item.get("template") == "public-data" and item.get("endpoint") == ENDPOINT
+            and item.get("auth") == "none" and not item.get("personal"))
+
+
+def file_locator(hit):
+    """Bind downloads to a specific server-issued portal card from this turn."""
+    locator = hit.get("locator")
+    if isinstance(locator, str) and (m := _LOCATOR.fullmatch(locator)) and m[2] in ("FILE", "STD"):
+        if hit.get("url") == f"{_BASE}/data/{m[1]}/{_TYPES[m[2]][0]}.do":
+            return locator
+    return ""
+
+
+class TurnFile:
+    """At most one in-memory file per active turn. Never serialize it as evidence."""
+
+    def __init__(self):
+        self.locator = ""
+        self.raw = b""
+        self.ext = ""
+
+    def analyze(self, selected, options, transport_for, check):
+        from .connector_table_analysis import analyze
+        locator = file_locator(selected)
+        if not locator:
+            raise ValueError("invalid_locator")
+        check()
+        number, kind = locator.split(":")
+        if locator != self.locator:
+            self.locator, self.raw = "", b""
+            source = connector_portal_standard if kind == "STD" else connector_portal_attachment
+            raw, ext = source.download(number, transport_for, check)
+            check()
+            self.locator, self.raw, self.ext = locator, raw, ext
+        columns = []
+        body = analyze(self.raw, self.ext, options, check, columns=columns)
+        check()
+        digest = sha256(self.raw).hexdigest()
+        origin = "표준데이터 전체 페이지를 CSV로 구성" if kind == "STD" else f"포털 원본 {self.ext.upper()}"
+        body = f"{origin} · {len(self.raw)}바이트\n분석 파일 SHA-256 {digest}\n{body}"
+        return dict(_row(selected["title"] + " · 파일 분석", body, selected["url"], version=digest[:16]),
+                    analysis_columns=columns)
 
 
 def automatic_hits(hits):
@@ -45,6 +95,8 @@ def template():
     ]
     read = [{"name": "officialId", "label": "공식 식별자", "in": "path", "type": "string", "required": True}]
     return dict(name="공공데이터",
+                # The operator template is catalog-only. The built-in exposes
+                # file analysis separately without revoking earlier citations.
                 description="공공데이터포털의 공개 목록에서 파일·API·표준데이터를 찾고 이용 조건과 제공 형식을 확인합니다. 실제 데이터 행과 파일은 포함하지 않습니다.",
                 operations={
                     "search": dict(method="GET", endpoint=ENDPOINT, name="공식 목록 검색", profile="datagokr-search",

@@ -35,8 +35,13 @@ QUESTIONS = {
     "interpretation": "지방자치법에 관한 법제처 법령해석례를 하나 찾아 안건번호와 질의, 회답을 짧게 정리해 줘.",
     "deadline": "공공기관이 정보공개 청구를 받으면 원칙적으로 며칠 안에 공개 여부를 결정해야 해? 근거 조항을 확인해 줘.",
     "locations": "전국 공중화장실 위치와 개방시간이 담긴 파일을 내려받고 싶어. 어디서 받는지 자료 이름과 링크를 찾아줘.",
+    "towns": "2024년 12월 말 기준 제주시 애월읍과 서귀포시 성산읍의 주민등록인구는 각각 몇 명이고 차이는 몇 명이야? 출처도 표시해 줘.",
+    "parking_rows": "전국 주차장 표준데이터 파일을 내려받아 공영과 민영의 행 수와 주차구획수 합계를 각각 계산하고 전체 합계도 알려줘. 파일 출처를 달아 줘.",
+    "hours": "전국 공중화장실 표준데이터 파일을 직접 분석해 전체 행 수와 개방시간에 가장 자주 적힌 값 세 가지를 건수와 함께 알려줘. 출처도 표시해 줘.",
+    "rail_file": "한국철도공사 역별 승하차 현황의 원본 파일을 내려받아 전체 행 수와 승차인원 합계를 확인하고, 서울역의 승차인원도 알려 줘. 출처를 표시해 줘.",
+    "file_off": "전국 주차장 표준데이터 파일을 내려받아서 공영과 민영의 행 수를 세어 줘.",
 }
-PUBLIC = {"search_public", "read_public", "kosis_values"}
+PUBLIC = {"search_public", "read_public", "kosis_values", "analyze_public_file"}
 
 
 def observe(site, client, turn):
@@ -77,7 +82,7 @@ def observe(site, client, turn):
                     source=record["source_name"],
                     url=snap.get("url"),
                     version=snap.get("version"),
-                    excerpt=snap.get("excerpt", "")[:1600],
+                    excerpt=snap.get("excerpt", "")[:12000 if entry["name"] == "analyze_public_file" else 1600],
                     count=snap.get("statistics", {}).get("count"),
                 )
     return tools, references
@@ -90,7 +95,7 @@ def trial(site, invite, key):
         state = post(c, "/work/connectors", model="luna", action="auto.set", consent="granted")
         if {g["id"] for g in state["groups"] if g["enabled"]} != {"law", "data", "kosis"}:
             raise RuntimeError("internet_defaults_required")
-        if key == "optout":
+        if key in ("optout", "file_off"):
             post(c, "/work/connectors", model="luna", action="auto.set", group="data", enabled=False)
         path = API + "/chats/" + post(c, API + "/chats")["id"]
         start = monotonic()

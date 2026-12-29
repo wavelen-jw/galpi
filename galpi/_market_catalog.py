@@ -1,6 +1,7 @@
 """Read the caller's visible editions and check submitted references against that view."""
 from . import market_access as access, market_inbox, native_plugins, plugin_store, shared, tool_bundles, tool_market_store as store
 from .connector_preferences import GROUPS, NAMES, enabled_groups
+from .connector_datagokr import FILE_DESCRIPTION, can_download
 from .connectors import Problem, _all
 from .plugins import _Directory
 from .writing import directory, personal
@@ -87,7 +88,8 @@ def connector(registry, c):
     builtin = c.get("_builtin") is True
     if builtin:
         conditions.append("조회할 때 입력한 조건을 인터넷 자료원에 전송")
-    return entry("connector", c["id"], c["revision"], c["name"], c["description"], "갈피" if builtin else "기관 관리자",
+    description = FILE_DESCRIPTION if can_download(c) else c["description"]
+    return entry("connector", c["id"], c["revision"], c["name"], description, "갈피" if builtin else "기관 관리자",
                  builtin=builtin, installed=builtin, available=enabled, serverAuth=server_auth, authLabel=auth,
                  permissions=[mode + " 자료 조회", auth], conditions=conditions,
                  example="조회 조건을 입력하고 결과와 출처를 확인하세요.")
@@ -301,7 +303,7 @@ def _group_connectors(db, uid, payload, detail):
         card = children[0].copy()
         del card["template"]
         card.update(name=name, sourceGroup=group, automatic=group in enabled,
-                    short=("공공데이터포털에서 파일·API·표준데이터 목록과 이용 조건을 확인합니다."
+                    short=("포털에서 자료를 찾고 공개 파일의 열과 행을 분석합니다."
                            if group == "data" else " · ".join(c["name"].split(" · ")[-1] for c in children)),
                     features=[dict(id=c["id"], name=c["name"]) for c in children],
                     aliases=[c["name"] for c in children],
