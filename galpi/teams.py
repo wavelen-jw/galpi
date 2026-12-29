@@ -223,24 +223,18 @@ def compare_spaces(before, after):
     return counts
 
 
-def install(app, routes):
-    store = app.state.store
+def prepare(store):
     with store.db() as db:
         db.executescript(SCHEMA)
         # Merge legacy reviewers, including pending invitations and direct grants
         # temporarily shadowed by a workspace membership.
         db.execute("UPDATE team_members SET role='edit' WHERE role='read'")
         db.execute("UPDATE galpi_inherited SET direct='edit' WHERE direct='read'")
-    auth = Depends(app.state.identity)
 
-    def account(o: Annotated[str, auth]):
-        require(isinstance(o, shared.Member) and o.startswith("@account-"), 403)
-        return o.removeprefix("@account-")
 
+def install(app, routes, auth, account):
     user_auth = Depends(account)
-    from . import collection
-    collection.install(app, routes, user_auth)
-    work_review.install(routes,store,user_auth)
+    store = app.state.store
 
     @routes.post("/teams/member-search")
     def member_search(search:MemberSearch,user:Annotated[str,user_auth]):
