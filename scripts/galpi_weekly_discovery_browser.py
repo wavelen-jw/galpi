@@ -118,7 +118,7 @@ class DiscoveryTrialModel(WeeklyTrialModel):
 def _reserve(page, host, out):
     page.goto(host + "/")
     panel = _weekly(page)
-    btn(panel, "다음 주 계획 작성").click()
+    btn(panel, "내 다음 주 계획 작성").click()
     panel.get_by_label("내 업무공간", exact=True).select_option(label=SPACE)
     panel.get_by_label("지난주 계획", exact=True).select_option(label=BASE)
     files = panel.locator(".plan-files")

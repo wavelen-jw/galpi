@@ -3,9 +3,10 @@ import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
 import {WeeklyHandoff,destinations} from "./WeeklyHandoff";
-import {WeeklySchedule,type Schedule} from "./WeeklySchedule";
+import {UnavailableSchedule,WeeklySchedule,type Schedule} from "./WeeklySchedule";
 import {PersonalUpdate,type Preview} from "./WeeklyUpdate";
 import "./weeklyPlan.css";
+import "./weeklyPersonal.css";
 
 type Material={id:string;name:string;time:number;version:number;allowed:boolean;reason:string;hwpx:boolean;historical:boolean};
 type Evidence={source:string;name:string;location:string;text:string};
@@ -19,14 +20,14 @@ export type Space={schedule?:Schedule;id:string;title:string;version:string;file
 type Inputs={model:string;start:string;end:string;spaces:Space[]};
 export type PlanActions={
   edit?:(plan:Plan)=>Promise<void>;download:(doc:{id:string;name:string})=>Promise<void>;
-  library:(space?:string)=>void;
+  library:(space?:string,level?:import("./DepartmentPlan").PlanLevel)=>void;
 };
 export type Controls={client:TeamClient;actions:PlanActions;busy:boolean;lock:(b:boolean)=>void;refresh:()=>void};
 
 const path="/weekly/plan";
 export const period=({start,end}:Pick<Plan,"start"|"end">)=>start+" (월) ~ "+end+" (일)";
 
-export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{home:()=>void;initialSpace?:string;initialPlan?:string}){
+export function WeeklyPlan({home,initialSpace,initialPlan,setup,...props}:Controls&{home:()=>void;initialSpace?:string;initialPlan?:string;setup?:boolean}){
   const {client,actions,busy}=props;
   const [inputs,show]=useState<Inputs>();
   const [error,fail]=useState("");
@@ -49,8 +50,8 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
         fail("저장본이 변경됐습니다. 최신 계획을 다시 선택하세요.");
       }
       const continuing=data.spaces.filter(s=>s.previous&&s.plans.length>0);
-      choose(last=>data.spaces.some(s=>s.id===last)?last:
-        data.spaces.length===1?data.spaces[0].id:continuing.length===1?continuing[0].id:undefined);
+      // Keep a missing choice explicit. Never replace a revoked workspace with another one.
+      choose(last=>last??(data.spaces.length===1?data.spaces[0].id:continuing.length===1?continuing[0].id:undefined));
     }).catch(e=>{if(active)fail(failure(e));});
     return ()=>{active=false;};
   },[client,revision]);
@@ -69,7 +70,8 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
     props.refresh();
   }
   const space=inputs?.spaces.find(s=>s.id===choice);
-  return <div className="panel-body weekly-reports weekly-plan" ref={body}>
+  const first=inputs&&!inputs.spaces.length;
+  return <div className="panel-body weekly-reports weekly-plan personal-plan" ref={body}>
     <div className="weekly-line">
       <button className="collection-back" disabled={busy} onClick={plan?reload:home}>
         <Icon name="right" size={16}/>{plan?"내 계획 목록":"주간업무보고"}
@@ -81,7 +83,13 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
     {error&&<div role="alert">{error}</div>}
     {!inputs&&!error&&<div role="status">내 업무자료를 확인하고 있습니다…</div>}
     {plan&&notice&&<div role="status">{notice}</div>}
-    {plan?<PlanResult key={plan.source} plan={plan} {...props} next="department" applied={applied}/>:inputs&&<>
+    {plan?<PlanResult key={plan.source} plan={plan} {...props} next="department" applied={applied}/>:
+      inputs&&choice&&!space?<section className="plan-schedule">
+        <b>선택한 업무공간을 열 수 없습니다.</b>
+        <small>업무공간이 삭제됐거나 접근 권한이 바뀌었는지 확인하세요.</small>
+        {setup&&choice===initialSpace&&<UnavailableSchedule workspace={choice} client={client} busy={busy} lock={props.lock}/>}
+        <button type="button" className="secondary" disabled={busy} onClick={home}>이번 주 할 일로 돌아가기</button>
+      </section>:inputs&&<>
       <div className="weekly-line plan-heading"><h3>다음 주 계획 작성</h3><span>{period(inputs)}</span></div>
       <fieldset disabled={busy}>
         {inputs.spaces.length>0&&<label className="plan-select">내 업무공간
@@ -91,18 +99,24 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
           </select>
         </label>}
         {space?<Sources key={space.id} {...props} inputs={inputs} space={space} result={result}
+          recheck={initialSpace===space.id&&!setup&&!initialPlan&&!notice} setup={!!setup&&initialSpace===space.id}
           notice={notice} saved={message=>{say(message);reload();}}/>:
-          <p>{inputs.spaces.length?"지난주 계획과 최근 회의자료, 공문 등이 있는 업무공간을 선택하세요.":
-            "먼저 업무공간을 만들고 지난주 계획, 회의자료, 공문 등을 넣어 주세요."}</p>}
-        <button type="button" className="collection-more" onClick={()=>actions.library(space?.id)}>
-          <Icon name="folder" size={16}/>업무공간에서 자료 관리
+          !first&&<small>회의자료나 공문이 있는 업무공간을 고르세요. 지난주 계획은 없어도 됩니다.</small>}
+        {first&&<div className="personal-intro">
+          <b>먼저 다음 주 일정이 담긴 자료를 올려 주세요.</b>
+          <p>‘새 업무공간’을 만들고 회의자료나 공문을 올리세요. 지난주 한글 계획이 있으면 서식도 참고할 수 있습니다.</p>
+          <small>자료를 올린 업무공간에서 ‘주간계획으로 돌아가기’를 누르세요.</small>
+        </div>}
+        <button type="button" className={first||space&&!space.files.length?"primary personal-library":"collection-more"} onClick={()=>actions.library(space?.id)}>
+          <Icon name="folder" size={16}/>{first?"업무공간 열기":space&&!space.files.length?"업무공간에 자료 추가":"업무공간에서 자료 관리"}
         </button>
       </fieldset>
     </>}
   </div>;
 }
 
-function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Controls&{
+function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved,setup,recheck}:Controls&{
+  setup:boolean;recheck:boolean;
   notice:string;saved:(message:string)=>void;
   space:Space;inputs:Inputs;result:(item:Plan)=>void;
 }){
@@ -113,18 +127,23 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Con
   const [skipped,exclude]=useState(()=>new Set(files.filter(f=>f.historical).map(f=>f.id)));
   const [consent,agree]=useState(false);
   const [error,fail]=useState("");
-  const [editing,edit]=useState(false);
+  type Mode="manual"|"manage"|"reserve";
+  const [mode,selectMode]=useState<Mode>(space.schedule&&(setup||notice)?"manage":"manual");
+  const scheduled=mode!=="manual";
+  const editing=mode==="reserve";
+  const [expanded,expand]=useState(recheck);
   const manual=useRef({previous,skipped});
-  function changeMode(on:boolean){
-    reset();edit(on);
-    if(on){
+  function changeMode(next:Mode){
+    if(next===mode)return;
+    reset();selectMode(next);expand(false);
+    if(next==="reserve"){
       manual.current={previous,skipped};
       const item=space.schedule;
       if(item){
         pick(plans.find(f=>f.id===item.previous)?.id??"");
         exclude(new Set(files.filter(f=>!item.sources.includes(f.id)).map(f=>f.id)));
       }
-    }else{
+    }else if(editing){
       pick(manual.current.previous);exclude(manual.current.skipped);
     }
   }
@@ -149,20 +168,29 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Con
     }catch(e){fail(failure(e));agree(false);}
     finally{lock(false);inflight.current=false;}
   }
-  const scheduler=<WeeklySchedule client={client} busy={busy} lock={lock} space={space} model={inputs.model}
-    previous={previous} sources={sources} editing={editing} edit={changeMode} notice={notice} saved={saved}/>;
+  const reservation=space.schedule?"manage":"reserve";
+  const history=space.plans.map(item=><button type="button" key={item.source} className="collection-job" onClick={()=>result(item)}>
+    <Icon name="file" size={17}/><span>{item.name}
+      <small>{item.edited?"수정한 저장본":"초안"} · {stamp(item.time)}</small>
+    </span><Icon name="right" size={16}/>
+  </button>);
   return <>
-    {!editing&&scheduler}
-    {!editing&&!!space.plans.length&&<section className="weekly-plan-history">
+    <div className="personal-mode" role="group" aria-label="작성 방법">
+      <button type="button" aria-pressed={!scheduled} onClick={()=>changeMode("manual")}>지금 작성</button>
+      <button type="button" aria-pressed={scheduled} onClick={()=>{if(!scheduled)changeMode(reservation);}}>
+        {space.schedule?"예약 관리":"매주 초안 예약"}
+      </button>
+    </div>
+    {notice&&!scheduled&&<div role="status">{notice}</div>}
+    {!scheduled&&!!history.length&&<section className="weekly-plan-history">
       <h4>저장한 계획</h4>
-      {space.plans.map(item=><button type="button" key={item.source} className="collection-job" onClick={()=>result(item)}>
-        <Icon name="file" size={17}/><span>{item.name}
-          <small>{item.edited?"수정한 저장본":"초안"} · {stamp(item.time)}</small>
-        </span><Icon name="right" size={16}/>
-      </button>)}
+      {history[0]}
+      {history.length>1&&<details><summary>이전 저장본 {history.length-1}개</summary>{history.slice(1)}</details>}
     </section>}
-    {files.length===0&&!editing?<p>업무공간에 참고할 파일을 추가하세요.</p>:<>
-      <label className="plan-select">지난주 계획
+    {(!scheduled||editing)&&(files.length===0?
+      <small>{editing?"‘새로 추가한 업무자료 자동 포함’을 켜면 나중에 올린 자료로 작성할 수 있습니다.":
+        "다음 주 일정이 담긴 회의자료나 공문을 올리고 ‘주간계획으로 돌아가기’를 누르세요."}</small>:<>
+      {!!plans.length&&<label className="plan-select">지난주 계획 <span>선택 사항</span>
         <select aria-label="지난주 계획" value={previous} onChange={e=>{
           reset();pick(e.target.value);
           // Switching the template must not silently retain the previous selection.
@@ -171,10 +199,16 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Con
           <option value="">지난주 계획 없이 작성</option>
           {plans.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}
         </select>
-      </label>
-      {previous&&<small>이어지는 업무와 한글 서식을 참고합니다. 지난주 원본은 그대로 둡니다.</small>}
-      {others.length>0&&<details className="plan-files">
+      </label>}
+      {previous&&<small>지난주 업무와 한글 서식을 참고해 새 파일로 만듭니다.</small>}
+      {others.length>0&&<details className="plan-files" open={expanded} onToggle={e=>expand(e.currentTarget.open)}>
         <summary>참고 자료 {selected.length}개 <span>파일 선택</span></summary>
+        {recheck&&<small>현재 업무공간의 자료를 다시 불러왔습니다. 보낼 파일만 선택해 주세요.</small>}
+        {others.filter(f=>f.allowed).length>1&&<button type="button" className="collection-more"
+          onClick={()=>{
+            reset();
+            exclude(selected.length?new Set(others.map(f=>f.id)):new Set());
+          }}>{selected.length?"선택 해제":"모두 선택"}</button>}
         {others.map(f=><label key={f.id}>
           <input type="checkbox" checked={f.allowed&&!skipped.has(f.id)} disabled={!f.allowed}
             onChange={e=>{
@@ -186,11 +220,15 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Con
           <span>{f.name}<small>{f.historical&&"이전 계획 · "}{f.allowed?"v"+f.version+" · "+stamp(f.time):f.reason||"AI 사용 제외"}</small></span>
         </label>)}
       </details>}
-      {editing?scheduler:!inputs.model?<p>현재 AI를 사용할 수 없습니다. 저장한 계획은 열어볼 수 있습니다.</p>:
-        !sources.length?<p>AI 사용을 허용한 파일을 선택해 주세요.</p>:
+    </>)}
+    {scheduled?<WeeklySchedule client={client} busy={busy} lock={lock} space={space} model={inputs.model}
+      previous={previous} sources={sources} editing={editing} edit={on=>changeMode(on?"reserve":space.schedule?"manage":"manual")} notice={notice} saved={saved}/>:
+      !!files.length&&<>
+      {!inputs.model?<p>현재 AI를 사용할 수 없습니다. 저장한 계획은 열어볼 수 있습니다.</p>:
+        !sources.length?<p>지난주 계획이나 참고 자료에서 AI 사용이 허용된 파일을 선택하세요.</p>:
         <section className="plan-consent">
           <b>{inputs.model}에 자료 {sources.length}개 전송</b>
-          <small>선택한 자료의 본문·표 텍스트 전체와 오늘 날짜, 작성 대상 기간을 보냅니다. 문서에 개인정보가 남아 있을 수 있습니다.</small>
+          <small>자료의 본문·표 전문과 오늘 날짜, 계획 기간을 보냅니다. 개인정보가 있는지 확인하세요.</small>
           <div className="weekly-line">
             <label><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>전문 전송 동의</label>
             <button type="button" className="primary" disabled={!consent||busy} onClick={()=>void write()}>
@@ -200,7 +238,7 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Con
         </section>}
       {error&&<div role="alert">{error}</div>}
       {busy&&inflight.current?<p role="status">다음 주 일정을 찾아 한글 초안을 작성하고 있습니다…</p>:
-        <small className="plan-private"><Icon name="lock" size={14}/>{space.shared?"개인 문서함에":"이 업무공간에"} 새 파일로 저장합니다. 자동으로 공유하거나 제출하지 않습니다.</small>}
+        <small className="plan-private"><Icon name="lock" size={14}/>{space.shared?"개인 문서함에":"이 업무공간에"} 저장합니다. 검토 후 ‘과에 제출’을 눌러 직접 보낼 수 있습니다.</small>}
     </>}
   </>;
 }
@@ -263,6 +301,7 @@ export function PlanResult({plan,actions,department,next,reviewChanges,applied,.
         <button type="button" className="secondary" disabled={busy||saving} onClick={()=>void download()}>
           <Icon name="download" size={17}/>HWPX 다운로드</button>
       </div>
+      {destination&&!handoff&&<small className="personal-send-note">저장만으로는 제출되지 않습니다. ‘{destinations[destination]}에 제출’에서 먼저 제출처를 확인하세요.</small>}
       {destination&&handoff&&<WeeklyHandoff plan={plan} next={destination} {...controls}/>}
     </div>
     {error&&<div role="alert">{error}</div>}

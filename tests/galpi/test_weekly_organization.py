@@ -77,7 +77,9 @@ def _deliver(sender, plan, owner, board, target, route, *, correction=False):
         assert pending["name"] == target["name"]
         route = pending["id"]
         _connection(owner, route, "accept")
-    outgoing, = _tasks(sender)["outgoing"]
+    tasks = _tasks(sender)
+    assert not tasks["saved"]
+    outgoing, = tasks["outgoing"]
     assert outgoing["id"] == route and outgoing["state"] == "submitted"
     assert outgoing["name"] == target["name"] and outgoing["deadline"].startswith(board["deadline"])
     return route
@@ -115,7 +117,7 @@ def _compile(owner, board, level, event, inputs, model, *, scheduled=False):
     assert task["merged"] and {e["source"] for e in task["evidence"]} == set(request["sources"])
     item, = _tasks(owner)["managed"]
     assert item["job"] == board["id"] and item["applied"] == item["total"] == len(inputs)
-    assert not item["changed"] and item["plans"]
+    assert not item["changed"] and item["plans"] and item["source"] == plan["source"]
     return plan
 
 
@@ -151,6 +153,10 @@ def test_three_weeks_of_individual_department_bureau_and_agency_plans(manager, a
             response = client.post(PERSONAL, json=command(client, folders[i], *files, previous=prior))
             assert response.is_success, response.text
             plans[i] = response.json()
+            if not week:
+                saved, = _tasks(client)["saved"]
+                assert saved["workspace"] == folders[i] and saved["level"] == "mine"
+                assert saved["source"] == plans[i]["source"]
         for unit in tree:
             client = accounts[unit]
             job = rounds(client)[monday.isoformat()]["job"]

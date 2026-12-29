@@ -1,3 +1,4 @@
+import type {PlanEntry} from "./WeeklyTasks";
 import type {NoteTask} from "./WorkspaceNote";
 import {traceId,measureOps,enableOps} from "./operations";
 import { cellText } from "./citationDisplay";
@@ -279,7 +280,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState(false);
   const collectionDraft=useMemo(()=>({file:collectionDrafts(demo?.workspace),mail:collectionDrafts()}),[demo?.workspace]);
-  const [collections,showCollections]=useState<boolean|"weekly"|CollectionEntry>(false);
+  const [collections,showCollections]=useState<boolean|"weekly"|CollectionEntry|{resume:PlanEntry}>(false);
+  const [planLibrary,fromPlan]=useState<PlanEntry["level"]>();
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
@@ -601,6 +603,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     setMem(memories);
   };
   function openSettings(page: "library" | "memories",invites=false,pick=false) {
+    if(settings!=="library"||page!=="library"||invites||pick)fromPlan(undefined);
     setPicking(pick);
     if(page==="library"&&!pick&&!mobile)setCollapsed(false);
     setTeamView(invites);
@@ -2658,7 +2661,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     </Modal>}
     {collections && directory && <Collections key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
       planActions={{
-        library:space=>{showCollections(false);openHub(space);},
+        library:(space,level)=>{showCollections(false);openHub(space);fromPlan(level??"mine");},
         download:fileDownload,
         edit:work.enabled?async plan=>{
           showCollections(false);
@@ -2670,7 +2673,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         showCollections(false);
         await work.openWorkspace({id,name:file.name,openDirect:true},undefined,"");
       }:undefined}
-      weekly={collections==="weekly"} composer={collections===true||collections==="weekly"?{text:input,files:attachedForms}:collections}
+      resumePlan={typeof collections==="object"&&"resume" in collections?collections.resume:undefined}
+      weekly={collections==="weekly"||typeof collections==="object"&&"resume" in collections}
+      composer={typeof collections==="object"&&!("resume" in collections)?collections:{text:input,files:attachedForms}}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
@@ -2695,6 +2700,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
         : settings === "library" ? <FileLibrary currentChat={chat?.head&&!studio?chat.id:undefined}
           sharingChanged={()=>{notifyLibraryChanged();void refresh().catch(()=>E("공유 상태를 다시 불러와 주세요."));}}
+          resumePlan={planLibrary&&!picking?workspace=>{
+            showSettings(null);fromPlan(undefined);
+            showCollections({resume:{level:planLibrary,workspace}});
+          }:undefined}
           createDocument={common&&work.enabled?space=>{showSettings(null);void work.openWorkspace("blank",undefined,space);}:undefined}
           ask={(space,note)=>{if(!input.trim()&&!selected.length||confirm("입력 중인 내용을 두고 업무공간에서 새 대화를 시작할까요?"))void startChat(undefined,{space,note});}}
           origin={returnToSource} goChat={id=>{showSettings(null);void openChat({id,title:"",head:null,turns:[]});}}

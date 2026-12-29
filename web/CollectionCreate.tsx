@@ -145,9 +145,10 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
   const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",weeklyToday&&!clock&&"제출 시각",!names.length&&"대상 기관"].filter(Boolean);
   const ready=!stale&&!past&&!missing.length;
   const hint=missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
-    missing[0]==="대상 기관"?"대상 기관을 선택하거나 붙여 넣으세요.":
+    missing[0]==="대상 기관"?(weeklyToday?"제출할 담당자나 부서를 한 줄씩 입력하세요.":"대상 기관을 선택하거나 붙여 넣으세요.") :
     missing.length?missing[0]+"을 입력해 주세요.":
     mail?"기존 회신부터 자동으로 모읍니다. 요청 메일은 다시 보내지 않습니다.":
+    weeklyToday?"전용 링크 "+names.length+"개를 만듭니다. 시작 후 각 담당자에게 자기 링크만 보내세요.":
       names.length+"곳의 작성 링크를 만듭니다. "+(Object.keys(addressBook).length&&mailbox.works?.available?
       "시작 후 받는 사람을 확인해야 발송됩니다.":"시작 후 기관별 링크를 복사해 전달하세요.");
   function loadMail(item?:Sent){
@@ -219,23 +220,33 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
   const first=!hasSource&&!mail&&!plan&&!names.length&&!manual&&!prior&&!editedTitle&&!editedDeadline;
   const compact=summarize&&names.length>0&&!mail?.recipients.length;
   const preview=names.slice(0,3).join(", ")+(names.length>3?" 외 "+(names.length-3)+"곳":"");
-  const count=<span aria-live="polite">{names.length}곳{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
+  const count=<span aria-live="polite">{names.length}{weeklyToday?"건":"곳"}{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
   const merged=duplicates.size>0&&<small className="collection-duplicates">한 곳으로 합칠 기관명 · {[...duplicates].join(", ")}</small>;
-  const extra=<label>{mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
-    <textarea required={!recipients.length} aria-label="대상 기관" value={text} onChange={e=>write(e.target.value)}
+  const extra=<label>{weeklyToday?"제출할 담당자·부서":mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
+    <textarea required={!recipients.length} aria-label={weeklyToday?"제출할 담당자·부서":"대상 기관"} value={text} onChange={e=>write(e.target.value)}
       onPaste={e=>{
         const paste=e.clipboardData.getData("text");
         if(/[\t@,;，、]/.test(paste)||/^\s*(?:기관명|대상 기관|대상기관|부서명|수신처)\s*\r?\n/.test(paste)){
           e.preventDefault();openRoster({paste});
         }
       }}
-      rows={text?3:1} placeholder="기관명을 한 줄씩 입력하거나 엑셀 표를 붙여 넣으세요."/>
+      rows={text?3:1} placeholder={weeklyToday?"이름이나 부서명을 한 줄씩 입력하거나 명단을 붙여 넣으세요.":"기관명을 한 줄씩 입력하거나 엑셀 표를 붙여 넣으세요."}/>
   </label>;
   const rosterActions=<div className="roster-actions">
     <button type="button" className="secondary" onClick={()=>setDirectory(true)}>주소록·수신처 그룹</button>
     <button type="button" className="secondary" onClick={()=>openRoster("previous")}>이전 취합 불러오기</button>
     <button type="button" className="secondary" onClick={()=>openRoster("document")}>공문·명단에서 가져오기</button>
   </div>;
+  const reportOptions=<fieldset className="collection-mode" disabled={busy}>
+          <legend>한 쪽 보고서</legend>
+          <div>
+            <label><input type="radio" name="report" aria-label="자동 집계" checked={!openAi} onChange={()=>configure(false)}/>
+              <b>자동 집계</b></label>
+            <label><input type="radio" name="report" aria-label="AI 한 쪽 작성" checked={openAi} onChange={()=>configure(true)}/>
+              <b>AI 한 쪽 작성</b></label>
+          </div>
+          <small role="status">{openAi?"시작 후 모델과 전송 범위에 동의하면 AI가 제출 자료를 분석해 작성합니다.":"제출 현황과 수치를 정리합니다. AI 전송은 없습니다."}</small>
+        </fieldset>;
   const unnamed=recipients.filter(r=>r.name===r.email).length;
   return <>
     <form className={"collection-create collection-setup"+(plan?" from-chat":"")+(first?" pick-first":"")} onSubmit={e=>{e.preventDefault();void submit();}}>
@@ -261,9 +272,9 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
           </div>}
           {first?<div className="collection-intro">
             <h3>{weeklyToday?"매주 사용할 주간업무보고 서식을 골라 주세요":"기관에 보낼 한글 서식을 골라 주세요"}</h3>
-            <p>HWPX 원본은 그대로 두고 기관마다 작성할 사본을 만듭니다.</p>
+            <p>{weeklyToday?"한글(HWPX) 원본은 그대로 두고 담당자나 부서마다 전용 작성 링크를 만듭니다.":"HWPX 원본은 그대로 두고 기관마다 작성할 사본을 만듭니다."}</p>
           </div>:<strong className="source-heading">원본 HWPX</strong>}
-          <details><summary>서식 작성 시 유의사항</summary><small>실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요. 서식의 숫자도 그대로 제출하면 집계됩니다. 예시는 행 첫 칸에 ‘예시’ 또는 숫자 앞에 ‘예:’를 표시하세요.</small></details>
+          {!weeklyToday&&<details><summary>서식 작성 시 유의사항</summary><small>실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요. 서식의 숫자도 그대로 제출하면 집계됩니다. 예시는 행 첫 칸에 ‘예시’ 또는 숫자 앞에 ‘예:’를 표시하세요.</small></details>}
           <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
             const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
           }}/>
@@ -302,10 +313,10 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
               <button type="button" className="collection-more" onClick={()=>due(mail.deadline)}>메일 기한 {mail.deadline} 적용</button>
             </div>}
           {compact&&<button type="button" className="roster-summary" onClick={()=>collapse(false)}>
-            <span><b>대상 기관 {count}</b><small>{preview}</small></span>
+            <span><b>{weeklyToday?"제출할 담당자·부서":"대상 기관"} {count}</b><small>{preview}</small></span>
             <span>추가·수정 <Icon name="right" size={15}/></span>
           </button>}
-          {!compact&&!mail?.recipients.length&&rosterActions}
+          {!compact&&!mail?.recipients.length&&!weeklyToday&&rosterActions}
           {!!Object.keys(addressBook).length&&<small>메일 주소 포함 {Object.keys(addressBook).length}곳 ·
             <button type="button" className="collection-more" onClick={()=>setContacts(new Map())}>주소 제외</button></small>}
           {matched.length>0&&!editedRecipients&&<small className="collection-plan-count" role="status">
@@ -319,6 +330,9 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
           </details>:<div hidden={compact}>{extra}{merged}
             {!compact&&names.length>0&&<button type="button" className="collection-more" onClick={()=>collapse(true)}>명단 접기</button>}
           </div>}
+          {weeklyToday&&!compact&&!mail?.recipients.length&&<details>
+            <summary>주소록·이전 취합·공문에서 명단 가져오기</summary>{rosterActions}
+          </details>}
           {expected!==undefined&&expected!==names.length&&<small className="collection-plan-count" role="status">
             대화에서 요청한 대상은 {expected}곳, 현재 명단은 {names.length}곳입니다. {mail?.recipients.length?"대상 기관을 펼쳐 명단을 확인하세요.":
               withoutMail&&mailbox.enabled?"요청 메일을 고르거나 명단을 입력하세요.":"명단을 확인해 주세요."}
@@ -327,16 +341,11 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
           </>}
         </fieldset>
         {!first&&<>
-        <fieldset className="collection-mode" disabled={busy}>
-          <legend>한 쪽 보고서</legend>
-          <div>
-            <label><input type="radio" name="report" aria-label="자동 집계" checked={!openAi} onChange={()=>configure(false)}/>
-              <b>자동 집계</b></label>
-            <label><input type="radio" name="report" aria-label="AI 한 쪽 작성" checked={openAi} onChange={()=>configure(true)}/>
-              <b>AI 한 쪽 작성</b></label>
-          </div>
-          <small role="status">{openAi?"시작 후 모델과 전송 범위에 동의하면 AI가 제출 자료를 분석해 작성합니다.":"제출 현황과 수치를 정리합니다. AI 전송은 없습니다."}</small>
-        </fieldset>
+        {weeklyToday?<details className="weekly-report-option">
+          <summary>별도 한 쪽 보고서 · {openAi?"AI 작성 설정":"자동 집계"}</summary>
+          <small>과·국·기관의 주간계획 초안은 취합을 시작한 뒤 ‘자동 작성 예약’에서 설정하세요.</small>
+          {reportOptions}
+        </details>:reportOptions}
         {composer?.text.trim()&&<details className="collection-draft">
           <summary>{plan?"대화에서 요청한 내용":"입력한 요청 확인"}</summary>
           <p>{composer.text}</p>
@@ -347,7 +356,7 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
       </div>
       {!first&&<div className="setup-footer">
         <div>
-          <small>링크를 아는 사람은 누구나 제출할 수 있습니다. 기관 상세에서 암호 설정·중지가 가능합니다.</small>
+          <small>링크를 아는 사람은 누구나 제출할 수 있습니다. {weeklyToday?"상세에서 암호를 설정할 수 있습니다.":"기관 상세에서 암호 설정·중지가 가능합니다."}</small>
           {error?<div role="alert">{error}</div>:<small>{hint}</small>}
         </div>
         <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":weeklyToday?"주간보고 시작":withoutMail?"메일 없이 시작":"취합 시작"}</button>

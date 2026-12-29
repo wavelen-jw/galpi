@@ -1,0 +1,38 @@
+.personal-plan .personal-mode {
+  display:flex;
+  gap:4px;
+  margin:16px 0;
+  padding:4px;
+  border-radius:12px;
+  background:var(--well);
+}
+.personal-mode button {
+  flex:1;
+  justify-content:center;
+  min-height:39px;
+  padding:7px 8px;
+  border-radius:9px;
+  font-size:14px;
+  color:var(--sub);
+}
+.personal-mode button[aria-pressed=true] {
+  background:var(--canvas);
+  color:var(--strong);
+  box-shadow:0 1px 3px #0001;
+  font-weight:650;
+}
+.personal-mode button:hover {color:var(--strong)}
+.personal-intro {margin-bottom:14px}
+.personal-intro p {margin:5px 0}
+.personal-library {margin:10px 0;display:inline-flex;align-items:center;gap:6px}
+.personal-plan .plan-select>span {font-weight:400;font-size:13px;color:var(--sub)}
+.personal-plan .plan-files {border-block:1px solid var(--line)}
+.personal-plan .plan-files summary {padding:10px 0}
+.personal-plan .plan-files label {cursor:pointer}
+.personal-plan .plan-files>button {margin-left:auto}
+.personal-plan .plan-schedule {grid-template-columns:minmax(0,1fr)}
+.personal-plan .plan-schedule details {font-size:14px}
+.personal-plan .plan-schedule summary {padding:1px 0;font-size:14px}
+.personal-plan .plan-schedule>.personal-agree {font-weight:600;font-size:14px}
+.personal-plan .weekly-plan-history {margin-bottom:20px}
+.weekly-plan .plan-document .personal-send-note {margin:9px 0 0}

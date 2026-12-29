@@ -160,6 +160,9 @@ def test_only_explicit_workspace_hwpx_and_revocation_hides_citations(manager, mo
     model.replies = [reply()]
     plan = write(manager, command)
     assert plan["current"] and not plan["tasks"][0]["merged"]
+    saved, = manager.get(API + "/weekly/tasks").json()["saved"]
+    assert (saved["level"], saved["workspace"], saved["source"]) == ("department", folder, plan["source"])
+    assert not stranger.get(API + "/weekly/tasks").json()["saved"]
     assert plan["tasks"][0]["evidence"][0]["source"] == selected
     assert stranger.get(download(plan["source"])).status_code == 404
     sent = model.inputs[0][0]["content"].split(department.MARKER)[1]

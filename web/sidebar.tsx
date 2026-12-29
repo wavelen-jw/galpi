@@ -522,12 +522,10 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <Icon name="panel" size={18}/>업무도구</button>}
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="people" size={18}/>함께 쓰기</button>}
-      {p.collections&&<div className="team-entry">
-        <button className="side-item" disabled={p.blocked} onClick={p.collections}>
-          <Icon name="report" size={18}/>자료 취합</button>
-        {p.weekly&&<button className="weekly-shortcut" disabled={p.blocked} onClick={p.weekly}
-          title="주간업무보고 열기"><Icon name="clock" size={14}/>이번 주 할 일</button>}
-      </div>}
+      {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
+        <Icon name="report" size={18}/>자료 취합</button>}
+      {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}
+        title="이번 주 할 일"><Icon name="clock" size={18}/>주간업무보고</button>}
       <div className="team-entry">
         <button className="side-item library-trigger" onClick={()=>p.settings("library")}><Icon name="folder" size={18}/>업무공간</button>
         <span className="team-sr" role="status" aria-atomic="true">대기 중인 공유 초대 {p.invitations}건</span>

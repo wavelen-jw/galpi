@@ -1,0 +1,10 @@
+.manager-options label {
+  display:flex;align-items:center;gap:8px;cursor:pointer;padding:6px 0;font-size:14px;
+}
+.department-plan .plan-schedule[data-kind=manager] {
+  grid-template-columns:minmax(0,1fr);
+}
+.department-plan .plan-schedule .manager-level select {text-overflow:ellipsis}
+.department-plan .plan-schedule .weekly-line>b {flex:1 1 175px}
+.department-plan .plan-schedule summary {padding:3px 0}
+.department-plan .plan-schedule input[type=time] {min-width:0}

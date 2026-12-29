@@ -117,7 +117,7 @@ def _begin(page, host, n, step, week, out):
     page.goto(host + "/")
     if n:
         page.bring_to_front()
-        btn(page, "이번 주 할 일").click()
+        btn(page.locator("#chat-sidebar"), "주간업무보고").click()
         panel = page.get_by_role("dialog", name="자료 취합", exact=True)
     else:
         panel = _weekly(page)
@@ -147,7 +147,7 @@ def _begin(page, host, n, step, week, out):
             page.screenshot(path=out / "personal-tasks.png")
             btn(pending, "계획 작성").click()
         else:
-            btn(panel, "다음 주 계획 작성").click()
+            btn(panel, "내 다음 주 계획 작성").click()
         prior = panel.get_by_label("지난주 계획", exact=True)
         expect(prior.locator("option:checked")).to_contain_text(week if n else BASE)
         expect(panel.locator(".plan-consent")).to_contain_text("자료 2개 전송")
@@ -158,7 +158,7 @@ def _correct(pages, host, site, model, week, raw_hash, directory, bridge):
     person, manager = pages[:2]
     person.goto(host + "/")
     person.bring_to_front()
-    btn(person, "이번 주 할 일").click()
+    btn(person.locator("#chat-sidebar"), "주간업무보고").click()
     task = person.locator('.weekly-task[data-kind="send"]')
     expect(task).to_contain_text("제출 완료")
     person.screenshot(path=directory / "personal-submitted.png")

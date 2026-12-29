@@ -16,6 +16,7 @@ from galpi.backend.store import digest, dump
 from galpi.onedit.weekly_plan import render
 from galpi_collection_browser import _rendered
 from galpi_collection_review_browser import _native, _REOPEN
+from galpi_weekly_ui import calendar, more_plans
 from galpi_panel_browser import btn, find
 from galpi_weekly_model import WeeklyTrialModel
 from galpi_weekly_plan_browser import BASE, folder
@@ -109,11 +110,11 @@ def _weekly(page):
 
 def _prepare(page, host, step, form):
     panel = _weekly(page)
-    btn(panel, "새 한글 서식으로 요청하기").click()
+    btn(panel, "담당자·부서에 제출 요청").click()
     with page.expect_file_chooser() as chooser:
         btn(panel, "기기에서 선택").click()
     chooser.value.set_files(dict(name=UNITS[step] + " 주간업무계획.hwpx", mimeType="application/hwp+zip", buffer=form))
-    panel.get_by_label("대상 기관", exact=True).fill(UNITS[step-1])
+    panel.get_by_label("제출할 담당자·부서", exact=True).fill(UNITS[step-1])
     panel.get_by_label("제출 기한", exact=True).fill(PERIOD["today"])
     btn(panel, "주간보고 시작").click()
     board = panel.locator(".collection-board")
@@ -194,17 +195,18 @@ def _open(page, result, out, label, *, edit=False, count=None, station="솔빛�
 
 
 def _compose(page, step, model, approved, out):
-    panel = _weekly(page)
+    page.bring_to_front()
+    page.locator("#chat-sidebar .weekly-shortcut").click()
+    panel = page.get_by_role("dialog", name="자료 취합", exact=True)
     if step:
-        btn(panel, "2027-01-04 회차 열기").click()
-        board = panel.locator(".collection-board")
-        expect(board.locator(".collection-total")).to_have_text("1/1")
-        expect(board.locator(".collection-row")).to_contain_text("주간계획 제출")
+        card = panel.locator('.weekly-task[data-kind="manage"]')
+        expect(card).to_contain_text("1/1")
         page.screenshot(path=out / (STEPS[step] + "-received.png"))
-        btn(board, LABELS[step] + " 주간계획 작성").click()
+        btn(card, LABELS[step] + " 계획 작성").click()
         expect(panel.locator(".plan-files")).to_contain_text(UNITS[step-1])
     else:
-        btn(panel, "다음 주 계획 작성").click()
+        more_plans(panel)
+        btn(panel, "내 다음 주 계획 작성").click()
         panel.get_by_label("지난주 계획", exact=True).select_option(label=BASE)
     return _generate(page, panel, step, model, approved, out, step)
 
@@ -228,14 +230,24 @@ def _generate(page, panel, step, model, approved, out, call):
     return result, round(time.monotonic() - start, 2)
 
 
-def _reopen(page, step, *, week="2027-01-04"):
+def _reopen(page, step, *, week="2027-01-04", direct=False):
     page.reload()
+    if direct:
+        page.locator("#chat-sidebar .weekly-shortcut").click()
+        panel = page.get_by_role("dialog", name="자료 취합", exact=True)
+        btn(panel.locator('.weekly-task[data-kind="saved"]'), "저장본 열기").click()
+        return panel.locator(".weekly-plan-result")
     panel = _weekly(page)
     if step:
+        calendar(panel)
         btn(panel, week + " 회차 열기").click()
+        board = panel.locator(".collection-board")
+        expect(board.locator(".collection-total")).to_have_text("1/1")
+        expect(board.locator(".collection-row")).to_contain_text("주간계획 제출")
         btn(panel, LABELS[step] + " 주간계획 작성").click()
     else:
-        btn(panel, "다음 주 계획 작성").click()
+        more_plans(panel)
+        btn(panel, "내 다음 주 계획 작성").click()
     panel.locator(".weekly-plan-history .collection-job").first.click()
     return panel.locator(".weekly-plan-result")
 
@@ -277,13 +289,24 @@ def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, wee
         btn(result, target + "에 제출").click()
         invitation.focus()
         page.evaluate("text => navigator.clipboard.writeText(text)", link)
+        def preview_action():
+            return page.expect_response(lambda r: r.url.endswith("/weekly/handoff") and r.request.method == "POST")
+
         try:
-            page.keyboard.press("Control+v")
+            with preview_action() as req:
+                page.keyboard.press("Control+v")
         finally:
             page.evaluate("navigator.clipboard.writeText('')")
-        if repeat:
-            expect(box.get_by_role("checkbox", name="다음 주에도 이 제출처 사용")).to_be_checked()
-        preview = send("제출처 확인")
+        assert req.value.ok and not req.value.request.post_data_json.get("confirm")
+        preview = req.value.json()
+        remember = box.get_by_role("checkbox", name="다음 주에도 이 제출처 사용")
+        expect(remember).to_be_checked()
+        if not repeat:
+            with preview_action() as req:
+                remember.uncheck()
+            assert req.value.ok and not req.value.request.post_data_json.get("confirm")
+            assert req.value.request.post_data_json["remember"] is False
+            preview = req.value.json()
     else:
         preview = send(target + "에 제출", result)
         expect(invitation).to_have_count(0)
@@ -339,12 +362,14 @@ def verify_weekly_chain(browser, host, code, site, out):
                     btn(page, "업무공간").click()
                     folder(page, "대중교통", {BASE: prior, "교통시설 운영회의.hwpx": memo})
                     page.goto("about:blank")
-                page.on("filechooser", lambda _: uploads.append(True))
+                page.close()  # Retain only the account context between stages.
             assert len(set(links.values())) == 3 and not model.calls
             passed("four isolated accounts, three weekly requests and three unique links without mail")
 
             for step, label in enumerate(STEPS):
-                page = pages[step]
+                page = pages[step].context.new_page()
+                page.set_viewport_size({"width": 1440, "height": 1000})
+                page.on("filechooser", lambda _: uploads.append(True))
                 page.goto(host + "/")
                 result, elapsed[label] = _compose(page, step, model, approved, out)
                 passed(label + " draft from exactly the authorized inputs after consent")
@@ -358,7 +383,7 @@ def verify_weekly_chain(browser, host, code, site, out):
                     _submit(page, pane, site, step, links[step], previous, out)
                 elif step == 3:
                     expect(pane.get_by_role("button", name=re.compile("에 제출$"))).to_have_count(0)
-                result = _reopen(page, step)
+                result = _reopen(page, step, direct=not step)
                 if step in links and step != 1:
                     _submit(page, result, site, step, links[step], previous, out)
                 # Downloads only verify what was sent. No downloaded file is ever uploaded.
@@ -371,7 +396,7 @@ def verify_weekly_chain(browser, host, code, site, out):
                     _open(page, result, out, "personal-review", edit=True)
                     assert _sent(site, step) == previous
                     _submit(page, pane, site, step, links[step], previous, out)
-                    result = _reopen(page, step)
+                    result = _reopen(page, step, direct=True)
                     expect(result).to_contain_text("수정한 주간업무계획")
                     raw, docs["personal-v2"] = _download(page, result, out, bridge, "personal-v2")
                     assert docs["personal-v2"]["sha256"] != previous[0]
@@ -382,7 +407,7 @@ def verify_weekly_chain(browser, host, code, site, out):
                     transfers[label] = dict(to=STEPS[step+1], receipts=previous, applied=previous[-1])
                 assert len(model.calls) == step + 1 and not uploads
                 approved = [raw]
-                page.goto("about:blank")
+                page.close()
             assert len(model.calls) == 4 and [c["step"] for c in model.calls] == list(STEPS)
             passed("four levels and one revision verified in Onedit and Chrome, no file picker between steps")
             (out / "chain.json").write_text(json.dumps(dict(

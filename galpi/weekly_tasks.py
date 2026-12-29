@@ -56,16 +56,20 @@ def managed(store, db, user, row, plans):
             # Pausing or losing a model grant does not revoke the manager's own saved HWPX.
             if schedule["enabled"]:
                 schedule["source"] = history[0]["source"]
-            item.update(plans=len(history), changed=history[0]["changed"])
+            item.update(plans=len(history), source=history[0]["source"], changed=history[0]["changed"])
     return item
 
 
 def personal_heads(db, user, start):
     owner = "@account-" + user
     records = db.execute(
-        """SELECT p.space,p.source FROM weekly_plans p JOIN sources s ON p.source=s.id
+        """SELECT p.space,p.source,'mine' AS level FROM weekly_plans p JOIN sources s ON p.source=s.id
            WHERE s.owner=? AND p.week=? ORDER BY p.rowid DESC""", (owner, start)
     ).fetchall()
+    return {space: source for (space, _), source in _saved_heads(db, owner, records).items()}
+
+
+def _saved_heads(db, owner, records):
     if not records:
         return {}
     heads = {r["id"]: group[0] for group in editions.families(db, owner, anchors=[r["source"] for r in records])
@@ -74,7 +78,7 @@ def personal_heads(db, user, start):
     for row in records:
         head = heads.get(row["source"])
         if head and head["workspace"] in ("", row["space"]):
-            current.setdefault(row["space"], head["id"])
+            current.setdefault((row["space"], row["level"]), head["id"])
     return current
 
 
@@ -136,9 +140,20 @@ def overview(store, db, user):
     owned = current_rounds(db, user, week)
     jobs = {r["series"]: r["job"] for r in owned}
     outgoing = weekly_routes.routes(db, user, week)
-    spaces = ({s["name"] for s in workspace.catalog(db, "@account-" + user)}
-              if any(r["space"] for r in outgoing) else set())
-    heads = personal_heads(db, user, period["start"]) if any(r["level"] == "department" for r in outgoing) else {}
+    owner = "@account-" + user
+    heads = personal_heads(db, user, period["start"])
+    # A plan made directly from a folder has no collection board. Keep one
+    # shortcut per folder and level, even before a recurring route exists.
+    units = db.execute(
+        """SELECT w.space, w.source, coalesce(json_extract(w.plan,'$.level'),'department') AS level
+           FROM weekly_department_plans w JOIN sources s ON s.id=w.source
+           WHERE s.owner=? AND w.week=? AND w.job='' ORDER BY w.rowid DESC""",
+        (owner, period["start"]),
+    ).fetchall()
+    drafts = {(space, "mine"): source for space, source in heads.items()}
+    drafts.update(_saved_heads(db, owner, units))
+    spaces = ({s["name"]: s.get("title") or s["name"] for s in workspace.catalog(db, owner)}
+              if drafts or any(r["space"] for r in outgoing) else {})
     cache = {}
 
     def plans(job, space, level):
@@ -149,6 +164,11 @@ def overview(store, db, user):
                           if item["start"] == period["start"]]
         return cache[key]
 
-    return dict(**period, outgoing=[assignment(db, r, jobs, heads, plans, spaces) for r in outgoing],
+    routes = [assignment(db, r, jobs, heads, plans, spaces) for r in outgoing]
+    schedules = weekly_auto.overview(store, db, user)
+    linked = {item.get("source") for item in routes + schedules}
+    saved = [dict(workspace=space, title=spaces[space], level=level, source=source)
+             for (space, level), source in drafts.items() if space in spaces and source not in linked]
+    return dict(**period, outgoing=routes, saved=saved,
                 managed=[managed(store, db, user, row, plans) for row in owned],
-                schedules=weekly_auto.overview(store, db, user), connections=weekly_routes.connections(db, user))
+                schedules=schedules, connections=weekly_routes.connections(db, user))

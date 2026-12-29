@@ -182,5 +182,3 @@ button.identity {min-height:48px;padding:7px 11px 7px 7px;font-size:14px;text-al
   button.space-fold svg:first-child {display:none}
   button.space-fold svg+svg {display:block}
 }
-.weekly-shortcut {display:flex;align-items:center;gap:4px;flex:none;font-size:13px;color:var(--strong);border-radius:8px;padding:8px}
-.weekly-shortcut:not(:disabled):hover {background:var(--tint)}

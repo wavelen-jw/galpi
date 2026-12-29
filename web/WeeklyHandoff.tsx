@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from "react";
-import {Modal} from "./ui";
+import {Icon,Modal} from "./ui";
 import type {Doc} from "./chatTypes";
 import {HandoffError,request} from "./Teams";
 import {Issues,type Issue} from "./CollectionIssues";
 import {stamp} from "./CollectionMail";
 import type {Controls,Plan} from "./WeeklyPlan";
+import "./weeklyHandoff.css";
 
 export const destinations={department:"과",bureau:"국",agency:"기관"};
 type Level=keyof typeof destinations;
@@ -39,9 +40,15 @@ function invitation(value:string){
   }catch{/* Incomplete pasted URL. */}
 }
 
-export function WeeklyHandoff({plan,next,client,lock,busy,fileLabel}:Pick<Controls,"client"|"lock"|"busy">&{
+type Props=Pick<Controls,"client"|"lock"|"busy">&{
   plan:Pick<Plan,"source"|"edited">;next:Level;fileLabel?:string;
-}){
+};
+
+export function WeeklyHandoff(props:Props){
+  return <HandoffForm key={props.plan.source+props.next} {...props}/>;
+}
+
+function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
   const [link,setLink]=useState("");
   const [password,setPassword]=useState("");
   const [protectedLink,protect]=useState(false);
@@ -54,8 +61,12 @@ export function WeeklyHandoff({plan,next,client,lock,busy,fileLabel}:Pick<Contro
   const [manual,paste]=useState(false);
   const [remember,keep]=useState(true);
   const [route,select]=useState("");
-  const [checking,check]=useState(false);
+  const [checking,check]=useState<"preview"|"confirm">();
+  const box=useRef<HTMLFieldSetElement>(null);
   const source=plan.source;
+  useEffect(()=>{
+    if(routes)box.current?.scrollIntoView({block:"nearest"});
+  },[routes,preview,protectedLink,error]);
 
   function problem(e:unknown,fallback:string){
     const code=e instanceof HandoffError?e.code:"";
@@ -98,17 +109,19 @@ export function WeeklyHandoff({plan,next,client,lock,busy,fileLabel}:Pick<Contro
     fail("");setPreview(undefined);paste(toLink);
   }
 
-  async function send(destination=""){
-    if(busy||pending.current||preview?.sent)return;
-    const key=destination?{route:destination}:invitation(link);
+  // Pasting a link, entering a password or changing the recurring grant
+  // can only refresh the preview. Only the final button submits a version.
+  async function send(destination:string,{confirm=false,url=link,reuse=remember,secret=password}={}){
+    if(busy||pending.current||preview?.sent||confirm&&!preview)return;
+    const key=destination?{route:destination}:invitation(url);
     if(!key){fail("이 갈피에서 받은 전용 작성 링크 전체를 붙여 넣으세요.");return;}
-    pending.current=true;lock(true);check(true);fail("");
+    pending.current=true;lock(true);check(confirm?"confirm":"preview");fail("");
     try{
       const result:Receipt=await request(client,"/weekly/handoff","POST",{
-        source,...key,password:password||undefined,...(destination?{}:{remember}),
-        ...(preview?{confirm:true,version:preview.version}:{})
+        source,...key,password:secret||undefined,...(destination?{}:{remember:reuse}),
+        ...(confirm&&preview?{confirm:true,version:preview.version}:{})
       });
-      if(result.level!==next){fail(reasons.weekly_handoff_level);return;}
+      if(result.level!==next){setPreview(undefined);fail(reasons.weekly_handoff_level);return;}
       select(destination);setPreview(result);
       if(result.sent){setLink("");setPassword("");}
     }catch(e){
@@ -117,15 +130,16 @@ export function WeeklyHandoff({plan,next,client,lock,busy,fileLabel}:Pick<Contro
         select(destination);protect(true);setPassword("");
         if(!protectedLink)return;
       }
-      fail(problem(e,preview?
+      fail(problem(e,confirm?
         "제출 결과를 확인하지 못했습니다. 제출처를 다시 확인하면 접수 여부를 알 수 있습니다.":
         "제출처를 확인하지 못했습니다. 연결 상태를 확인하고 다시 시도하세요."));
     }finally{
-      pending.current=false;lock(false);check(false);
+      pending.current=false;lock(false);check(undefined);
     }
   }
   const protectedRoute=protectedLink&&routes?.find(item=>item.id===route);
-  return <fieldset className="plan-handoff" disabled={busy||checking} aria-label={label+"에 제출"}>
+  const inputRoute=protectedRoute?route:"";
+  return <fieldset ref={box} className="plan-handoff" disabled={busy||!!checking} aria-label={label+"에 제출"}>
     {!routes?<small role="status">이번 주 제출처를 확인하고 있습니다…</small>:!preview?<div>
       {fileLabel&&<p>{fileLabel}</p>}
       {!!routes.length&&!manual&&!protectedRoute?<div className="plan-routes">
@@ -136,50 +150,58 @@ export function WeeklyHandoff({plan,next,client,lock,busy,fileLabel}:Pick<Contro
         <button type="button" className="collection-more" onClick={()=>change(true)}>다른 작성 링크 사용</button>
       </div>:<>
       {protectedRoute?<p>{protectedRoute.title} · {protectedRoute.name}</p>:
-      <label>{label}에서 받은 전용 작성 링크
-        <input autoComplete="off" spellCheck={false} aria-label="전용 작성 링크" value={link}
-          placeholder="요청 메일이나 담당자가 보낸 링크 붙여넣기" onChange={e=>{
-            setLink(e.target.value);setPassword("");protect(false);fail("");
+      <label>{label}에서 받은 전용 작성 링크를 붙여 넣으세요
+        <input autoFocus autoComplete="off" spellCheck={false} aria-label="전용 작성 링크" value={link}
+          placeholder="요청 메일이나 총괄자가 보낸 링크" onChange={e=>{
+            const url=e.target.value;
+            setLink(url);setPassword("");protect(false);fail("");
+            if(invitation(url))void send("",{url,secret:""});
           }}/>
+        <small>받는 곳을 확인한 뒤 직접 제출하세요.</small>
       </label>}
       {protectedLink&&<label>링크 암호
-        <input type="password" autoComplete="off" aria-label="링크 암호" value={password}
+        <input autoFocus type="password" autoComplete="off" aria-label="링크 암호" value={password}
+          onKeyDown={e=>{if(e.key==="Enter"&&password){e.preventDefault();void send(inputRoute);}}}
           onChange={e=>{setPassword(e.target.value);fail("");}}/>
       </label>}
-      {!protectedRoute&&<>
-      <label className="plan-remember">
-        <input type="checkbox" checked={remember} onChange={e=>keep(e.target.checked)}/>다음 주에도 이 제출처 사용
-      </label>
-      {remember&&<small>제출하면 총괄자에게 내 이름과 이메일이 표시됩니다. 총괄자가 한 번 확인하면 매주 이 제출처가 연결됩니다.</small>}
-      </>}
       <div className="weekly-line">
-        <button type="button" className="secondary" disabled={(!protectedRoute&&!link.trim())||(protectedLink&&!password)}
-          onClick={()=>void send(protectedRoute?route:"")}>{checking?"확인 중…":"제출처 확인"}</button>
+        {(protectedLink||link.trim())&&<button type="button" className="secondary" disabled={protectedLink&&!password}
+          onClick={()=>void send(inputRoute)}>{checking?"확인 중…":"제출처 확인"}</button>}
         {!!routes.length&&<button type="button" className="collection-more" onClick={()=>change(false)}>연결한 제출처 보기</button>}
       </div>
       </>}
     </div>:<>
-      <b>{preview.title} · {preview.name}</b>
-      <small>총괄 {preview.manager} · 제출 기한 {preview.deadline}</small>
-      <small>계획 기간 {preview.start} ~ {preview.end}</small>
-      <div className="plan-handoff-file">{preview.file} · v{preview.number} · {plan.edited?"수정한 저장본":"초안"}</div>
+      <div className="plan-handoff-file">
+        <b>{preview.sent?"제출처":"제출 전 확인"} · {preview.title} · {preview.name}</b>
+        <small>총괄 {preview.manager} · 제출 기한 {preview.deadline}</small>
+        <small>계획 기간 {preview.start} ~ {preview.end}</small>
+        <div><Icon name="file" size={16}/>{preview.file} · v{preview.number}</div>
+      </div>
       {!!preview.issues.length&&<><b>보완 필요</b><Issues items={preview.issues}/></>}
-      {preview.sent?<div role="status">
-        <b>{preview.same?"이미 제출한 저장본입니다.":preview.previous?"수정 제출 완료":"제출 완료"}</b>
-        {preview.time&&<small>{stamp(preview.time)}</small>}
-        <small>{preview.review?"보완 필요로 접수했습니다. 수정 후 다시 제출하세요.":
-          "이후 편집한 내용은 수정 제출할 때 반영됩니다."}</small>
-        {preview.route==="pending"&&<small>연결 요청 중 · 총괄자가 허용하면 매주 이 제출처가 표시됩니다.</small>}
-        {preview.route==="active"&&<small>제출처 연결됨 · 주간업무보고의 연결 관리에서 해제할 수 있습니다.</small>}
+      {preview.sent?<div role="status" className="handoff-receipt" data-review={preview.review}>
+        <b><Icon name="check" size={18}/>{preview.review?"접수 완료 · 보완 필요":preview.same?"이미 제출한 저장본입니다.":preview.previous?"수정 제출 완료":"제출 완료"}
+          {preview.time&&<small>{stamp(preview.time)}</small>}</b>
+        <small>{preview.review?"표시된 부분을 고쳐 저장한 뒤 수정 제출하세요.":
+          "이후에 고친 내용은 수정 제출할 때 반영됩니다."}</small>
+        {preview.route==="pending"&&<small>다음 주 연결 요청 중 · 총괄자가 허용하면 링크 없이 제출할 수 있습니다.</small>}
+        {preview.route==="active"&&<small>다음 주에도 ‘이번 주 할 일’에서 바로 제출할 수 있습니다.</small>}
         <button type="button" className="collection-more" onClick={()=>change(routes.length<2)}>다른 제출처에 보내기</button>
       </div>:<>
-        <small>이 HWPX 한 개만 전달합니다. 총괄자가 열어보고 AI로 {label} 계획을 작성할 때 사용할 수 있습니다.</small>
-        {!!preview.issues.length?<small>보완 필요로 접수하며 기존 반영본은 유지합니다.</small>:
-          preview.previous&&<small>기존 제출 이력을 남기고 이 저장본을 반영합니다.</small>}
-        {!route&&remember&&<small>총괄자에게 다음 주부터 사용할 제출처 연결도 요청합니다.</small>}
+        <small>이 한글 파일만 전달합니다. 총괄자는 AI로 {label} 계획을 작성할 때 사용할 수 있습니다.</small>
+        {!!preview.issues.length?<small>보완 필요로 접수합니다.{preview.previous&&" 이전에 반영한 문서는 유지합니다."}</small>:
+          preview.previous&&<small>수정 제출하면 이 파일로 바뀌며 이전 제출본도 남습니다.</small>}
+        {!route&&<div className="handoff-repeat">
+          <label className="plan-remember">
+            <input type="checkbox" checked={remember} onChange={e=>{
+              const reuse=e.target.checked;
+              keep(reuse);void send("",{reuse});
+            }}/>다음 주에도 이 제출처 사용
+          </label>
+          {remember&&<small>제출할 때 내 이름과 이메일로 연결을 요청합니다. 총괄자가 허용하면 다음 주부터 링크가 필요 없습니다.</small>}
+        </div>}
         <div className="weekly-line">
-          <button type="button" className="primary" onClick={()=>void send(route)}>
-            {checking?"제출 중…":preview.previous?"수정 제출":"제출하기"}
+          <button type="button" className="primary" onClick={()=>void send(route,{confirm:true})}>
+            {checking==="confirm"?"제출 중…":checking?"확인 중…":preview.previous?"수정 제출":"제출하기"}
           </button>
           <button type="button" className="collection-more" onClick={()=>change(routes.length<2)}>제출처 변경</button>
         </div>

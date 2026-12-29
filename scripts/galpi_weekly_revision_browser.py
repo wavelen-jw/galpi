@@ -10,6 +10,7 @@ from playwright.sync_api import expect
 from galpi import collection, collection_weekly, weekly_plan, weekly_revision
 from galpi.backend.store import dump
 from galpi_collection_browser import _rendered
+from galpi_weekly_ui import calendar
 from galpi_panel_browser import btn
 from galpi_weekly_chain_browser import (
     BASE, LABELS, NAMES, PERIOD, STEPS, UNITS, ChainTrialModel, _compose, _download, _examples,
@@ -90,7 +91,7 @@ def _edit_department(page, result, out):
 def _tasks(page, host):
     page.goto(host + "/")
     page.bring_to_front()
-    btn(page, "이번 주 할 일").click()
+    btn(page.locator("#chat-sidebar"), "주간업무보고").click()
     return page.get_by_role("dialog", name="자료 취합", exact=True)
 
 
@@ -140,6 +141,7 @@ def _review(page, host, step, out, model, previous, current, *, conflict=False):
 
 def _kept_previous(page, step, out, bridge, before):
     panel = _weekly(page)
+    calendar(panel)
     btn(panel, "2027-01-04 회차 열기").click()
     btn(panel, LABELS[step] + " 주간계획 작성").click()
     history = panel.locator(".weekly-plan-history .collection-job")

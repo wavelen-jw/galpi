@@ -1,0 +1,11 @@
+.plan-handoff .plan-handoff-file {margin-top:0}
+.plan-handoff-file>div,.handoff-receipt>b {display:flex;align-items:center;gap:7px}
+.plan-handoff-file>div {margin-top:7px;padding-top:7px;border-top:1px solid var(--line)}
+.plan-handoff .handoff-repeat {margin-top:10px}
+.plan-handoff .handoff-repeat label {margin:0;cursor:pointer}
+.plan-handoff .handoff-repeat small {margin-left:24px}
+.plan-handoff label small,.handoff-receipt small {font-weight:400}
+.handoff-receipt>b {flex-wrap:wrap;color:var(--strong);margin-bottom:3px}
+.handoff-receipt[data-review=true]>b {color:var(--bad)}
+.plan-handoff .weekly-line:empty {display:none}
+.plan-handoff svg {flex:none}

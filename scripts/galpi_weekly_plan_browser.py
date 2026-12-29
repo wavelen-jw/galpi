@@ -120,16 +120,14 @@ def verify_weekly_plan(browser, host, code, site, out):
     def shot(label):
         page.screenshot(path=out/(label + ".png"))
 
-    def enter():
-        btn(page, "자료 취합").click()
-        panel = page.get_by_role("dialog", name="자료 취합", exact=True)
-        btn(panel, "주간업무보고").click()
-        btn(panel, "다음 주 계획 작성").click()
-        return panel
+    panel = page.get_by_role("dialog", name="자료 취합", exact=True)
+    shortcut = page.locator("#chat-sidebar .weekly-shortcut")
 
     with patch.object(collection_weekly, "today", lambda: date.fromisoformat(PERIOD["today"])):
         page.set_viewport_size({"width": 1440, "height": 1000})
-        btn(page, "업무공간").click()
+        shortcut.click()
+        btn(panel, "내 다음 주 계획 작성").click()
+        btn(panel, "업무공간 열기").click()
         if model.live:
             folder(page, "문화행사", {DECOY: decoy})
         else:
@@ -157,11 +155,9 @@ def verify_weekly_plan(browser, host, code, site, out):
             passed("transient office extraction overload retried after Retry-After, no manual interaction")
         folder(page, SPACE, files)
         shot("01-workspace")
-        page.keyboard.press("Escape")
-        passed("fresh account, two workspaces, four HWPX uploads via browser")
-
-        panel = enter()
-        panel.get_by_label("내 업무공간", exact=True).select_option(label=SPACE)
+        btn(page, "주간계획으로 돌아가기").click()
+        expect(panel.get_by_label("내 업무공간", exact=True).locator("option:checked")).to_have_text(SPACE)
+        passed("fresh account, two workspaces, four HWPX uploads and return to selected workspace")
         prior = panel.get_by_label("지난주 계획", exact=True)
         expect(prior.locator("option:checked")).to_have_text(BASE)
         passed("previous plan automatically selected for the chosen workspace")
@@ -254,9 +250,8 @@ def verify_weekly_plan(browser, host, code, site, out):
         shot("07-reopened")
         passed("v2 manual text persisted after reload and fresh open from workspace")
         page.reload()
-        panel = enter()
-        panel.get_by_label("내 업무공간", exact=True).select_option(label=SPACE)
-        panel.locator(".weekly-plan-history button").filter(has_text=name).click()
+        shortcut.click()
+        btn(panel.locator('.weekly-task[data-kind="saved"]'), "저장본 열기").click()
         expect(result).to_contain_text("수정한 주간업무계획")
         with page.expect_download() as download:
             btn(result, "HWPX 다운로드").click()

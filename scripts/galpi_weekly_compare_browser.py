@@ -13,6 +13,7 @@ from galpi import collection, collection_weekly, works_auth
 from galpi_collection_browser import _document, _rendered
 from galpi_collection_mail_browser import MANAGER, _ready_results, _worker
 from galpi_collection_review_browser import _native
+from galpi_weekly_ui import calendar
 from galpi_panel_browser import btn
 from galpi_test_works import WorksLab
 from galpi_weekly_browser import DEPARTMENTS, TITLE
@@ -176,13 +177,13 @@ def verify_weekly_compare(browser, host, code, site, out):
 
         started = time.monotonic()
         btn(panel, "주간업무보고").click()
-        btn(panel, "새 한글 서식으로 요청하기").click()
+        btn(panel, "담당자·부서에 제출 요청").click()
         with page.expect_file_chooser() as uploader:
             btn(panel, "기기에서 선택").click()
         uploader.value.set_files(dict(name=TITLE + ".hwpx", mimeType="application/hwp+zip", buffer=examples["form"]))
         roster = "기관명\t담당자\t이메일\n" + "\n".join(f"{d}\t담당\t{e}" for d, e in DEPARTMENTS)
         page.evaluate("value => navigator.clipboard.writeText(value)", roster)
-        panel.get_by_label("대상 기관", exact=True).focus()
+        panel.get_by_label("제출할 담당자·부서", exact=True).focus()
         page.keyboard.press("Control+v")
         btn(page.get_by_role("dialog", name="대상 기관 확인", exact=True), "명단 가져오기").click()
         panel.get_by_label("제출 기한", exact=True).fill("2027-03-05")
@@ -215,6 +216,7 @@ def verify_weekly_compare(browser, host, code, site, out):
         btn(page, "자료 취합").click()
         started = time.monotonic()
         btn(panel, "주간업무보고").click()
+        calendar(panel)
         btn(panel, SECOND + " 회차 열기").click()
         dispatch(SECOND, started)
         receive(SECOND, [(9201, 0, "it")], ["it"])

@@ -16,6 +16,7 @@ from galpi.onedit.weekly_plan import render
 from galpi_collection_browser import _rendered
 from galpi_collection_mail_browser import MANAGER, _ready_results, _worker
 from galpi_collection_review_browser import _native, _REOPEN
+from galpi_weekly_ui import calendar, more_plans
 from galpi_panel_browser import btn, find, title
 from galpi_test_works import WorksLab
 from galpi_weekly_department_model import CORRECTED, ORIGINAL
@@ -308,6 +309,7 @@ def verify_weekly_department(browser, host, code, site, out, *, level):
         page.reload()
         btn(page, "자료 취합").click()
         btn(panel, "주간업무보고").click()
+        calendar(panel)
         btn(panel, WEEK + " 회차 열기").click()
         expect(tally).to_have_text("3/3")
 
@@ -316,13 +318,13 @@ def verify_weekly_department(browser, host, code, site, out, *, level):
 
     with patch.object(collection_weekly, "today", today), patch.object(collection, "today", today):
         btn(panel, "주간업무보고").click()
-        btn(panel, "새 한글 서식으로 요청하기").click()
+        btn(panel, "담당자·부서에 제출 요청").click()
         with page.expect_file_chooser() as uploader:
             btn(panel, "기기에서 선택").click()
         uploader.value.set_files(dict(name=plan_title + ".hwpx", mimeType="application/hwp+zip", buffer=files["form"]))
         roster = "기관명\t담당자\t이메일\n" + "\n".join(f"{d}\t담당\t{e}" for d, e in recipients)
         page.evaluate("value => navigator.clipboard.writeText(value)", roster)
-        panel.get_by_label("대상 기관", exact=True).focus()
+        panel.get_by_label("제출할 담당자·부서", exact=True).focus()
         page.keyboard.press("Control+v")
         btn(page.get_by_role("dialog", name="대상 기관 확인", exact=True), "명단 가져오기").click()
         panel.get_by_label("제출 기한", exact=True).fill(today().isoformat())
@@ -377,6 +379,7 @@ def verify_weekly_department(browser, host, code, site, out, *, level):
         btn(peer, "자료 취합").click()
         other = peer.get_by_role("dialog", name="자료 취합", exact=True)
         btn(other, "주간업무보고").click()
+        calendar(other)
         btn(other, WEEK + " 회차 열기").click()
         receive(peer, True)
         _ready_results(other.locator(".collection-board"), "3/3")
@@ -428,6 +431,7 @@ def verify_weekly_department(browser, host, code, site, out, *, level):
             page.keyboard.press("Escape")
             btn(page, "자료 취합").click()
             btn(panel, "주간업무보고").click()
+            more_plans(panel)
             btn(panel, start).click()
             department.get_by_label("자료 선택", exact=True).select_option(label="별도 취합")
             consent = department.get_by_role("checkbox", name="제출 자료 전문 전송에 동의합니다.")
@@ -499,6 +503,7 @@ def _handoff(page, panel, board, composer, result, model, files, reopen, out, le
     page.keyboard.press("Escape")
     btn(page, "자료 취합").click()
     btn(panel, "주간업무보고").click()
+    more_plans(panel)
     btn(panel, LEVELS[level][0] + " 주간계획 작성").click()
     composer.get_by_label("자료 선택", exact=True).select_option(label=workspace)
     composer.get_by_role("checkbox", name=re.compile(source_unit + ".hwpx")).check()

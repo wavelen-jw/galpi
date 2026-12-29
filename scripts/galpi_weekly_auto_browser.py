@@ -40,7 +40,7 @@ class AutoTrialModel(RepeatTrialModel):
 def _schedule(page, host, out):
     page.goto(host + "/")
     panel = _weekly(page)
-    btn(panel, "다음 주 계획 작성").click()
+    btn(panel, "내 다음 주 계획 작성").click()
     panel.get_by_label("내 업무공간", exact=True).select_option(label=SPACE)
     panel.get_by_label("지난주 계획", exact=True).select_option(label=BASE)
     files = panel.locator(".plan-files")
@@ -103,7 +103,7 @@ def _check_counts(site, model, count):
 
 def _task(page, host):
     page.goto(host + "/")
-    btn(page, "이번 주 할 일").click()
+    btn(page.locator("#chat-sidebar"), "주간업무보고").click()
     card = page.locator('.weekly-task[data-kind="schedule"]')
     expect(card).to_have_count(1)
     return card

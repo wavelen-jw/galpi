@@ -12,10 +12,10 @@ const levels={
   agency:{label:"기관",unit:"국",next:undefined,icon:"book",hint:"국별 계획을 기관장 보고용으로 정리"}
 } as const;
 export type PlanLevel=keyof typeof levels;
-type Options={spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string;level?:PlanLevel}[]};
+type Options={start:string;spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string;level?:PlanLevel}[]};
 type Material={id:string;target:string;name:string;unit?:string;allowed:boolean;reason:string;time:number;applied:string};
 export type Draft=Plan&{revision?:Revision;title:string;units?:Record<string,string>;current:boolean;names:string[];changed:string[]};
-type Scope={model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[];automation?:Automation};
+type Scope={level:PlanLevel;model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[];automation?:Automation};
 type Props=Controls&{
   level:PlanLevel;home:()=>void;job?:string;editions?:string;
   initialSpace?:string;initialPlan?:string;fromHome?:boolean;reviewChanges?:boolean;setup?:boolean;
@@ -43,6 +43,7 @@ export function DepartmentStart({open,busy,preferred}:{open:(level:PlanLevel)=>v
 export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpace,initialPlan,fromHome,reviewChanges,setup,...controls}:Props){
   const [level,setLevel]=useState(initialLevel);
   const [scheduling,edit]=useState(!!setup);
+  const openingSchedule=useRef(!!setup);
   const [message,status]=useState("");
   const {label,unit}=levels[level];
   const {client,busy,actions}=controls;
@@ -68,12 +69,17 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
     request(client,optionsPath).then((data:Options)=>{
       if(!active)return;
       list(data);
-      if(data.rounds.length+data.spaces.length===1){
-        choose(data.rounds.length?"job="+data.rounds[0].id:"workspace="+data.spaces[0].id);
-      }
+      // A single matching current round is a suggestion only. Keep explicit
+      // choices, including a workspace, through refreshes and level changes.
+      const current=data.rounds.filter(r=>Date.parse(data.start)-Date.parse(r.week)===7*86400000);
+      const matches=current.filter(r=>r.level===level);
+      const suggested=matches.length===1?matches[0]:
+        current.length===1&&!current[0].level&&!data.spaces.length?current[0]:undefined;
+      choose(last=>last||(suggested?"job="+suggested.id:
+        !data.rounds.length&&data.spaces.length===1?"workspace="+data.spaces[0].id:""));
     }).catch(e=>{if(active)fail(failure(e));});
     return ()=>{active=false;};
-  },[client,job,optionsPath,refreshId]);
+  },[client,job,optionsPath,refreshId,level]);
   useEffect(()=>{
     if(!query||busy)return;
     let active=true,pending=false;
@@ -82,7 +88,15 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
       pending=true;
       try{
         const next:Scope=await request(client,path+query);
-        if(active){setScope(next);fail("");}
+        if(!active)return;
+        if(openingSchedule.current){
+          openingSchedule.current=false;
+          // The collection may not yet have a receipt indicating its unit.
+          if(next.automation?.enabled&&next.automation.level!==next.level){
+            setLevel(next.automation.level);return;
+          }
+        }
+        setScope(next);fail("");
       }catch(e){if(active)fail(failure(e));}
       finally{pending=false;}
     }
@@ -93,6 +107,7 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
   },[client,query,job,editions,refreshId,busy]);
 
+  const switching=!!scope&&scope.level!==level;
   const plan=scope?.plans.find(p=>p.source===source);
   const latest=scope?.plans[0];
   const automation=scope?.automation;
@@ -116,12 +131,18 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
     setScope({...scope,plans:[item,...scope.plans.filter(p=>p.source!==item.source)]});
     view(item);controls.refresh();
   }
+  const schedule=scope&&round&&automation&&<ManagerSchedule key={round+automation.expected} {...controls}
+    item={automation} job={round} model={scope.model} title={scope.title} version={scope.version} files={scope.files}
+    level={level} setLevel={setLevel} editing={scheduling}
+    edit={on=>{status("");edit(on);}} unavailable={!!error||switching} notice={message}
+    saved={msg=>{setScope(undefined);edit(false);status(msg);reload(n=>n+1);}}/>;
+  const available=options&&options.rounds.length+options.spaces.length;
   return <div className="panel-body weekly-reports weekly-plan department-plan" ref={body}>
     <div className="weekly-line">
       <button type="button" className="collection-back" disabled={busy} onClick={updating?()=>view(plan):plan?()=>view():home}>
         <Icon name="right" size={16}/>{updating&&plan?"저장본 보기":plan||updating?"작성 자료와 이력":job&&!fromHome?"제출 현황":"주간업무보고"}
       </button>
-      {!plan&&!updating&&<button className="collection-more" disabled={busy} onClick={()=>{select(choice);reload(n=>n+1);}}>
+      {!plan&&!updating&&!scheduling&&<button className="collection-more" disabled={busy} onClick={()=>{select(choice);reload(n=>n+1);}}>
         <Icon name="refresh" size={15}/>새로고침</button>}
     </div>
     {error&&<div role="alert">{error}</div>}
@@ -136,9 +157,10 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
       }}/>:
       plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,label,unit}} next={levels[level].next}
         reviewChanges={revision&&plan===latest?compare:undefined}/>:<>
-      <div className="weekly-line plan-heading"><h3>{label} 주간계획 작성</h3>{scope&&<span>{period(scope)}</span>}</div>
+      <div className="weekly-line plan-heading"><h3>{label} 주간계획 {scheduling?"자동 작성 예약":"작성"}</h3>
+        {!scheduling&&scope&&<span>{period(scope)}</span>}</div>
       <fieldset disabled={busy}>
-        {options&&!scheduling&&<label className="plan-select">자료 선택
+        {options&&!scheduling&&!!available&&<label className="plan-select">자료 선택
           <select aria-label="자료 선택" value={choice} onChange={e=>select(e.target.value)}>
             <option disabled value="">주간보고 회차 또는 업무공간 선택</option>
             {!!options.rounds.length&&<optgroup label="주간보고 반영본">
@@ -149,29 +171,28 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
             </optgroup>}
           </select>
         </label>}
-        {!choice&&options?<p>주간보고 회차나 {unit||"담당자"}별 계획을 한글 파일(HWPX)로 모아 둔 업무공간을 선택하세요.</p>:
-          !scope&&!error&&<p role="status">작성 자료를 확인하고 있습니다…</p>}
-        {scope&&round&&automation&&<ManagerSchedule key={round+automation.expected} {...controls}
-          item={automation} job={round} model={scope.model} title={scope.title} version={scope.version} files={scope.files}
-          level={level} setLevel={next=>{setScope(undefined);setLevel(next);}} editing={scheduling}
-          edit={on=>{status("");edit(on);}} unavailable={!!error} notice={message}
-          saved={msg=>{setScope(undefined);edit(false);status(msg);reload(n=>n+1);}}/>}
-        {!scheduling&&!pending&&(latest&&revision?<div className="weekly-line weekly-time">
+        {!choice&&options?<p>{available?
+          "취합한 주간보고나 "+(unit||"담당자")+"별 계획이 있는 업무공간을 선택하세요.":
+          "먼저 업무공간에 "+(unit||"담당자")+"별 계획을 한글 파일(HWPX)로 모아 주세요. 주간업무보고에서 새 취합을 시작할 수도 있습니다."}</p>:
+          (!scope||switching)&&!error&&<p role="status">작성 자료를 확인하고 있습니다…</p>}
+        {(scheduling||pending||!!message)&&schedule}
+        {!scheduling&&!switching&&!pending&&(latest&&revision?<div className="weekly-line weekly-time">
           <div><b>자료 변경 · {latest.changed.join(", ")}</b><small>저장본에서 바뀐 부분만 검토할 수 있습니다.</small></div>
           <button type="button" className="primary" disabled={!!error} onClick={compare}>변경 내용 확인</button>
         </div>:round&&!!latest?.changed.length&&<small>변경된 제출 자료를 확인하고 전체 계획을 다시 작성하세요.</small>)}
-        {scope&&!scheduling&&!!scope.plans.length&&<section className="weekly-plan-history">
-          <h4>{label} 주간계획 이력</h4>
-          {scope.plans.map(item=><button type="button" key={item.source} className="collection-job" onClick={()=>view(item)}>
-            <Icon name="file" size={17}/><span>{item.name}
+        {scope&&!scheduling&&!switching&&!!scope.plans.length&&<section className="weekly-plan-history">
+          <h4>저장한 {label} 계획</h4>
+          {scope.plans.map((item,i)=><button type="button" key={item.source} className="collection-job" onClick={()=>view(item)}>
+            <Icon name="file" size={17}/><span>{!i&&<b>최근 저장 · </b>}{item.name}
               <small>{item.revised?"변경본":item.edited?"수정한 저장본":"초안"} · {stamp(item.time)} · 자료 {item.names.length}개</small>
               {!item.current&&<small>{item.changed.length?"자료 변경 · "+item.changed.join(", "):"이전 주간계획"}</small>}
             </span><Icon name="right" size={16}/>
           </button>)}
         </section>}
-        {scope&&!scheduling&&!pending&&<Composer {...controls} key={level+choice+scope.version+scope.model} scope={scope} level={level}
+        {scope&&!scheduling&&!switching&&!pending&&<Composer {...controls} key={level+choice+scope.version+scope.model} scope={scope} level={level}
           job={round} workspace={workspace} unavailable={!!error} created={created}/>}
-        {!job&&(!choice||workspace)&&<button type="button" className="collection-more" onClick={()=>actions.library(workspace||undefined)}>
+        {!scheduling&&!pending&&!message&&schedule}
+        {!job&&(!choice||workspace)&&<button type="button" className="collection-more" onClick={()=>actions.library(workspace||undefined,level)}>
           <Icon name="folder" size={16}/>업무공간에서 자료 관리
         </button>}
       </fieldset>
@@ -195,7 +216,9 @@ function Composer({client,busy,lock,scope,job,workspace,created,unavailable,leve
   const inflight=useRef(false);
   const {model,files,plans}=scope;
   const selected=files.filter(f=>f.allowed&&(job||checked.has(f.id)));
-  const skipped=files.filter(f=>!f.allowed);
+  const allowed=files.filter(f=>f.allowed);
+  const previousUsed=selected.filter(f=>f.reason);
+  const skipped=files.length-allowed.length;
   const units=Object.fromEntries(selected.flatMap(f=>{
     const value=labels[f.id]?.trim();
     return value&&value!==f.unit?[[f.id,value]]:[];
@@ -221,16 +244,20 @@ function Composer({client,busy,lock,scope,job,workspace,created,unavailable,leve
   }
   return <>
     {previous?.revision&&<h4>전체 계획 다시 작성</h4>}
-    <label className="plan-select">문서 제목
-      <input aria-label="문서 제목" value={title} onChange={e=>{reset();name(e.target.value);}}/>
-    </label>
     {job?<section className="plan-files">
-      <b>작성에 사용할 반영본 {selected.length}/{files.length}개</b>
-      {!!selected.length&&<small>{selected.map(f=>f.reason?f.name+" ("+f.reason+")":f.name).join(", ")}</small>}
-      {skipped.map(f=><small key={f.target}>{f.name} · {f.reason||"AI 사용 제외"}</small>)}
-      {!selected.length&&<p>반영할 수 있는 {contributors} 제출본이 있어야 작성할 수 있습니다.</p>}
+      <details>
+        <summary>{contributors} 계획 {selected.length}/{files.length}건 사용{skipped>0&&" · "+skipped+"건 제외"}</summary>
+        {files.map(f=><small key={f.target}>{f.name} · {f.reason||"반영본 사용"}</small>)}
+      </details>
+      {!!previousUsed.length&&<small>보완 중인 {previousUsed.length}건은 이전 제출본으로 작성합니다.</small>}
+      {!selected.length&&<p>사용할 수 있는 {contributors} 계획이 들어오면 초안을 작성할 수 있습니다.</p>}
     </section>:<section className="plan-files">
-      <b>{contributors} 한글 파일 {selected.length}개 선택</b>
+      <div className="weekly-line">
+        <b>{contributors} 한글 파일 {selected.length}개 선택</b>
+        {allowed.length>1&&<button type="button" className="collection-more" onClick={()=>{
+          reset();pick(new Set(selected.length===allowed.length?[]:allowed.map(f=>f.id)));
+        }}>{selected.length===allowed.length?"전체 해제":"사용 가능한 파일 전체 선택"}</button>}
+      </div>
       {!files.length&&<p>{contributors} 계획을 HWPX로 추가해 주세요.</p>}
       {files.map(f=><label key={f.target}>
         <input type="checkbox" disabled={!f.allowed} checked={checked.has(f.id)} onChange={e=>{
@@ -241,6 +268,9 @@ function Composer({client,busy,lock,scope,job,workspace,created,unavailable,leve
         <span>{f.name}<small>{f.allowed?stamp(f.time):f.reason||"AI 사용 제외"}</small></span>
       </label>)}
     </section>}
+    {!!selected.length&&<label className="plan-select">문서 제목
+      <input aria-label="문서 제목" value={title} onChange={e=>{reset();name(e.target.value);}}/>
+    </label>}
     {unit&&!!selected.length&&<details className="plan-units">
       <summary>{unit} 이름 확인</summary>
       <small>문서에 표시할 {unit} 이름을 고칠 수 있습니다. 비워 두면 제안한 이름을 쓰고, 제안이 없으면 생략합니다. 고친 이름은 AI에 따로 보내지 않습니다.</small>
@@ -266,9 +296,9 @@ function Composer({client,busy,lock,scope,job,workspace,created,unavailable,leve
       <PlanQuestions questions={review}/>
     </section>}
     {error&&<div role="alert">{error}</div>}
-    {busy&&inflight.current?<p role="status">{unit?contributors+" 계획에서 공동 업무와 주요 일정을 정리하고 있습니다…":"중복된 업무와 서로 다른 일정을 확인하고 한글 초안을 작성하고 있습니다…"}</p>:
+    {!!selected.length&&(busy&&inflight.current?<p role="status">{unit?contributors+" 계획에서 공동 업무와 주요 일정을 정리하고 있습니다…":"중복된 업무와 서로 다른 일정을 확인하고 한글 초안을 작성하고 있습니다…"}</p>:
       <small className="plan-private"><Icon name="lock" size={14}/>
-        {plans.length?"직접 수정한 내용은 이전 파일에 남습니다. ":""}내 문서로 새로 저장하며 자동 공유·제출하지 않습니다.
-      </small>}
+        {plans.length?"이전 파일도 보관합니다. ":""}초안은 내 문서에 저장됩니다.{level!=="agency"&&" 검토 후 "+(level==="department"?"국":"기관")+"에 직접 제출하세요."}
+      </small>)}
   </>;
 }

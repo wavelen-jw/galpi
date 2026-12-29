@@ -116,11 +116,11 @@ class ManagerTrialModel(ChainTrialModel):
 
 def _staff_board(page, form):
     panel = _weekly(page)
-    btn(panel, "새 한글 서식으로 요청하기").click()
+    btn(panel, "담당자·부서에 제출 요청").click()
     with page.expect_file_chooser() as chooser:
         btn(panel, "기기에서 선택").click()
     chooser.value.set_files(dict(name=UNITS[1] + " 주간업무계획.hwpx", mimeType="application/hwp+zip", buffer=form))
-    panel.get_by_label("대상 기관", exact=True).fill("\n".join(STAFF))
+    panel.get_by_label("제출할 담당자·부서", exact=True).fill("\n".join(STAFF))
     panel.get_by_label("제출 기한", exact=True).fill(PERIOD["today"])
     btn(panel, "주간보고 시작").click()
     expect(panel.locator(".collection-board .collection-total")).to_have_text("0/3", timeout=90000)
@@ -137,10 +137,23 @@ def _configure(page, host, step, out):
     box.get_by_label("예약 요일", exact=True).select_option("3")
     box.get_by_label("예약 시각", exact=True).fill("11:00")
     expect(btn(box, "예약 저장")).to_be_disabled()
-    box.get_by_role("checkbox", name="매주 제출 자료의 전문 전송에 동의합니다.", exact=True).check()
+    consent = box.get_by_role("checkbox", name="매주 제출 자료의 전문 전송에 동의합니다.", exact=True)
+    consent.check()
+    box.get_by_label("예약 시각", exact=True).fill("11:30")
+    expect(consent).not_to_be_checked()
+    box.get_by_label("예약 시각", exact=True).fill("11:00")
+    expect(btn(box, "예약 저장")).to_be_disabled()
+    consent.check()
     page.screenshot(path=out / (STEPS[step] + "-schedule.png"))
     btn(box, "예약 저장").click()
     expect(box).to_contain_text("예약을 저장했습니다.")
+    # No receipt exists yet to infer the unit. Reopening from the board must
+    # restore the saved level without consenting to any changes.
+    btn(_tasks(page, host), "제출 현황").click()
+    btn(page.locator(".collection-board"), "주간계획 자동 작성 예약").click()
+    expect(box).to_have_attribute("data-level", STEPS[step])
+    expect(box.get_by_label("예약 시각", exact=True)).to_have_value("11:00")
+    expect(consent).not_to_be_checked()
     page.goto("about:blank")
 
 

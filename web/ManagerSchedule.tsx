@@ -5,6 +5,7 @@ import {days,ScheduleTime} from "./WeeklySchedule";
 import {destinations} from "./WeeklyHandoff";
 import {PlanQuestions,type Plan,type Controls} from "./WeeklyPlan";
 import type {PlanLevel} from "./DepartmentPlan";
+import "./weeklyManager.css";
 
 const states={
   off:"예약 안 함",waiting:"초안 예약됨",pending:"새 제출 자료 확인 중",writing:"초안 작성 중",
@@ -26,7 +27,9 @@ export function ManagerStatus({item}:{item:Automation}){
       {states[item.state]} · 매주 {days[item.weekday]} {item.time} (한국 시간)
     </small>
     {item.state==="ready"&&item.totalTasks!==undefined&&<small>
-      주요 업무 {item.totalTasks}건 · {item.level==="department"?"중복 통합":"공동 업무"} {item.merged}건 · 확인 필요 {item.check}건
+      주요 업무 {item.totalTasks}건
+      {!!item.merged&&" · "+(item.level==="department"?"중복 통합":"공동 업무")+" "+item.merged+"건"}
+      {!!item.check&&" · 확인 필요 "+item.check+"건"}
     </small>}
     {item.problem&&<small>{item.problem}</small>}
   </>;
@@ -49,13 +52,20 @@ export function ManagerSchedule({client,busy,lock,item,level,setLevel,job,model,
   const [error,fail]=useState("");
   const pending=useRef(false);
   const form=useRef<HTMLElement>(null);
+  const original=useRef(level);
   const scope=JSON.stringify([item.expected,version,job,level,model,weekday,time,early,updates]);
   useEffect(()=>agree(""),[scope]);
   useEffect(()=>{if(editing)form.current?.scrollIntoView({block:"nearest"});},[editing]);
   const valid=!!model&&!!time&&!unavailable;
   const different=item.enabled&&item.level!==level;
   const count=files.filter(f=>f.allowed).length;
+  const changed=item.weekday!==weekday||item.time!==time||item.early!==early||item.updates!==updates;
+  const retry=!different&&item.state==="failed"&&<button type="button" className="secondary"
+    disabled={unavailable||changed} onClick={()=>void send("retry")}>다시 시도</button>;
+  const remove=item.enabled&&<button type="button" className="collection-more" disabled={unavailable}
+    onClick={()=>void send("remove")}>예약 해제</button>;
   function toggle(on:boolean){
+    if(!on)setLevel(original.current);
     day(item.weekday);at(item.time);advance(item.early);track(item.updates);
     agree("");fail("");edit(on);
   }
@@ -75,8 +85,13 @@ export function ManagerSchedule({client,busy,lock,item,level,setLevel,job,model,
   return <section ref={form} className="plan-schedule" data-kind="manager" data-level={level} aria-label="취합 초안 예약">
     {notice&&!editing&&!error&&<div role="status">{notice}</div>}
     {editing?<>
-      <b>‘{title}’의 제출 자료로 매주 초안을 준비합니다</b>
-      <label className="manager-level">작성 단위
+      <div className="weekly-line"><b>{title}</b>{remove}</div>
+      {item.enabled&&item.problem&&<>
+        <ManagerStatus item={item}/>
+        {!different&&item.questions&&<PlanQuestions questions={item.questions}/>}
+        {retry}
+      </>}
+      <label className="manager-level">어떤 계획을 만들까요?
         <select aria-label="작성 단위" value={level} onChange={e=>setLevel(e.target.value as PlanLevel)}>
           <option value="department">담당자별 계획 → 과 계획</option>
           <option value="bureau">과별 계획 → 국 계획</option>
@@ -85,19 +100,22 @@ export function ManagerSchedule({client,busy,lock,item,level,setLevel,job,model,
       </label>
       {different&&<small>저장하면 기존 {destinations[item.level]} 계획 예약이 {destinations[level]} 계획 예약으로 바뀝니다.</small>}
       <ScheduleTime weekday={weekday} day={day} time={time} at={at}/>
-      <label><input type="checkbox" checked={early} onChange={e=>advance(e.target.checked)}/>
-        모두 제출하면 예약 시각 전에 작성</label>
-      <label><input type="checkbox" checked={updates} onChange={e=>track(e.target.checked)}/>
-        추가·수정 제출 시 변경안도 자동 준비</label>
+      <details className="manager-options">
+        <summary>{early?"모두 제출하면 미리 작성":"예약 시각부터 작성"} · {updates?"추가·정정 시 변경안 준비":"초안만 작성"}</summary>
+        <label><input type="checkbox" checked={early} onChange={e=>advance(e.target.checked)}/>
+          모두 제출하면 예약 시각 전에 작성</label>
+        <label><input type="checkbox" checked={updates} onChange={e=>track(e.target.checked)}/>
+          추가·수정 제출 시 변경안도 자동 준비</label>
+      </details>
       <details>
-        <summary>취합 대상 {files.length}{level==="department"?"명":"곳"} · 이 회차에서 사용 가능한 제출본 {count}건</summary>
+        <summary>대상 {files.length}{level==="department"?"명":"곳"} · 현재 제출본 {count}건 사용</summary>
         <ul>{files.map((file,i)=><li key={i}>{file.name}{file.reason&&" · "+file.reason}</li>)}</ul>
       </details>
       {!model?<small>현재 AI를 사용할 수 없습니다.</small>:<>
-        <small>이번 주와 이후 같은 명단으로 진행하는 회차마다 {model}에 반영된 제출본의 본문·표 전문과 계획 기간을 보냅니다. 개인정보가 포함될 수 있습니다.</small>
-        {updates&&<small>자료가 바뀌면 기존 초안도 검토합니다. 변경된 제출처의 이전 반영본과 현재 반영본 전체, AI 원고를 보냅니다. 직접 고친 문장은 갈피 안에서 비교합니다.</small>}
+        <small>매주 같은 명단의 제출본 본문·표 전문과 계획 기간을 {model}에 보냅니다. 개인정보가 포함될 수 있습니다.</small>
+        {updates&&<small>변경안에는 현재 반영본 전체와 정정 전 제출본, AI 초안을 보냅니다. 직접 고친 문장은 갈피에서 비교합니다.</small>}
       </>}
-      <small>예약 시각이 지나면 제출된 자료로 바로 준비합니다. 변경안 저장과 상위 제출은 직접 합니다.</small>
+      <small>예약 시각이 지나면 받은 자료로 바로 작성합니다.{updates&&" 변경안은 검토 후 저장하세요."}{level!=="agency"&&" 상위 제출은 직접 합니다."}</small>
       <label><input type="checkbox" checked={consent===scope} disabled={!valid}
         onChange={e=>agree(e.target.checked?scope:"")}/>매주 제출 자료의 전문 전송에 동의합니다.</label>
       <div className="weekly-line">
@@ -111,9 +129,8 @@ export function ManagerSchedule({client,busy,lock,item,level,setLevel,job,model,
       {!different&&item.questions&&<PlanQuestions questions={item.questions}/>}
       <div className="weekly-line">
         <button type="button" className="secondary" onClick={()=>toggle(true)}>예약 변경</button>
-        {!different&&item.state==="failed"&&<button type="button" className="secondary" disabled={unavailable}
-          onClick={()=>void send("retry")}>다시 시도</button>}
-        <button type="button" className="collection-more" disabled={unavailable} onClick={()=>void send("remove")}>예약 해제</button>
+        {retry}
+        {remove}
       </div>
     </>:<button type="button" className="secondary" onClick={()=>toggle(true)}>자동 작성 예약</button>}
     {error&&<div role="alert">{error}</div>}

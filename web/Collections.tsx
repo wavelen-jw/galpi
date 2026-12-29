@@ -30,7 +30,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {weekly?:{series:string;week:string;time:string;level?:PlanLevel};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-export type Props={weekly?:boolean;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={weekly?:boolean;resumePlan?:import("./WeeklyTasks").PlanEntry;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -53,6 +53,8 @@ export function Collections(props:Props){
   const [creating,create]=useState<Start>();
   const [generation,reset]=useState(0);
   const [weekly,showWeekly]=useState(!!props.weekly);
+  const [resumePlan,consumed]=useState(props.resumePlan);
+  useEffect(()=>consumed(undefined),[]);
   const [period,startWeek]=useState("");
   const [weeklyDraft]=useState(()=>collectionDrafts());
   const draft=weekly?weeklyDraft:creating==="hwpx"?props.drafts.file:props.drafts.mail;
@@ -127,7 +129,7 @@ export function Collections(props:Props){
     {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
       creating?<Create weeklyToday={weekly?period:undefined} key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{if(creating!=="previous"&&(!entry||chatStep!=="form"))draft.save();props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
-      weekly?<><WeeklyReports client={props.client} planActions={props.planActions} refresh={props.refresh} home={()=>showWeekly(false)} jobs={jobs} busy={loading} lock={lock}
+      weekly?<><WeeklyReports initialPlan={resumePlan} client={props.client} planActions={props.planActions} refresh={props.refresh} home={()=>showWeekly(false)} jobs={jobs} busy={loading} lock={lock}
         visit={id=>void visit(id,"board")} create={(day,reuse)=>{startWeek(day);create(reuse?"previous":"hwpx");}}/>
         {error&&<div role="alert">{error}</div>}</>:
       <div className="panel-body collection-jobs">
@@ -206,6 +208,8 @@ function reportWarnings(board:Board,mailbox:Mailbox,stale:boolean,held:number){
 function Dashboard({composer,client,editReport,planActions,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
   const [level,compose]=useState<PlanLevel>();
+  const [schedule,setup]=useState(false);
+  const results=useRef<HTMLDivElement>(null);
   const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":entry==="waiting"?"waiting":entry==="review"?"review":"all");
   const [query,search]=useState("");
   const controls=useRef<HTMLDivElement>(null);
@@ -293,7 +297,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
       await navigator.clipboard.writeText(text);
       say(names?rows.length+"곳의 기관명만 복사했습니다.":typeof kind==="string"?
         "링크 "+linked.length+"개를 복사했습니다. 기관별로 해당 링크만 보내세요.":
-        kind.name+" 링크를 복사했습니다. 해당 기관에 직접 전달하세요.");
+        kind.name+" 링크를 복사했습니다. "+(board.weekly?"해당 담당자에게 직접 전달하세요.":"해당 기관에 직접 전달하세요."));
     }catch{copyByHand({text,label:names?"기관명":"작성 링크"});}
   }
   async function change(t:Target,action:"retry"|"reissue"|"stop"|"protect",password?:string){
@@ -424,14 +428,24 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
     {!stale&&board.delayed>0&&<div role="alert">{board.delayed}곳의 작성 상태를 확인 중입니다. 제출 이력은 그대로 유지됩니다.</div>}
     {stale&&<div role="alert">갱신이 지연되어 마지막으로 확인한 현황을 표시합니다. 자동으로 다시 시도합니다.</div>}
   </>;
+  const outputs=<>
+    {board.weekly&&<WeeklyComparison board={board} client={client} view={view} stale={stale} busy={busy}/>}
+    {(!loadingMail||settings)&&<div className="collection-results">
+      <CollectionReport question={entry==="analysis"?composer?.text:undefined} editCopy={editReport?async item=>{
+        const data=await request(client,path+"/files/"+item.source+"/download");
+        await editReport(new File([data],board.title+"_종합보고서_사본.hwpx"));
+      }:undefined} dialog={reportMode} show={showReport} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
+      <Aggregate board={board} identified={identified} busy={busy} act={mailAction} view={view} save={save}/>
+    </div>}
+  </>;
   if(level&&planActions&&board.weekly)return <DepartmentPlan level={level} client={client} actions={planActions}
     job={board.id} editions={JSON.stringify(board.targets.map(t=>[t.id,t.applied,applied(t)?.source,t.review]))}
-    home={()=>compose(undefined)} busy={busy} lock={lock} refresh={refresh}/>;
+    setup={schedule} home={()=>{setup(false);compose(undefined);}} busy={busy} lock={lock} refresh={refresh}/>;
   return <div className="panel-body collection-board">
     <div className="collection-overview">
       <Back home={home} disabled={busy}/>
       <div><h3>{board.title}</h3><span>제출 기한 {board.deadline}{board.weekly&&" "+board.weekly.time+" · 주간업무보고"}</span></div>
-      {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> 기관 반영</div>}
+      {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> {board.weekly?"제출 반영":"기관 반영"}</div>}
     </div>
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
     {board.closed&&<div className="collection-notice" role="status">취합 마감 · {hhmm.format(board.closed.time*1000)} 기준 · 제출과 회신 확인이 중지됐습니다.</div>}
@@ -442,15 +456,18 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
-    {board.weekly&&planActions&&<DepartmentStart busy={busy} open={compose} preferred={board.weekly.level}/>}
-    {board.weekly&&<WeeklyComparison board={board} client={client} view={view} stale={stale} busy={busy}/>}
-    {(!loadingMail||settings)&&<div className="collection-results">
-      <CollectionReport question={entry==="analysis"?composer?.text:undefined} editCopy={editReport?async item=>{
-        const data=await request(client,path+"/files/"+item.source+"/download");
-        await editReport(new File([data],board.title+"_종합보고서_사본.hwpx"));
-      }:undefined} dialog={reportMode} show={showReport} board={board} busy={busy} act={mailAction} view={viewReport} save={save} bundle={bundle}/>
-      <Aggregate board={board} identified={identified} busy={busy} act={mailAction} view={view} save={save}/>
+    {board.weekly&&<div className="weekly-board">
+      {board.applied>0&&planActions&&<DepartmentStart busy={busy} open={compose} preferred={board.weekly.level}/>}
+      <div className="weekly-line">
+        {board.applied===0&&!board.closed&&<strong>각 담당자에게 전용 작성 링크를 전달하세요.</strong>}
+        {planActions&&!board.closed&&<button type="button" className="collection-more" disabled={busy}
+          onClick={()=>{setup(true);compose(board.weekly?.level??"department");}}>
+          <Icon name="clock" size={15}/>주간계획 자동 작성 예약</button>}
+        {board.applied>0&&<button type="button" className="collection-more" onClick={()=>results.current?.scrollIntoView({block:"start"})}>
+          지난주 대조·보고서·전체취합본 ↓</button>}
+      </div>
     </div>}
+    {!board.weekly&&outputs}
     {!loadingMail&&<>
       <NumericAudit board={board} view={view} busy={busy}/>
       <section className="collection-next" aria-label="지금 할 일">
@@ -461,7 +478,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
                 const n=board.targets.filter(t=>t.status===status).length;
                 return n?<button key={status} onClick={()=>{search("");choose(status);}}>{statuses[status]} <b>{n}곳</b></button>:null;
               })}
-              {!attention.length&&<strong>{board.candidates.length?"반영할 회신을 확인하세요.":"모든 기관 반영 · 최종 결과를 검토하세요."}</strong>}
+              {!attention.length&&<strong>{board.candidates.length?"반영할 회신을 확인하세요.":board.weekly?"모두 제출했습니다. 주간계획을 검토하세요.":"모든 기관 반영 · 최종 결과를 검토하세요."}</strong>}
             </div>}
           {(board.applied>0||entry==="closing")&&<Closing board={board} busy={busy||stale} initial={entry==="closing"} act={mailAction}/>}
         </div>
@@ -494,22 +511,22 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
         }).join(" · ")}</small>}
       </div>
       <div className="collection-search">
-        <input type="search" aria-label="기관명 검색" placeholder="기관명 검색" value={query}
+        <input type="search" aria-label="기관명 검색" placeholder={board.weekly?"담당자·부서 검색":"기관명 검색"} value={query}
           onChange={e=>{say("");search(e.target.value);}}/>
         <span role="status">{rows.length}곳</span>
       </div>
       {!board.closed&&<details className="collection-links" open={!board.mail&&!useMail}
         onToggle={e=>{if(board.mail&&e.currentTarget.open)controls.current?.scrollIntoView({block:"start"});}}>
-        <summary>기관명 · 작성 링크 복사</summary>
-        <p className="collection-guide">{board.mail?"메일 회신은 다시 받을 필요가 없습니다. ":""}기관 상세에서 암호 설정·링크 재발급·사용 중지가 가능합니다. 각 기관에 해당 링크만 직접 보내세요.</p>
+        <summary>{board.weekly?"명단 · 작성 링크 복사":"기관명 · 작성 링크 복사"}</summary>
+        <p className="collection-guide">{board.mail?"메일 회신은 다시 받을 필요가 없습니다. ":""}{board.weekly?"암호가 없는 링크는 아는 사람 누구나 제출할 수 있습니다. 상세에서 암호 설정·링크 중지가 가능합니다.":"기관 상세에서 암호 설정·링크 재발급·사용 중지가 가능합니다. 각 기관에 해당 링크만 직접 보내세요."}</p>
         <div className="collection-copy">
-          <button className="secondary" disabled={busy||!rows.length} onClick={()=>void copy("names")}>기관명 복사</button>
+          <button className="secondary" disabled={busy||!rows.length} onClick={()=>void copy("names")}>{board.weekly?"명단 복사":"기관명 복사"}</button>
           {linked.some(t=>t.emails?.length)&&<button className="secondary" disabled={busy} onClick={()=>void copy("contacts")}>기관명·메일·링크 복사</button>}
           <button className={board.mail||board.applied||useMail?"secondary":"primary"} disabled={busy||!linked.length} onClick={()=>void copy("links")}><Icon name="copy" size={15}/>
             {all&&!missing?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
         </div>
       </details>}
-      <div className="collection-heading" aria-hidden="true"><span>기관명</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
+      <div className="collection-heading" aria-hidden="true"><span>{board.weekly?"담당자·부서":"기관명"}</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>
     </div>
     {!rows.length&&<p className="collection-no-rows">{term?"조건에 맞는 기관이 없습니다.":"이 상태의 기관이 없습니다."}
       <button className="collection-more" onClick={()=>choose("all")}>전체 기관 보기</button></p>}
@@ -527,6 +544,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
       <div>{primary(t)}<button className="collection-more" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세<Icon name="right" size={14}/></button></div>
     </div>;})}
     </>}
+    {board.weekly&&<div ref={results}>{outputs}</div>}
     {current&&<Modal title={current.name} variant="collection collection-detail" closeLabel="상세 닫기" close={()=>{if(!busy){show("");clear();}}}>
       <div className="panel-body">
         {review&&<Review target={current} item={review} link={url(current)} busy={busy} act={mailAction} view={view}

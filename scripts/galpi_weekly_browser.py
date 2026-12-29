@@ -12,6 +12,7 @@ from galpi import collection, collection_weekly, works_auth
 from galpi_collection_browser import _editor, _expand_links, _rendered
 from galpi_collection_mail_browser import MANAGER, _page, _ready_results, _worker
 from galpi_collection_review_browser import _native, _SEED
+from galpi_weekly_ui import calendar
 from galpi_panel_browser import btn
 from galpi_test_works import WorksLab
 from galpi_works_browser import _member
@@ -127,7 +128,7 @@ def verify_weekly(browser, host, code, site, out):
             page.goto(host + "/")
             btn(page, "자료 취합").click()
             btn(panel, "주간업무보고").click()
-            expect(series).to_be_visible()
+            calendar(panel)
             passed(value + " scheduler replay, no automatic mail and return to weekly work")
 
         def send(week, due, clock="16:00"):
@@ -212,16 +213,16 @@ def verify_weekly(browser, host, code, site, out):
             shot(week + "-results-" + str(len(documents_expected)))
             passed(week + " " + scope + " correct reply hashes, ready one-page report and collection")
             btn(board, "취합 목록").click()
-            expect(series).to_be_visible()
+            calendar(panel)
 
         btn(panel, "주간업무보고").click()
-        btn(panel, "새 한글 서식으로 요청하기").click()
+        btn(panel, "담당자·부서에 제출 요청").click()
         with page.expect_file_chooser() as uploader:
             btn(panel, "기기에서 선택").click()
         uploader.value.set_files(form)
         roster = "기관명\t담당자\t이메일\n" + "\n".join(f"{d}\t담당\t{e}" for d, e in DEPARTMENTS)
         page.evaluate("value => navigator.clipboard.writeText(value)", roster)
-        panel.get_by_label("대상 기관", exact=True).focus()
+        panel.get_by_label("제출할 담당자·부서", exact=True).focus()
         page.keyboard.press("Control+v")
         confirm = page.get_by_role("dialog", name="대상 기관 확인", exact=True)
         btn(confirm, "명단 가져오기").click()
@@ -300,7 +301,7 @@ def verify_weekly(browser, host, code, site, out):
         btn(panel, "이번만 적용").click()
         expect(series).to_contain_text("2027-05-12")
         page.set_viewport_size({"width": 390, "height": 844})
-        expect(series).to_be_visible()
+        calendar(panel)
         assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
         shot("06-mobile")
         expect(btn(panel, FIRST + " 회차 열기")).to_be_visible()
@@ -320,7 +321,7 @@ def verify_weekly(browser, host, code, site, out):
         btn(market, "내 도구에 등록").click()
         btn(market, "주간업무보고 열기").click()
         expect(market).to_have_count(0)
-        expect(series).to_be_visible()
+        calendar(panel)
         expect(series).to_contain_text("2027-05-12")
         assert jobs() == list(weeks.values()) and len(lab.sent) == 6
         assert len(links) == len(documents) == 6
@@ -352,6 +353,7 @@ def verify_weekly(browser, host, code, site, out):
         panel.get_by_label("제출 시각", exact=True).fill("14:30")
         btn(panel, "정기 보고로 연결").click()
         connected = series.filter(has_text="기획과 주간보고")
+        calendar(panel, "기획과 주간보고")
         expect(connected).to_contain_text("2027-05-13 14:30")
         shot("08-connected")
         btn(connected, "2027-05-03 회차 열기").click()

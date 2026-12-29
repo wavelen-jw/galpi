@@ -45,6 +45,40 @@ export function ScheduleSummary({item}:{item:Schedule}){
   </>;
 }
 
+// The owner can still cancel an existing schedule after losing access to its files.
+export function UnavailableSchedule({client,workspace,busy,lock}:Pick<Controls,"client"|"busy"|"lock">&{workspace:string}){
+  const [schedule,show]=useState<Schedule>();
+  const [notice,say]=useState("");
+  const [error,fail]=useState("");
+  const pending=useRef(false);
+  useEffect(()=>{
+    let active=true;
+    request(client,"/weekly/tasks").then(({schedules}:{schedules:Schedule[]})=>{
+      if(!active)return;
+      const item=schedules.find(s=>s.workspace===workspace);
+      if(item)show(item);
+      else say("이 업무공간에는 남아 있는 예약이 없습니다.");
+    }).catch(e=>{if(active)fail(failure(e));});
+    return ()=>{active=false;};
+  },[client,workspace]);
+  async function remove(){
+    if(!schedule||schedule.workspace!==workspace||pending.current||busy||
+      !confirm("‘"+schedule.title+"’의 매주 초안 예약을 해제할까요? 저장한 계획은 그대로 남습니다."))return;
+    pending.current=true;lock(true);fail("");
+    try{
+      await request(client,"/weekly/plan/schedule","POST",{action:"remove",workspace,expected:schedule.version});
+      show(undefined);say(success.remove);
+    }catch(e){fail(failure(e));}
+    finally{pending.current=false;lock(false);}
+  }
+  if(error)return <small role="alert">{error} 새로고침 후 예약 상태를 확인하세요.</small>;
+  if(!schedule)return <small role="status">{notice||"이 업무공간의 예약을 확인하고 있습니다…"}</small>;
+  return <>
+    <small>{schedule.title} · 매주 {days[schedule.weekday]} {schedule.time} (한국 시간)</small>
+    <button type="button" className="collection-more" disabled={busy} onClick={()=>void remove()}>예약 해제</button>
+  </>;
+}
+
 type Props=Pick<Controls,"client"|"busy"|"lock">&{
   space:Space;model:string;sources:string[];previous:string;
   editing:boolean;edit:(on:boolean)=>void;notice:string;saved:(message:string)=>void;
@@ -86,24 +120,25 @@ export function WeeklySchedule({client,busy,lock,space,model,sources,previous,ed
   return <section ref={form} className="plan-schedule" aria-label="주간 초안 예약">
     {notice&&!editing&&!error&&<div role="status">{notice}</div>}
     {editing?<>
-      <b>다음 주 계획을 매주 자동으로 작성합니다</b>
+      <b>매주 초안을 언제 준비할까요?</b>
       <ScheduleTime weekday={weekday} day={day} time={time} at={at}/>
       <label><input type="checkbox" checked={discover} onChange={e=>include(e.target.checked)}/>
         새로 추가한 업무자료 자동 포함</label>
-      {discover?<small>‘{space.title}’에 새로 들어온 자료 중 AI 사용이 허용된 파일을 함께 보냅니다.
-        선택을 해제한 자료와 이전 주간계획은 자동으로 추가하지 않습니다.</small>:
+      {discover?<small>‘{space.title}’에 새로 올린 AI 사용 가능 자료도 보냅니다. 지금 제외한 자료와 이전 주간계획은 자동 추가하지 않습니다.</small>:
         <small>지금 선택한 참고 자료의 최신 저장본만 보냅니다.</small>}
-      <b>{model||"현재 AI를 사용할 수 없습니다."}{model&&"에 보낼 자료 · 현재 "+sources.length+"개"}</b>
-      {!!sources.length&&<ul>{files.filter(f=>sources.includes(f.id)).map(f=>
-        <li key={f.id}>{f.id===previous&&"지난주 계획 · "}{f.name} (현재 v{f.version})</li>)}</ul>}
+      {sources.length?<details>
+        <summary>{model||"AI"}에 보낼 자료 {sources.length}개 확인</summary>
+        <ul>{files.filter(f=>sources.includes(f.id)).map(f=>
+          <li key={f.id}>{f.id===previous&&"지난주 계획 · "}{f.name} (현재 v{f.version})</li>)}</ul>
+      </details>:model&&<b>{model}에 보낼 자료 · 현재 0개</b>}
+      {!model&&<small>현재 AI를 사용할 수 없습니다.</small>}
       {!sources.length&&!discover&&<small>파일을 선택하거나 새 자료 자동 포함을 켜세요.</small>}
-      {previous?<small>첫 예약일에는 선택한 지난주 계획을, 이후에는 직전 주에 저장한 내 계획이 있으면 그 최신본을 함께 보냅니다.</small>:
+      {previous?<small>처음에는 선택한 지난주 계획을, 이후에는 직전 주에 저장한 내 계획이 있으면 최신본을 함께 보냅니다.</small>:
         <label><input type="checkbox" checked={reuse} onChange={e=>roll(e.target.checked)}/>
           다음 회차부터 지난주 계획이 있으면 내 최신 저장본 함께 보내기</label>}
-      <small>예약 시각에 자료의 본문·표 텍스트 전체와 날짜, 작성 대상 기간을 보냅니다. 개인정보가 포함될 수 있습니다. 자동 제출하지 않습니다.</small>
-      {discover&&<small>초안 작성 후 다음 주가 시작되기 전에 자료가 바뀌면 자료 전문과 AI가 쓴 초안을 보내 변경안을 준비합니다.
-        이번 초안에 직접 고친 문장은 갈피 안에서만 비교합니다.</small>}
-      <label><input type="checkbox" checked={consent===scope} disabled={!valid}
+      <small>예약 시각에 본문·표 전문과 날짜, 계획 기간을 보냅니다. 개인정보가 있는지 확인하세요. 제출은 직접 합니다.</small>
+      {discover&&<small>다음 주가 시작되기 전에 자료가 바뀌면 자료 전문과 AI 초안을 보내 변경안을 준비합니다. 직접 고친 문장은 갈피 안에서만 비교합니다.</small>}
+      <label className="personal-agree"><input type="checkbox" checked={consent===scope} disabled={!valid}
         onChange={e=>agree(e.target.checked?scope:"")}/>
         {discover?"새 자료를 포함한 전문 전송과 변경안 작성에 동의합니다.":"매주 선택한 자료의 전문 전송에 동의합니다."}</label>
       <div className="weekly-line">

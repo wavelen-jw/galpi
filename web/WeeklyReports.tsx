@@ -16,7 +16,7 @@ type Schedule={
 };
 type Overview={today:string;series:Schedule[]};
 type Props={
-  planActions?:PlanActions;refresh:()=>void;
+  initialPlan?:PlanEntry;planActions?:PlanActions;refresh:()=>void;
   client:TeamClient;jobs?:Job[];busy:boolean;lock:(pending:boolean)=>void;home:()=>void;
   visit:(id:string)=>void;create:(today:string,reuse:boolean)=>void;
 };
@@ -46,8 +46,8 @@ export function WeeklyTime({deadline,time,edit}:{deadline:string;time:string;edi
   return <div className="weekly-time">
     <label>제출 시각<input type="time" required value={time} onChange={e=>edit(e.target.value)}/></label>
     <div><b>매주 {days[offset(deadline)]}요일 {time}까지</b>
-      <small>첫 보고 주 {week} ~ {shift(week,6).slice(5)} · 다음 준비 {shift(week,7)}(월)</small>
-      <small>원본 서식과 명단으로 매주 새 링크를 만듭니다. 메일은 직접 발송하며 AI 자동 작성은 별도로 예약할 수 있습니다.</small>
+      <small>첫 계획 기간 {shift(week,7)} ~ {shift(week,13).slice(5)}</small>
+      <small>매주 월요일에 새 링크를 만듭니다. 메일은 직접 발송합니다.</small>
     </div>
   </div>;
 }
@@ -123,8 +123,10 @@ function ScheduleCard({item,save,jobs,visit,today}:{
   </article>;
 }
 
-export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActions,refresh}:Props){
-  const [writing,write]=useState<PlanEntry>();
+export function WeeklyReports({initialPlan,client,jobs,busy,lock,home,visit,create,planActions,refresh}:Props){
+  const [writing,write]=useState<PlanEntry|undefined>(initialPlan);
+  const [active,hasWork]=useState<boolean>();
+  const [expand,more]=useState(false);
   const [overview,update]=useState<Overview>();
   const [retry,reload]=useState(0);
   const [error,fail]=useState("");
@@ -162,29 +164,46 @@ export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActio
   if(writing&&planActions){
     const controls={client,actions:planActions,home:()=>write(undefined),busy,lock,refresh};
     const {level,workspace,job,source}=writing;
-    return level==="mine"?<WeeklyPlan {...controls} initialSpace={workspace} initialPlan={source}/>:
+    return level==="mine"?<WeeklyPlan {...controls} initialSpace={workspace} initialPlan={source} setup={writing.setup}/>:
       <DepartmentPlan {...controls} level={level} job={job} initialSpace={workspace} initialPlan={source} reviewChanges={writing.reviewChanges} setup={writing.setup} fromHome/>;
   }
-  return <div className="panel-body weekly-reports">
-    <button type="button" className="collection-back" disabled={busy} onClick={home}><Icon name="right" size={16}/>자료 취합 목록</button>
-    <h3>주간업무보고</h3>
-    <WeeklyTasks client={client} busy={busy} lock={lock} visit={visit} write={planActions?write:undefined}/>
-    {planActions&&<button type="button" className="weekly-plan-start" aria-label="다음 주 계획 작성" disabled={busy} onClick={()=>write({level:"mine"})}>
-      <Icon name="memoEdit" size={22}/>
-      <span>다음 주 계획 작성<small>지난주 계획과 내 업무자료로 지금 작성하거나 매주 초안을 예약합니다.</small></span>
+  const starts=<fieldset className="weekly-starts" disabled={busy}>
+    {planActions&&<button type="button" className="weekly-plan-start" aria-label="내 다음 주 계획 작성" onClick={()=>write({level:"mine"})}>
+      <Icon name="memoEdit" size={21}/>
+      <span>내 다음 주 계획 작성<small>내 업무자료로 초안을 만들고, 검토 후 과에 제출합니다.</small></span>
       <Icon name="right" size={18}/>
     </button>}
-    {planActions&&<DepartmentStart busy={busy} open={level=>write({level})}/>}
-    <h4>부서별 주간보고 취합</h4>
+    {overview&&<button type="button" className="weekly-plan-start" aria-label="담당자·부서에 제출 요청"
+      onClick={()=>create(overview.today,false)}>
+      <Icon name="people" size={21}/>
+      <span>담당자·부서에 제출 요청<small>한글 서식과 명단으로 매주 취합합니다. 링크는 직접 전달합니다.</small></span>
+      <Icon name="right" size={18}/>
+    </button>}
+    {overview&&!!jobs?.length&&<button type="button" className="collection-more" onClick={()=>create(overview.today,true)}>
+      <Icon name="copy" size={15}/>이전 취합의 명단·서식 사용</button>}
+    {planActions&&<div className="weekly-from-files">
+      <b>이미 받은 계획으로 작성</b>
+      <DepartmentStart busy={busy} open={level=>write({level})}/>
+    </div>}
+  </fieldset>;
+  const schedules=overview?.series??[];
+  return <div className="panel-body weekly-reports weekly-home">
+    <div className="weekly-line">
+      <h3>주간업무보고</h3>
+      <button type="button" className="collection-more" disabled={busy} onClick={home}>자료 취합 목록</button>
+    </div>
+    <WeeklyTasks client={client} busy={busy} lock={lock} visit={visit} write={planActions?write:undefined} activity={hasWork}/>
     {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>새로고침</button></div>}
-    {(!overview||!jobs)&&!error&&<p>회차를 확인하고 있습니다…</p>}
+    {(active===undefined||!overview||!jobs)&&!error&&<p role="status">이번 주 일정을 확인하고 있습니다…</p>}
+    {active===false?starts:active&&<details className="weekly-other" open={expand} onToggle={e=>more(e.currentTarget.open)}>
+      <summary>다른 계획 작성·새 취합 시작</summary>{starts}
+    </details>}
     {overview&&jobs&&<fieldset disabled={busy}>
-      {overview.series.map(s=><ScheduleCard key={s.id+"-"+s.version} item={s} jobs={jobs} today={overview.today} visit={visit} save={save}/>)}
-      {overview.series.length?<h4>다른 주간보고 시작</h4>:<p>매주 월요일, 같은 한글 서식과 부서 명단으로 새 취합을 준비합니다. 요청 메일은 직접 확인한 뒤 발송하세요.</p>}
-      <div className="collection-starts">
-        <button type="button" onClick={()=>create(overview.today,false)}><Icon name="file" size={21}/>새 한글 서식으로 요청하기</button>
-        {jobs.length>0&&<button type="button" onClick={()=>create(overview.today,true)}><Icon name="copy" size={21}/>이전 취합의 명단·서식 사용</button>}
-      </div>
+      {schedules.map(s=><details className="weekly-calendar" key={s.id}
+        open={!!s.problem||!!dayOff(s.deadline)&&!s.paused||active===false}>
+        <summary>일정·지난 보고 <span>{s.title} · {s.paused?"반복 중지 중":"다음 제출 "+s.deadline}</span></summary>
+        <ScheduleCard key={s.version} item={s} jobs={jobs} today={overview.today} visit={visit} save={save}/>
+      </details>)}
       {!!eligible?.length&&<button className="collection-more" onClick={()=>connect(!connecting)} aria-expanded={connecting}>이미 시작한 취합을 첫 회차로 연결</button>}
       {connecting&&<div className="weekly-adjust">
         <label>기존 취합<select aria-label="기존 취합" value={job} onChange={e=>pick(e.target.value)}><option value="">이번 주 이후의 진행 중인 취합 선택</option>
