@@ -110,7 +110,8 @@ export function PositionCanvas({auth,scan,name,slots,suggested,covered,toggleTab
               {!ids.has(id)&&<small>이 쪽에 위치 표시가 없는 칸입니다.</small>}
             </div>
             {anchor&&anchor!==item&&<button type="button" className="pc-repeat-link" onClick={()=>locate(anchor.id)}>2행 1열에서 행 반복 설정</button>}
-            <RepeatTableOption item={item} active={covered.has(id)} disabled={locked} toggle={x=>{select(id);toggleTable(x);}}/>
+            <RepeatTableOption item={item} rule={rules[id]} change={r=>changeRule(id,r)}
+              disabled={locked} toggle={x=>{select(id);toggleTable(x);}}/>
             {suggested&&!covered.has(id) && <div className="pc-row pc-proposal"><span>AI 제안 <b>{original||"원문 유지"}</b></span>
               {edited(id)&&<button type="button" onClick={()=>{update(original);changeRule(id,proposed?.[id]??{});}}>제안으로 복원</button>}</div>}
             <label className="pc-label">연결할 항목

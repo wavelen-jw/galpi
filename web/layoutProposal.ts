@@ -11,7 +11,7 @@ export const options={
   next:{auto:"자동",link:"함께 배치",split:"연결 해제"}
 };
 // Table replacement is a manual choice. Keep it out of AI and per-position options.
-export type Rule={[K in keyof typeof options]?:keyof typeof options[K]} & {prefix?:string;suffix?:string;headings?:string;listLabel?:string;endMark?:string;tableRows?:"repeat"};
+export type Rule={[K in keyof typeof options]?:keyof typeof options[K]} & {prefix?:string;suffix?:string;headings?:string;listLabel?:string;endMark?:string;tableRows?:"repeat";rowNumber?:"circled"};
 export type Rules=Record<string,Rule>;
 export type LayoutMap=Omit<Scan,"items">&{slots:Record<string,string>;properties?:Rules};
 export function previewPositions(items:Position[],ids:Set<string>){
@@ -30,6 +30,9 @@ export function positionSummary(slots:LayoutMap["slots"],rules:Rules={}){
   const direct=ids.length-tables;
   return [direct||!tables?"연결·비우기 "+direct+"곳":"",tables?"행 반복 표 "+tables+"개":""].filter(Boolean).join(" · ");
 }
+export function repeatRule(numbered=false):Rule{
+  return numbered?{tableRows:"repeat",rowNumber:"circled"}:{tableRows:"repeat"};
+}
 export function toggleRepeat(anchor:Position,slots:LayoutMap["slots"],rules:Rules){
   if(!anchor.repeatTable)throw Error("editor_table_rows");
   const next={...slots},properties={...rules};
@@ -42,7 +45,7 @@ export function toggleRepeat(anchor:Position,slots:LayoutMap["slots"],rules:Rule
   }
   if(enable){
     next[anchor.id]="전체";
-    properties[anchor.id]={tableRows:"repeat"};
+    properties[anchor.id]=repeatRule();
   }
   return {slots:next,properties,removed:enable?removed:0};
 }

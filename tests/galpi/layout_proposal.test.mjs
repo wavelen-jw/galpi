@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {suggestions,proposalRequest,positionSummary,previewPositions,repeatCoverage,toggleRepeat} from "../../web/layoutProposal.ts";
+import {suggestions,proposalRequest,positionSummary,previewPositions,repeatCoverage,repeatRule,toggleRepeat} from "../../web/layoutProposal.ts";
 
 const items=["P0_1","P0_2","P0_3","P0_4"].map((id,i)=>({
   id,location:i===3?"구역 1 · 문단 7":"구역 1 · 표 1 · 1행 "+(i+1)+"열",
@@ -57,9 +57,19 @@ test("only a manual choice at the anchor enables repeat, including on an unmappe
   assert.throws(()=>toggleRepeat(positions[3],{},{}),/editor_table_rows/);
   const {repeatTable,...plain}=anchor;
   assert.equal(proposalRequest(positions),proposalRequest(positions.map(x=>x===anchor?plain:x)));
-  const plan=suggestions(JSON.stringify({P1_2:{key:"전체",tableRows:"repeat"}}),{...scan,items:positions});
+  const plan=suggestions(JSON.stringify({P1_2:{key:"전체",tableRows:"repeat",rowNumber:"circled"}}),{...scan,items:positions});
   assert.deepEqual(plan.properties,{});
   assert.equal(repeatCoverage(positions,plan.properties).size,0);
+});
+
+test("circled row numbering is optional and resets when repetition is disabled",()=>{
+  assert.deepEqual(repeatRule(false),{tableRows:"repeat"});
+  const rules={P1_2:repeatRule(true),P2_2:repeatRule()};
+  assert.deepEqual(rules.P1_2,{tableRows:"repeat",rowNumber:"circled"});
+  const off=toggleRepeat(anchor,{P1_2:"전체",P2_2:"전체"},rules);
+  assert.deepEqual(off.properties,{P2_2:{tableRows:"repeat"}});
+  const on=toggleRepeat(anchor,off.slots,off.properties);
+  assert.deepEqual(on.properties,{P1_2:{tableRows:"repeat"},P2_2:{tableRows:"repeat"}});
 });
 
 test("repeat replaces header and data bindings only in the selected table and preserves prior state until accepted",()=>{

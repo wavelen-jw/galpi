@@ -53,8 +53,9 @@ def test_question_sheet_reuses_question_note_and_answer_styles():
     layout = builder["mapping"](src)
     text = (
         "## 예상쟁점 및 답변 방향\n\n| 질문요지 | 답변요지 |\n|---|---|\n"
+        "| 질문요지 | 답변요지 |\n"
         "| ① 증액 근거는?<br>※ 검토서 | ▪ 노선 추가<br>- 2개 군 [S1]<br>- 심의 전 |\n"
-        "| ② 시기는? | ▪ 미정 |"
+        "| ① 시기는? | ▪ 미정 |"
     )
     result, receipt = render(src, text, slots=layout["slots"], properties=layout["properties"])
     assert not receipt["pending"]
@@ -136,7 +137,7 @@ def test_reopened_sheet_keeps_pairs_together_and_continues_oversized_rows(tmp_pa
                 else:
                     assert len(spans) == 1
                 row = [(c, t) for page in pages for c, t in page if c // 2 == i]
-                assert "".join(t for c, t in row if c % 2 == 0) == f"질문{i}"
+                assert "".join(t for c, t in row if c % 2 == 0) == f"{chr(ord('①')+i-1)} 질문{i}"
                 assert "".join(t for c, t in row if c % 2 == 1) == "".join(
                     f"근거{i}-{j}" for j in range(count)
                 )

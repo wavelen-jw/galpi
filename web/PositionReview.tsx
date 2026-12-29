@@ -92,7 +92,8 @@ export function PositionReview({auth,file,model,current,confirm,close,locked}:Pr
             value={slots[x.id]??""} disabled={busy||locked||covered.has(x.id)}
             onChange={e=>setSlots({...slots,[x.id]:e.target.value})}/>
         </label>
-        <RepeatTableOption item={x} active={covered.has(x.id)} disabled={busy||locked} toggle={toggleTable}/>
+        <RepeatTableOption item={x} rule={rules[x.id]} change={r=>changeRule(x.id,r)}
+          disabled={busy||locked} toggle={toggleTable}/>
         {!covered.has(x.id)&&chosen[x.id]&&chosen[x.id]!=="비우기"&&<details><summary>영역 속성</summary>
           <fieldset disabled={busy||locked}><PositionProperties rule={rules[x.id]??{}} change={r=>changeRule(x.id,r)}/></fieldset>
         </details>}</div>)}

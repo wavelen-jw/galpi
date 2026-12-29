@@ -106,3 +106,51 @@ def test_native_space_header_and_other_body_table_survive():
     assert len(list(section.iter("{*}tbl"))) == 2
     text = "".join(section.itertext())
     assert text.count("산동") == 1 and "새본문" in text and "깃발" in text
+
+
+def repeated_rows(body, **extra):
+    raw, pid = example()
+    out, _ = template_fill.render(raw, HEAD + "\n" + body, slots={pid: "전체"},
+                                  properties={pid: {"tableRows": "repeat", **extra}})
+    table, = parts(out)[1].iter("{*}tbl")
+    rows = table.findall("{*}tr")
+    assert table.get("rowCnt") == str(len(rows))
+    assert int(table.find("{*}sz").get("height")) == sum(
+        max(int(c.find("{*}cellSz").get("height")) for c in row) for row in rows
+    )
+    return [["".join(c.itertext()) for c in row] for row in rows[1:]]
+
+
+def test_number_only_first_template_column_and_skip_only_leading_header_copies():
+    header = "|행사|지 역|기간|\n"
+    item = "|① 공연|㉑산동 ①<br>※ ② 노선|2026년|\n"
+    body = header * 2 + item * 2 + "|행사|2026. 9. 1.|기간|\n" + header
+    assert repeated_rows(body, rowNumber="circled") == [
+        ["① 산동 ①※ ② 노선", "2026년", "① 공연"],
+        ["② 산동 ①※ ② 노선", "2026년", "① 공연"],
+        ["③ 2026. 9. 1.", "기간", "행사"],
+        ["④ 지 역", "기간", "행사"],
+    ]
+    plain = repeated_rows(body)
+    assert len(plain) == 6 and plain[0] == plain[1] == ["지 역", "기간", "행사"]
+    assert plain[2] == plain[3] == ["㉑산동 ①※ ② 노선", "2026년", "① 공연"]
+
+
+def test_numbering_ranges_and_no_empty_table_after_header_copies():
+    rows = repeated_rows("|a|지역|기간|\n" * 51, rowNumber="circled")
+    for i, mark in [(1, "①"), (20, "⑳"), (21, "㉑"), (35, "㉟"), (36, "㊱"), (50, "㊿"), (51, "(51)")]:
+        assert rows[i-1][0] == mark + " 지역"
+    with pytest.raises(HTTPException) as err:
+        repeated_rows("|행사|지역|기간|", rowNumber="circled")
+    assert err.value.detail == "editor_table_headers"
+
+
+@pytest.mark.parametrize("rule", [
+    {"rowNumber": "circled"}, {"tableRows": "repeat", "rowNumber": "other"},
+    {"tableRows": "repeat", "rowNumber": "circled", "prefix": "다른 값"},
+])
+def test_numbering_requires_explicit_repeat_rule(rule):
+    raw, pid = example()
+    with pytest.raises(HTTPException) as err:
+        template_fill.render(raw, BASE, slots={pid: "전체"}, properties={pid: rule})
+    assert err.value.detail == "editor_table_rows"

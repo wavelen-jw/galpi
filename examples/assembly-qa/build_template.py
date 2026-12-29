@@ -182,7 +182,7 @@ def mapping(data):
         root = ET.fromstring(package.read("Contents/section0.xml"))
     anchor, = (item["id"] for _, item in targets(root, 0) if "repeatTable" in item)
     return dict(sha256=sha256(data).hexdigest(), slots={anchor: "전체"},
-                properties={anchor: {"tableRows": "repeat"}})
+                properties={anchor: {"tableRows": "repeat", "rowNumber": "circled"}})
 
 
 if __name__ == "__main__":

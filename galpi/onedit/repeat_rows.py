@@ -10,6 +10,18 @@ from .policy import check
 
 
 _BREAK = re.compile(r"<br\s*/?>", re.I)
+_ORDINAL = re.compile(r"^[①-⑳㉑-㉟㊱-㊿]\s*")
+
+
+def _numbered(value, index):
+    # Unicode has circled numbers up to 50, in three separate blocks.
+    for start, end, first in ((1, 20, "①"), (21, 35, "㉑"), (36, 50, "㊱")):
+        if index <= end:
+            prefix = chr(ord(first) + index - start)
+            break
+    else:
+        prefix = f"({index})"
+    return (prefix + " " + _ORDINAL.sub("", value.lstrip())).rstrip()
 
 
 def _name(text):
@@ -69,9 +81,10 @@ def describe(root, positions):
 def validate(items, slots, properties):
     available = {i["id"]: i["repeatTable"] for i in items if "repeatTable" in i}
     for pid, rule in properties.items():
-        if "tableRows" not in rule:
+        if "tableRows" not in rule and "rowNumber" not in rule:
             continue
-        check(rule == {"tableRows": "repeat"} and slots.get(pid) == "전체" and pid in available
+        check(rule in ({"tableRows": "repeat"}, {"tableRows": "repeat", "rowNumber": "circled"})
+              and slots.get(pid) == "전체" and pid in available
               and slots.keys() & set(available[pid]["members"]) == {pid}, "editor_table_rows", 422)
 
 
@@ -96,7 +109,7 @@ def _height(row):
     return max(int(tc.find("{*}cellSz").get("height", "0")) for tc in row.findall("{*}tc"))
 
 
-def fill(paragraph, meta, tables, remaining):
+def fill(paragraph, meta, tables, remaining, *, numbered):
     names = _headers(meta["headers"])
     matches = [(rows, cols) for _, rows, _ in tables.values()
                if (cols := _headers(rows[0])) and set(cols) == set(names)]
@@ -106,20 +119,30 @@ def fill(paragraph, meta, tables, remaining):
     # Bound the number of new XML nodes too, including empty cells and line breaks.
     remaining[0] -= sum(len(v) + 32 * (1 + len(_BREAK.findall(v))) for row in rows for v in row)
     check(remaining[0] >= 0, "editor_size", 413)
+    # Only discard complete copies of the source header before the first item.
+    start = 1
+    if numbered:
+        while start < len(rows) and _headers(rows[start]) == cols:
+            start += 1
+    data = rows[start:]
+    check(data, "editor_table_headers", 422)
     table = next(paragraph.iterancestors("{*}tbl"))
     header, prototype, *others = table.findall("{*}tr")
     # Bounded work even when the source contains unusually large style records.
-    check(len(etree.tostring(prototype)) * (len(rows)-1) <= 32*1024**2, "editor_size", 413)
+    check(len(etree.tostring(prototype)) * len(data) <= 32*1024**2, "editor_size", 413)
     for old in others:
         table.remove(old)
-    height = _height(header) + _height(prototype) * (len(rows)-1)
-    for i, values in enumerate(rows[1:], 1):
+    height = _height(header) + _height(prototype) * len(data)
+    for i, values in enumerate(data, 1):
         row = deepcopy(prototype)
         for cell, col in zip(row.findall("{*}tc"), order, strict=True):
-            _fill_cell(cell, values[col], i)
+            value = values[col]
+            if numbered and col == order[0]:
+                value = _numbered(value, i)
+            _fill_cell(cell, value, i)
         prototype.addprevious(row)
     table.remove(prototype)
-    table.set("rowCnt", str(len(rows)))
+    table.set("rowCnt", str(len(data) + 1))
     table.set("repeatHeader", "1")
     for cell in header.findall("{*}tc"):
         cell.set("header", "1")
@@ -140,7 +163,8 @@ def exclude_bound_tables(value, repeated):
 
 def apply(positions, section, slots, properties, values, remaining, used):
     repeated = set()
-    selected = {k: v for k, v in properties.items() if k.startswith(f"P{section}_") and "tableRows" in v}
+    selected = {k: v for k, v in properties.items()
+                if k.startswith(f"P{section}_") and ("tableRows" in v or "rowNumber" in v)}
     if not selected:
         return repeated
     validate([info for _, info in positions], slots, selected)
@@ -148,7 +172,7 @@ def apply(positions, section, slots, properties, values, remaining, used):
     for p, info in positions:
         if info["id"] in selected:
             meta = info["repeatTable"]
-            fill(p, meta, tables, remaining)
+            fill(p, meta, tables, remaining, numbered=selected[info["id"]].get("rowNumber") == "circled")
             repeated.add(frozenset(_headers(meta["headers"])))
             used[info["location"].rsplit(" · ", 1)[0]] = True
     return repeated

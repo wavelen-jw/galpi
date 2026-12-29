@@ -147,7 +147,7 @@ def validate(store, db, owner, mapping):
     repeat_rows.validate(scan["items"], slots, properties)
 
 
-OPTIONS = dict(tableRows=("repeat",), repeated=("original","join"), indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
+OPTIONS = dict(tableRows=("repeat",), rowNumber=("circled",), repeated=("original","join"), indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
                missing=("blank","remove","original"), size=("auto","fixed"),
                next=("auto","link","split"))
 
