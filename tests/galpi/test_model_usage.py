@@ -407,17 +407,38 @@ def test_monthly_failure_rolls_back_consumption_without_replaying_provider(brows
     attempts = c.web.usage.attempts
     with c.web.db() as db:
         token = attempts.start(db, "@account-"+uid, site.models[0], None, "gone")
-    with monkeypatch.context() as m:
-        m.setattr(usage, "UPSERT", "SELECT 1/0")
-        attempts.complete(token, LUNA_USAGE)
+        db.pg.execute("ALTER TABLE galpi_model_usage ADD CONSTRAINT reject_usage CHECK (calls < 1)")
+    attempts.complete(token, LUNA_USAGE)
     with c.web.db() as db:
         assert db.execute("SELECT 1 FROM settings WHERE name=?", (usage.ATTEMPT+token,)).fetchone()
         assert not db.execute("SELECT 1 FROM galpi_model_usage").fetchone()
+        db.pg.execute("ALTER TABLE galpi_model_usage DROP CONSTRAINT reject_usage")
     attempts.recover()
     attempts.recover()
     total = c.get(DATA).json()["total"]
     assert (total["calls"],total["total_tokens"],total["missing_usage"]) == (1,1250,0)
     assert not site.models[0].inputs
+
+
+def test_settlement_uses_the_dispatch_group_and_existing_pricing_threshold(browsers, site, monkeypatch):
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = c.web.usage
+    owner = "@account-"+uid
+    org = '합성 "기관" / 공백 포함'
+    meter.settings.orgs[uid] = org
+    n = usage.LUNA_THRESHOLD
+    for i, tokens in ((0, n), (0, n+1), (1, n+1)):
+        with c.web.db() as db:
+            token = meter.attempts.start(db, owner, site.models[i], None, "turn-id")
+        meter.attempts.complete(token, dict(input_tokens=tokens, output_tokens=3))
+        meter.attempts.complete(token, LUNA_USAGE)
+    with c.web.db() as db:
+        rows = list(db.pg.execute("""
+            SELECT org,model,long_context,calls,input_tokens FROM galpi_model_usage
+            WHERE account_id=%s ORDER BY model,long_context""", (uid,)))
+        assert rows == [(org, "luna", False, 1, n), (org, "luna", True, 1, n+1),
+                        (org, "solar", False, 1, n+1)]
 
 
 def test_usage_received_before_stream_cleanup_failure_survives(browsers, site, monkeypatch):

@@ -32,12 +32,13 @@ SOLAR = dict(input=Decimal(".10"), cached_input=Decimal(".01"), output=Decimal("
 COUNTS: tuple[str, ...] = ("calls", "input_tokens", "cached_tokens", "cache_write_tokens",
                            "cache_write_12h_tokens", "output_tokens", "reasoning_tokens",
                            "total_tokens", "missing_usage")
-UPSERT = """
+_INSERT = """
     INSERT INTO galpi_model_usage AS u
       (month,account_id,org,model,long_context,basis,calls,input_tokens,cached_tokens,
        cache_write_tokens,cache_write_12h_tokens,output_tokens,
        reasoning_tokens,total_tokens,missing_usage,cost_usd)
-    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+"""
+_ACCUMULATE = """
     ON CONFLICT (month,account_id,org,model,long_context,basis) DO UPDATE SET
         calls=u.calls+excluded.calls,
         input_tokens=u.input_tokens+excluded.input_tokens,
@@ -50,6 +51,21 @@ UPSERT = """
         missing_usage=u.missing_usage+excluded.missing_usage,
         cost_usd=u.cost_usd+excluded.cost_usd
 """
+UPSERT = _INSERT + "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)" + _ACCUMULATE
+
+# The marker contains the turn ID followed by the original JSON group.
+# Only the worker that actually removes it contributes a row to the sum.
+_SETTLE = """
+    WITH claimed AS (
+        DELETE FROM settings WHERE name=%s
+        RETURNING substr(value, strpos(value,' ')+1)::jsonb AS admission
+    )
+""" + _INSERT + """
+    SELECT admission->>0, admission->>1, admission->>2, admission->>3,
+           (admission->>3 = 'luna' AND %s), %s,
+           %s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+    FROM claimed
+""" + _ACCUMULATE
 
 
 def _amount(value):
@@ -198,17 +214,10 @@ class Attempts:
 
     @staticmethod
     def _settle(db, token, measurement):
-        # Raw pool connections use autocommit. The marker and the additive
-        # monthly update must commit together, even on a lost acknowledgment.
-        with db.pg.transaction():
-            found = db.pg.execute("DELETE FROM settings WHERE name=%s RETURNING value",
-                                  (ATTEMPT + token,)).fetchone()
-            if not found:
-                return
-            group = json.loads(found[0].split(" ", 1)[1])
-            basis, counts = measurement
-            long = group[3] == "luna" and counts[1] > LUNA_THRESHOLD
-            db.pg.execute(UPSERT, (*group, long, basis, *counts))
+        # One atomic statement, including on autocommit connections. A failed
+        # monthly update leaves the dispatch record for recovery.
+        basis, counts = measurement
+        db.pg.execute(_SETTLE, (ATTEMPT + token, counts[1] > LUNA_THRESHOLD, basis, *counts))
 
     def _preserve(self, token, measured):
         # A web can be killed while waiting for a DB connection. Persist the
