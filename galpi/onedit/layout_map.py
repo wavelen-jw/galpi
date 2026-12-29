@@ -131,7 +131,7 @@ def validate(store, db, owner, mapping):
                  and value.isprintable())), "editor_input", 422)
 
 
-OPTIONS = dict(label=("auto","hide","show"), duplicate=("exclude","keep"),
+OPTIONS = dict(indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
                missing=("blank","remove","original"), size=("auto","fixed"),
                next=("auto","link","split"))
 
@@ -313,7 +313,7 @@ def _decorate(key, info, rule, text):
     return ("" if text.startswith(prefix) else prefix), text + ("" if text.endswith(suffix) else suffix)
 
 
-def apply(root, section, slots, values, used, pending, remaining, properties=None, links=None, retained=None):
+def apply(root, section, slots, values, used, pending, remaining, properties=None, links=None, retained=None, body=None):
     properties = properties or {}
     groups = {}
     for p, info in targets(root, section):
@@ -330,11 +330,15 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
         else:
             pending.add(key)
         lines = [s for s in value.splitlines() if s.strip()]
+        check(len(lines) <= 500, "editor_size", 413)
+        grids = {}
+        if body and all(properties.get(info["id"], {}).get("size") != "fixed" for _,info in nodes):
+            lines, grids = body.blocks(value, [p for p,_ in nodes], skip_empty=True)
         # Do not repeat a separate labelled footer in the body.
         if key == "본문":
             _trim_body(lines, slots, fields, properties, aliases)
         remaining[0] -= len(value)
-        check(remaining[0] >= 0 and len(lines) <= 500, "editor_size", 413)
+        check(remaining[0] >= 0, "editor_size", 413)
         first = nodes[0][0]
         body_styles = {info["hint"]: runs[0].get("charPrIDRef")
                        for p, info in nodes if (runs := p.findall("{*}run")) and info["hint"] in ("소제목형", "문자")}
@@ -377,6 +381,7 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
             texts[0].text = prefix
             index = 1 if info["hint"] in ("온라인시점","지면시점") and len(texts)>1 else 0
             texts[index].text += content
+            expanded = [p]
             if len(parts) > 1:
                 # Preserve the outer field delimiters once around the whole replacement.
                 tail = p.findall("{*}run/{*}ctrl/{*}fieldEnd")
@@ -386,10 +391,14 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
                     run = etree.SubElement(new, runs[0].tag, runs[0].attrib)
                     etree.SubElement(run, texts[0].tag).text = ("".join(_decorate(key, info, rule, line))
                                                                if rule else line)
+                    expanded.append(new)
                     prev.addnext(new)
                     prev = new
                 if links is not None and p in links:
                     links[prev] = links.pop(p)
                 for end in tail:
                     run.append(end.getparent())
+            if body and not fixed:
+                for j, paragraph in enumerate(expanded, i):
+                    body.place(paragraph, grids.get(j), rule)
     return {p for nodes in groups.values() for p, _ in nodes}

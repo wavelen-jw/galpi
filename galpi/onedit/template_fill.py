@@ -132,6 +132,7 @@ def compatible_image(name, data, resized):
 
 def render(raw, answer, *, labels=False, slots=None, properties=None):
     from . import layout_map
+    from .variable_body import VariableBody
     remaining = [250000]
     resized = []
     values = fields(answer)
@@ -144,7 +145,10 @@ def render(raw, answer, *, labels=False, slots=None, properties=None):
             header = "Contents/header.xml"
             linked = None
             single = slots and header in src.namelist() and "Contents/section1.xml" not in src.namelist()
-            if single or properties:
+            rich = header in src.namelist() and (
+                "|" in answer or any(r.get("indent") == "outline" for r in (properties or {}).values())
+            )
+            if single or properties or rich:
                 # Process the section before writing its shared style definitions.
                 entries.sort(key=lambda entry: entry.filename == header)
             for info in entries:
@@ -167,9 +171,13 @@ def render(raw, answer, *, labels=False, slots=None, properties=None):
                 if match := re.fullmatch(r"Contents/section(\d+)\.xml", name):
                     root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
+                    body = VariableBody(root, linked or src.read(header)) if rich else None
                     if slots:
                         links = {}
-                        mapped = layout_map.apply(root, int(match[1]), slots, values, used, pending, remaining, properties, links, retained)
+                        mapped = layout_map.apply(root, int(match[1]), slots, values, used, pending,
+                                                  remaining, properties, links, retained, body)
+                        if body and body.changed:
+                            linked = body.serialize()
                         if (single or links) and header in src.namelist():
                             from .footer_group import apply_links
                             linked = apply_links(root, mapped, linked or src.read(header), links, single) or linked
@@ -202,6 +210,12 @@ def render(raw, answer, *, labels=False, slots=None, properties=None):
                         for cached in p.findall("{*}linesegarray"):
                             p.remove(cached)
                         parts = text.splitlines() or [""]
+                        grids = {}
+                        if body and SLOT.fullmatch(t.text) and len(p) == len(run) == 1:
+                            check(len(parts) <= 500, "editor_template_paragraph", 422)
+                            parts, grids = body.blocks(text, [p])
+                            parts = parts or [""]
+                        expanded = [p]
                         t.text = parts[0]
                         if len(parts) > 1:
                             # Only repeat a plain, dedicated paragraph. Never clone tables, controls or anchors.
@@ -213,8 +227,14 @@ def render(raw, answer, *, labels=False, slots=None, properties=None):
                                 sibling.set("pageBreak", "0")
                                 sibling.set("columnBreak", "0")
                                 sibling[0][0].text = line
+                                expanded.append(sibling)
                                 p.addnext(sibling)
                                 p = sibling
+                        if body and grids:
+                            for index, grid in grids.items():
+                                body.place(expanded[index], grid, {})
+                    if not slots and body and body.changed:
+                        linked = body.serialize()
                     data = etree.tostring(root, encoding="UTF-8", xml_declaration=True)
                 dst.writestr(deepcopy(info), data)
                 check(result.tell() <= LIMIT, "editor_size", 413)

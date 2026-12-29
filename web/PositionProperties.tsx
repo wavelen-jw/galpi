@@ -1,6 +1,6 @@
 import {options,type Rule} from "./layoutProposal";
 
-const titles={label:"항목명",duplicate:"본문 중복",missing:"값이 없을 때",size:"영역 크기",next:"다음 영역"};
+const titles={indent:"항목 정렬",label:"항목명",duplicate:"본문 중복",missing:"값이 없을 때",size:"영역 크기",next:"다음 영역"};
 export function PositionProperties({rule,change}:{rule:Rule;change:(r:Rule)=>void}){
   function patch(values:Rule){
     const next={...rule,...values};
@@ -23,6 +23,7 @@ export function PositionProperties({rule,change}:{rule:Rule;change:(r:Rule)=>voi
     {rule.duplicate!=="keep"&&<label>묶음 제목<input maxLength={80} placeholder="쉼표로 구분" value={rule.headings??""}
       onChange={e=>patch({headings:e.target.value||undefined})}/></label>}
     <small>묶음 제목은 본문 끝에 별도 배치한 항목들 바로 앞에서만 제외합니다. 표의 다음 영역 설정은 표 전체에 적용됩니다.</small>
+    {rule.indent==="outline"&&<small>가변 본문에서 번호와 기호 뒤에 이어지는 줄을 내용 시작점에 맞춥니다. 표의 셀과 고정 문단은 원본 정렬을 유지합니다.</small>}
     {rule.missing==="original"&&<strong>원고에 값이 없으면 이전 문서의 정보가 남습니다.</strong>}
     {rule.size==="fixed"&&<small>넘치는 문단은 마지막 칸에 이어 씁니다. 글자 수와 쪽수는 달라질 수 있습니다.</small>}
   </div>;

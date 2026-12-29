@@ -5,6 +5,7 @@ export const options={
   duplicate:{exclude:"별도 배치 시 제외",keep:"본문에도 유지"},
   missing:{blank:"비우기",remove:"문단 삭제",original:"원문 유지"},
   size:{auto:"자동 조정",fixed:"문단 수 고정"},
+  indent:{original:"원본 문단 유지",outline:"항목별 내어쓰기"},
   next:{auto:"자동",link:"함께 배치",split:"연결 해제"}
 };
 export type Rule={[K in keyof typeof options]?:keyof typeof options[K]} & {prefix?:string;suffix?:string;headings?:string};
