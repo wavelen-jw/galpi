@@ -119,7 +119,7 @@ class Configuration:
                     "key", "kind", "name", "description", "endpoint", "search_tool", "read_tool",
                     "search_param", "read_param", "models", "audience", "users", "orgs", "auth",
                     "header", "secret_file", "personal", "oauth", "auto_enable", "test_query",
-                    "operations", "template", "read_only", "test_values", "test_read_values",
+                    "operations", "template", "read_only", "test_values", "test_read_values", "clovanote_workspace",
                 }:
                     raise ValueError
                 name = raw["key"]
@@ -131,8 +131,17 @@ class Configuration:
                 if raw.get("template") in _WITHDRAWN or self.omit_public(raw["endpoint"]):
                     self.skipped.add(key)
                     continue
-                item = _validate(raw, options, self.network)
+                item = _validate(raw, options, self.network, managed=True)
                 auto = raw.get("auto_enable", False)
+                if "clovanote_workspace" in raw:
+                    from .clovanote_source import configure
+                    if auto is not True:
+                        raise ValueError
+                    configure(item, raw, self.resources[item["oauth"]], self.network)
+                    item.update(id=key, has_secret=False)
+                    item["_managed"] = digest(dump(item).encode())
+                    self.declarations[key] = Declaration(item, {}, None)
+                    continue
                 multi = "operations" in item
                 if (type(auto) is not bool or auto != (("test_values" if multi else "test_query") in raw)
                         or (multi and "test_query" in raw) or (not multi and "test_values" in raw)
@@ -175,7 +184,7 @@ class Configuration:
             binding = self.declarations.get(item["id"])
             if not binding or binding.item["_managed"] != item["_managed"]:
                 return False
-            if binding.item.get("_builtin"):
+            if binding.item.get("_builtin") or binding.item.get("_clovanote"):
                 return all(item.get(k) == value for k, value in binding.item.items())
         try:
             read = item.get("operations", {}).get("read")

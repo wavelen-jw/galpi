@@ -10,7 +10,7 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
 type Values = Record<string,string>;
 type Group = "series" | "period";
 type Source = Binding & {personal?:boolean; oauth?:string; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
-  guidance?:boolean; kosisDataId?:string; cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
+  clovanote?:boolean; guidance?:boolean; kosisDataId?:string; cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
   can_read:boolean; statistics?:StatisticsPreview};
 export type ConnectorPick = Binding & Passage & {name:string; host:string; original?:boolean; guidance?:boolean};
@@ -24,9 +24,11 @@ type Props = {automaticControls?:ReactNode;features?:string[];uploadOriginal?:(f
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
 const maxPicks = 20;
+const noteFileHelp = "반출이 허용된 녹취록은 화자와 시각을 포함해 TXT·MD·DOCX 파일로 저장한 뒤 대화에 직접 첨부할 수 있습니다.";
 type Request = (Binding & {action:"credential"|"disconnect"})|{action:"list";tokens?:string[];question?:string} | (Binding & (
   {action:"aggregate";values:Values;group:Group}|
-  {action:"search";query:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}));
+  {action:"search";query:string;cursor?:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}|
+  {action:"select";token:string}));
 
 function fieldValue(field:Input, initial?:Values) {
   const fallback=String(field.default??"");
@@ -100,13 +102,13 @@ export function sourceUrl(raw?:string) {
   } catch { /* Keep the registered host visible even without a public link. */ }
 }
 
-function Provenance({host, row}:{host:string; row:Passage}) {
+function Provenance({host, row, compact}:{host:string; row:Passage;compact?:boolean}) {
   const link = sourceUrl(row.url);
   return <div className="connector-meta">
     {link ? <a href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}>
       출처 {link.host} <Icon name="external" size={14}/>
     </a> : <span>출처 {host}</span>}
-    {row.version && <span>판본 {row.version}</span>}
+    {row.version && <span title={compact?row.version:undefined}>판본 {compact?row.version.slice(0,12):row.version}</span>}
     {row.updated>0 && <span>갱신 {new Date(row.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</span>}
   </div>;
 }
@@ -170,14 +172,17 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
     source.inputs?.filter(f=>f.name!==source.cursorInput):source?.inputs;
   const signedIn=!!source?.personal && (source.credentialExpires??0)>at;
   const optional = source?.kind==="worldbank" || source?.kind==="get";
+  const cursorInput = source?.clovanote ? "cursor" : source?.cursorInput;
 
-  const send = useCallback(async (request:Request,secret?:string)=>{
+  const send = useCallback(async (request:Request,secret?:string):Promise<Passage[]|undefined>=>{
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
     if(request.action==="read"||request.action==="search")setBinary(undefined);
     setBusy(request);
     warn("");
+    const failed=(message:string)=>warn(source?.clovanote && ["search","read","select"].includes(request.action)
+      ? message+" "+noteFileHelp : message);
     try {
       const response = await fetch("/work/connectors", {
         method:"POST", cache:"no-store", redirect:"error", signal:controller.signal,
@@ -187,11 +192,12 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
       const data = await response.json();
       if (controller.signal.aborted) return;
       if (!response.ok) {
+        const message=typeof data.error==="string" && data.error || "자료원 접근 권한과 연결 상태를 확인해 주세요.";
         if ([401,403,404,409,410].includes(response.status)) {
           setOffline(false);
           setSources([]); select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
-        }
-        warn(typeof data.error==="string" && data.error || "자료원 접근 권한과 연결 상태를 확인해 주세요.");
+          warn(message);
+        } else failed(message);
       } else if (request.action==="credential" || request.action==="disconnect") {
         setSources(list=>list.map(s=>s.id===request.id?{...s,credentialExpires:data.credentialExpires}:s));
         show(undefined); open(undefined); confirmRead(undefined);
@@ -201,7 +207,10 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         // before showing the locally held content of a previous selection.
         setInvalid(new Set(request.tokens?.filter(t=>!data.valid?.includes(t))));
         setPreview(request.question && data.previews ? {question:request.question,bodies:data.previews} : undefined);
-        const visible:Source[] = onlyId ? data.items.filter((s:Source)=>features?.includes(s.id)??(s.id===onlyId)) : data.items;
+        const visible:Source[] = data.items.filter((s:Source)=>{
+          if (s.clovanote && (recipient!==undefined || !s.personal || !s.oauth)) return false;
+          return !onlyId || (features?.includes(s.id)??(s.id===onlyId));
+        });
         setOffline(data.offline===true && (!onlyId || !visible.length));
         if (source && !visible.some(item=>item.id===source.id && item.revision===source.revision)) {
           select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
@@ -214,18 +223,26 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
           if (!initial && !data.offline) warn("선택한 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
         }
       }
-      else if (request.action==="search" || request.action==="aggregate"){show(data.records);setCursor(data.nextCursor??"");}
+      else if (request.action==="search" || request.action==="aggregate"){
+        show(data.records);
+        setCursor(data.nextCursor??"");
+        return data.records;
+      }
+      else if (request.action==="select") {
+        if (data.records?.length===1 && data.records[0]?.token) return data.records;
+        failed("녹취록을 선택할 수 없습니다. 다시 조회하세요.");
+      }
       else if (data.records.length) { confirmRead(undefined); open(data.records[0]);setBinary(data.file?{...data.file,token:data.records[0].token}:undefined); }
-      else warn("선택한 자료의 원문을 찾을 수 없습니다. 다시 검색해 주세요.");
+      else failed("선택한 자료의 원문을 찾을 수 없습니다. 다시 검색해 주세요.");
     } catch {
-      if (!controller.signal.aborted) warn("자료원을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
+      if (!controller.signal.aborted) failed("자료원을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
     } finally {
       if (!controller.signal.aborted) {
         setAt(Date.now()/1000);
         setBusy(undefined);
       }
     }
-  }, [account,model,workspace,onlyId,features,source,selection]);
+  }, [account,model,workspace,onlyId,features,source,selection,recipient]);
 
   // A list refresh can revalidate grants, but the portal never gets the question.
   const refresh = useAction((reviewing=inspecting)=>{
@@ -326,29 +343,59 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
     requestAnimationFrame(()=>opener.current?.focus());
   }
 
+  async function turnPage(forward:boolean) {
+    if (!source || !cursorInput || busy) return;
+    const values=forward?{...conditions,[cursorInput]:nextCursor}:previous.at(-1);
+    if (!values) return;
+    const binding={id:source.id,revision:source.revision};
+    const success=await send(source.clovanote
+      ? {...binding,action:"search",query:query.trim(),cursor:values[cursorInput]}
+      : {...binding,action:"search",values});
+    if (success) {
+      setPrevious(forward?[...previous,conditions]:previous.slice(0,-1));
+      setConditions(values);
+    }
+  }
+
   const expired = (item:Passage)=>invalid.has(item.token) || item.expires<=at;
   const remove = (item:ConnectorPick)=>change?.(selection.filter(p=>p!==item));
   function attachButton(s:Source,row:Passage,original=false) {
+    if (s.clovanote && (!original || recipient!==undefined)) return null;
     const existing=selection.find(p=>p.id===s.id && (row.selection_id ? p.selection_id===row.selection_id : p.token===row.token));
     const chosen=existing && !expired(existing);
     const limit=!existing && selection.length>=maxPicks;
     if (!chosen && expired(row)) return <small role="status">만료된 자료입니다. 다시 검색하세요.</small>;
-    const attach=()=>{
-      const item={...row,id:s.id, revision:s.revision, name:s.name, original, guidance:s.guidance,
-        host:original && s.read_host || s.host, url:sourceUrl(row.url)?.href};
+    const attach=async()=>{
+      if (chosen) {remove(existing);return;}
+      let record=row;
+      if (s.clovanote) {
+        const confirmed=(await send({action:"select",id:s.id,revision:s.revision,token:row.token}))?.[0];
+        if (!confirmed) return;
+        if (confirmed.token===row.token || confirmed.selection_id!==row.selection_id || confirmed.title!==row.title ||
+            confirmed.body!==row.body || confirmed.version!==row.version || confirmed.updated!==row.updated) {
+          open(undefined);
+          warn("녹취록이 변경되었습니다. 다시 조회한 뒤 내용을 확인하세요.");
+          return;
+        }
+        record=confirmed;
+      }
+      const item={...record,id:s.id, revision:s.revision, name:s.name, original, guidance:s.guidance,
+        host:original && s.read_host || s.host, url:sourceUrl(record.url)?.href};
       if (pick) { pick(item); close(); return; }
-      if (chosen) remove(existing);
-      else if (existing) change(selection.map(p=>p===existing ? item : p));
+      if (existing) change(selection.map(p=>p===existing ? item : p));
       else if (!limit) change([...selection,item]);
     };
     return <button type="button" className="connector-attach" disabled={!!busy || limit}
       aria-pressed={pick?undefined:!!chosen} onClick={attach}>
       <Icon name={chosen?"check":"clip"} size={16}/>
-      {pick?(recipient?"앱에 전달":"대화에 첨부"):chosen?"선택 해제":existing?"다시 선택":original?(s.guidance?"이용 안내 선택":"원문 선택"):row.can_read?"검색 결과 선택":"자료 선택"}
+      {busy?.action==="select"?"선택 중":chosen?"선택 해제":existing?"다시 선택":s.clovanote?"이 녹취록 선택":pick?(recipient?"앱에 전달":"대화에 첨부"):original?(s.guidance?"이용 안내 선택":"원문 선택"):row.can_read?"검색 결과 선택":"자료 선택"}
     </button>;
   }
 
-  const notice = <small className="connector-consent">{
+  const notice = source?.clovanote ? <small className="connector-consent">
+    {detail?"화자와 시각, 발언 내용을 확인하고 전송이 허용된 녹취록만 선택하세요. ":"녹취록을 미리 본 뒤 선택할 수 있습니다. "}
+    녹취록은 이번 질문에만 첨부됩니다. 전송할 때 다시 확인하며, 선택은 최대 30분간 유효합니다.
+  </small> : <small className="connector-consent">{
     results?.[0]?.statistics && (change
       ? "질문을 입력한 뒤 입력창에서 자료 이름을 누르면 모델에 전달할 집계 내용을 미리 볼 수 있습니다. "
       : "답변의 출처 원문에서 전체 행을 확인하고 저장할 수 있습니다. ")
@@ -389,7 +436,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
             }}>인증 해제</button>
           </div> : source.oauth ? <section key={source.id}>
             <p>{source.oauth} · {source.host}</p>
-            <small>기관에서 동의한 범위만 조회합니다. 인증은 최대 8시간 동안 갱신됩니다.</small>
+            <small>{source.clovanote?"본인 계정의 내 노트 읽기 권한(ainote.read)을 승인하세요.":"기관에서 동의한 범위만 조회합니다."} 인증은 최대 8시간 동안 갱신됩니다.</small>
             <div className="connector-actions">
               <button type="button" className="primary" disabled={!!busy} onClick={()=>void authorize(source)}>기관 계정으로 연결</button>
               <button type="button" className="secondary" disabled={!!busy} onClick={()=>void refresh()}>연결 확인</button>
@@ -418,11 +465,12 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
               }}>{all?"전체 집계":"개별 조회"}</button>)}
           </div>}
           <div className="connector-destination"><Icon name="shield" size={18}/>
-            <span><b>{source.host}</b>{aggregate ? "에 조회 조건을 보내고, 갈피가 모든 행을 집계합니다. 질문을 보내면 갈피가 필요한 계산 결과를 골라 모델에 전달합니다." :
+            <span><b>{source.host}</b>{source.clovanote ? "에서 본인 계정의 내 노트만 조회합니다. 검색어를 입력하면 해당 기관에 검색어를 보냅니다." :
+              aggregate ? "에 조회 조건을 보내고, 갈피가 모든 행을 집계합니다. 질문을 보내면 갈피가 필요한 계산 결과를 골라 모델에 전달합니다." :
               source.inputs?.length ? "에 검색 조건을 보냅니다." :
               source.fixed || source.inputs ? "에서 등록된 주소의 자료를 불러옵니다." :
               source.kind==="worldbank" ? "에 연도 조건만 보냅니다." : "에 검색어만 보냅니다."} {!aggregate && source.can_read && <>
-              {source.guidance?"이용 안내 확인":"원문 조회"} 시 {source.read_host && source.read_host!==source.host && <><b>{source.read_host}</b>에 </>}
+              {source.clovanote?"녹취록 미리보기":source.guidance?"이용 안내 확인":"원문 조회"} 시 {source.read_host && source.read_host!==source.host && <><b>{source.read_host}</b>에 </>}
               선택한 자료의 식별 정보{source.read_inputs?.length ? "와 조회 조건을" : "만"} 보냅니다. </>}
               대화 내용과 첨부파일은 보내지 않습니다.</span>
           </div>
@@ -437,20 +485,21 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
             e.preventDefault();
             if (busy || (!optional && !query.trim())) return;
             show(undefined);
+            setPrevious([]);setConditions({});
             void send({action:"search",id:source.id,revision:source.revision,query:query.trim()});
           }}>
             <input autoFocus={!!onlyId} aria-label="검색어" type="search" autoComplete="off" maxLength={500}
               disabled={!!busy || source.fixed} value={query} onChange={e=>{setQuery(e.target.value);show(undefined);warn("");}}
-              placeholder={source.fixed?"등록한 주소로 조회":source.kind==="worldbank"?"연도 입력 (빈칸은 최근 자료)":
+              placeholder={source.clovanote?"검색어를 비우면 내 노트 목록을 조회합니다":source.fixed?"등록한 주소로 조회":source.kind==="worldbank"?"연도 입력 (빈칸은 최근 자료)":
                 optional?"검색어 입력 (선택)":"검색어를 입력하세요"}/>
             <button type="submit" className="primary" disabled={!!busy || (!optional && !query.trim())}>
-              <Icon name="search" size={17}/>{busy?.action==="search"?"검색 중":"검색"}
+              <Icon name="search" size={17}/>{busy?.action==="search"?"검색 중":source.clovanote&&!query.trim()?"내 노트 조회":"검색"}
             </button>
           </form>}
           </>}
         </>}
       </>}
-      {!inspecting && !reading && issue}
+      {!inspecting && !reading && !detail && issue}
       {openLibrary && !onlyId && !inspecting && <p className="connector-description">업무공간 파일은 별도로 검색합니다. 파일을 직접 지정하려면
         {" "}<button type="button" className="secondary" onClick={openLibrary}>업무공간에서 선택</button></p>}
       {!sources.length && (busy ? <p role="status">이용할 수 있는 자료원을 확인하고 있습니다.</p> :
@@ -463,18 +512,10 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
       {source && (!source.personal||signedIn) && results && <>
         <div className="connector-count" ref={count} role="status">{results[0]?.statistics ? "전체 집계 완료" :
           results.length ? "검색 결과 "+results.length+"건" : "검색 결과가 없습니다."}</div>
-        {!aggregate&&source.cursorInput&&<div className="connector-actions">
-          <button className="secondary" disabled={!!busy||!previous.length} onClick={()=>{
-            const values=previous.at(-1)!;
-            setPrevious(previous.slice(0,-1));setConditions(values);
-            void send({action:"search",id:source.id,revision:source.revision,values});
-          }}>이전 페이지</button>
+        {!aggregate&&cursorInput&&(!source.clovanote||nextCursor||previous.length>0)&&<div className="connector-actions">
+          <button className="secondary" disabled={!!busy||!previous.length} onClick={()=>void turnPage(false)}>이전 페이지</button>
           <span>{previous.length+1}쪽</span>
-          <button className="secondary" disabled={!!busy||!nextCursor||previous.length>=99} onClick={()=>{
-            const values={...conditions,[source.cursorInput!]:nextCursor};
-            setPrevious([...previous,conditions]);setConditions(values);
-            void send({action:"search",id:source.id,revision:source.revision,values});
-          }}>다음 페이지</button>
+          <button className="secondary" disabled={!!busy||!nextCursor||previous.length>=99} onClick={()=>void turnPage(true)}>다음 페이지</button>
         </div>}
         {!aggregate&&!source.cursorInput&&fields?.filter(f=>f.type==="integer"&&!f.choices&&/^(page|pageNo|pageNumber|offset)$/i.test(f.name)).slice(0,1).map(f=>{
           const offset=f.name.toLowerCase()==="offset";
@@ -496,7 +537,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         {!!results.length && notice}
         {results.map(row=><article key={row.token}>
           <h3>{row.title}</h3>
-          <Provenance host={source.host} row={row}/>
+          <Provenance host={source.host} row={row} compact={source.clovanote}/>
           <StatisticsSummary data={row.statistics} body={row.body}/>
           <div className="connector-actions">
             {row.can_read && !expired(row) && <button className="secondary" type="button" disabled={!!busy} onClick={e=>{
@@ -504,7 +545,8 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
               if (source.read_inputs?.length) { warn(""); confirmRead(row); }
               else void send({action:"read",id:source.id,revision:source.revision,token:row.token,
                 values:source.inputs?{}:undefined});
-            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":source.guidance?"이용 안내":"원문 조회"}</button>}
+            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":source.clovanote?"녹취록 미리보기":source.guidance?"이용 안내":"원문 조회"}</button>}
+            {source.clovanote && expired(row) && <small>조회 기한이 지났습니다. 다시 검색하세요.</small>}
             {tableAction(row)}
             {attachButton(source,row)}
           </div>
@@ -530,15 +572,16 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
     {!inspecting && source && (!source.personal||signedIn) && detail && <div className="panel-body connector-detail">
       <div className="connector-actions">
         {returnButton}
-        {binary?.token===detail.token?<><small>저장하거나 첨부한 사본에는 이후 자료원 권한 회수가 적용되지 않습니다.</small>{uploadOriginal&&<button type="button" className="secondary"
+        {!source.clovanote&&binary?.token===detail.token?<><small>저장하거나 첨부한 사본에는 이후 자료원 권한 회수가 적용되지 않습니다.</small>{uploadOriginal&&<button type="button" className="secondary"
           disabled={!!busy||expired(detail)} onClick={()=>void downloadText(detail,true)}>원본 파일을 대화에 첨부</button>}</>:attachButton(source,detail,true)}
-        {!pick&&<button type="button" className="secondary" disabled={!!busy||expired(detail)}
+        {!pick&&!source.clovanote&&<button type="button" className="secondary" disabled={!!busy||expired(detail)}
           onClick={()=>void downloadText(detail)}>{binary?.token===detail.token?"원본 파일 저장":source.guidance?"이용 안내 TXT 저장":"표시한 원문 TXT 저장"}</button>}
       </div>
+      {issue}
       {notice}
       <article>
         <h3>{detail.title}</h3>
-        <Provenance host={source.read_host || source.host} row={detail}/>
+        <Provenance host={source.read_host || source.host} row={detail} compact={source.clovanote}/>
         <div className="connector-text">{detail.body}</div>
       </article>
     </div>}
@@ -558,7 +601,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
               }}>
                 <summary>{selectionTitle(item)}</summary>
                 {!unavailable && <>
-                  <Provenance host={item.host} row={item}/>
+                  <Provenance host={item.host} row={item} compact={sources.find(s=>s.id===item.id)?.clovanote}/>
                   {item.statistics && (projection ? <>
                     <h4>질문에 맞춘 전달 내용</h4>
                     <div className="connector-text statistics-projection" tabIndex={0}>{projection}</div>
@@ -586,7 +629,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         <Icon name="book" size={16}/>
         <span aria-live="polite">선택한 자료 {selection.length}건{selection.length>=maxPicks?" (최대)":""}</span>
       </button>}
-      <button type="button" className="primary" onClick={close}>선택 완료</button>
+      <button type="button" className="primary" disabled={busy?.action==="select"} onClick={close}>선택 완료</button>
     </div>}
   </Modal>;
 }

@@ -39,11 +39,16 @@ def state(registry, db, uid, item):
 
 def revoke(db, key, uid=None):
     if uid is None:
-        rows = db.execute("DELETE FROM galpi_connector_logins WHERE connector=? RETURNING handle", (key,))
+        rows = db.execute("DELETE FROM galpi_connector_logins WHERE connector=? RETURNING handle,grant_id", (key,))
     else:
         rows = db.execute("""DELETE FROM galpi_connector_logins
-                            WHERE connector=? AND account=? RETURNING handle""", (key,uid))
-    keys = [row[0] for row in rows]
+                            WHERE connector=? AND account=? RETURNING handle,grant_id""", (key,uid))
+    revoked = list(rows)
+    keys = [row[0] for row in revoked]
+    # Drop previews, opaque cursors and choices for the revoked grant immediately.
+    if revoked:
+        db.executemany("DELETE FROM galpi_connector_results WHERE connector=? AND revision=?",
+                       [(key, grant_id) for _, grant_id in revoked])
     if db.execute("SELECT to_regclass('galpi_oauth') IS NOT NULL").fetchone()[0]:
         db.execute("""DELETE FROM galpi_oauth WHERE connector=? AND account=coalesce(?,account)
             AND (id LIKE 'flow:%' OR id LIKE 'receipt:%' OR id LIKE 'exchange:%')""",(key,uid))

@@ -338,7 +338,7 @@ def prepare(registry, uid, source=None, *, strict=False):
                 raise Problem(RETRY,503) from None
 
 
-def headers(registry,item):
+def member_grant(registry, item):
     with registry.store.db() as db:
         row = db.execute("""SELECT sealed FROM galpi_oauth WHERE id=? AND connector=?
             AND expires>? AND checked_until>?""",(item["_secret"],item["id"],now(),now())).fetchone()
@@ -348,4 +348,8 @@ def headers(registry,item):
         grant = registry.provider.open(item["_secret"],row[0])
     except Denied:
         raise ValueError("secret_missing") from None
-    return {"Authorization":"Bearer "+grant["access"]}
+    return grant
+
+
+def headers(registry, item):
+    return {"Authorization":"Bearer "+member_grant(registry, item)["access"]}

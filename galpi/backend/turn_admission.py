@@ -198,7 +198,7 @@ def offers_collection(state, policy: TurnPolicy, request: Send) -> bool:
     )
 
 
-def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPolicy, *, one, invalidate, direct_chat, checked=None):
+def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPolicy, *, one, invalidate, direct_chat, checked=None, verified=None):
     """Keep attachment consent, connector claims, and target validation atomic with turn creation."""
     _check_scope(db, store, state, owner, request, policy)
     workspace, resume_blocked = _attachments(db, store, state, owner, request, parent, policy, one, direct_chat, checked)
@@ -237,7 +237,9 @@ def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPo
                 or (request.connector and request.connectors)
                 or request.web or request.retry_of or request.correction):
             raise HTTPException(400, "incompatible_connector")
-        registry.bind(db, turn_store, selections, selected, question=request.text)
+        registry.bind(db, turn_store, selections, selected, question=request.text, verified=verified)
+        if getattr(turn_store, "private_transcript", False) and (policy.plugin or getattr(request, "web_first", False)):
+            raise HTTPException(400, "incompatible_connector")
     if request.target and (
         request.correction
         or not any(

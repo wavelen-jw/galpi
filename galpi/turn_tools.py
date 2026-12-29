@@ -164,7 +164,8 @@ def prepare_tools(*, store, owner, row, params, evidence, model, config, limit, 
 
     local_stats = (not web and any("statistics" in r for r in getattr(store, "connector_records", ()))
                    and not _WEB_REQUEST.search(params.text))
-    allow_web = not local_stats and (web or (automatic and model is not None))
+    allow_web = (not getattr(store, "private_transcript", False) and not local_stats
+                 and (web or (automatic and model is not None)))
     gateway = bool(allow_web and search_web.configured())
     native = bool(allow_web and not gateway and not web and model and model.public_web)
     tools_for_turn = assemble_menu(
