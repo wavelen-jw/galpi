@@ -66,6 +66,13 @@ GUIDE_CSS = """
 """
 
 GUIDE_HTML = """
+<div id="guideOptions" hidden>
+<p>기본 자료원은 별도 등록 없이 사용할 수 있습니다. 다른 커넥터를 직접 등록하려면
+서버 관리자가 연결 정책을 담은 파일의 경로를 GALPI_CONNECTORS_FILE에 지정하고 서버를 다시 시작해야 합니다.</p>
+<label>설정 예시 선택<select id="guideMode">
+<option value="internet">인터넷망</option><option value="internal">내부망</option>
+</select></label>
+</div>
 <details class="inspector" id="registrationGuide" hidden>
 <summary>등록 안내와 예시</summary>
 <p id="guideDescription"></p>
@@ -73,7 +80,7 @@ GUIDE_HTML = """
 <li id="guideNetwork">연결할 MCP 서버에서 아래 도구를 읽기 전용으로 제공하는지 확인하세요.
 내부망에서는 서버 관리자가 허용한 HTTPS 주소를 선택하세요.</li>
 <li id="guideScope"></li>
-<li>저장 후 <b>시험 예시 채우기</b>로 조건을 확인하고 <b>연결 시험</b>을 누르세요.
+<li id="guideTrial">저장 후 <b>시험 예시 채우기</b>로 조건을 확인하고 <b>연결 시험</b>을 누르세요.
 결과와 출처를 확인한 뒤 <b>활성화</b>하면 허용된 회원이 사용할 수 있습니다.</li>
 </ol>
 <div class="example">
@@ -92,8 +99,10 @@ GUIDE_SCRIPT = r"""
 const guide=data.guide, internetGuide=data.internetGuide;
 const isPublic=(key,address)=>!!(address && internetGuide && templates[key]?.endpoint===address && !data.routes?.includes(address));
 const selectedGuide=(key,address)=>isPublic(key,address)?internetGuide:guide;
+const formGuide=key=>guideOnly ? (el('guideMode').value==='internet'?internetGuide:guide) :
+  selectedGuide(key,el('endpoint').value.trim());
 function showGuide(key) {
-  const selected=selectedGuide(key,el('endpoint').value.trim());
+  const selected=formGuide(key);
   const sample=selected?.examples[key];
   el('registrationGuide').hidden=!sample;
   if(!sample) return;
@@ -101,10 +110,13 @@ function showGuide(key) {
   const online=manifest.allow_public;
   const spec=online?templates[key]:(data.internalTemplates||templates)[key];
   el('templateSummary').textContent=spec.name+' · '+spec.tools.join(' → ');
-  el('guideNetwork').textContent=online?
+  el('guideTrial').hidden=guideOnly && online;
+  el('guideNetwork').textContent=guideOnly && online?
+    '기본 커넥터는 인증키 없이 사용합니다. 목록에서 원하는 커넥터를 고른 뒤 시험 예시를 채워 연결을 확인할 수 있습니다.':online?
     '인터넷 공개 주소가 입력됐습니다. 연결 시험과 조회 시 이 서버로 조회 조건을 보냅니다. 별도 인증은 필요 없습니다.':
     '기관 MCP 서버가 표시된 도구를 읽기 전용으로 제공하는지 확인하세요. 내부망에서는 허용된 HTTPS 주소를 선택하세요.';
-  el('guideScope').textContent=online?
+  el('guideScope').textContent=guideOnly && online?
+    '아래 JSON은 별도 설정 파일로 등록할 때 사용하는 예시입니다. 허용할 기관과 모델을 지정하세요.':online?
     '읽기 전용 작업을 확인하고 허용할 모델과 이용 대상을 선택한 뒤 저장하세요.':
     '서버에 맞는 인증 방식과 허용할 모델, 이용 대상을 지정한 뒤 저장하세요. 인증값을 주소나 설명에 넣지 마세요.';
   el('guideSettings').textContent=online?'예시의 기관과 모델을 설치 환경에 맞게 바꾸세요.':'예시의 주소·IP·기관·모델·인증 방식을 설치 환경에 맞게 바꾸세요.';
@@ -125,7 +137,7 @@ function showGuide(key) {
   el('configExample').replaceChildren(view);
 }
 el('downloadExample').onclick=()=>{
-  const selected=selectedGuide(current.template,el('endpoint').value.trim());
+  const selected=formGuide(current.template);
   if(!selected) return;
   const content=JSON.stringify(selected.manifest,null,2)+'\n';
   const url=URL.createObjectURL(new Blob([content],{type:'application/json'}));

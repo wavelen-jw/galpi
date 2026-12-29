@@ -23,7 +23,7 @@ def operator(browsers, monkeypatch, tmp_path):
     monkeypatch.setenv("GALPI_OPS_ADMINS", c.headers["X-Galpi-Workspace"])
     # Only the mock public-connector scenarios opt in. The site was built before this fixture.
     policy = tmp_path/"public-connectors.json"
-    policy.write_text('{"allow_public":true}')
+    policy.write_text('{"allow_public":true,"connectors":[]}')
     policy.chmod(0o600)
     monkeypatch.setenv("GALPI_CONNECTORS_FILE", str(policy))
     c.web.connectors = Registry(c.web)

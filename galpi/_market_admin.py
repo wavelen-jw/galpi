@@ -84,7 +84,8 @@ def _dashboard(registry, db, uid):
     if duty != "root":
         rows = {k: r for k, r in rows.items() if k[0] in access.KINDS and access.scoped(r, org)}
     items = [decorate(connector(registry, c), rows.get(("connector", c["id"])), "", admin=True)
-             for c in _all(db) if not c.get("_retired")] if duty == "root" else []
+             for c in _all(db) if not c.get("_retired") and
+             (not c.get("_builtin") or registry.configuration.permitted(c))] if duty == "root" else []
     for item in _submitted(registry, db, rows):
         row = rows[item["kind"], item["id"]]
         item["selfReview"] = row["owner"] == uid

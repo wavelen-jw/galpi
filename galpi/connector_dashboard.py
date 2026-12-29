@@ -72,6 +72,7 @@ let data = JSON.parse(root.dataset.initial), current, dirty = false, busy = fals
 root.removeAttribute('data-initial');
 const labels = {openapi:'OpenAPI 명세', worldbank:'세계은행 지표 API', learn:'Microsoft Learn MCP', get:'GET API', json:'표준 JSON API', mcp:'일반 MCP'};
 const templates=data.templates||{};
+const guideOnly=!!data.internet_defaults && !data.allow_public;
 const guidance=item=>!!templates[item.template]?.guidance;
 const methods = {none:'인증 없음', bearer:'Bearer 토큰', header:'API 키 헤더'};
 const fields = ['name','description','endpoint','auth','header','search_tool','read_tool','search_param','read_param','audience'];
@@ -94,7 +95,7 @@ function status(item) {
   if (item.offline) return node('span','연결 복구 대기','badge bad');
   if (item.error) return node('span', item.enabled ? '활성 · 오류' : '중지 · 오류', 'badge bad');
   if (item.enabled) return node('span', '활성', 'badge ok');
-  return node('span', item.tested ? '중지' : '시험 대기', 'badge');
+  return node('span', item.builtin || item.tested ? '중지' : '시험 대기', 'badge');
 }
 function connectionType(item) {
   if (item.template==='public-data' && item.kind==='openapi') return '공개 목록 · HTTPS';
@@ -117,7 +118,8 @@ function list() {
     const row = node('div','','line split');
     row.append(node('b',item.name), status(item));
     if(item.expiringLogins)row.append(node('small','개인 연결 만료 예정 '+item.expiringLogins+'건'));
-    button.append(row, node('small',connectionType(item)+' · '+features(item)+(item.managed?' · 서버 설정':'')));
+    const origin=item.builtin?'기본 제공 · ':item.managed?'서버 설정 · ':'';
+    button.append(row, node('small',origin+connectionType(item)+' · '+features(item)));
     if (item.id === current?.id) button.setAttribute('aria-current','true');
     button.onclick = () => change(() => show(item));
     target.append(button);
@@ -165,7 +167,8 @@ function show(item, trial={}) {
   line('행정자료 서식', templates[item.template]?.name);
   line('제공 기능', features(item));
   if(item.expiringLogins)line('개인 연결 만료 예정','15분 이내 '+item.expiringLogins+'건 · 사용자에게 재인증이 필요할 수 있습니다.');
-  if(item.error)line('확인 순서','연결 상태와 사용자 인증, 입력 조건, 명세·응답 경로 순으로 확인하고 다시 시험하세요.');
+  if(item.error)line('확인 순서',item.builtin?'인터넷 연결과 조회 조건을 확인하고 다시 시험하세요.':
+    '연결 상태와 사용자 인증, 입력 조건, 명세·응답 경로 순으로 확인하고 다시 시험하세요.');
   if (!item.blocked) line('연결 대상',item.internal ? '내부망' : '공개망');
   if (item.offline) line('연결 상태','외부 연결이 끊겨 조회를 일시 중단했습니다. 연결되면 자동으로 재개합니다. 화면을 새로고침해 상태를 확인하세요.');
   line('연결 주소', item.endpoint);
@@ -194,10 +197,11 @@ function show(item, trial={}) {
   line('이용 대상', item.audience === 'all' ? '전체 사용자' :
     [item.orgs.join(', '), names(item.users,data.accounts)].filter(Boolean).join(' · '));
   line('허용 모델', names(item.models, data.models));
-  el('managed').hidden = !item.managed;
-  el('undoMapping').hidden=!!item.managed||priorMapping?.id!==item.id||priorMapping?.kind!==item.kind;
+  el('builtin').hidden = !item.builtin;
+  el('managed').hidden = !!item.builtin || !item.managed;
+  el('undoMapping').hidden=guideOnly||!!item.managed||priorMapping?.id!==item.id||priorMapping?.kind!==item.kind;
   const withdrawn=item.template && !Object.hasOwn(templates,item.template);
-  el('modify').hidden = !!withdrawn || Boolean(item.managed);
+  el('modify').hidden = guideOnly || !!withdrawn || Boolean(item.managed);
   el('delete').hidden = Boolean(item.managed);
   el('blocked').textContent = withdrawn ? '지원이 종료된 행정자료 서식입니다. 새 커넥터를 등록하세요.' :
     '현재 서버 설정에서 허용한 주소가 아닙니다. 연결 주소와 내부망 허용 목록을 확인하세요.';
@@ -206,11 +210,12 @@ function show(item, trial={}) {
   el('blocked').hidden = !item.blocked;
   el('pause').hidden = !item.enabled;
   el('enable').hidden = item.enabled;
-  el('enable').disabled = item.blocked || !item.tested || Boolean(item.error);
+  el('enable').disabled = item.blocked || (!item.builtin && !item.tested) || Boolean(item.error);
   el('tester').querySelector('button').disabled = Boolean(item.blocked);
   el('lastError').textContent = item.error || '';
   el('checked').textContent = item.checked_at ? '최근 확인 · '+new Date(item.checked_at*1000).toLocaleString(
-    'ko-KR', {timeZone:'Asia/Seoul'})+' (한국 시간)' : item.blocked ? '' : '연결 시험에 성공하면 활성화할 수 있습니다.';
+    'ko-KR', {timeZone:'Asia/Seoul'})+' (한국 시간)' : item.blocked ? '' :
+    item.builtin ? '아직 연결 시험을 하지 않았습니다.' : '연결 시험에 성공하면 활성화할 수 있습니다.';
   el('query').value = trial.query || (item.kind === 'worldbank' ? '2023' : item.kind === 'learn' ? 'Azure Functions' : '');
   const fixed = item.kind === 'get' && !item.search_param;
   el('query').disabled = item.blocked || fixed || !!item.operations;
@@ -279,6 +284,12 @@ function edit(item=null, kind='', template='') {
   el('presets').hidden = Boolean(item || source.template);
   el('templateBox').hidden=!!item || !Object.keys(templates).length;
   el('template').value=current.template||'';
+  if (guideOnly) {
+    el('heading').textContent='새 커넥터 등록 안내';
+    el('registrationGuide').open=true;
+    showGuide(current.template);
+    return focusPanel();
+  }
   el('typeText').textContent = item ? labels[item.kind] : '';
   for (const b of el('presets').querySelectorAll('button'))
     b.setAttribute('aria-pressed',String(!current.template && b.dataset.kind === current.kind));
@@ -463,9 +474,21 @@ el('template').onchange=()=>{
   change(()=>edit(null,key?templates[key].kind:'get',key));
 };
 const routes = data.routes || [];
-el('network').textContent = data.allow_public===false ?
+if (guideOnly) {
+  el('new').textContent='새 커넥터 안내';
+  el('template').querySelector('option[value=""]').remove();
+  el('registrationFields').hidden=el('registrationFields').disabled=true;
+  el('guideOptions').hidden=false;
+  el('guideMode').onchange=()=>showGuide(current.template);
+  el('cancel').textContent='목록으로';
+  el('save').hidden=el('save').disabled=true;
+}
+const defaultInfo = '인터넷망 · 국가법령정보, 공공데이터, 국가통계를 인증키 없이 기본 제공합니다. ';
+el('network').textContent = guideOnly ? defaultInfo+'기본 자료원에만 연결합니다. 새 커넥터 안내에서 설정 예시를 볼 수 있습니다.' :
+  data.allow_public===false ?
   (routes.length ? '폐쇄망 · 서버 설정에서 허용한 내부 HTTPS 주소로만 연결합니다.' :
     '폐쇄망 · 서버 설정에 허용할 내부 HTTPS 주소를 먼저 등록하세요.') :
+  (data.internet_defaults ? defaultInfo : '') +
   (routes.length ? '공개 HTTPS 주소와 서버 설정에서 허용한 내부 주소에 연결합니다.' : '공개 HTTPS 주소에 연결합니다.') +
   ' 외부 연결이 끊기면 해당 자료원만 일시 중단하고 복구되면 자동으로 재개합니다.';
 el('routeBox').hidden = !routes.length;
@@ -556,9 +579,10 @@ el('accountFilter').oninput = event => {
   for (const label of el('users').querySelectorAll('label'))
     label.hidden = !label.textContent.toLocaleLowerCase().includes(query);
 };
-form.oninput = event => { if (event.target.id !== 'accountFilter') dirty = true; };
+form.oninput = event => { if (!guideOnly && event.target.id !== 'accountFilter') dirty = true; };
 form.onsubmit = event => {
   event.preventDefault();
+  if (guideOnly) return;
   let c;
   try { c=config(); } catch (error) { return notice(error.message,true); }
   if (c.operations?.read && !sameOrigin(c.endpoint,c.operations.read.endpoint))
@@ -632,7 +656,7 @@ CSP = ("default-src 'none'; connect-src 'self'; frame-src 'self'; base-uri 'none
 
 _PUBLIC = frozenset("""id revision name description kind endpoint search_tool read_tool search_param read_param
                        auth header personal oauth audience users orgs models enabled has_secret tested error checked_at
-                       internal managed blocked offline read_only expiringLogins supports_statistics template""".split())
+                       internal managed builtin blocked offline read_only expiringLogins supports_statistics template""".split())
 
 
 def dashboard(uid: str, data: dict) -> str:
@@ -664,10 +688,12 @@ def dashboard(uid: str, data: dict) -> str:
     if "templates" in data and not data.get("marketOnly"):
         state["templates"] = {name: {k: spec[k] for k in ("kind", "name", "description", "endpoint", "tools", "guidance")}
                               for name, spec in data["templates"].items()}
-        state["guide"] = registration_guide(state["templates"])
-        if data.get("allow_public"):
+        if data.get("internet_defaults"):
+            state["internet_defaults"] = True
+        if data.get("allow_public") or data.get("internet_defaults"):
             state["internalTemplates"] = template_options(False)
             state["internetGuide"] = registration_guide(state["templates"], internet=True)
+        state["guide"] = registration_guide(state.get("internalTemplates", state["templates"]))
     if data.get("oauthProfiles"):
         state["oauthProfiles"] = data["oauthProfiles"]
     if data.get("marketOnly"):
@@ -701,6 +727,8 @@ def dashboard(uid: str, data: dict) -> str:
 <article id="detail" hidden>
 <div class="line split"><h2 id="title" tabindex="-1"></h2><span id="status"></span></div>
 <p id="descriptionText"></p>
+<p id="builtin" hidden>갈피 기본 제공 커넥터입니다. 회원이 조회하거나 관리자가 연결을 시험할 때만 조회 조건을 전송합니다.
+수정·삭제는 할 수 없으며 사용을 중지하거나 다시 활성화할 수 있습니다. 시험 오류가 있으면 다시 시험한 뒤 활성화하세요.</p>
 <p id="managed" hidden>서버 설정 파일에서 등록한 커넥터입니다. 수정과 삭제는 설정 파일에서 진행하세요.</p>
 <p id="blocked" class="error" hidden>현재 서버 설정에서 허용한 주소가 아닙니다. 연결 주소와 내부망 허용 목록을 확인하세요.</p>
 <div class="line">
@@ -726,6 +754,7 @@ def dashboard(uid: str, data: dict) -> str:
 <label id="templateBox" hidden>행정자료 서식<select id="template">
 <option value="">직접 설정</option></select></label>
 {GUIDE_HTML}
+<fieldset id="registrationFields">
 <div class="line" id="presets"></div><p id="methodHint"></p>
 <div id="templateReview" class="inspector" hidden>
 <b id="templateSummary"></b>
@@ -769,8 +798,9 @@ def dashboard(uid: str, data: dict) -> str:
 <fieldset><legend>사용자</legend><input type="search" id="accountFilter" placeholder="사용자 찾기" aria-label="사용자 찾기">
 <div class="options choices" id="users"></div></fieldset>
 </div></div></div>
-<div class="block"><small>새로 저장하거나 수정하면 중지 상태가 됩니다. 연결 시험 후 활성화하세요.</small>
-<div class="line end"><button type="button" class="secondary" id="cancel">취소</button><button type="submit">저장</button></div></div>
+<div class="block"><small>새로 저장하거나 수정하면 중지 상태가 됩니다. 연결 시험 후 활성화하세요.</small></div>
+</fieldset>
+<div class="line end"><button type="button" class="secondary" id="cancel">취소</button><button id="save" type="submit">저장</button></div>
 </article></form>
 </div></div>
 {WEB_PANEL}

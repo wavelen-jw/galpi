@@ -168,10 +168,11 @@ def _handshake(origin: bytes) -> bool:
 
 class NetworkPolicy:
     """Private routes are pinned by server configuration or an isolated operator profile."""
-    def __init__(self, routes, allow_public: bool, directory: Path):
+    def __init__(self, routes, allow_public: bool, directory: Path, *, builtin_endpoints=()):
         if not isinstance(routes, list) or not isinstance(allow_public, bool):
             raise ValueError("invalid_route")
         self.allow_public = allow_public
+        self._builtin_endpoints = frozenset(builtin_endpoints)
         self._offline: set[bytes] = set()
         self._routes = {}
         self._hosts = set()
@@ -242,7 +243,7 @@ class NetworkPolicy:
     def endpoint(self, value):
         if self.internal(value):
             return self._routes[value][0]
-        if not self.allow_public:
+        if not self.allow_public and (not isinstance(value, str) or value not in self._builtin_endpoints):
             raise ValueError("invalid_endpoint")
         return self.public_endpoint(value)
 

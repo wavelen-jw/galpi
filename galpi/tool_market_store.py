@@ -8,6 +8,22 @@ from . import native_plugins
 
 PUBLISHER = "galpi-publisher"  # No email address, login, personal workspace or direct grants.
 
+_CONNECTOR_LISTINGS = {
+    "law": ("법령·제도", ["법제처", "법령", "조문"],
+            "‘행정절차법’을 검색해 시행일을 확인하고 원하는 시행본을 골라 제1조를 조회하세요."),
+    "law-cases": ("법령·제도", ["판례", "판결문"],
+                  "‘부당해고’를 검색하고 사건번호를 확인한 뒤 판결문을 열어 보세요."),
+    "law-interpretations": ("법령·제도", ["법제처", "법령해석례", "회답"],
+                            "‘지방자치법’을 검색해 관련 안건을 선택하고 법제처의 회답과 이유를 확인하세요."),
+    "public-data": ("데이터 분석", ["공공데이터포털", "파일데이터", "OpenAPI", "표준데이터"],
+                    "‘공영주차장’을 검색해 필요한 지역의 자료를 고르고 제공기관과 이용 방법을 확인하세요."),
+    "kosis-search": ("데이터 분석", ["KOSIS", "통계표", "국가통계포털"],
+                     "‘주민등록인구’를 검색해 통계표의 수록 기간과 기관 코드, 통계표 ID를 확인하세요."),
+    "kosis-data": ("데이터 분석", ["KOSIS", "통계값", "집계"],
+                   "서울과 부산의 인구를 비교하려면 기관 코드 101, 통계표 ID DT_1B040A3, 항목 코드 T20, "
+                   "분류 1 코드 11+26, 주기 Y, 시작 시점 2023, 종료 시점 2024를 입력하세요."),
+}
+
 
 def bundles_enabled() -> bool:
     return os.getenv("GALPI_TOOL_BUNDLES") == "1"
@@ -17,6 +33,34 @@ def ready(db):
     if not hasattr(db, "require_tables"):
         return False
     return bool(db.execute("SELECT to_regclass('galpi_market') IS NOT NULL").fetchone()[0])
+
+
+def ensure_publisher(db):
+    # Provisioning may precede the first member login and starter skill import.
+    db.execute("""INSERT INTO galpi_accounts(email,workspace,display_name,verifier,created,signup_browser,first_login)
+        VALUES('!galpi-publisher',?,'갈피','!',?,'',NULL) ON CONFLICT(workspace) DO NOTHING""", (PUBLISHER, now()))
+
+
+def ensure_default_connectors(db, items):
+    """Seed the first listing only. Operator stops, edits and edition checks survive restarts."""
+    defaults = [c for c in items if c.get("_builtin") is True and c["enabled"]]
+    if not defaults or not ready(db):
+        return
+    ensure_publisher(db)
+    for c in defaults:
+        field, tags, example = _CONNECTOR_LISTINGS[c["template"]]
+        db.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,example,created)
+            VALUES('connector',?,?,?,1,'public','all','',?,?,?,?) ON CONFLICT(kind,source) DO NOTHING""",
+            (c["id"], PUBLISHER, str(c["revision"]), field, tags, example, now()))
+
+
+def advance_default_connector(db, item):
+    # Pausing a source revokes selections. Only a service-owned listing can
+    # follow its new revision automatically. Never republish a stopped listing.
+    if ready(db):
+        db.execute("""UPDATE galpi_market SET version=?,revision=revision+1
+            WHERE kind='connector' AND source=? AND owner=? AND status='public' AND version=?""",
+            (str(item["revision"]), item["id"], PUBLISHER, str(item["revision"] - 1)))
 
 
 def remove_source(db, kind, key):

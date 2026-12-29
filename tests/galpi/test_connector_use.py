@@ -149,7 +149,7 @@ def test_restore_excludes_secrets_and_previews_and_disables_auth(operator, tmp_p
         assert not (store.objects / "connector-secrets").exists()
         with store.db() as db:
             assert not db.execute("SELECT 1 FROM galpi_connector_results").fetchone()
-            saved = json.loads(db.execute("SELECT config FROM galpi_connectors").fetchone()[0])
+            saved = json.loads(db.execute("SELECT config FROM galpi_connectors WHERE id=?", (item["id"],)).fetchone()[0])
             assert not saved["enabled"] and not saved["tested"] and not saved["has_secret"]
             assert "_secret" not in saved and saved["revision"] > item["revision"]
 

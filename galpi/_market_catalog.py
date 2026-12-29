@@ -83,10 +83,13 @@ def connector(registry, c):
         auth = "기관 공통 인증" if server_auth else "별도 인증 없음"
     mode = "MCP" if c["kind"] in ("learn", "mcp") else "API"
     enabled = bool(c["enabled"] and registry.configuration.permitted(c))
-    return entry("connector", c["id"], c["revision"], c["name"], c["description"], "기관 관리자",
-                  available=enabled, serverAuth=server_auth, authLabel=auth,
-                  permissions=[mode + " 자료 조회", auth], conditions=conditions,
-                  example="조회 조건을 입력하고 결과와 출처를 확인하세요.")
+    builtin = c.get("_builtin") is True
+    if builtin:
+        conditions.append("조회할 때 입력한 조건을 인터넷 자료원에 전송")
+    return entry("connector", c["id"], c["revision"], c["name"], c["description"], "갈피" if builtin else "기관 관리자",
+                 builtin=builtin, installed=builtin, available=enabled, serverAuth=server_auth, authLabel=auth,
+                 permissions=[mode + " 자료 조회", auth], conditions=conditions,
+                 example="조회 조건을 입력하고 결과와 출처를 확인하세요.")
 
 
 def skill_material(a):

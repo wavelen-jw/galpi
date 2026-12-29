@@ -81,12 +81,33 @@ def test_internet_activation_and_member_queries(operator, settings, browsers, si
     assert {r["id"]:r["revision"] for r in listing} == {
         r["id"]:r["revision"] for r in post(admin,"list")["items"] if r["enabled"]}
     assert not user(admin,"list")["items"] and not user(member,"list",model="solar")["items"]
-    sources = {r["id"]:r for r in user(member,"list")["items"]}
-    assert len(sources)==6
     for item in listing:
-        name = item["template"]
         card = find(admin,item["id"],ops=True)
         publish(admin, card, scope="all", ops=True, field="기타", tags=["공개자료"], example="공개자료를 조회합니다.")
+    _member_queries(member, listing, guide)
+
+
+@pytest.mark.skipif(os.getenv("GALPI_RUN_INTERNET_CONNECTORS")!="1", reason="uses real public HTTPS services")
+def test_default_internet_member_queries_without_setup(browsers, site):
+    from scripts.galpi_eval_store import isolated_host
+    isolated_host()
+    assert not os.getenv("GALPI_CONNECTORS_FILE")
+    member = browsers()
+    register(member)
+    with member.web.db() as db:
+        state = member.web.connectors.dashboard(db)
+    assert state["internet_defaults"] and not state["allow_public"]
+    assert all(c["builtin"] and c["enabled"] and not c["tested"] and c["auth"] == "none" for c in state["items"])
+    assert not market(member)["admin"]
+    _member_queries(member, state["items"], registration_guide(ops.template_options(True), internet=True))
+
+
+def _member_queries(member, listing, guide):
+    sources = {r["id"]:r for r in user(member,"list")["items"]}
+    assert len(sources) == len(listing) == 6
+    assert {urlsplit(c["endpoint"]).hostname for c in listing} == HOSTS
+    for item in listing:
+        name = item["template"]
         assert find(member,item["id"])["published"]
         src = sources[item["id"]]
         sample = guide["examples"][name]

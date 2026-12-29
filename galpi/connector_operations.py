@@ -43,6 +43,10 @@ _INTERNET = {
 }
 
 
+def internet_endpoints():
+    return {endpoint for endpoint, _ in _INTERNET.values()} | {connector_datagokr.DETAIL_ENDPOINT}
+
+
 def supported_template(key):
     return isinstance(key, str) and key in _TEMPLATES
 
@@ -222,7 +226,7 @@ def validate(config, raw, network):
         spec = _TEMPLATES[key]
         # Only the exact public endpoint uses the internet adapter. A private
         # registration retains its own MCP contract, even on mixed networks.
-        if network.allow_public and not network.internal(config["endpoint"]):
+        if not network.internal(config["endpoint"]):
             official, public_spec = _INTERNET[key]
             if httpx.URL(config["endpoint"]).host.rstrip(".") == httpx.URL(official).host:
                 if config["endpoint"] != official:

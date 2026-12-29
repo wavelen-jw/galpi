@@ -84,7 +84,7 @@ def test_file_managed_secret_review_and_stable_pins(operator, settings, remote, 
     token = user(other,"search",public,query="검색")["records"][0]["token"]
     assert len(remote) == 2 and all(r.headers["authorization"]=="Bearer "+FIRST for r in remote)
     with c.web.db() as db:
-        raw = db.execute("SELECT config FROM galpi_connectors").fetchone()[0]
+        raw = db.execute("SELECT config FROM galpi_connectors WHERE id=?", (active["id"],)).fetchone()[0]
         assert all(s not in raw for s in (FIRST, "private.token", ROUTE["ip"]))
     secret = tmp_path/"private.token"
     changed = secret.stat().st_mtime_ns+1_000_000_000
@@ -253,7 +253,7 @@ def test_snapshot_needs_local_file_and_new_connection_test(operator, settings, r
     original, = user(c,"list")["items"]
     with restored_store(c.web.work.state.store.root,tmp_path,monkeypatch) as store:
         with store.db() as db:
-            row = db.execute("SELECT config FROM galpi_connectors").fetchone()[0]
+            row = db.execute("SELECT config FROM galpi_connectors WHERE id=?", (original["id"],)).fetchone()[0]
             assert FIRST not in row and "private.token" not in row
             saved = json.loads(row)
             assert saved["id"] == original["id"] and saved["revision"] > original["revision"]

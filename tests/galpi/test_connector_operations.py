@@ -89,7 +89,7 @@ def test_real_sample_correction_and_typed_selection(operator, browsers):
     assert len(calls)==5 and detail["body"]=="조회 21" and detail["version"]=="7"
     assert detail["updated"]>0 and detail["url"]==BASE+"/view/21"
     with c.web.db() as db:
-        saved=db.execute("SELECT config FROM galpi_connectors").fetchone()[0]
+        saved=db.execute("SELECT config FROM galpi_connectors WHERE id=?", (fixed["id"],)).fetchone()[0]
         assert not any(s in saved for s in (FIRST,"조회 21","결과 13","apiKey"))
 
 

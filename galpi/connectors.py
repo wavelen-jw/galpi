@@ -299,6 +299,10 @@ class Registry:
         self._live = [address for s in sources if isinstance(s, LiveSource)
                       and (address := s.bind_network(self.network))]
         self._provision()
+        if self.configuration.internet_defaults:
+            self._provision_defaults()
+            self.network = self.configuration.runtime
+            self.transport = self.network.transport
         sources.registry = self
         self.store.live_sources = sources
 
@@ -347,7 +351,7 @@ class Registry:
             db.execute("BEGIN IMMEDIATE")
             existing = {row["id"]: row for row in _all(db)}
             for key, item in existing.items():
-                if key in self.configuration.skipped:
+                if item.get("_builtin") or key in self.configuration.skipped:
                     continue
                 if key in declared:
                     if "_managed" not in item:
@@ -388,6 +392,41 @@ class Registry:
                                     revision=item["revision"]+1)
                         _save(db, item)
 
+    def _provision_defaults(self):
+        # Do not turn a missing deployment file into a switch to public services.
+        # Keep operator decisions in the same store as all other registrations.
+        with self.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = {row["id"]: row for row in _all(db)}
+            custom = [c for c in existing.values() if not c.get("_builtin") and not c.get("_retired")]
+            models = [m.id for m in self.site.models.profiles if m.id in shared.ACCOUNT_MODELS]
+            if not models or (not self.configuration.has_file and any(
+                    "_managed" in c or c.get("_route") for c in custom)):
+                self.configuration.internet_defaults = False
+                return
+            self.configuration.prepare_defaults(models)
+            defaults = []
+            for key, binding in list(self.configuration.declarations.items()):
+                if any(c.get("template") == binding.item["template"] for c in custom):
+                    del self.configuration.declarations[key]
+                    continue
+                old = existing.get(key)
+                if old and not old.get("_builtin"):
+                    raise ValueError("invalid_GALPI_CONNECTORS_FILE:conflict")
+                if old and self.configuration.permitted(old):
+                    defaults.append(old)
+                    continue
+                # Activation of a shipped definition is not a successful network
+                # test. Startup and catalog reads never submit sample queries.
+                item = dict(binding.item, revision=old["revision"]+1 if old else 1,
+                            enabled=old["enabled"] if old else True, tested=False, error="", checked_at=0)
+                _save(db, item)
+                if old:
+                    db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
+                    tool_market_store.advance_default_connector(db, item)
+                defaults.append(item)
+            tool_market_store.ensure_default_connectors(db, defaults)
+
     def _require_route(self, item):
         if not self.configuration.permitted(item):
             raise Problem("서버에서 허용한 자료원 주소와 설정을 확인하세요.", 403)
@@ -414,10 +453,11 @@ class Registry:
             FROM galpi_connector_logins WHERE expires>? AND expires<=? GROUP BY connector""",
             (now(),now()+900))}
         for row in _all(db):
-            if row.get("_retired"):
+            if row.get("_retired") or (row.get("_builtin") and not self.configuration.permitted(row)):
                 continue
             item = {k:v for k,v in row.items() if not k.startswith("_")}
-            item.update(managed="_managed" in row, internal=self.network.internal(row["endpoint"]),
+            item.update(managed="_managed" in row, builtin=bool(row.get("_builtin")),
+                        internal=self.network.internal(row["endpoint"]),
                         supports_statistics=bool(aggregate.available(row, self.network)),
                         blocked=not self.configuration.permitted(row))
             if row["enabled"] and not item["blocked"] and self.network.offline(row["endpoint"]):
@@ -426,7 +466,8 @@ class Registry:
                 item["expiringLogins"] = due[row["id"]]
             items.append(item)
         return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
-                    templates=operations.template_options(self.network.allow_public),
+                    templates=operations.template_options(self.network.allow_public or self.configuration.internet_defaults),
+                    internet_defaults=self.configuration.internet_defaults,
                     allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
 
     def _discover(self, data):
@@ -443,7 +484,7 @@ class Registry:
         secret = ""
         if not local:
             try:
-                self.network.endpoint(address)
+                self.configuration.network.endpoint(address)
             except ValueError:
                 raise Problem("서버에서 허용한 HTTPS 주소를 입력하세요.") from None
             auth = {"header": _text(data.get("header",""),80,required=False)}
@@ -464,7 +505,7 @@ class Registry:
                 document = data.get("document") if local else request_bytes(
                     address,headers,self.transport(address),limit=discovery.MAX_DOCUMENT,
                     accept="application/json, application/yaml, text/yaml, */*").decode("utf-8-sig")
-                entries = discovery.openapi(document,address,self.network)
+                entries = discovery.openapi(document,address,self.configuration.network)
             payload = dump(entries)
             if (secret and dump(secret)[1:-1] in payload) or len(payload.encode()) > 4_000_000:
                 raise ValueError
@@ -620,7 +661,7 @@ class Registry:
                 previous = _current(db, raw) if raw.get("id") else {}
                 if "_managed" in previous:
                     raise Problem("서버 설정 파일에서 수정하세요.", 403)
-                item = _validate(raw, self.options(db), self.network)
+                item = _validate(raw, self.options(db), self.configuration.network)
                 key = previous.get("id") or secrets.token_hex(16)
                 item.update(id=key, revision=previous.get("revision", 0)+1, enabled=False,
                             checked_at=0, error="", tested=False, has_secret=item["auth"] != "none")
@@ -653,10 +694,12 @@ class Registry:
                     retire_key = item.get("_secret")
                     message = "삭제했습니다."
                 else:
-                    if action == "enable" and (not item["tested"] or item["error"]):
+                    if action == "enable" and (item["error"] or not (item["tested"] or item.get("_builtin"))):
                         raise Problem("연결 시험에 성공한 뒤 활성화하세요.")
                     item.update(enabled=action == "enable", revision=item["revision"]+1)
                     _save(db, item)
+                    if item.get("_builtin"):
+                        tool_market_store.advance_default_connector(db, item)
                     message = "활성화했습니다." if item["enabled"] else "사용을 중지했습니다."
             else:
                 raise Problem("요청을 확인하세요.")
@@ -831,6 +874,10 @@ class Registry:
                 raise Problem(EXPIRED, 409)
             if action == "read":
                 self._result(db, data.get("token"), scope, model)
+            if error == MESSAGES["public_offline"]:
+                # Built-ins retry on demand, without a background health check.
+                # A temporary outage must not turn into a failed operator test.
+                raise Problem(error, 503)
             if error and current.get("personal"):
                 if error in (MESSAGES["secret_missing"],"자료원 응답 오류 (HTTP 401)","자료원 응답 오류 (HTTP 403)"):
                     retired = logins.revoke(db,current["id"],uid)

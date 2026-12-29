@@ -1,4 +1,4 @@
-"""Server-owned API/MCP routes and declarations for an offline installation."""
+"""Server-owned API/MCP routes, declarations and built-in read-only sources."""
 from dataclasses import dataclass, field
 import json
 import os
@@ -8,7 +8,7 @@ import stat
 
 from .backend.store import digest, dump
 from .connector_network import NetworkPolicy
-from .connector_operations import supported_template
+from .connector_operations import internet_endpoints, supported_template, template_options
 from .plugin_service import parse_apps
 
 
@@ -94,6 +94,10 @@ class Configuration:
             if not isinstance(entries, list):
                 raise ValueError
             self.entries = entries
+            # An explicit list (including []) or private routing always wins.
+            self.internet_defaults = not closed and (not self.has_file or (
+                allow_public and "connectors" not in data and not routes))
+            self.runtime = self.network
         except (ValueError, TypeError, OSError, KeyError, RecursionError):
             raise ValueError("invalid_GALPI_CONNECTORS_FILE:" + section) from None
 
@@ -142,6 +146,22 @@ class Configuration:
             except (KeyError, TypeError, ValueError, OSError, Problem):
                 raise ValueError(f"invalid_GALPI_CONNECTORS_FILE:connectors[{index}]") from None
 
+    def prepare_defaults(self, models):
+        """Only execution of reviewed operations gets these routes. Never discovery or live bindings."""
+        from .connectors import _validate
+
+        if not self.network.allow_public:
+            self.runtime = NetworkPolicy([], False, self.directory, builtin_endpoints=internet_endpoints())
+        options = dict(models=models, accounts={}, orgs=[])
+        for template, spec in template_options(True).items():
+            raw = dict(template=template, kind=spec["kind"], name=spec["name"], endpoint=spec["endpoint"],
+                       read_only=True, auth="none", audience="all", models=list(models))
+            item = _validate(raw, options, self.runtime)
+            key = digest(("galpi.builtin.connector." + template).encode())[:32]
+            item.update(id=key, has_secret=False, _builtin=True)
+            item["_managed"] = digest(dump(item).encode())
+            self.declarations[key] = Declaration(item, {}, None)
+
     def permitted(self, item):
         if "template" in item and not supported_template(item["template"]):
             return False
@@ -155,6 +175,8 @@ class Configuration:
             binding = self.declarations.get(item["id"])
             if not binding or binding.item["_managed"] != item["_managed"]:
                 return False
+            if binding.item.get("_builtin"):
+                return all(item.get(k) == value for k, value in binding.item.items())
         try:
             read = item.get("operations", {}).get("read")
             return (item.get("_route", "") == self.network.fingerprint(item["endpoint"])

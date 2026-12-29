@@ -1,7 +1,7 @@
 """Import the last bundled editions once. New registrations use public market pins only."""
 import json
 
-from ..tool_market_store import PUBLISHER
+from ..tool_market_store import PUBLISHER, ensure_publisher
 from ..backend.store import digest, dump, now
 from . import directory, market_editions, personal, preferences, stages
 
@@ -72,8 +72,7 @@ def _upgrade_spoken(db):
 
 def _publish(db):
     config = _value(db, "galpi.instructions.v1").get("overrides", {})
-    db.execute("""INSERT INTO galpi_accounts(email,workspace,display_name,verifier,created,signup_browser,first_login)
-        VALUES('!galpi-publisher',?,'갈피','!',?,'',NULL)""", (PUBLISHER, now()))
+    ensure_publisher(db)
     mapping = {}
     for item in directory.entries():
         if item.get("operation"):
