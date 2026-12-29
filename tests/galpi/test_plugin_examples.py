@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import subprocess
 from zipfile import ZipFile
 
 import pytest
@@ -69,12 +70,26 @@ def sandbox():
         page = browser.new_page()
         page.set_default_timeout(5000)
         page.route("**/*", lambda route: route.abort())
-        page.set_content('''<iframe sandbox="allow-scripts" width="620" height="480"></iframe>
+        page.route("https://galpi.test/host", lambda route: route.fulfill(content_type="text/html", body='''
+            <iframe sandbox="allow-scripts" width="620" height="480"></iframe>
             <script>window.draft={}; window.restored=0;
-            addEventListener("message", ({data}) => {
+            window.workBus=new EventTarget();
+            window.publicWork=[];
+            addEventListener("message", ({data,source,origin,ports}) => {
+              if(source!==document.querySelector("iframe").contentWindow || origin!=="null") return;
+              if(data?.type==="galpi.work.connect" && ports.length===1) {
+                window.workPort?.close();
+                window.workPort=ports[0];
+                workPort.onmessage=event=>workBus.dispatchEvent(new MessageEvent("message",{data:event.data}));
+                return;
+              }
+              publicWork.push(data?.type);
+            });
+            workBus.addEventListener("message", ({data}) => {
               if (data.type === "galpi.work.v1") Object.assign(draft, data.fields);
               if (data.type === "galpi.restored.v1") window.restored=data.count;
-            });</script>''')
+            });</script>'''))
+        page.goto("https://galpi.test/host")
 
         def open_files(files):
             def serve(route):
@@ -110,6 +125,103 @@ def test_example_controls_work_without_form_submission(sandbox, kind):
         assert frame.locator("textarea").input_value() == "1. 운영 계획 (지원팀)"
 
 
+def test_work_uses_a_private_channel(sandbox):
+    page, open_files = sandbox
+    frame = open_files({"index.html": b"<input id=topic>"})
+    frame.locator("#topic").fill("synthetic")
+    page.wait_for_function("publicWork.length || draft['text:id:topic']")
+    assert page.evaluate("publicWork") == []
+    assert page.evaluate("draft['text:id:topic']") == "synthetic"
+    page.evaluate("""() => workPort.postMessage({
+        type:"galpi.restore.v1", fields:{"text:id:topic":"resumed"}
+    })""")
+    page.wait_for_function("restored === 1")
+    assert frame.locator("#topic").input_value() == "resumed"
+    assert page.evaluate("publicWork") == []
+
+
+def test_real_work_host_rotates_port_and_rechecks_permission(sandbox):
+    page, _ = sandbox
+    root = Path(__file__).resolve().parents[2]
+    esbuild = root / "node_modules/.bin/esbuild"
+    if not esbuild.is_file():
+        pytest.skip("requires installed web dependencies")
+    bundle = subprocess.run(
+        [str(esbuild), "--bundle", "--loader=tsx", "--loader:.css=empty", "--jsx=automatic",
+         '--define:import.meta.url="https://galpi.test/demo.js"'],
+        cwd=root, check=True, capture_output=True, text=True, input="""
+        import {useState,useRef} from 'react';
+        import {createRoot} from 'react-dom/client';
+        import {PluginFrame} from './web/PluginFrame';
+        import {PluginWork} from './web/PluginWork';
+        function Demo(){
+          const frame=useRef(null);
+          const [generation,change]=useState(0);
+          const [ready,setReady]=useState(false);
+          const restart=()=>{setReady(false);change(n=>n+1)};
+          return <>
+            <PluginWork frame={frame} generation={generation} ready={ready} restart={restart}
+              account="local" run="demo" resume="sheet" version={1} blocked={false}
+              standalone packaged hasAccountWork={false} expired={()=>window.expired=true}/>
+            <PluginFrame frame={frame} key={generation} account="local" run="demo" title="test"
+              src="/frame/index.html" onReady={()=>setReady(true)}/>
+            <button onClick={restart}>Replace frame</button>
+          </>;
+        }
+        createRoot(document.body).render(<Demo/>);
+        """)
+    checks = []
+
+    def authorize(route):
+        checks.append(route.request.post_data_json)
+        route.fulfill(json=len(checks) == 1)
+
+    page.route("https://galpi.test/work/plugins", authorize)
+    page.route("https://galpi.test/frame/index.html", lambda route: route.fulfill(
+        content_type="text/html", body=_WORK_CLIENT + b'<input id="topic">'))
+    page.route("https://galpi.test/demo.js", lambda route: route.fulfill(
+        content_type="text/javascript", body=bundle.stdout))
+    errors = []
+    page.on("pageerror", lambda error: errors.append(error.message))
+    page.route("https://galpi.test/demo", lambda route: route.fulfill(content_type="text/html", body="""
+        <!doctype html><body><script>
+        window.events=[];
+        addEventListener("message", e=>{
+          if(e.source===document.querySelector('iframe')?.contentWindow)events.push(e.data?.type);
+        });
+        </script><script src="/demo.js"></script></body>"""))
+    page.goto("https://galpi.test/demo")
+    assert not errors
+    field = page.frame_locator("iframe").locator("#topic")
+    key = "galpi:plugin-work:v1:local:sheet"
+    page.wait_for_function("events.length===1")
+    page.get_by_text("Replace frame").click()
+    page.wait_for_function("events.length===2")
+    field.fill("synthetic")
+    page.wait_for_function("key=>!!sessionStorage.getItem(key)", arg=key)
+    assert page.evaluate("events") == ["galpi.work.connect"] * 2
+    # Reloading in place keeps the WindowProxy but does not authorize a new port.
+    page.locator("iframe").evaluate("frame=>{frame.src=frame.src}")
+    page.wait_for_function("events.length===3")
+    page.get_by_text("작업 연결 대기 중", exact=False).wait_for()
+    assert page.get_by_role("button", name="이어서 작업").is_disabled()
+    assert page.get_by_role("button", name="작업 관리").is_enabled()
+    for allowed in (True, False):
+        page.reload()
+        page.wait_for_function("events.length===1")
+        assert field.input_value() == ""
+        page.get_by_role("button", name="이 탭 복원").click()
+        if allowed:
+            page.wait_for_function("!document.querySelector('.plugin-work-pending')")
+            assert field.input_value() == "synthetic"
+        else:
+            page.wait_for_function("window.expired===true")
+            assert field.input_value() == ""
+        assert page.evaluate("events") == ["galpi.work.connect"]
+    assert checks == [{"action": "check", "run": "demo"}] * 2
+    assert not errors
+
+
 def test_only_explicit_edits_resume_without_replaying_events(sandbox):
     page, open_files = sandbox
     frame = open_files({"index.html": b'''
@@ -123,8 +235,7 @@ def test_only_explicit_edits_resume_without_replaying_events(sandbox):
     page.wait_for_function("Object.keys(draft).length>=2")
     assert sorted(page.evaluate("Object.values(draft)")) == ["two", "임시 메모"]
     frame.locator("#work").evaluate("e=>{e.value=''; window.changes=0;}")
-    page.evaluate('''document.querySelector("iframe").contentWindow.postMessage(
-        {type:"galpi.restore.v1", fields:window.draft}, "*")''')
+    page.evaluate('''workPort.postMessage({type:"galpi.restore.v1", fields:window.draft})''')
     page.wait_for_function("window.restored===2")
     assert frame.locator("#work").input_value() == "임시 메모"
     assert frame.locator("#work").evaluate("()=>window.changes") == 0
