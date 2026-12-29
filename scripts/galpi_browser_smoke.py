@@ -2126,11 +2126,13 @@ def run(root, browser):
         if os.getenv("CHECK_TURN_NAVIGATION"):
             from scripts.galpi_chat_browser import check_turn_navigation
             check_turn_navigation(p, luna, faults, sends)
+            close_profile(p)
             assert not issues, issues
             return
         if timings := os.getenv("CHECK_CHAT_TIMINGS"):
             from scripts.galpi_chat_browser import benchmark
             benchmark(p, luna, sends, visits, timings)
+            close_profile(p)
             assert not issues, issues
             return
         if os.getenv("CHECK_TOOL_FLOW"):

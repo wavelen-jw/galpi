@@ -260,7 +260,31 @@ def test_old_report_gets_edit_guidance_without_creating_method_proof(luna):
     assert SHORTEN not in str(luna.model.inputs[-1])
 
 
-@pytest.mark.parametrize("key", writing.PROFILES)
+@pytest.mark.parametrize("automatic", [True, False])
+def test_press_publishes_only_the_author_output_with_attachment(luna, automatic):
+    source = doc(luna, "facts.txt", "지원 여부 미정. 현장 심사 15명.\n이의 신청 2건.")
+    question = "현장 심사 보도자료를 A4 한 쪽 이내로 써 줘."
+    final = "## 현장 심사 실시\n\n현장 심사 대상은 15명이다."
+    key = "press-release"
+    luna.model.replies = [final]
+    options = {"onedit": selected(key)}
+    if automatic:
+        luna.model.replies.insert(0, action("writing_method", "press", method=key))
+        options = {"writing_mode": "auto"}
+    observed = events(luna, question, files=[source], **options)
+    turn = last(luna)
+    assert len(luna.model.inputs) == 1 + int(automatic)
+    author = luna.model.inputs[-1]
+    assert question in str(author) and "현장 심사 15명" in str(author)
+    assert "## 출력 서식" in str(author) and turn["refs"]
+    assert turn["answer"] == final and not turn.get("initialDraft")
+    assert turn["receipts"][-1]["writingSkill"]["singlePass"]
+    assert "".join(e["value"] for e in observed if e["type"] == "delta") == final
+    send(luna, luna.chat, "이어서 검토해 줘")
+    assert "현장 심사 실시" in str(luna.model.inputs[-1])
+
+
+@pytest.mark.parametrize("key", [k for k in writing.PROFILES if k != "press-release"])
 @pytest.mark.parametrize("automatic", [True, False])
 def test_private_draft_and_final_are_distinct(luna, key, automatic):
     source = doc(luna, "facts.txt", "지원 여부 미정. 현장 심사 15명.\n이의 신청 2건.")
@@ -516,7 +540,7 @@ def test_method_does_not_replace_provider_or_leak_to_next_turn(luna, monkeypatch
 
 
 @pytest.mark.parametrize("key", writing.PROFILES)
-def test_method_is_delivered_to_author_and_style_to_editor(key):
+def test_method_and_style_are_delivered_in_the_configured_stage(key):
     from galpi.writing.stages import plan
 
     item = next(m for m in writing.catalog() if m["key"] == key)
@@ -526,7 +550,9 @@ def test_method_is_delivered_to_author_and_style_to_editor(key):
     assert steps.content.count(item["method"]) == 1
     assert item["principles"] not in steps.content
     assert steps.method == item["principles"] and item["method"] not in steps.method
-    assert proof["deliveredSha256"] == digest(steps.content.encode())
+    assert proof["singlePass"] is (key == "press-release")
+    delivered = steps.content + "\n" + item["principles"] if key == "press-release" else steps.content
+    assert proof["deliveredSha256"] == digest(delivered.encode())
     assert proof["formatSha256"] == digest(steps.method.encode())
 
 
@@ -607,12 +633,13 @@ def test_luna_report_draft_keeps_skill_pin_and_records_actual_delivery(key):
     guide, proof = writing.builtin(item, "manual")
     luna = plan(item, guide, system_draft=True)
     default = plan(item, guide)
-    assert default.content == author_guide(item) + "\n" + DRAFT_ROLE
+    assert default.content == author_guide(item) + ("" if key == "press-release" else "\n" + DRAFT_ROLE)
     assert luna.content == (REPORT_DRAFT if key == "policy-report" else author_guide(item))
     assert luna.method == default.method == item["principles"]
     luna.record(proof)
     assert proof["sha256"] == digest(guide.encode())
-    assert proof["deliveredSha256"] == digest(luna.content.encode())
+    delivered = luna.content + "\n" + item["principles"] if key == "press-release" else luna.content
+    assert proof["deliveredSha256"] == digest(delivered.encode())
 
 
 def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
@@ -632,11 +659,14 @@ def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
         guide, proof = writing.builtin(item, "manual")
         original = plan(item, guide, system_draft=True)
         assert original.content == groups["draft"][draft][1]
-        assert original.method == groups["layout"][layout][1]
+        stage = "draft" if key == "press-release" else "layout"
+        assert original.method == groups[stage][layout][1]
+        assert layout not in groups["layout" if stage == "draft" else "draft"]
         config = {draft: "원고 " + key, layout: "서식 " + key, "page": "한 쪽", "finish": "완성"}
         updated = plan(item, guide, system_draft=True, config=config)
         updated.record(proof)
-        assert proof["deliveredSha256"] == digest(config[draft].encode())
+        delivered = config[draft] + "\n" + config[layout] if key == "press-release" else config[draft]
+        assert proof["deliveredSha256"] == digest(delivered.encode())
         assert proof["formatSha256"] == digest(config[layout].encode())
         assert updated.compression == ("한 쪽" if original.method in (REPORT_SHAPE, writing.POLICY_SHAPE) else "")
         assert updated.finish == "완성"

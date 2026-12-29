@@ -22,6 +22,7 @@ CASES = {
     "editor-return": ("CHECK_EDITOR_RETURN", "PASS editor-bound draft recovery"),
     "composer-return": ("CHECK_COMPOSER_RETURN", "PASS draft skill, explicit model preference"),
     "selection": ("CHECK_SAVED_SELECTION", "PASS layouts, both selection actions"),
+    "press-fields": ("CHECK_PRESS_FIELDS", "PASS press headline, subheading, duplicate cleanup and HWPX export"),
     "writing": ("CHECK_WRITING_FLOW", "PASS press-release template opens and saves"),
     "turn-navigation": ("CHECK_TURN_NAVIGATION", "PASS turn navigation"),
     "default": (None, "PASS mobile opening during preload"),
