@@ -1761,6 +1761,10 @@ def run(root, browser):
     mock_editor = Recorder()
     mock_editor.key = "fixture/editor"
     site = create_site(editor=mock_editor, bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
+    institution = None
+    if os.getenv("CHECK_INSTITUTION"):
+        from scripts.galpi_institution_browser import InstitutionCheck
+        institution = InstitutionCheck(site, SITE, invite_code, root)
     if os.getenv("CHECK_EMAIL_PASSWORD"):
         from tests.galpi.test_email_login import Mail
         from tests.galpi.test_accounts import register
@@ -1785,7 +1789,7 @@ def run(root, browser):
     sends = []
     increments = []
     visits = []
-    with TestClient(site, base_url=SITE) as client:
+    with TestClient(institution or site, base_url=SITE) as client:
 
         def dispatch(route):
             req = route.request
@@ -1887,6 +1891,11 @@ def run(root, browser):
             return page
 
         p = visit()
+        if institution:
+            institution.check(p)
+            close_profile(p)
+            assert not issues and not sends, issues
+            return
         name = "별빛 시험자"
         expect(p).to_have_title("모두의 행정AI")
         expect(p.locator(".intro-nav .wordmark")).to_have_text("모두의 행정AI")
@@ -1936,6 +1945,10 @@ def run(root, browser):
                 logged = visit(True)
                 logged.get_by_role("link",name="로그인",exact=True).click()
                 logged.get_by_label("아이디 또는 이메일",exact=True).fill(identifier)
+                logged.get_by_label("비밀번호", exact=True).fill("invalid-local-credential")
+                btn(logged, "로그인").click()
+                expect(logged.get_by_role("alert")).to_have_text("아이디 또는 이메일과 발급 비밀번호를 확인하세요.")
+                assert not workspace(logged)
                 logged.get_by_label("비밀번호",exact=True).fill(secret)
                 btn(logged,"로그인").click()
                 expect(logged.get_by_label("메시지",exact=True)).to_be_visible()
@@ -2044,6 +2057,12 @@ def run(root, browser):
             other.context.close()
             print("PASS email-only signup")
             return
+        if timings := os.getenv("CHECK_SIGNIN_TIMINGS"):
+            from scripts.galpi_signin_browser import benchmark
+            benchmark(p, invite_code, timings)
+            close_profile(p)
+            assert not issues and not sends, issues
+            return
         if os.getenv("CHECK_LOCAL_ID"):
             p.get_by_label("이름",exact=True).fill(name)
             p.get_by_label("아이디 또는 이메일",exact=True).fill("Trial_26")
@@ -2059,6 +2078,9 @@ def run(root, browser):
                 mobile = visit(True)
                 mobile.get_by_role("link", name="로그인", exact=True).click()
                 mobile.locator("#account-email").fill("trial_26")
+                mobile.locator("#account-password").fill("invalid-local-credential")
+                btn(mobile, "로그인").click()
+                expect(mobile.get_by_role("alert")).to_have_text("계정과 비밀번호를 확인해 주세요.")
                 mobile.locator("#account-password").fill(secret)
                 btn(mobile,"로그인").click()
                 expect(mobile.get_by_label("메시지",exact=True)).to_be_enabled()

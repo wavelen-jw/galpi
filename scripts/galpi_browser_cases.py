@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = {
     "auth": ("CHECK_EMAIL_PASSWORD", "PASS email-only signup"),
     "local-id": ("CHECK_LOCAL_ID", "PASS local ID desktop signup"),
+    "institution": ("CHECK_INSTITUTION", "PASS institution login refusal"),
     "attachments": ("CHECK_ATTACHMENT_RETURN", "PASS preference cancellation and account focus"),
     "editor-return": ("CHECK_EDITOR_RETURN", "PASS editor-bound draft recovery"),
     "composer-return": ("CHECK_COMPOSER_RETURN", "PASS draft skill, explicit model preference"),
