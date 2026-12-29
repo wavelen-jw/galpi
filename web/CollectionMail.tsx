@@ -13,7 +13,7 @@ export type Sent=Letter & {generation?:string;deadline:string;recipients:Recipie
 export type MailInfo={dispatched?:boolean;provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
 export type Candidate={id:string;source:string;time:number;sender:string;subject:string;filename:string;reason:string;
   target:string|null;difference:Difference|null;issues?:Issue[]};
-export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string;
+export type Preview={job?:string;source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string;
   receipt?:{target:string;id:string}};
 type Action=(suffix:string,body?:object)=>Promise<Board>;
 type MailActions={board:Board;busy:boolean;act:Action;preview:(item:Preview)=>void};

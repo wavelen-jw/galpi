@@ -120,12 +120,10 @@ class OutputLimit(Unavailable):
         self.partial = partial
 
 
-def packet(store, db, task, facts):
-    from .collection_report import active, model
+def authorized(store, db, manager, job, destination, *, formatting=True):
+    """Check the same account, provider and source restrictions for every use."""
+    from .collection_report import model
 
-    if not active(db, task):
-        raise compilation.Superseded
-    manager = task["manager"]
     if not db.execute(
         """SELECT 1 FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM settings WHERE name=? AND value='1')""",
@@ -133,7 +131,7 @@ def packet(store, db, task, facts):
     ).fetchone():
         raise Unavailable
     _, pin, provider = model(store, db, manager)
-    if not provider or pin != task["destination"]:
+    if not provider or pin != destination:
         raise Unavailable
     models = store.model_health
     if models.pause_reason(provider.key):
@@ -145,7 +143,7 @@ def packet(store, db, task, facts):
     blocked = shared.blocked(db, owner, model_id) | shared.blocked_live(
         db, owner, getattr(store, "live_sources", ()), provider.key, ""
     )
-    editor = getattr(store, "document_editor", None)
+    editor = getattr(store, "document_editor", None) if formatting else None
     if editor is not None:
         if not editor or models.pause_reason(editor.key):
             raise Unavailable
@@ -163,9 +161,19 @@ def packet(store, db, task, facts):
                JOIN hwpx_targets t ON t.id=h.target
                LEFT JOIN settings g ON g.name='collection.extract.'||s.id
                WHERE t.collection=? AND s.owner=? AND (s.approved=1 OR coalesce(g.value,'')<>'revoked')""",
-            (task["job"], owner),
+            (job, owner),
         )
     } - blocked
+    return provider, permitted
+
+
+def packet(store, db, task, facts):
+    from .collection_report import active
+
+    if not active(db, task):
+        raise compilation.Superseded
+    manager = task["manager"]
+    provider, permitted = authorized(store, db, manager, task["job"], task["destination"])
     previous = None if task.get("once") else db.execute(
         """SELECT manifest,lines,ai_used FROM collection_reports WHERE job=? AND generation<?
            ORDER BY version DESC LIMIT 1""",

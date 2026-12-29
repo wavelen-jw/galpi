@@ -19,6 +19,15 @@
 
 회원 웹 서버가 실행되고 공동편집이 연결돼 있으면 창을 닫아도 1분마다 준비할 회차를 확인합니다. 서비스 재시작 때 기한이 지난 미생성 회차는 목록에 사유를 표시하고, 기한이 남은 주만 준비합니다. 링크 생성이 중단되면 누락된 부서만 재시도합니다. 일정이 변경되지 않은 기존 취합에는 반복이 자동으로 설정되지 않습니다.
 
+### 지난주 계획과 이번 주 실적 대조
+
+**이번 주 → 지난주 계획과 대조**에서 총괄자가 부서별 두 회차의 HWPX 본문과 표를 나란히 확인합니다. **원문 열기**로 인용한 판본을 온편집에서 확인할 수 있습니다. 비교 화면을 열거나 원문을 확인할 때 AI를 호출하지 않습니다.
+
+- 직전 회차에서 확정한 보고서에 실제 반영된 제출본을 기준으로 고정합니다. 한 주를 건너뛰면 실제 비교 회차의 날짜를 표시합니다. 확정본이 없으면 이번 주 자료만 확인합니다. 이전 회차를 다시 확정해도 **새 확정본으로 변경**을 눌러야 기준이 바뀝니다.
+- 같은 명단에서 이어진 부서는 자동 연결합니다. 개편으로 명단이 달라졌거나 기존 회차의 연결 정보가 없으면 **부서 연결**에서 이전 부서를 선택합니다. 다른 부서에 연결된 자료는 먼저 연결을 해제하세요. 비교 기준이나 연결을 바꾸면 기존 AI 대조가 중지됩니다.
+- **전문 전송 동의 → AI로 대조하기**를 누르면 해당 회차에서 전송 가능한 원문의 본문·표를 표시된 모델로 보냅니다. 새 반영본이 생기면 부서별 실적과 전체 부서의 일정 관계를 갱신합니다. 작성 중이거나 보완이 필요해 반영되지 않은 수정본은 제외합니다. **AI 대조 중지**로 자동 갱신을 끌 수 있습니다.
+- **부서 간 일정 확인**에서 양쪽 날짜와 선행조건을 읽고 **확인 문구 복사**로 문의를 준비하세요. 메일은 자동으로 발송되지 않습니다. 미제출은 자료 대기로 표시하며 AI는 실적 미기재와 기한 전을 구분하도록 합니다. 판단이 필요한 경우 원문에서 조건을 다시 확인하세요. 대조 결과는 반영본이나 확정 상태를 바꾸지 않습니다.
+
 ## 명단 한 번에 가져오기
 
 - 반복 조사라면 **자료 취합 → 이전 취합의 명단·서식으로 새로 시작**에서 내가 관리하는 업무를 고릅니다. 명단만 가져오거나 당시의 원본 HWPX까지 복사할 수 있습니다. 새 회차의 제목과 기한을 확인하세요. 이전 작성본·링크·제출 이력·메일 연결과 AI 동의는 복사하지 않습니다.
@@ -224,7 +233,7 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 20차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql)을 순서대로 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
+신규 초기화에는 21차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql), [21차 주간 대조 SQL](../scripts/galpi_weekly_compare_upgrade.sql)을 순서대로 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
@@ -245,7 +254,9 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 # 17차 마감 기록
 PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_close_upgrade.sql || exit 1
 # 20차 주간 일정과 주별 취합 연결
-PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_weekly_upgrade.sql
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_weekly_upgrade.sql || exit 1
+# 21차 회차별 대조 기준과 부서 연결
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_weekly_compare_upgrade.sql
 ```
 
 웹 실행 계정이 별도라면 [회원 데이터베이스 준비](INSTALL.md#회원-데이터베이스-준비)에 따라 새 테이블과 시퀀스에도 기존과 같은 권한을 부여합니다. 온편집 서버의 별도 변경은 필요하지 않습니다.
@@ -259,7 +270,7 @@ export GALPI_LINK_FIXTURE=/path/to/fixtures/team-v1.hwpx
 export GALPI_QA_OUT="$BUILD"
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -q \
   tests/galpi/test_collection*.py tests/galpi/test_sharing.py tests/galpi/test_teams.py \
-  tests/galpi/test_onedit.py tests/galpi/test_weekly_compilation.py tests/galpi/test_draft_places_upgrade.py
+  tests/galpi/test_onedit.py tests/galpi/test_weekly_compilation.py tests/galpi/test_weekly_comparison.py tests/galpi/test_draft_places_upgrade.py
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
   scripts/galpi_teams_browser.py "$KIT" --open --collection
 ```
@@ -272,6 +283,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
   scripts/galpi_teams_browser.py "$KIT" --open --collection-weekly
 ```
+
+두 주의 실적과 일정은 위 명령의 `--collection-weekly`를 `--weekly-compare`로 바꿔 검사합니다. 기본 검사는 로컬 모의 응답을 사용합니다. 승인된 합성 자료 전용 모델 시험 환경에서만 `--live-synthetic`을 추가합니다. 이때도 메일은 로컬 모의 서버만 사용합니다. `compare.json`에서 원문 해시와 대조 결과를, `model-calls.json`에서 정정 전후 모델과 각 호출에 포함된 문서 해시를 확인합니다.
 
 대화에서 시작하는 경로는 같은 격리 환경에서 아래 명령으로 확인합니다. 로컬 HTTPS 시험 메일함에 합성 요청과 기존 회신을 넣습니다. **취합 시작** 전에는 업무가 생기지 않고 시작 후에는 채팅에서 기존 업무와 한 쪽 집계본을 다시 여는지 확인합니다.
 

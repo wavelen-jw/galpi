@@ -30,7 +30,8 @@ OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
-WEEKLY = "--collection-weekly" in sys.argv
+COMPARE = "--weekly-compare" in sys.argv
+WEEKLY = "--collection-weekly" in sys.argv or COMPARE
 WORKS = REPORT or REVIEW or AGENT or WEEKLY or "--collection-works" in sys.argv
 if WORKS:
     from galpi_test_works import WorksLab
@@ -60,7 +61,8 @@ keep_for_report = {"GALPI_SYNTHETIC_WORKS_FIXTURES"} if REPORT else set()
 if "--live-synthetic" in sys.argv:
     flags = set(sys.argv[2:])
     if not TEST_PG or not (
-        flags - {"--field-notes"} == {"--open", "--collection-report", "--live-synthetic"}
+        flags == {"--open", "--weekly-compare", "--live-synthetic"}
+        or flags - {"--field-notes"} == {"--open", "--collection-report", "--live-synthetic"}
         or flags - {"--agent-document"} == {"--open", "--collection-agent", "--live-synthetic"}
         or flags - {"--agent-mixed"} == {"--open", "--collection-agent", "--live-synthetic"}
         or flags - {"--agent-followup"} == {"--open", "--collection-agent", "--live-synthetic"}
@@ -179,7 +181,11 @@ process.exit(0);""")
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if AGENT and "--live-synthetic" in sys.argv:
+        if COMPARE:
+            from galpi_weekly_model import WeeklyTrialModel
+
+            one = WeeklyTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif AGENT and "--live-synthetic" in sys.argv:
             from galpi_collection_agent_browser import SyntheticChatModel
 
             one = SyntheticChatModel(OUT)
@@ -382,6 +388,12 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if COMPARE:
+        from galpi_weekly_compare_browser import verify_weekly_compare
+
+        verify_weekly_compare(browser, host, code, site, OUT)
         return
 
     if WEEKLY:

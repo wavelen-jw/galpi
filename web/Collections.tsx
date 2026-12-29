@@ -3,6 +3,7 @@ import {Icon,Modal} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
 import {WeeklyReports} from "./WeeklyReports";
+import {WeeklyComparison} from "./WeeklyComparison";
 import {collectionDrafts} from "./collectionDraft";
 import {Back,Create} from "./CollectionCreate";
 import {Closing} from "./CollectionClosing";
@@ -361,7 +362,8 @@ function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,
     open(item);
   }
   async function save(item:Preview){
-    download(await request(client,path+"/files/"+item.source+"/download"),item.filename);
+    const owner=item.job?"/collections/"+item.job:path;
+    download(await request(client,owner+"/files/"+item.source+"/download"),item.filename);
   }
   async function identified(source:string,mode:string){
     const blob=await request(client,path+"/compilation/"+source+"/"+mode+"/download");
@@ -434,6 +436,7 @@ function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
+    {board.weekly&&<WeeklyComparison board={board} client={client} view={view} stale={stale} busy={busy}/>}
     {(!loadingMail||settings)&&<div className="collection-results">
       <CollectionReport question={entry==="analysis"?composer?.text:undefined} editCopy={editReport?async item=>{
         const data=await request(client,path+"/files/"+item.source+"/download");

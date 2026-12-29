@@ -214,6 +214,16 @@ def prepare_week(store, key, day):
     def reserve(db, job):
         require(db.execute("SELECT 1 FROM weekly_series s WHERE s.id=? AND " + _ACTIVE, (key,)).fetchone(), 409)
         advance(db, row, "created", job)
+        # Identity follows the exact source roster, including its order. A
+        # different base job cannot silently inherit another department's plan.
+        db.execute(
+            """INSERT INTO weekly_departments(target,origin)
+               SELECT t.id,coalesce(d.origin,b.id) FROM hwpx_targets t
+               JOIN hwpx_targets b ON b.collection=? AND b.ordinal=t.ordinal
+               LEFT JOIN weekly_departments d ON d.target=b.id WHERE t.collection=?""", (base, job)
+        )
+        from .weekly_comparison import pin_initial
+        pin_initial(db, job)
 
     suffix = f" · {week} 주간"
     fields = collection.Start(
@@ -279,6 +289,8 @@ async def attached(work):
 
 
 def install(app, routes, user_auth):
+    from . import weekly_comparison
+    weekly_comparison.install(app, routes, user_auth)
     store = app.state.store
 
     @routes.get("/teams/weekly")

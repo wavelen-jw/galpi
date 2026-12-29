@@ -486,6 +486,9 @@ def install(app, routes, user_auth):
             db.execute("BEGIN IMMEDIATE")
             managed(db,user,job)
             closing.change(db,job,change)
+            if change.action == "close":
+                from .weekly_comparison import pin_following
+                pin_following(db, job)
         return await dashboard(store,panel(),user,job)
 
     @routes.post("/teams/collections/{job}/{target}/accept")
@@ -504,6 +507,9 @@ def install(app, routes, user_auth):
             managed(db,user,job)
             closing.ensure_open(db,job)
             collection_report.change(store,db,job,user,change)
+            if change.action == "confirm":
+                from .weekly_comparison import pin_following
+                pin_following(db, job)
         return await dashboard(store,panel(),user,job)
 
     @routes.get("/teams/collections/{job}/compilation/{source}/{mode}/download")

@@ -21,6 +21,14 @@ from .backend.store import digest, now, uid
 from .storage import checksum
 
 TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS weekly_departments(
+ target TEXT PRIMARY KEY, origin TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS weekly_comparisons(
+ job TEXT PRIMARY KEY, baseline TEXT, links TEXT NOT NULL DEFAULT '{}',
+ revision INTEGER NOT NULL DEFAULT 1, destination TEXT NOT NULL DEFAULT '',
+ generation INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'off',
+ lease TEXT, expires INTEGER, signature TEXT, result TEXT, problem TEXT);
+CREATE INDEX IF NOT EXISTS weekly_checks ON weekly_comparisons(state,expires);
 CREATE TABLE IF NOT EXISTS weekly_series(
  id TEXT PRIMARY KEY, manager TEXT NOT NULL, base_job TEXT NOT NULL, title TEXT NOT NULL,
  weekday INTEGER NOT NULL, clock TEXT NOT NULL, next_week TEXT NOT NULL, once_due TEXT, once_clock TEXT,
