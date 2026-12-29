@@ -9,7 +9,7 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import collection_close, collection_review, collection_submit, collection_validation
-from . import collection_weekly as weekly, editions, guest_edit, teams, weekly_department
+from . import collection_weekly as weekly, editions, guest_edit, teams, weekly_department, weekly_routes
 from .backend.extraction import MAX_UPLOAD
 from .backend.materials import ingest
 from .backend.store import digest, dump, uid
@@ -20,8 +20,10 @@ NEXT = {"personal": "department", "department": "bureau", "bureau": "agency"}
 class Handoff(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     source: str = Field(pattern=r"^D[0-9a-f]{16}$")
-    doc: str = Field(pattern=r"^T[0-9a-f]{16}$")
-    token: str = Field(pattern=r"^[0-9a-f]{64}$")
+    doc: str = Field(default="", pattern=r"^T[0-9a-f]{16}$")
+    token: str = Field(default="", pattern=r"^[0-9a-f]{64}$")
+    route: str = Field(default="", pattern=r"^R[0-9a-f]{16}$")
+    remember: bool = False
     password: str = Field(default="", max_length=64)
     confirm: bool = False
     version: str = ""
@@ -50,7 +52,7 @@ def saved(store, db, user, source):
            UNION ALL SELECT 1 FROM galpi_live_use WHERE record IN (?,?)""",
         (root, source, root, source)
     ).fetchone(), "source", 403)
-    row = db.execute("SELECT week FROM weekly_plans WHERE source=?", (root,)).fetchone()
+    row = db.execute("SELECT week,space FROM weekly_plans WHERE source=?", (root,)).fetchone()
     level, job = "personal", ""
     if not row:
         row = db.execute("SELECT * FROM weekly_department_plans WHERE source=?", (root,)).fetchone()
@@ -66,7 +68,8 @@ def saved(store, db, user, source):
         check(page["start"] == row["week"] and all(current.get(k) == v for k, v in before.items())
               and (not job or current == before), "stale")
     sha = db.execute("SELECT hash FROM sources WHERE owner=? AND id=?", (owner, source)).fetchone()[0]
-    return dict(file=head["name"], number=head["version"], hash=sha, level=NEXT[level],
+    series = weekly.info(db, job)["series"] if job else ""
+    return dict(space=row["space"], input_series=series, file=head["name"], number=head["version"], hash=sha, level=NEXT[level],
                 week=row["week"], job=job)
 
 
@@ -86,21 +89,21 @@ def authorize(store, data, key):
 
 def inspect(store, db, user, data, key):
     source = saved(store, db, user, data.source)
+    if data.route:
+        bound = weekly_routes.resolve(db, user, data, source)
+        check(bound.doc == data.doc and bound.token == data.token, "link")
     try:
         access, _ = guest_edit.read(db, data.doc, key)
     except HTTPException as exc:
         raise HTTPException(exc.status_code, "weekly_handoff_link") from None
-    member = db.execute("SELECT role FROM team_members WHERE team=? AND account=?",
-                        (access["team"], user)).fetchone()
-    removed = db.execute("SELECT 1 FROM team_room_access WHERE room=? AND account=? AND kind='removed'",
-                         (access["room"], user)).fetchone()
-    check(not removed and (not member or member[0] in ("owner", "edit")), "link", 403)
+    check(weekly_routes.writable(db, user, access), "link", 403)
     row = db.execute(
         """SELECT t.id,t.name,t.applied,c.id AS job,c.manager,c.title,c.deadline,a.display_name,
-                  w.week,w.clock
+                  w.week,w.clock,w.series,coalesce(o.origin,t.id) AS origin
            FROM hwpx_targets t JOIN hwpx_collections c ON c.id=t.collection
            JOIN galpi_accounts a ON a.workspace=c.manager
            JOIN weekly_rounds w ON w.job=c.id
+           LEFT JOIN weekly_departments o ON o.target=t.id
            WHERE t.doc=? AND t.team=? AND c.manager=?""",
         (data.doc, access["team"], access["account"])
     ).fetchone()
@@ -126,7 +129,8 @@ def inspect(store, db, user, data, key):
     # pointers. A pending correction need not change the applied pointer.
     # A manager can select an older receipt again after a new delivery.
     # That does not make a superseded confirmation valid again.
-    version = digest(dump([user, data.source, source, key, dict(row), review, last and last["id"]]).encode())
+    version = digest(dump([user, data.source, source, key, data.route, data.remember,
+                           dict(row), review, last and last["id"]]).encode())
     check(not data.confirm or same or data.version == version, "changed")
     result = dict(title=row["title"], name=row["name"], manager=row["display_name"],
                   deadline=row["deadline"] + " " + row["clock"], start=source["week"],
@@ -144,6 +148,13 @@ class Delivered(Exception):
 
 
 def deliver(store, user, data):
+    if data.route:
+        check(not data.doc and not data.token, "link", 422)
+        with store.db() as db:
+            db.execute("BEGIN")
+            source = saved(store, db, user, data.source)
+            data = weekly_routes.resolve(db, user, data, source)
+    check(data.doc and data.token, "link", 422)
     key = digest(data.token.encode())
     authorize(store, data, key)
     with store.db() as db:
@@ -168,6 +179,9 @@ def deliver(store, user, data):
             db, target["id"], "weekly", current["level"] + ":" + current["version"],
             dict(id=sid, number=source["number"]), target["applied"], issues=issues,
         )
+        state = weekly_routes.record(db, user, data, source, target, receipt["id"])
+        if state:
+            result["route"] = state
         result.update(sent=True, time=receipt["time"], review=bool(issues), issues=issues)
 
     # No source workspace, editor grant, model permission or other attachments
@@ -182,6 +196,8 @@ def deliver(store, user, data):
 
 
 def install(app, routes, user_auth):
+    weekly_routes.install(app, routes, user_auth)
+
     @routes.post("/teams/weekly/handoff")
     async def submit(user: Annotated[str, user_auth], request: Request):
         # Never echo a malformed link or password through a validation response.

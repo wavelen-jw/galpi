@@ -21,6 +21,11 @@ from .backend.store import digest, now, uid
 from .storage import checksum
 
 TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS weekly_routes(
+ id TEXT PRIMARY KEY, sender TEXT NOT NULL, series TEXT NOT NULL, origin TEXT NOT NULL,
+ level TEXT NOT NULL, input_series TEXT NOT NULL, space TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0,
+ receipt TEXT NOT NULL, submitted_source TEXT NOT NULL, UNIQUE(series,origin,sender));
+CREATE INDEX IF NOT EXISTS weekly_routes_sender ON weekly_routes(sender);
 CREATE TABLE IF NOT EXISTS weekly_department_plans(
  source TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
  job TEXT NOT NULL, space TEXT NOT NULL, week TEXT NOT NULL, request TEXT NOT NULL UNIQUE, plan TEXT NOT NULL);
@@ -820,6 +825,9 @@ def install(app, routes):
                            JOIN team_rooms r ON r.room=s.room WHERE s.grant_id=?""",
                         (grant,),
                     ).fetchall()
+                if binding and change.action in ("remove", "read", "view"):
+                    from . import weekly_routes
+                    weekly_routes.revoke(db, binding["doc"], target["account"])
                 if change.action == "remove":
                     db.execute("DELETE FROM team_members WHERE grant_id=?", (grant,))
                 elif change.action == "transfer":
@@ -1005,11 +1013,12 @@ def install(app, routes):
 
     @routes.delete("/teams/{team}/docs/{doc}/guest-link")
     def revoke_guest(team: str, doc: str, user: Annotated[str, user_auth]):
+        from . import guest_edit
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             member(db, team, user, ("owner",))
             document(db, team, doc)
-            db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest."+doc,))
+            guest_edit.revoke(db, doc)
         return {}
 
     @routes.get("/teams/{team}")

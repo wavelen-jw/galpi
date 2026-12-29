@@ -587,7 +587,7 @@ def install(app, routes, user_auth):
             require(active_token(row) == change.previous, 409)
             if change.stop:
                 require(bool(change.previous), 409)
-                db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest." + row["doc"],))
+                guest_edit.revoke(db, row["doc"])
                 db.execute("UPDATE hwpx_targets SET link_seed=NULL WHERE id=? AND collection=?", (target, job))
             else:
                 if not verifier and row["guest"]:

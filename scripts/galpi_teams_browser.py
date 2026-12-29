@@ -31,6 +31,7 @@ REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
 CHAIN = "--weekly-chain" in sys.argv
+REPEAT = "--weekly-repeat" in sys.argv
 PLAN = "--weekly-plan" in sys.argv
 PLAN_LEVEL = next((level for level in ("department", "bureau", "agency") if "--weekly-" + level in sys.argv), None)
 COMPARE = "--weekly-compare" in sys.argv
@@ -67,6 +68,7 @@ if "--live-synthetic" in sys.argv:
         flags == {"--open", "--weekly-compare", "--live-synthetic"}
         or flags == {"--open", "--weekly-plan", "--live-synthetic"}
         or flags == {"--open", "--weekly-chain", "--live-synthetic"}
+        or flags == {"--open", "--weekly-repeat", "--live-synthetic"}
         or flags == {"--open", "--weekly-department", "--live-synthetic"}
         or flags == {"--open", "--weekly-bureau", "--live-synthetic"}
         or flags == {"--open", "--weekly-agency", "--live-synthetic"}
@@ -189,7 +191,11 @@ process.exit(0);""")
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if CHAIN:
+        if REPEAT:
+            from galpi_weekly_repeat_browser import RepeatTrialModel
+
+            one = RepeatTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif CHAIN:
             from galpi_weekly_chain_browser import ChainTrialModel
 
             one = ChainTrialModel(OUT, live="--live-synthetic" in sys.argv)
@@ -248,7 +254,7 @@ process.exit(0);""")
             _workspace_ready(proc, b"resumed\n")
 
         site.restart = restart
-        if WEEKLY:
+        if WEEKLY or REPEAT:
             from galpi import collection_weekly
             collection_weekly.POLL_SECONDS = 1
 
@@ -262,7 +268,7 @@ process.exit(0);""")
                     log_level="warning",
                     ssl_keyfile="k.pem",
                     ssl_certfile="c.pem",
-                    lifespan="on" if WORKS or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
+                    lifespan="on" if WORKS or REPEAT or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
                     ws="websockets-sansio",
                 )
             )
@@ -300,7 +306,7 @@ process.exit(0);""")
             return reopened
 
         server, thr = launch(site)
-        if WEEKLY:
+        if WEEKLY or REPEAT:
             site.restart_web = restart_web
         try:
             yield kit, host, codes["invite"], site
@@ -408,6 +414,12 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if REPEAT:
+        from galpi_weekly_repeat_browser import verify_repeat
+
+        verify_repeat(browser, host, code, site, OUT)
         return
 
     if CHAIN:

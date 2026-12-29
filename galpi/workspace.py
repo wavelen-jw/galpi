@@ -243,6 +243,12 @@ def bucket(space):
 
 
 def release_chats(db, owner, space):
+    # A deleted or archived folder name can be reused by a different assignment.
+    if space and owner.startswith("@account-") and db.execute(
+        "SELECT 1 WHERE to_regclass('weekly_routes') IS NOT NULL"
+    ).fetchone():
+        db.execute("DELETE FROM weekly_routes WHERE sender=? AND space=?",
+                   (owner.removeprefix("@account-"), space))
     if db.execute("SELECT 1 WHERE to_regclass('galpi_desk_places') IS NOT NULL").fetchone():
         # A newly created workspace can reuse the old spelling. Never relink its drafts.
         db.execute("""UPDATE galpi_desk_places SET place=nullif(place,?),scope=nullif(scope,?)

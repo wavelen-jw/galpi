@@ -57,3 +57,6 @@
 .editor-handoff .plan-handoff-file,.editor-handoff .plan-handoff [role=status] {background:var(--tint)}
 .plan-handoff-file,.plan-handoff [role=status] {background:var(--canvas);padding:9px 12px;border-radius:10px;margin:9px 0}
 .plan-handoff .weekly-line {justify-content:flex-start;margin-top:12px}
+.plan-handoff label.plan-remember {display:flex;align-items:center;gap:7px;font-size:14px}
+.plan-routes {display:grid;gap:8px}
+.plan-routes .secondary {display:block;text-align:left;white-space:normal;overflow-wrap:anywhere}

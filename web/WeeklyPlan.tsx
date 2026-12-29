@@ -22,12 +22,13 @@ export type Controls={client:TeamClient;actions:PlanActions;busy:boolean;lock:(b
 const path="/weekly/plan";
 export const period=({start,end}:Pick<Plan,"start"|"end">)=>start+" (월) ~ "+end+" (일)";
 
-export function WeeklyPlan({home,...props}:Controls&{home:()=>void}){
+export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{home:()=>void;initialSpace?:string;initialPlan?:string}){
   const {client,actions,busy}=props;
   const [inputs,show]=useState<Inputs>();
   const [error,fail]=useState("");
   const [revision,retry]=useState(0);
-  const [choice,choose]=useState<string>();
+  const [choice,choose]=useState(initialSpace);
+  const pendingPlan=useRef(initialPlan);
   const [plan,view]=useState<Plan>();
   const body=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -35,6 +36,13 @@ export function WeeklyPlan({home,...props}:Controls&{home:()=>void}){
     request(client,path).then((data:Inputs)=>{
       if(!active)return;
       show(data);
+      if(pendingPlan.current){
+        const space=data.spaces.find(s=>s.plans.some(p=>p.source===pendingPlan.current));
+        const item=space?.plans.find(p=>p.source===pendingPlan.current);
+        pendingPlan.current=undefined;
+        if(space&&item){choose(space.id);view(item);return;}
+        fail("저장본이 변경됐습니다. 최신 계획을 다시 선택하세요.");
+      }
       const continuing=data.spaces.filter(s=>s.previous&&s.plans.length>0);
       choose(last=>data.spaces.some(s=>s.id===last)?last:
         data.spaces.length===1?data.spaces[0].id:continuing.length===1?continuing[0].id:undefined);

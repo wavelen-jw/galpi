@@ -2207,6 +2207,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
       collections={openCollections}
+      weekly={directory?()=>{setMobileOpen(false);showSettings(null);showCollections("weekly");}:undefined}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
       demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked||studio?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}

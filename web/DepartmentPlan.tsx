@@ -14,7 +14,10 @@ type Options={spaces:{id:string;title:string}[];rounds:{id:string;title:string;w
 type Material={id:string;target:string;name:string;unit?:string;allowed:boolean;reason:string;time:number;applied:string};
 type Draft=Plan&{title:string;units?:Record<string,string>;current:boolean;names:string[];changed:string[]};
 type Scope={model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[]};
-type Props=Controls&{level:PlanLevel;home:()=>void;job?:string;editions?:string};
+type Props=Controls&{
+  level:PlanLevel;home:()=>void;job?:string;editions?:string;
+  initialSpace?:string;initialPlan?:string;fromHome?:boolean;
+};
 const path="/weekly/department";
 
 export function DepartmentStart({open,busy,preferred}:{open:(level:PlanLevel)=>void;busy:boolean;preferred?:PlanLevel}){
@@ -35,13 +38,13 @@ export function DepartmentStart({open,busy,preferred}:{open:(level:PlanLevel)=>v
   </div>:options;
 }
 
-export function DepartmentPlan({home,job,editions,level,...controls}:Props){
+export function DepartmentPlan({home,job,editions,level,initialSpace,initialPlan,fromHome,...controls}:Props){
   const {label,unit}=levels[level];
   const {client,busy,actions}=controls;
   const [options,list]=useState<Options>();
-  const [choice,choose]=useState(job?"job="+job:"");
+  const [choice,choose]=useState(job?"job="+job:initialSpace?"workspace="+initialSpace:"");
   const [scope,setScope]=useState<Scope>();
-  const [source,open]=useState("");
+  const [source,open]=useState(initialPlan??"");
   const [error,fail]=useState("");
   const [revision,reload]=useState(0);
   const body=useRef<HTMLDivElement>(null);
@@ -94,7 +97,7 @@ export function DepartmentPlan({home,job,editions,level,...controls}:Props){
   return <div className="panel-body weekly-reports weekly-plan department-plan" ref={body}>
     <div className="weekly-line">
       <button type="button" className="collection-back" disabled={busy} onClick={plan?()=>view():home}>
-        <Icon name="right" size={16}/>{plan?"작성 자료와 이력":job?"제출 현황":"주간업무보고"}
+        <Icon name="right" size={16}/>{plan?"작성 자료와 이력":job&&!fromHome?"제출 현황":"주간업무보고"}
       </button>
       {!plan&&<button className="collection-more" disabled={busy} onClick={()=>{select(choice);reload(n=>n+1);}}>
         <Icon name="refresh" size={15}/>새로고침</button>}

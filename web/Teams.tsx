@@ -53,7 +53,7 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
     body:form??file??JSON.stringify(body)});
   if(!r.ok){
     if(r.status===401)client.onExpired?.();
-    if(path==="/weekly/handoff"){
+    if(path==="/weekly/handoff"||path.startsWith("/weekly/destinations?")){
       const code=(await r.json().catch(()=>null))?.detail;
       throw new HandoffError(r.status===429?"limited":typeof code==="string"?code:"");
     }
