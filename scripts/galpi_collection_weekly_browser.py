@@ -150,7 +150,7 @@ def verify_weekly(browser, host, code, site, out):
             assert job not in weeks.values()
             weeks[week] = job
             assert jobs() == list(weeks.values())
-            _expand_links(board)
+            _expand_links(board, weekly=True)
             btn(board, "기관명·메일·링크 복사").click()
             expect(board).to_contain_text("링크 2개를 복사했습니다.")
             lines = page.evaluate("navigator.clipboard.readText()").splitlines()

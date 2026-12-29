@@ -31,11 +31,11 @@ def _editor(p):
     return p.frame_locator('iframe[title="온편집 공동편집"]')
 
 
-def _expand_links(board):
+def _expand_links(board, *, weekly=False):
     controls = board.locator(".collection-links")
     if controls.get_attribute("open") is None:
         controls.locator("summary").click()
-    expect(btn(board, "기관명 복사")).to_be_visible()
+    expect(btn(controls, "명단 복사" if weekly else "기관명 복사")).to_be_visible()
 
 
 def _rendered(frame, token):
