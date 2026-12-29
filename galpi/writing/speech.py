@@ -50,7 +50,7 @@ def apply(guide, proof, question, records):
     proof["speechTarget"] = seconds
     if _LENGTH.search(question) or stages.local_edit(question):
         return guide
-    low, high = seconds * 5, seconds * 320 // 60
+    low, high = seconds * 250 // 60, seconds * 275 // 60
     hint = (f"낭독 분량 안내 · {seconds}초에 맞춰 인사부터 맺음말까지 공백 포함 약 {low}~{high}자로 작성한다. "
             "청중에게 꼭 필요한 사실과 조건을 먼저 담고, 시간과 글자 수는 원고에 쓰지 않는다.")
     if not guide.startswith(hint):

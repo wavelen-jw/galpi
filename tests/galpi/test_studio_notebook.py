@@ -196,3 +196,33 @@ def test_report_starter_trial_manual_auto_and_revision(browsers, site):
     say(c,chat,"luna","제목만 수정해 줘",onedit=compose(**pin(skill)))
     result=c.get(chat).json()["turns"][-1]
     assert result["answer"]=="변경 제목" and not result.get("initialDraft")
+
+
+def test_spoken_length_hint_matches_manual_and_auto(browsers, site):
+    import json
+    from tests.galpi.test_application import action
+
+    c = browsers()
+    register(c)
+    model = site.models[0]
+    items = c.post(LUNA + "/onedit/personal-list", json={}).json()["items"]
+    skill = next(i for i in items if i.get("documentStyle") == "spoken")
+    guides = []
+    for auto in (False, True):
+        chat = _thread(c)
+        model.replies = ([action("writing_method", "pick", method=skill["key"])] if auto else []) + ["감사합니다."]
+        opts = dict(writing_mode="auto") if auto else dict(onedit=compose(**pin(skill)))
+        say(c, chat, "luna", "2분 축사를 써 줘", **opts)
+        turn = c.get(chat).json()["turns"][-1]
+        proof = turn["receipts"][-1]["writingSkill"]
+        assert proof["selection"] == ("auto" if auto else "manual")
+        assert proof["speechTarget"] == 120 and proof["key"] == skill["key"]
+        inputs = model.inputs[-1]
+        if auto:
+            output, = (i["output"] for i in inputs if i.get("type") == "function_call_output")
+            guide = json.loads(output)["guidance"]
+        else:
+            guide = inputs[-1]["content"][-2]["text"]
+        assert guide.count("공백 포함 약 500~550자") == 1
+        guides.append(guide)
+    assert guides[0] == guides[1]

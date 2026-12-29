@@ -37,13 +37,13 @@ def test_request_and_locality():
 def test_guide_only_on_full_spoken_delivery():
     proof = dict(style="spoken", delivery="document")
     enhanced = speech.apply("원래 지침", proof, "90초 축사", [])
-    assert "450~480자" in enhanced and enhanced.endswith("원래 지침")
+    assert "375~412자" in enhanced and enhanced.endswith("원래 지침")
     assert proof["deliveredSha256"] == digest(enhanced.encode())
     assert proof["speechTarget"] == 90
     assert speech.apply(enhanced, proof, "90초 축사", []) == enhanced
     for q in ("90초 축사 400자로", "1분 축사 세 문장으로", "1분 축사 첫 문단만 고쳐줘", "축사"):
         assert speech.apply("본문", dict(style="spoken", delivery="document"), q, []) == "본문"
-    for style, delivery in [("spoken", "revision"), ("spoken", "multiple"), ("press", "document")]:
+    for style, delivery in [("spoken", "revision"), ("spoken", "multiple"), ("press", "document"), ("public-report", "document")]:
         skip = dict(style=style, delivery=delivery)
         assert speech.apply("본문", skip, "90초 축사", []) == "본문"
         speech.record([dict(writingSkill=skip)], "본문")
@@ -56,7 +56,7 @@ def test_auto_reads_only_this_attachment():
     lookup.annotate([SimpleNamespace(records=[source("축사 4분")]),
                      SimpleNamespace(records=[source("축사 60초")])])
     result = lookup.read({"method": "speaking-notes"})
-    assert "300~320자" in result["guidance"]
+    assert "250~275자" in result["guidance"]
     assert next(iter(lookup.returned.values()))["speechTarget"] == 60
 
 
