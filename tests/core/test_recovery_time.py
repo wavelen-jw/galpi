@@ -21,12 +21,33 @@ def slow_clock(monkeypatch):
     return clock
 
 
+def test_authoring_deadline_preserves_tool_window(monkeypatch, store):
+    clock = slow_clock(monkeypatch)
+    observed = []
+    original = engine.Run.execute
+
+    async def inspect(self):
+        observed.append((self.deadline - self.started, self.access.until - self.started))
+        await original(self)
+
+    class LongDraft(Long):
+        async def stream(self, *args):
+            clock.value += 250
+            async for event in super().stream(*args):
+                yield event
+
+    monkeypatch.setattr(engine.Run, "execute", inspect)
+    row, _ = run(store, None, LongDraft(["완성"]))
+    assert observed == [(420, 130)]
+    assert row["status"] == "completed" and row["answer"] == "완성"
+
+
 def test_deadline_replay_after_empty_length(monkeypatch, store):
     clock = slow_clock(monkeypatch)
 
     class Slow(Timed):
         async def stream(self, *args):
-            clock.value += 136.503 if not self.calls else 91
+            clock.value += 266.503 if not self.calls else 91
             async for event in super().stream(*args):
                 yield event
 
@@ -34,7 +55,7 @@ def test_deadline_replay_after_empty_length(monkeypatch, store):
                      output=[]), '최종'])
     row, events = run(store, None, wire)
     receipts = json.loads(row['receipts'])
-    assert receipts[0]['recovery_extension_seconds'] == 136.503
+    assert receipts[0]['recovery_extension_seconds'] == 266.503
     assert wire.calls[0][0] == wire.calls[1][0]
     assert [c[1:] for c in wire.calls] == [(False, 16384), (True, 32768)]
     assert (row['status'], row['answer']) == ('completed', '최종')
@@ -50,7 +71,7 @@ def test_no_time_grant(monkeypatch, store, reason):
         timed_empty_recovery = reason != 'other'
 
         async def stream(self, *args):
-            clock.value += 210 if reason == 'late' else 136
+            clock.value += engine.TURN_SECONDS if reason == 'late' else 266
             if reason in ('interrupted', 'network', 'cancel', 'no_receipt'):
                 self.calls.append(args)
                 if reason == 'no_receipt':
@@ -78,7 +99,7 @@ def test_after_lookup_without_reexecuting_tool(monkeypatch, store, last):
     class Slow(Timed):
         async def stream(self, *args):
             if len(self.calls) == 1:
-                clock.value += 142
+                clock.value += 272
             if len(self.calls) == 2 and last == 'cancel':
                 raise asyncio.CancelledError()
             async for event in super().stream(*args):

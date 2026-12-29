@@ -15,8 +15,9 @@ from .store import dump, digest, uid, now
 from .materials import ranked, excerpt, attachment, record_order, mark_window
 from .provider import OPTIONS, MODEL, RequestOptions, client, original
 
-TURN_SECONDS = 210
-ANSWER_RESERVE_SECONDS = 80
+TURN_SECONDS = 420
+# Preserve the 130-second tool window. The extra time is for completing the answer.
+ANSWER_RESERVE_SECONDS = TURN_SECONDS - 130
 DENSE_SEARCH_SECONDS = 40
 LEXICAL_SEARCH_SECONDS = 4
 
@@ -449,9 +450,8 @@ class Luna:
     instructions = COMMON_INSTRUCTIONS
     key = "openai/" + MODEL
     native_media = True
-    output_cap = 16384
-    recovery_output_cap = 16384
-    empty_recovery_output_cap = 24576
+    output_cap = compaction.AUTHOR_OUTPUT_TOKENS
+    recovery_output_cap = empty_recovery_output_cap = output_cap
 
     def __init__(self):
         if "CHATNEXT_LUNA_COMPACT_AT" in os.environ:
@@ -508,7 +508,7 @@ class Luna:
                         raise RuntimeError("provider_failure")
 
     compact_at = 128000
-    capabilities = compaction.Capabilities(1050000, 16384, True, True, True)
+    capabilities = compaction.Capabilities(1050000, output_cap, True, True, True)
     summary_settings = {
         "reasoning": OPTIONS["reasoning"],
         "service_tier": "default",

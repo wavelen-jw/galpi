@@ -33,7 +33,7 @@ def test_configured_account_only(monkeypatch):
     assert configured()==()
 
 
-@pytest.mark.parametrize("provider",["PrimeIntellect","unexpected","overprice"])
+@pytest.mark.parametrize("provider",["PrimeIntellect","unexpected","overprice","small"])
 def test_pinned_inkling_wire_and_tool_continuation(provider):
     seen = []
     model = Inkling.profile.model
@@ -46,7 +46,7 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
                 "supported_parameters":["reasoning","tools","tool_choice","max_tokens"],
                 "supports_tool_choice":{"auto":True,"none":True},
                 "pricing":{"prompt":"0.00000030" if provider=="overprice" else "0.00000015","completion":"0.00000050"},
-                "context_length":1048576,"max_completion_tokens":16384}]}})
+                "context_length":1048576,"max_completion_tokens":16384 if provider=="small" else 32768}]}})
         body = json.loads(request.content)
         seen.append(body)
         assert [m for m in body["messages"] if m["role"] == "system"] == [
@@ -54,7 +54,7 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
         ]
         assert body["model"]==model and body["provider"]["only"]==["primeintellect/fp4"]
         assert body["provider"]["allow_fallbacks"] is False
-        assert body["max_tokens"]==1024
+        assert body["max_tokens"]==32768
         if len(seen)==1:
             delta = {"reasoning_details":[{"type":"reasoning.text","index":0,"text":"lookup"}],
                      "tool_calls":[{"index":0,"id":"call1","function":{"name":"search","arguments":"{}"}}]}
@@ -72,15 +72,19 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
     async def run():
         inputs = [{"role":"user","content":"질문"}]
         tools = [{"type":"function","name":"search","description":"search fixture","parameters":{"type":"object"}}]
-        first = [v async for k,v in adapter.stream(inputs,tools,False,1024) if k=="response"][0]
+        first = [v async for k,v in adapter.stream(inputs,tools,False,adapter.capabilities.output) if k=="response"][0]
         inputs += first["output"] + [{"type":"function_call_output","call_id":"call1","output":"근거"}]
-        second = [v async for k,v in adapter.stream(inputs,tools,True,1024) if k=="response"][0]
+        second = [v async for k,v in adapter.stream(inputs,tools,True,adapter.capabilities.output) if k=="response"][0]
         assert second["output"][0]["content"][0]["text"]=="확인 결과"
         assert second["usage"]["cost_usd"]==0.001
         assert len(seen)==2 and second["reasoning_request"]=="high"
         assert adapter.params()["reasoning"]=={"effort":"high"}
     if provider=="overprice":
         with pytest.raises(ProviderProblem,match="provider_price_limit"):
+            asyncio.run(run())
+        assert not seen
+    elif provider=="small":
+        with pytest.raises(ProviderProblem,match="approved_zdr_route_or_capability_unavailable"):
             asyncio.run(run())
         assert not seen
     elif provider=="unexpected":

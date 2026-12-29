@@ -219,7 +219,7 @@ def measure(c, pins, case, model, direct, *, idle=None):
     r.raise_for_status()
     t, = c.get(API+"/chats/"+r.headers["X-Galpi-Chat"]).json()["turns"]
     assert t["status"] == "completed" and t["question"] == QUESTIONS[case] and not t["parent"]
-    assert trace and all(row["cap"] == 16384 and "hidden" not in row["offered"] for row in trace)
+    assert trace and all(row["cap"] == Luna.output_cap and "hidden" not in row["offered"] for row in trace)
     used, tools, guides = [], [], []
     for receipt in t["receipts"]:
         for s in receipt.get("writingSkills", []) + ([receipt["writingSkill"]] if "writingSkill" in receipt else []):

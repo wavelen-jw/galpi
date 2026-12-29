@@ -74,18 +74,18 @@ def test_solar_pinned_wire_and_tool_pair(tmp_path, transport):
     requests, responses = transport
     p = _new(tmp_path)
     assert p.key.startswith("comparison/solar-mini-4-5-261203/")
-    assert p.capabilities.window == 524288 and p.capabilities.output == 16384
+    assert p.capabilities.window == 524288 and p.capabilities.output == 32768
     responses.append(_response(
         {"reasoning": "synthetic-private", "tool_calls": [
             {"index": 0, "id": "c1", "function": {"name": "se", "arguments": "{"}}]},
         {"tool_calls": [{"index": 0, "function": {"name": "arch", "arguments": "}"}}]},
         finish="tool_calls",
     ))
-    [progress, (kind, first)] = _collect(p.stream(QUESTION, TOOLS, False, 16384))
+    [progress, (kind, first)] = _collect(p.stream(QUESTION, TOOLS, False, 32768))
     assert progress == ("phase", "thinking")
     assert kind == "response" and first["status"] == "completed"
     assert json.loads(requests[0]) == {
-        "model": MODEL, "reasoning_effort": "high", "stream": True, "max_tokens": 16384,
+        "model": MODEL, "reasoning_effort": "high", "stream": True, "max_tokens": 32768,
         "stream_options": {"include_usage": True},
         "messages": [{"role": "system", "content": solar.PUBLIC_GUIDE},
                      {"role": "user", "content": "자료를 확인해 줘."}],
@@ -163,16 +163,16 @@ def test_solar_fail_before_request(tmp_path, transport):
         with pytest.raises(solar.ProviderProblem):
             _collect(p.stream(QUESTION + [extra], TOOLS, False, 100))
     with pytest.raises(solar.ProviderProblem, match="invalid_output_cap"):
-        _collect(p.stream(QUESTION, TOOLS, False, 16385))
+        _collect(p.stream(QUESTION, TOOLS, False, 32769))
     assert transport[0] == []
 
 
 def test_solar_budget_holds_across_restart(tmp_path, transport):
     requests, responses = transport
     responses.append(_response({"content": "x"}, usage=False))
-    _collect(_new(tmp_path).stream(QUESTION, TOOLS, False, 16384))
+    _collect(_new(tmp_path).stream(QUESTION, TOOLS, False, 32768))
     with pytest.raises(solar.ProviderProblem, match="evaluation_budget_limit"):
-        _collect(_new(tmp_path).stream(QUESTION, TOOLS, False, 16384))
+        _collect(_new(tmp_path).stream(QUESTION, TOOLS, False, 32768))
     assert len(requests) == 1
     with pytest.raises(ValueError, match="budget_increase"):
         _new(tmp_path, 0.11)
@@ -180,7 +180,7 @@ def test_solar_budget_holds_across_restart(tmp_path, transport):
         _new(tmp_path, 15.01)
     assert not list((tmp_path / "meter").iterdir())
     with _new(tmp_path).budget._ledger() as db:
-        assert db.execute("SELECT * FROM galpi_solar_spend").fetchall() == [(1, 58983, False)]
+        assert db.execute("SELECT * FROM galpi_solar_spend").fetchall() == [(1, 65536, False)]
 
 
 def test_production_reports_usage_independently_of_exhausted_evaluation_budget(tmp_path, transport):
@@ -200,7 +200,7 @@ def test_production_reports_usage_independently_of_exhausted_evaluation_budget(t
     assert asyncio.run(hosted.summarize("synthetic-packet", 128))["usage"] == {}
     assert len(requests) == 2
     with limited.budget._ledger() as db:
-        assert db.execute("SELECT * FROM galpi_solar_spend").fetchall() == [(hold, 58983, False)]
+        assert db.execute("SELECT * FROM galpi_solar_spend").fetchall() == [(hold, 65536, False)]
         assert db.execute("SELECT micro_usd FROM galpi_solar_ceiling").fetchall() == [(100000,)]
 
 
@@ -286,7 +286,7 @@ def test_concurrent_solar_reservations_share_one_ceiling(tmp_path, solar_store):
     with budget._ledger() as db:
         assert db.execute("SELECT id,micro_usd,measured FROM galpi_solar_spend").fetchall() == [(rid, 5, True)]
     # A stale process observes a ceiling lowered by a different process.
-    _new(tmp_path / "three", limit=0.058983)
+    _new(tmp_path / "three", limit=0.065536)
     with pytest.raises(solar.ProviderProblem, match="evaluation_budget_limit"):
         budget.reserve(clients[0].profile.window, solar.OUTPUT, clients[0].profile.prices)
 
@@ -304,7 +304,7 @@ def test_solar_upgrade_preserves_pending_holds_and_ceiling(tmp_path, solar_store
         db.execute(upgrade.read_text())
         db.execute(upgrade.read_text())
         assert db.execute("SELECT micro_usd FROM galpi_solar_ceiling").fetchall() == [(100000,)]
-        assert db.execute("SELECT id,micro_usd,measured FROM galpi_solar_spend").fetchall() == [(rid, 58983, False)]
+        assert db.execute("SELECT id,micro_usd,measured FROM galpi_solar_spend").fetchall() == [(rid, 65536, False)]
     with pytest.raises(solar.ProviderProblem, match="evaluation_budget_limit"):
         _new(tmp_path).budget.reserve(p.profile.window, solar.OUTPUT, p.profile.prices)
 

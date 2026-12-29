@@ -51,13 +51,15 @@ def test_luna_ceiling_on_first_generation_and_tool_followup(env):
     p.stream = observed
     events = run(c, chat(c), "자료를 읽어줘")
     assert events[-1]["value"]["status"] == "completed"
-    assert caps == [16384, 16384]
+    assert caps == [32768, 32768]
+    assert Luna.capabilities.output == Luna.output_cap == 32768
 
 
 def test_luna_at_full_ceiling_does_not_repeat_incomplete(env):
     c, p, _ = env
     p.output_cap = Luna.output_cap
     p.recovery_output_cap = Luna.recovery_output_cap
+    p.empty_recovery_output_cap = Luna.empty_recovery_output_cap
     caps = []
 
     async def incomplete(items, tools, final, cap):
@@ -67,14 +69,14 @@ def test_luna_at_full_ceiling_does_not_repeat_incomplete(env):
             dict(
                 status="incomplete",
                 output=[],
-                usage={"total_tokens": 17000, "input_tokens": 616},
+                usage={"total_tokens": 33384, "input_tokens": 616, "output_tokens": 32768},
                 incomplete_details={"reason": "max_output_tokens"},
             ),
         )
 
     p.stream = incomplete
     events = run(c, chat(c), "long")
-    assert caps == [16384]
+    assert caps == [32768]
     assert events[-1]["value"]["status"] == "incomplete"
     assert not any(e["type"] == "retry" for e in events)
 
