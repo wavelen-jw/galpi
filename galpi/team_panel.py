@@ -16,7 +16,8 @@ from .backend.store import digest, now, dump
 from .onedit.assets import LIVE_KITS
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
-from .teams import document, end_authority, original, panel_member, require, save, source_row, verify_original
+from .team_access import document, end_authority, original, panel_member, require, source_row, verify_original
+from .team_versions import save
 from .web_access import identify, session_owner
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.

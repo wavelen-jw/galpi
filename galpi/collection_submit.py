@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import guest_edit, team_panel, collection_review, collection_validation, collection_briefing, collection_close
 from .backend.store import digest, now, uid
-from .teams import document, require, source_row
+from .team_access import document, require, source_row
 
 
 class Session(BaseModel):

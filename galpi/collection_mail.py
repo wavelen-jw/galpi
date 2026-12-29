@@ -18,7 +18,7 @@ from . import (
     works_auth, works_sync,
 )
 from .backend.store import digest, dump, now, uid
-from .teams import original, require
+from .team_access import original, require
 
 log = logging.getLogger(__name__)
 

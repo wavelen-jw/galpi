@@ -8,7 +8,7 @@ from time import time_ns
 from starlette.exceptions import HTTPException
 
 from .backend.store import digest, now
-from .teams import matching_people
+from .team_access import matching_people
 from . import tool_market_store, market_access
 from .plugin_package import url_reference
 

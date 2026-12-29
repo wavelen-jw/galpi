@@ -7,7 +7,7 @@ from .backend.materials import ingest
 from .backend.store import dump, digest, now, uid
 from . import edition_review, collection_review, collection_validation
 from .collection_submit import register
-from .teams import require
+from .team_access import require
 
 
 def connect(db, job, spec):

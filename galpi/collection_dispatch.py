@@ -7,10 +7,10 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 from fastapi import HTTPException
 from pydantic import BaseModel
 
-from . import collection, works_auth as auth
+from . import collection, collection_messages, works_auth as auth
 from .backend.store import digest, dump, now
 from .collection_works import WorksError
-from .teams import require
+from .team_access import original, require
 
 ADDRESS = re.compile(r"[\w.+%-]+@[\w.-]+", re.UNICODE)
 
@@ -235,8 +235,8 @@ def install(app, routes, user_auth):
                     await asyncio.to_thread(works_sync.verify_request,session,spec,Works(session.get,session.bigfile))
                 except WorksError:
                     raise HTTPException(409, "mail_account") from None
-        original = await asyncio.to_thread(collection.teams.original,store,template)
-        shape = await asyncio.to_thread(collection.collection_messages.shape,original)
+        data = await asyncio.to_thread(original, store, template)
+        shape = await asyncio.to_thread(collection_messages.shape, data)
         results = dict.fromkeys(change.keys, "skipped")
         for row in plan["rows"]:
             key = row["key"]

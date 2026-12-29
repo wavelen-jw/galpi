@@ -16,7 +16,7 @@ from . import collection_briefing as briefing
 from .backend.materials import ingest
 from .backend.store import dump, digest, now, uid
 from .onedit import weekly
-from .teams import require
+from .team_access import require
 
 log = logging.getLogger(__name__)
 

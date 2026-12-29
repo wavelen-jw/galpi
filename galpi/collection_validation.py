@@ -8,7 +8,7 @@ from xml.etree.ElementTree import ParseError
 
 from .backend.extraction import _tag, _xml, _XmlBudget, _hwpx_text
 from .collection_messages import clean
-from .teams import original
+from .team_access import original
 
 REQUIRED = re.compile(r"필수(?!품)|^\s*[*＊]|[*＊]\s*$")
 OPTIONAL = re.compile(r"선택|선택사항|해당\s*시|해당자만|선택적|필수\s*아님")

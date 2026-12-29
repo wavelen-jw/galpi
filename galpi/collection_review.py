@@ -3,7 +3,7 @@
 import json
 
 from .backend.store import dump, now
-from .teams import require
+from .team_access import require
 
 
 def pending(db, target):

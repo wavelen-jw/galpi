@@ -3,7 +3,6 @@
 import asyncio
 import json
 import secrets
-import unicodedata
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import quote, unquote
@@ -12,13 +11,16 @@ from fastapi import Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.datastructures import UploadFile
 
-from .web_access import identify
 from . import work_review
 from . import document_memos, edition_review, shared, sharing
 from .backend.extraction import MAX_UPLOAD, hwpx_edge_spaces
 from .backend.materials import ingest
 from .backend.store import digest, now, uid
-from .storage import checksum
+from .team_versions import check_base, save
+from .team_access import (
+    document, matching_people, member, original, panel_hint, panel_member as panel_member, require, source_row,
+    end_authority as end_authority, verify_original as verify_original,
+)
 
 TEAM_SCHEMA = """
 CREATE TABLE IF NOT EXISTS collection_closures(job TEXT PRIMARY KEY, closed INTEGER NOT NULL, receipt TEXT NOT NULL);
@@ -142,24 +144,6 @@ class MemberSearch(BaseModel):
     query: str = Field(max_length=80)
 
 
-def matching_people(db, user, query):
-    term = unicodedata.normalize("NFC", query.strip())
-    if not term:
-        return
-    rows = db.execute("""SELECT a.workspace,a.display_name,a.email FROM galpi_accounts a
-        WHERE a.workspace<>? AND a.first_login IS NOT NULL AND instr(lower(a.display_name),lower(?))>0
-        AND NOT EXISTS (SELECT 1 FROM settings s WHERE s.name=('work.suspended.' || a.workspace) AND s.value='1')
-        ORDER BY CASE WHEN lower(a.display_name)=lower(?) THEN 0
-                      WHEN instr(lower(a.display_name),lower(?))=1 THEN 1 ELSE 2 END,
-                 a.display_name,a.workspace LIMIT 10""",(user,term,term,term))
-    for workspace,name,email in rows:
-        local,_,domain=email.partition("@")
-        hint=local[:min(2,max(1,len(local)-2))]+"***@"+domain
-        # Avoid returning account IDs and complete addresses in the directory.
-        key=digest(json.dumps([user,workspace,"invite"]).encode())
-        yield workspace,dict(name=name,hint=hint,key=key)
-
-
 class Invitation(BaseModel):
     email: str = Field(default="",max_length=254)
     person: str = Field(default="",max_length=64)
@@ -225,118 +209,6 @@ class MemoAction(BaseModel):
     body: str = Field(default="", max_length=4000)
 
 
-def require(ok, status=404):
-    if not ok:
-        raise HTTPException(
-            status, "team_changed" if status == 409 else "team_unavailable"
-        )
-
-
-def member(db, team, account, roles=("owner", "edit", "read", "view")):
-    row = db.execute(
-        "SELECT * FROM team_members WHERE team=? AND account=? AND joined=1",
-        (team, account),
-    ).fetchone()
-    require(row)
-    require(row["role"] in roles, 403)
-    return row
-
-
-def panel_member(db, team, doc, account, roles=("owner", "edit", "read", "view")):
-    """A link participant may only act inside the room they joined."""
-    explicit = db.execute(
-        "SELECT * FROM team_members WHERE team=? AND account=? AND joined=1",
-        (team, account),
-    ).fetchone()
-    if explicit:
-        require(explicit["role"] in roles, 403)
-        return explicit
-    row = db.execute(
-        """SELECT a.grant_id,a.account,d.team,'edit' AS role,0 AS joined FROM team_room_access a
-           JOIN team_rooms r ON r.room=a.room JOIN team_docs d ON d.id=r.doc
-           WHERE d.team=? AND d.id=? AND a.account=? AND a.kind='participant'""",
-        (team, doc, account),
-    ).fetchone()
-    require(row)
-    require("edit" in roles, 403)
-    return row
-
-
-def panel_hint(db, panel, team, doc, account, *, creating_status=None):
-    """Metadata for opening one just-created or accepted document.
-
-    Do not return a roster, a room credential or a source body. The regular
-    panel join still verifies the current login, grant and exact document head.
-    """
-    if not isinstance(panel, dict) or not panel.get("origin"):
-        return {}
-    grant = panel_member(db, team, doc, account)
-    # For a new document the reservation runs immediately before the sources
-    # insert, in the same transaction. No hint leaves the server until commit.
-    row = db.execute(
-        """SELECT d.id,d.name,d.head,d.final,v.number,coalesce(s.status,?) AS status,r.opened,
-                  r.reservation AS generation,
-                  (SELECT count(*) FROM team_notes n WHERE n.doc=d.id AND NOT n.done) AS notes,
-                  EXISTS(SELECT 1 FROM team_room_access a WHERE a.room=r.room
-                         AND a.kind='starter' AND a.account=? AND a.grant_id=?) AS starter
-           FROM team_docs d JOIN team_versions v ON v.doc=d.id AND v.source=d.head
-           LEFT JOIN sources s ON s.id=d.head LEFT JOIN team_rooms r ON r.doc=d.id
-           WHERE d.team=? AND d.id=?""", (creating_status, account, grant["grant_id"], team, doc)
-    ).fetchone()
-    if not row or row["status"] is None:
-        return {}
-    owner = grant["role"] == "owner"
-    item = dict(row)
-    item["canEnd"] = bool(item.pop("starter") or owner)
-    return {"panelTarget": dict(panel, team=team, doc=item, owner=owner, allowPrint=True)}
-
-
-def end_authority(db, team, doc, user):
-    grant = member(db, team, user, ("owner", "edit"))
-    if grant["role"] != "owner":
-        require(db.execute(
-            """SELECT 1 FROM team_room_access a JOIN team_rooms r ON r.room=a.room
-               WHERE r.doc=? AND a.kind='starter' AND a.account=? AND a.grant_id=?""",
-            (doc, user, grant["grant_id"]),
-        ).fetchone(), 403)
-    return grant
-
-
-def document(db, team, doc):
-    row = db.execute(
-        "SELECT * FROM team_docs WHERE team=? AND id=?", (team, doc)
-    ).fetchone()
-    require(row)
-    return row
-
-
-def source_row(db, doc, source):
-    row = db.execute(
-        """SELECT v.number,s.* FROM team_versions v JOIN sources s ON v.source=s.id
-                         WHERE v.doc=? AND v.source=?""",
-        (doc, source),
-    ).fetchone()
-    require(row)
-    return row
-
-
-def _original_path(store, row):
-    path = store.file_dir / row["hash"]
-    require(path.is_file(), 409)
-    return path
-
-
-def verify_original(store, row):
-    """Check a saved version without retaining its full contents."""
-    require(checksum(_original_path(store, row)) == row["hash"], 409)
-
-
-def original(store, row):
-    data = _original_path(store, row).read_bytes()
-    require(digest(data) == row["hash"], 409)
-    return data
-
-
 def compare_spaces(before, after):
     if before is None or after is None or len(before) != len(after):
         return None
@@ -349,141 +221,6 @@ def compare_spaces(before, after):
             counts["before"] += len(left) + len(right)
             counts["after"] += len(start) + len(end)
     return counts
-
-
-def check_base(db, team, doc, base, name, room=None):
-    if not doc:
-        require(not base and not room, 409)
-        return
-    d = document(db, team, doc)
-    active = db.execute("SELECT room FROM team_rooms WHERE doc=?", (doc,)).fetchone()
-    if active and not room:
-        raise HTTPException(409, "history_live")
-    require(
-        d["head"] == base
-        and (bool(active) == bool(room))
-        and (not active or active["room"] == room),
-        409,
-    )
-    require(Path(d["name"]).suffix.lower() == Path(name).suffix.lower(), 422)
-
-
-def save(
-    store,
-    account,
-    team,
-    name,
-    data,
-    doc="",
-    base="",
-    *,
-    personal="",
-    restored="",
-    room=None,
-    point=None,
-    login=None,
-    submission=None,
-    collection_base=None,
-):
-    """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
-    key = doc or uid("T")
-    fingerprint = digest(data)
-    with store.db() as db:
-        link = sharing.binding(db, team)
-        if link:
-            require(doc and link["doc"] == doc, 409)
-            canonical = document(db,team,doc)["name"]
-            require(Path(canonical).suffix.lower()==Path(name).suffix.lower(),422)
-            name = canonical
-    owner = link["owner"] if link else "@team-" + team
-
-    class Reused(Exception):
-        pass
-
-    def reserve(db, sid, status):
-        if submission:
-            require(room and not restored and not personal, 409)
-            submission.check(db, team, doc, room)
-        elif room and not restored:
-            panel_member(db, team, doc, account, ("owner", "edit"))
-        else:
-            member(db, team, account, ("owner",) if restored else ("owner", "edit"))
-        current = sharing.binding(db, team)
-        require(bool(current) == bool(link), 409)
-        if personal:
-            require(
-                db.execute(
-                    "SELECT 1 FROM sources WHERE id=? AND owner=? AND hash=?",
-                    (personal, "@account-" + account, fingerprint),
-                ).fetchone()
-            )
-        if room:
-            if not submission:
-                require(login and identify(db, login) == account, 403)
-            existing = db.execute(
-                """SELECT source FROM team_versions
-                                     WHERE room=? AND point=? AND doc=?""",
-                (room, point, doc),
-            ).fetchone()
-            if existing:
-                raise Reused(existing[0])
-        if collection_base:
-            require(db.execute(
-                "UPDATE hwpx_targets SET dirty=0 WHERE id=? AND applied IS ? AND doc=? AND team=?",
-                (*collection_base,doc,team)).rowcount,409)
-        check_base(db, team, doc, base, name, room)
-        if link:
-            from . import editions, workspace
-            require(current["doc"] == doc,409)
-            history = editions.family(db,owner,base)
-            require(history[0]["id"] == base and history[0]["workspace"] == link["space"],409)
-            editions.guard_drafts(db,owner,[base])
-            db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,link["series"],history[0]["origin"] or ""))
-            workspace.connect(db,sid,link["space"])
-            sharing.clear_ai(db,store,base)
-            if restored:
-                db.execute("INSERT INTO galpi_edition_marks(source,restored_from) VALUES(?,?)",(sid,restored))
-        if doc:
-            prev = source_row(db, doc, base)
-            if prev["hash"] == fingerprint and not room:
-                raise Reused(base)
-            number = prev["number"] + 1
-            db.execute("UPDATE team_docs SET head=? WHERE id=?", (sid, key))
-        else:
-            number = 1
-            db.execute(
-                "INSERT INTO team_docs VALUES(?,?,?,?,NULL)", (key, team, name, sid)
-            )
-        db.execute(
-            "INSERT INTO team_versions VALUES(?,?,?,?,?,?,?)",
-            (sid, key, number, account, restored or None, room, point),
-        )
-        if submission:
-            # A later status check may reject submission after a peer edit.
-            # Keep the saved draft usable by already-open member clients.
-            require(db.execute(
-                """UPDATE team_live_binding SET saved=?,head=?,revision=?
-                   WHERE room=? AND generation=? AND edition=?""",
-                (sid, point, submission.data.revision, room,
-                 submission.data.generation, submission.data.edition),
-            ).rowcount, 409)
-
-    try:
-        sid = ingest(
-            store,
-            owner,
-            name,
-            data,
-            reserve_version=reserve,
-            upload_limit=MAX_UPLOAD,
-            defer_vectors=True,
-            allow_empty_hwpx=True,
-        )
-    except Reused as e:
-        sid = e.args[0]
-    except ValueError as e:
-        raise HTTPException(422, "team_file") from e
-    return {"doc": key, "source": sid}
 
 
 def install(app, routes):

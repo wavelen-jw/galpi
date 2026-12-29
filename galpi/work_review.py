@@ -53,7 +53,7 @@ def inbox(db,user):
 
 
 def install(routes,store,auth):
-    from .teams import member, document, require
+    from .team_access import member, document, require
 
     @routes.get("/teams/notifications")
     def notifications(user:Annotated[str,auth]):
