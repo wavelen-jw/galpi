@@ -1,4 +1,4 @@
-"""Collect staff plans via loopback WORKS, consolidate, edit and update in real Chromium."""
+"""Collect staff or department plans via loopback WORKS, consolidate, edit and update in real Chromium."""
 
 from datetime import date, datetime, timezone
 from hashlib import sha256
@@ -22,12 +22,12 @@ from galpi_weekly_department_model import CORRECTED, ORIGINAL
 from galpi_works_browser import _member
 
 STAFF = (("김기획", "planning@example.org"), ("이운영", "service@example.org"), ("박점검", "field@example.org"))
+UNITS = tuple((name, email) for name, (_, email) in zip(
+    ("디지털기획과", "민원서비스과", "정보보호과"), STAFF, strict=True))
 WEEK = "2027-01-04"
-TITLE = "디지털기획과 주간업무계획"
-MARK = " [과장 검토용]"
 
 
-def examples(bridge):
+def examples(bridge, *, bureau=False):
     # Use the same HWPX authoring path that creates individual plans in Galpi.
     def compose(*items):
         return render(bridge, None, "주간업무계획", "2027. 1. 11. ~ 1. 17.", [
@@ -39,8 +39,10 @@ def examples(bridge):
 
     def field(day):
         return compose(
+            ("민원 누리집 접근성 개선", "1월 11일 민원 누리집 접근성 개선안 국장 결재") if bureau else
             ("민원 누리집 점검", "1월 11일 누리집 접근성 검사"),
             guide(day),
+            *([("과 서무", "1월 12일 과 내부 사무용품 재고 정리")] if bureau else []),
             ("지난주 실적", "1월 5일 구형 출입증 회수 완료"),
         )
 
@@ -59,7 +61,7 @@ def examples(bridge):
     )
 
 
-def check_document(path, assets, corrected):
+def check_document(path, assets, corrected, *, bureau=False):
     with ZipFile(path) as hwpx:
         assert hwpx.testzip() is None
     raw = path.read_bytes()
@@ -77,13 +79,45 @@ def check_document(path, assets, corrected):
     assert ("안내서" in text) == corrected
     if corrected:
         assert "15" in text and "배포" in text
+    if bureau:
+        rows = [re.sub(r"\s", "", line) for line in lines]
+        actions = [(11, "결재", [2]), (12, "20명", [0, 1]), (13, "가람센터", [0]), (14, "누리센터", [1])]
+        if corrected:
+            actions.append((15, "배포", [0, 2]))
+        # The subject and activity can share a description. Attribution
+        # must stay attached to its specific line even under a common heading.
+        headings = {}
+        heading = ""
+        for row in rows:
+            if row.startswith("□"):
+                heading = row
+            elif row.startswith("○"):
+                headings[row] = heading
+        for day, term, expected in actions:
+            matches = [row for row, topic in headings.items() if f"{day}일" in row and term in topic + row]
+            assert len(matches) == 1, (term, rows)
+            action = matches[0]
+            group = headings[action] + action
+            if term == "결재":
+                assert "국장" in group and "개선" in group, group
+            assert action.startswith("○(" + "·".join(UNITS[i][0] for i in expected) + ")"), action
+            assert [i for i, (unit, _) in enumerate(UNITS) if unit in group] == expected, group
+            assert all(group.count(UNITS[i][0]) == 1 for i in expected)
+        assert "사무용품" not in text
+        assert "혁신행정국" in text and "대회의실" in text
     pages = _native(assets, _REOPEN, raw)
     glyphs = "".join(node.text or "" for page in pages for node in fromstring(page).findall(".//{*}text"))
     assert pages and "".join(glyphs.split()) == text
     return dict(sha256=sha256(raw).hexdigest(), pages=len(pages), lines=lines)
 
 
-def verify_weekly_department(browser, host, code, site, out):
+def verify_weekly_department(browser, host, code, site, out, *, bureau=False):
+    level = "bureau" if bureau else "department"
+    label = "국" if bureau else "과"
+    start = label + " 주간계획 작성"
+    mark = f" [{label}장 검토용]"
+    plan_title = ("혁신행정국" if bureau else "디지털기획과") + " 주간업무계획"
+    recipients = UNITS if bureau else STAFF
     lab = site.works_lab
     config = works_auth.settings()
     assert isinstance(lab, WorksLab) and lab.base.startswith("https://127.0.0.1:")
@@ -91,14 +125,14 @@ def verify_weekly_department(browser, host, code, site, out):
     assert config.authorize_url.startswith(lab.base + "/") and config.token_url.startswith(lab.base + "/")
     expect.set_options(timeout=30000)
     bridge = site.work.state.onedit
-    files = examples(bridge)
+    files = examples(bridge, bureau=bureau)
     model = site.recorders[0]
-    if not model.live:
+    if not model.live and not bureau:
         for key, day in (("first_date", 11), ("second_date", 12)):
             files[key] = render(bridge, None, "주간업무계획", "2027. 1. 11. ~ 1. 17.", [
                 dict(title="신규 사업", details=[f"1월 {day}일 신규 사업 설명회 개최"])
             ])[0]
-    model.allow_department(files)
+    model.allow_department(files, bureau=bureau)
     hashes = {k: sha256(v).hexdigest() for k, v in files.items()}
     inputs = out / "inputs"
     inputs.mkdir(exist_ok=True)
@@ -133,7 +167,7 @@ def verify_weekly_department(browser, host, code, site, out):
                 continue
             prefix = "Re: 정정본 " if corrected else "Re: "
             lab.add(9301 + n + int(corrected), datetime.now(timezone.utc), prefix + lab.sent[n]["subject"],
-                    files[key], author=STAFF[n])
+                    files[key], author=recipients[n])
         with tab.expect_response(lambda r: r.request.method == "POST" and
                                   r.url.endswith("/collections/" + job + "/check"), timeout=90000) as sync:
             btn(screen, "메일 확인").click()
@@ -188,7 +222,7 @@ def verify_weekly_department(browser, host, code, site, out):
             btn(result, "HWPX 다운로드").click()
         path = out / (label + ".hwpx")
         saved.value.save_as(path)
-        doc = check_document(path, bridge.assets, corrected)
+        doc = check_document(path, bridge.assets, corrected, bureau=bureau)
         assert reply.value.ok and doc["sha256"] == sha256(reply.value.body()).hexdigest()
         documents[label] = doc
         return doc
@@ -200,6 +234,8 @@ def verify_weekly_department(browser, host, code, site, out):
         _rendered(frame, "20명")
         find(page, frame, "가람센터")
         find(page, frame, "누리센터")
+        if bureau:
+            find(page, frame, "정보보호과")
         frame.locator("#status-fit-page").click()
         expect(frame.locator("#view-status")).to_have_attribute("data-view-mode", "page")
         expect(frame.locator("#pages .page").first).to_be_in_viewport(ratio=0.999999)
@@ -220,8 +256,8 @@ def verify_weekly_department(browser, host, code, site, out):
         btn(panel, "새 한글 서식으로 요청하기").click()
         with page.expect_file_chooser() as uploader:
             btn(panel, "기기에서 선택").click()
-        uploader.value.set_files(dict(name=TITLE + ".hwpx", mimeType="application/hwp+zip", buffer=files["form"]))
-        roster = "기관명\t담당자\t이메일\n" + "\n".join(f"{d}\t담당\t{e}" for d, e in STAFF)
+        uploader.value.set_files(dict(name=plan_title + ".hwpx", mimeType="application/hwp+zip", buffer=files["form"]))
+        roster = "기관명\t담당자\t이메일\n" + "\n".join(f"{d}\t담당\t{e}" for d, e in recipients)
         page.evaluate("value => navigator.clipboard.writeText(value)", roster)
         panel.get_by_label("대상 기관", exact=True).focus()
         page.keyboard.press("Control+v")
@@ -244,32 +280,34 @@ def verify_weekly_department(browser, host, code, site, out):
         btn(preview, "3통 발송").click()
         expect(preview).to_contain_text("네이버웍스 접수 3건", timeout=90000)
         btn(preview, "확인").click()
-        assert [item["to"] for item in lab.sent] == [email for _, email in STAFF]
+        assert [item["to"] for item in lab.sent] == [email for _, email in recipients]
         passed("manager login and weekly collection, three approved loopback WORKS requests")
         receive(page, False)
         shot("02-replies")
-        btn(board, "과 주간계획 작성").click()
+        btn(board, start).click()
         name = generate(False)
-        first = download("department-first")
+        first = download(level + "-first")
         passed("draft retained both centers and complementary training details, held conflicting guide and past task")
+        if bureau:
+            passed("director decision, action-specific department names and exclusions verified in HWPX")
         editor("04-onedit")
         frame.locator("#status-fit-width").click()
         expect(frame.locator("#view-status")).to_have_attribute("data-view-mode", "width")
         title(page, frame)
         page.keyboard.press("End")
-        page.keyboard.insert_text(MARK)
-        find(page, frame, MARK.strip())
+        page.keyboard.insert_text(mark)
+        find(page, frame, mark.strip())
         btn(page, "저장").click()
         expect(pane.locator(".editor-status")).to_contain_text("v2", timeout=30000)
         shot("04-saved")
         passed("manual edit in personal Onedit saved as v2")
 
         reopen_board()
-        btn(board, "과 주간계획 작성").click()
+        btn(board, start).click()
         expect(history).to_have_count(1)
         expect(history).not_to_contain_text("자료 변경")
         history.click()
-        expect(result).to_contain_text("수정한 과 주간계획")
+        expect(result).to_contain_text(f"수정한 {label} 주간계획")
         # Leave this draft open while a second tab receives the corrected plan.
         peer = page.context.new_page()
         peer.goto(host + "/")
@@ -282,22 +320,22 @@ def verify_weekly_department(browser, host, code, site, out):
         peer.close()
         page.bring_to_front()
         expect(result).to_contain_text("자료 변경")
-        expect(result.locator(".collection-notice")).to_contain_text("박점검")
+        expect(result.locator(".collection-notice")).to_contain_text(recipients[-1][0])
         shot("05-stale")
-        edited = download("department-edited")
-        assert MARK.strip() in " ".join(edited["lines"]) and first["sha256"] != edited["sha256"]
+        edited = download(level + "-edited")
+        assert mark.strip() in " ".join(edited["lines"]) and first["sha256"] != edited["sha256"]
         assert len(model.calls) == 1
         passed("corrected submission flagged stale draft and preserved v2 without automatic transmission")
         btn(department, "작성 자료와 이력").click()
         generate(True)
-        current = download("department-plan", corrected=True)
+        current = download(level + "-plan", corrected=True)
         assert current["sha256"] not in {first["sha256"], edited["sha256"]}
         editor("07-onedit-full")
         find(page, frame, "안내서")
-        passed("download matched response, native and browser reopen of the corrected department plan")
+        passed("download matched response, native and browser reopen of the corrected " + level + " plan")
 
         reopen_board()
-        btn(board, "과 주간계획 작성").click()
+        btn(board, start).click()
         expect(history).to_have_count(2)
         expect(history.first).not_to_contain_text("자료 변경")
         expect(history.last).to_contain_text(name)
@@ -313,7 +351,11 @@ def verify_weekly_department(browser, host, code, site, out):
         assert sha256(restored.value.path().read_bytes()).hexdigest() == edited["sha256"]
         assert len(model.calls) == 2 and len(lab.sent) == 3
         passed("reloaded history, retained byte-identical v2 alongside new file without extra requests")
-        if not model.live:
+        if not model.live and bureau:
+            _handoff(page, panel, board, department, result, model, files, reopen_board, out)
+            assert len(model.calls) == 4 and len(lab.sent) == 3
+            passed("downloaded department draft used unchanged in bureau workspace, overrides local only")
+        elif not model.live:
             from galpi_weekly_plan_browser import folder
 
             page.reload()
@@ -323,7 +365,7 @@ def verify_weekly_department(browser, host, code, site, out):
             page.keyboard.press("Escape")
             btn(page, "자료 취합").click()
             btn(panel, "주간업무보고").click()
-            btn(panel, "과 주간계획 작성").click()
+            btn(panel, start).click()
             department.get_by_label("자료 선택", exact=True).select_option(label="별도 취합")
             consent = department.get_by_role("checkbox", name="제출 자료 전문 전송에 동의합니다.")
             department.get_by_label("담당자 A.hwpx").check()
@@ -343,9 +385,59 @@ def verify_weekly_department(browser, host, code, site, out):
             shot("09-questions-only")
             passed("workspace selection reset consent, excluded the third file, review-only result without empty HWPX")
 
-        (out / "department.json").write_text(json.dumps(dict(
+        (out / (level + ".json")).write_text(json.dumps(dict(
             chrome=browser.version, checks=checks, model=model.calls[0]["model"], modelCalls=len(model.calls),
             secondsToDraft=elapsed, originals=hashes, documents=documents,
             mail="loopback WORKS", approvedMessages=len(lab.sent),
         ), ensure_ascii=False, indent=2) + "\n")
     page.context.close()
+
+
+def _handoff(page, panel, board, composer, result, model, files, reopen, out):
+    """A separate, local-only 23 → 24 handoff. The operator explicitly chooses each input."""
+    from galpi_weekly_plan_browser import folder
+
+    def save(label):
+        with page.expect_response(lambda r: r.url.endswith("/download")) as reply, page.expect_download() as saved:
+            btn(result, "HWPX 다운로드").click()
+        path = out / (label + ".hwpx")
+        saved.value.save_as(path)
+        original = path.read_bytes()
+        assert reply.value.ok and original == reply.value.body()
+        return original
+
+    model.allow_handoff(files, bureau=False)
+    reopen()
+    btn(board, "과 주간계획 작성").click()
+    consent = composer.get_by_role("checkbox", name="제출 자료 전문 전송에 동의합니다.", exact=True)
+    composer.get_by_label("문서 제목", exact=True).fill("디지털기획과 주간업무계획")
+    expect(composer.locator(".weekly-plan-history")).to_have_count(0)
+    consent.check()
+    btn(composer, "초안 작성").click()
+    combined = save("handoff-department")
+    assert len(model.calls) == 3
+    model.allow_handoff(dict(combined=combined, service=files["service"]), bureau=True)
+    page.reload()
+    btn(page, "업무공간").click()
+    folder(page, "국장 보고", {"디지털기획과.hwpx": combined, "회신.hwpx": files["service"],
+                             "제외.hwpx": files["field"]})
+    page.keyboard.press("Escape")
+    btn(page, "자료 취합").click()
+    btn(panel, "주간업무보고").click()
+    btn(panel, "국 주간계획 작성").click()
+    composer.get_by_label("자료 선택", exact=True).select_option(label="국장 보고")
+    composer.get_by_role("checkbox", name=re.compile("디지털기획과.hwpx")).check()
+    consent.check()
+    composer.get_by_role("checkbox", name=re.compile("회신.hwpx")).check()
+    expect(consent).not_to_be_checked()
+    composer.locator(".plan-units summary").click()
+    consent.check()
+    composer.get_by_label("회신.hwpx 과 이름", exact=True).fill("서비스혁신팀")
+    expect(consent).not_to_be_checked()
+    consent.check()
+    btn(composer, "초안 작성").click()
+    bureau = save("handoff-bureau")
+    text = "".join(collection_text.paragraphs(collection_text.roots(bureau)))
+    assert "디지털기획과" in text and "서비스혁신팀" in text and text.count("20명") == 1
+    assert len(model.calls[-1]["documents"]) == 2
+    page.screenshot(path=out / "09-handoff.png")

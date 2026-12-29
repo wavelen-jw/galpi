@@ -143,6 +143,8 @@ def adapt(sql):
         "json_extract(f.facts,'$.amounts')", "(f.facts::json->>'amounts')"
     ).replace(
         "json_extract(f.facts,'$.breakdown')", "(f.facts::json->>'breakdown')"
+    ).replace(
+        "json_extract(w.plan,'$.level')", "(w.plan::json->>'level')"
     )
     sql = re.sub(
         r"json_insert\(receipts,'\$\[#\]',\s*json_object\('operation','edit_discarded'\)\)",

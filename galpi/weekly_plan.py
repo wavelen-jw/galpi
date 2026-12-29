@@ -347,6 +347,8 @@ async def compose(bridge, request, provider, data, sources, template, recheck, *
         raise HTTPException(503, "weekly_plan_model") from None
     try:
         output = parser(answer, sources, data)
+    except json.JSONDecodeError:
+        raise HTTPException(422, "weekly_plan_format") from None
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         raise HTTPException(422, "weekly_plan_evidence") from None
     if allow_review and not output["tasks"] and output["questions"]:

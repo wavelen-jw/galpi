@@ -4,23 +4,31 @@ import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
 import {period,PlanResult,PlanQuestions,type Controls,type Plan} from "./WeeklyPlan";
 
+export type PlanLevel="department"|"bureau";
 type Options={spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string}[]};
-type Material={id:string;target:string;name:string;allowed:boolean;reason:string;time:number;applied:string};
-type Draft=Plan&{title:string;current:boolean;names:string[];changed:string[]};
+type Material={id:string;target:string;name:string;unit?:string;allowed:boolean;reason:string;time:number;applied:string};
+type Draft=Plan&{title:string;units?:Record<string,string>;current:boolean;names:string[];changed:string[]};
 type Scope={model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[]};
-type Props=Controls&{home:()=>void;job?:string;editions?:string};
+type Props=Controls&{level:PlanLevel;home:()=>void;job?:string;editions?:string};
 const path="/weekly/department";
 
-export function DepartmentStart({open,busy,count}:{open:()=>void;busy:boolean;count?:number}){
-  return <button type="button" className="weekly-plan-start" aria-label="과 주간계획 작성" disabled={busy} onClick={open}>
-    <Icon name="people" size={22}/>
-    <span>과 주간계획 작성<small>{count===undefined?"담당자별 계획을 모아 중복 업무를 정리합니다.":
-      count?"현재 반영본 "+count+"개로 중복 업무를 정리합니다.":"담당자별 계획이 들어오면 한글 초안을 만들 수 있습니다."}</small></span>
-    <Icon name="right" size={18}/>
-  </button>;
+export function DepartmentStart({open,busy}:{open:(level:PlanLevel)=>void;busy:boolean}){
+  return <div className="weekly-plan-levels">
+    <button type="button" className="weekly-plan-start" aria-label="과 주간계획 작성" disabled={busy} onClick={()=>open("department")}>
+      <Icon name="people" size={21}/>
+      <span>과 주간계획 작성<small>담당자별 업무를 하나로 정리</small></span>
+      <Icon name="right" size={17}/>
+    </button>
+    <button type="button" className="weekly-plan-start" aria-label="국 주간계획 작성" disabled={busy} onClick={()=>open("bureau")}>
+      <Icon name="report" size={21}/>
+      <span>국 주간계획 작성<small>과별 계획을 국장 보고용으로 정리</small></span>
+      <Icon name="right" size={17}/>
+    </button>
+  </div>;
 }
 
-export function DepartmentPlan({home,job,editions,...controls}:Props){
+export function DepartmentPlan({home,job,editions,level,...controls}:Props){
+  const bureau=level==="bureau";
   const {client,busy,actions}=controls;
   const [options,list]=useState<Options>();
   const [choice,choose]=useState(job?"job="+job:"");
@@ -31,11 +39,15 @@ export function DepartmentPlan({home,job,editions,...controls}:Props){
   const body=useRef<HTMLDivElement>(null);
   const workspace=choice.startsWith("workspace=")?choice.slice(10):"";
   const round=choice.startsWith("job=")?choice.slice(4):"";
-  const query=choice?"?"+new URLSearchParams(workspace?{workspace}:{job:round}).toString():"";
+  const params=new URLSearchParams();
+  if(bureau)params.set("level",level);
+  const optionsPath=bureau?path+"?"+params:path;
+  if(choice)params.set(workspace?"workspace":"job",workspace||round);
+  const query=choice?"?"+params:"";
   useEffect(()=>{
     if(job)return;
     let active=true;
-    request(client,path).then((data:Options)=>{
+    request(client,optionsPath).then((data:Options)=>{
       if(!active)return;
       list(data);
       if(data.rounds.length+data.spaces.length===1){
@@ -43,7 +55,7 @@ export function DepartmentPlan({home,job,editions,...controls}:Props){
       }
     }).catch(e=>{if(active)fail(failure(e));});
     return ()=>{active=false;};
-  },[client,job,revision]);
+  },[client,job,optionsPath,revision]);
   useEffect(()=>{
     if(!query||busy)return;
     let active=true,pending=false;
@@ -80,8 +92,8 @@ export function DepartmentPlan({home,job,editions,...controls}:Props){
         <Icon name="refresh" size={15}/>새로고침</button>}
     </div>
     {error&&<div role="alert">{error}</div>}
-    {plan?<PlanResult plan={plan} department={plan} actions={actions}/>:<>
-      <div className="weekly-line plan-heading"><h3>과 주간계획 작성</h3>{scope&&<span>{period(scope)}</span>}</div>
+    {plan?<PlanResult plan={plan} department={{...plan,bureau}} actions={actions}/>:<>
+      <div className="weekly-line plan-heading"><h3>{bureau?"국":"과"} 주간계획 작성</h3>{scope&&<span>{period(scope)}</span>}</div>
       <fieldset disabled={busy}>
         {options&&<label className="plan-select">자료 선택
           <select aria-label="자료 선택" value={choice} onChange={e=>select(e.target.value)}>
@@ -94,9 +106,9 @@ export function DepartmentPlan({home,job,editions,...controls}:Props){
             </optgroup>}
           </select>
         </label>}
-        {!choice&&options?<p>주간보고 회차를 선택하거나, 담당자별 계획을 한글 파일(HWPX)로 모아 둔 업무공간을 선택하세요.</p>:
+        {!choice&&options?<p>주간보고 회차나 {bureau?"과별":"담당자별"} 계획을 한글 파일(HWPX)로 모아 둔 업무공간을 선택하세요.</p>:
           !scope&&!error&&<p role="status">작성 자료를 확인하고 있습니다…</p>}
-        {scope&&<Composer {...controls} key={choice+scope.version+scope.model} scope={scope}
+        {scope&&<Composer {...controls} key={choice+scope.version+scope.model} scope={scope} bureau={bureau}
           job={round} workspace={workspace} view={view} unavailable={!!error}
           created={item=>{setScope({...scope,plans:[item,...scope.plans]});view(item);controls.refresh();}}/>}
         {!job&&(!choice||workspace)&&<button type="button" className="collection-more" onClick={()=>actions.library(workspace||undefined)}>
@@ -107,10 +119,13 @@ export function DepartmentPlan({home,job,editions,...controls}:Props){
   </div>;
 }
 
-function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable}:Controls&{
-  scope:Scope;job:string;workspace:string;view:(p:Draft)=>void;created:(p:Draft)=>void;unavailable:boolean;
+function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable,bureau}:Controls&{
+  bureau:boolean;scope:Scope;job:string;workspace:string;view:(p:Draft)=>void;created:(p:Draft)=>void;unavailable:boolean;
 }){
-  const [title,name]=useState(scope.plans.find(p=>p.start===scope.start)?.title??scope.title);
+  const previous=scope.plans.find(p=>p.start===scope.start);
+  const [title,name]=useState(previous?.title??scope.title);
+  const [labels,setLabels]=useState<Record<string,string>>(previous?.units??{});
+  const contributors=bureau?"과별":"담당자별";
   const [review,showReview]=useState<Plan["questions"]>([]);
   const [checked,pick]=useState(new Set<string>());
   const [consent,agree]=useState(false);
@@ -120,6 +135,10 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
   const {model,files,plans}=scope;
   const selected=files.filter(f=>f.allowed&&(job||checked.has(f.id)));
   const skipped=files.filter(f=>!f.allowed);
+  const units=Object.fromEntries(selected.flatMap(f=>{
+    const label=labels[f.id]?.trim();
+    return label&&label!==f.unit?[[f.id,label]]:[];
+  }));
   function reset(){
     requestId.current="";
     agree(false);fail("");showReview([]);
@@ -129,6 +148,7 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
     inflight.current=true;lock(true);fail("");
     try{
       const result:Draft|{reviewOnly:true;questions:Plan["questions"]}=await request(client,path,"POST",{
+        ...(bureau?{level:"bureau",units:Object.keys(units).length?units:undefined}:{}),
         job,workspace,version:scope.version,title:title.trim(),model,sources:selected.map(f=>f.id),
         requestId:requestId.current||=crypto.randomUUID(),fullText:true
       });
@@ -140,7 +160,7 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
   }
   return <>
     {!!plans.length&&<section className="weekly-plan-history">
-      <h4>과 주간계획 이력</h4>
+      <h4>{bureau?"국":"과"} 주간계획 이력</h4>
       {plans.map(item=><button type="button" key={item.source} className="collection-job" onClick={()=>view(item)}>
         <Icon name="file" size={17}/><span>{item.name}
           <small>{item.edited?"수정한 저장본":"초안"} · {stamp(item.time)} · 자료 {item.names.length}개</small>
@@ -155,10 +175,10 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
       <b>작성에 사용할 반영본 {selected.length}/{files.length}개</b>
       {!!selected.length&&<small>{selected.map(f=>f.reason?f.name+" ("+f.reason+")":f.name).join(", ")}</small>}
       {skipped.map(f=><small key={f.target}>{f.name} · {f.reason||"AI 사용 제외"}</small>)}
-      {!selected.length&&<p>반영할 수 있는 담당자별 제출본이 있어야 작성할 수 있습니다.</p>}
+      {!selected.length&&<p>반영할 수 있는 {contributors} 제출본이 있어야 작성할 수 있습니다.</p>}
     </section>:<section className="plan-files">
-      <b>담당자별 한글 파일 {selected.length}개 선택</b>
-      {!files.length&&<p>담당자별 계획을 HWPX로 추가해 주세요.</p>}
+      <b>{contributors} 한글 파일 {selected.length}개 선택</b>
+      {!files.length&&<p>{contributors} 계획을 HWPX로 추가해 주세요.</p>}
       {files.map(f=><label key={f.target}>
         <input type="checkbox" disabled={!f.allowed} checked={checked.has(f.id)} onChange={e=>{
           const next=new Set(checked);
@@ -168,6 +188,15 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
         <span>{f.name}<small>{f.allowed?stamp(f.time):f.reason||"AI 사용 제외"}</small></span>
       </label>)}
     </section>}
+    {bureau&&!!selected.length&&<details className="plan-units">
+      <summary>과 이름 확인</summary>
+      <small>한글 문서에 표시할 과 이름을 고칠 수 있습니다. 제안이 없는 칸은 비워 두면 생략합니다. 고친 이름은 AI에 따로 보내지 않습니다.</small>
+      {selected.map(f=><label key={f.id}>
+        <span>{f.name}</span>
+        <input aria-label={f.name+" 과 이름"} placeholder={f.unit||"과 이름 입력 (선택)"} value={labels[f.id]??f.unit??""}
+          onChange={e=>{reset();setLabels({...labels,[f.id]:e.target.value});}}/>
+      </label>)}
+    </details>}
     {!model?<p>현재 AI를 사용할 수 없습니다. 저장한 계획은 열어볼 수 있습니다.</p>:
       !!selected.length&&<section className="plan-consent">
         <b>{model}에 자료 {selected.length}개 전송</b>
@@ -184,7 +213,7 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
       <PlanQuestions questions={review}/>
     </section>}
     {error&&<div role="alert">{error}</div>}
-    {busy?<p role="status">중복된 업무와 서로 다른 일정을 확인하고 한글 초안을 작성하고 있습니다…</p>:
+    {busy?<p role="status">{bureau?"과별 계획에서 공동 업무와 주요 일정을 정리하고 있습니다…":"중복된 업무와 서로 다른 일정을 확인하고 한글 초안을 작성하고 있습니다…"}</p>:
       <small className="plan-private"><Icon name="lock" size={14}/>
         {plans.length?"직접 수정한 내용은 이전 파일에 남습니다. ":""}내 문서로 새로 저장하며 자동 공유·제출하지 않습니다.
       </small>}

@@ -3,7 +3,7 @@
 .weekly-plan-start span {flex:1}
 .weekly-plan-start small {margin-top:3px;font-weight:400}
 .weekly-plan-start:hover {box-shadow:inset 0 0 0 1px var(--brand)}
-.weekly-plan-start+h4 {margin:24px 0 10px;font-size:15px}
+.weekly-plan-levels+h4 {margin:24px 0 10px;font-size:15px}
 .weekly-plan {line-height:1.6}
 .weekly-plan .plan-heading {margin:10px 0 18px;gap:2px 14px}
 .weekly-plan.panel-body .plan-heading h3 {margin:0}
@@ -38,8 +38,12 @@
   .weekly-plan-start,.plan-consent,.plan-document {padding:12px}
   .weekly-plan :is(.secondary,.primary) {flex:1 1 auto;min-height:38px;padding:7px 10px;font-size:13px}
 }
-.weekly-plan-start+.weekly-plan-start {margin-top:10px}
-.collection-board .weekly-plan-start {margin:12px 0}
+.weekly-plan-levels {display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));margin:10px 0 12px}
+.weekly-plan-levels .weekly-plan-start {gap:9px;padding:13px;word-break:keep-all}
+.plan-units {margin:6px 0 12px}
+.plan-units label {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr));gap:3px 12px;align-items:center;margin-top:8px;font-size:14px}
+.plan-units label input {margin:0;min-width:0}
+.plan-units label span {overflow-wrap:anywhere}
 .collection-board .weekly-plan-start small {display:block;line-height:1.5;color:var(--sub);font-size:13px}
 .department-plan .collection-notice {position:static}
 .department-plan .plan-files small {margin:3px 0}

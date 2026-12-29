@@ -2,7 +2,7 @@ import {useEffect,useState} from "react";
 import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import {WeeklyPlan,type PlanActions} from "./WeeklyPlan";
-import {DepartmentPlan,DepartmentStart} from "./DepartmentPlan";
+import {DepartmentPlan,DepartmentStart,type PlanLevel} from "./DepartmentPlan";
 import {dayOff} from "./collectionDates";
 import {failure} from "./CollectionMail";
 import "./weeklyReports.css";
@@ -123,7 +123,7 @@ function ScheduleCard({item,save,jobs,visit,today}:{
 }
 
 export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActions,refresh}:Props){
-  const [writing,write]=useState<"mine"|"department">();
+  const [writing,write]=useState<"mine"|PlanLevel>();
   const [overview,update]=useState<Overview>();
   const [retry,reload]=useState(0);
   const [error,fail]=useState("");
@@ -159,8 +159,8 @@ export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActio
   const eligible=jobs?.filter(j=>overview&&!j.closed&&!linked.has(j.id)&&j.deadline>=monday(overview.today));
   const selected=eligible?.find(j=>j.id===job);
   if(writing&&planActions){
-    const Writer=writing==="mine"?WeeklyPlan:DepartmentPlan;
-    return <Writer client={client} actions={planActions} home={()=>write(undefined)} busy={busy} lock={lock} refresh={refresh}/>;
+    const controls={client,actions:planActions,home:()=>write(undefined),busy,lock,refresh};
+    return writing==="mine"?<WeeklyPlan {...controls}/>:<DepartmentPlan {...controls} level={writing}/>;
   }
   return <div className="panel-body weekly-reports">
     <button type="button" className="collection-back" disabled={busy} onClick={home}><Icon name="right" size={16}/>자료 취합 목록</button>
@@ -170,7 +170,7 @@ export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActio
       <span>다음 주 계획 작성<small>지난주 계획과 내 업무자료로 한글 초안을 만듭니다.</small></span>
       <Icon name="right" size={18}/>
     </button>}
-    {planActions&&<DepartmentStart busy={busy} open={()=>write("department")}/>}
+    {planActions&&<DepartmentStart busy={busy} open={write}/>}
     <h4>부서별 주간보고 취합</h4>
     {error&&<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");reload(n=>n+1);}}>새로고침</button></div>}
     {(!overview||!jobs)&&!error&&<p>회차를 확인하고 있습니다…</p>}

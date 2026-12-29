@@ -31,7 +31,8 @@ REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
 PLAN = "--weekly-plan" in sys.argv
-DEPARTMENT = "--weekly-department" in sys.argv
+BUREAU = "--weekly-bureau" in sys.argv
+DEPARTMENT = "--weekly-department" in sys.argv or BUREAU
 COMPARE = "--weekly-compare" in sys.argv
 WEEKLY = "--collection-weekly" in sys.argv or COMPARE or DEPARTMENT
 WORKS = REPORT or REVIEW or AGENT or WEEKLY or "--collection-works" in sys.argv
@@ -66,6 +67,7 @@ if "--live-synthetic" in sys.argv:
         flags == {"--open", "--weekly-compare", "--live-synthetic"}
         or flags == {"--open", "--weekly-plan", "--live-synthetic"}
         or flags == {"--open", "--weekly-department", "--live-synthetic"}
+        or flags == {"--open", "--weekly-bureau", "--live-synthetic"}
         or flags - {"--field-notes"} == {"--open", "--collection-report", "--live-synthetic"}
         or flags - {"--agent-document"} == {"--open", "--collection-agent", "--live-synthetic"}
         or flags - {"--agent-mixed"} == {"--open", "--collection-agent", "--live-synthetic"}
@@ -411,7 +413,7 @@ def run(kit, host, code, site, browser):
     if DEPARTMENT:
         from galpi_weekly_department_browser import verify_weekly_department
 
-        verify_weekly_department(browser, host, code, site, OUT)
+        verify_weekly_department(browser, host, code, site, OUT, bureau=BUREAU)
         return
 
     if COMPARE:

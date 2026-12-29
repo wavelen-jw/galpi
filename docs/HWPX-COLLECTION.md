@@ -31,6 +31,15 @@
 4. **중복 통합**은 한 세부 업무에 여러 원문이 근거로 쓰였다는 뜻입니다. 같은 행사에 대한 분담 내용, 참석 인원, 날짜와 장소가 다른 별도 일정을 원문과 함께 확인하세요. 서로 맞지 않는 일정은 **확인할 사항**에서 양쪽 근거를 볼 수 있습니다. 모든 건이 보류되면 근거를 보여 주고 빈 문서를 만들지 않습니다. AI가 같은 업무인지 잘못 판단할 수 있으므로 온편집에서 검토하고 수정합니다.
 5. 담당자 정정·추가 제출 후 **자료 변경** 표시와 변경된 담당자를 확인합니다. **작성 자료와 이력**에서 다시 작성하면 새 개인 HWPX가 생깁니다. 직접 수정해 저장한 파일과 기존 원본은 유지됩니다. 변경 감지로 자료를 자동 전송하거나 파일을 덮어쓰지 않습니다. 과 계획을 상위 취합에 제출하려면 검토한 파일을 직접 사용합니다.
 
+### 과별 계획을 국 주간계획으로 정리
+
+1. 국 서무는 **주간업무보고 → 국 주간계획 작성**에서 회차를 고릅니다. 각 과를 취합 대상으로 등록했다면 회차 현황판의 **국 주간계획 작성**을 바로 눌러도 됩니다. 각 과의 현재 반영본을 한 번씩 사용합니다. 일부 과의 자료만 들어왔을 때는 반영 범위와 보완 여부를 먼저 확인합니다.
+2. 이미 한글 파일로 받았다면 **자료 선택**에서 업무공간을 고르고 사용할 과별 HWPX만 선택합니다. 과 서무가 직접 검토한 계획을 내려받아 전달할 수 있습니다. 본인이 만든 과 계획도 업무공간에 옮겨 AI 사용을 허용하면 국 계획 자료로 선택할 수 있습니다. 다른 담당자의 개인 문서함을 자동으로 읽거나 과 계획을 자동 제출하지 않습니다.
+3. 문서 제목과 기간을 확인합니다. 회차는 제출 기한이 속한 주의 다음 주, 업무공간은 오늘 기준 다음 주입니다. **과 이름 확인**에서 제출 명단이나 파일명으로 제안한 표시 이름을 고칠 수 있습니다. 과를 식별할 수 없는 파일은 이름을 직접 입력하거나 표시를 생략합니다.
+4. 이번에 보낼 자료를 확인하고 전문 전송에 동의한 뒤 **초안 작성**을 누릅니다. 기간과 문서별 본문·표 텍스트를 모델에 한 번에 보냅니다. 원문에 포함된 정보에 유의하세요. 파일명·주소록·별도로 입력한 과 이름은 모델에 추가로 보내지 않습니다.
+5. 국장 결재·참석, 과 간 협업, 대외 일정과 주요 단독 업무를 우선합니다. **공동 업무**는 서로 다른 과의 자료를 근거로 한 세부 일정입니다. 각 세부 일정 앞에 근거를 낸 과를 표시합니다. 주관 과를 뜻하지 않습니다. **확인할 사항**에서 일정이 다른 양쪽 원문을 확인하고 온편집에서 검토하세요.
+6. 정정·추가 제출 후 **자료 변경**이 표시되면 **작성 자료와 이력**에서 다시 작성합니다. 새 한글 파일로 저장하며 수동 수정본은 기존 이력에 남습니다. 같은 회차에서도 과 계획과 국 계획의 이력은 구분합니다.
+
 ### 부서별 주간보고 취합
 
 1. 새 HWPX를 고르거나 이전 취합의 명단·서식을 사용합니다. 이미 회신을 받는 업무라면 **이미 시작한 취합을 첫 회차로 연결**에서 이번 주 이후의 진행 중인 취합을 고릅니다. 기존 링크, 작성본, 제출 이력을 그대로 사용합니다. 지난 회차를 참고해 새로 만들려면 **이전 취합의 명단·서식 사용**을 선택하세요.
@@ -254,7 +263,7 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 23차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql), [21차 주간 대조 SQL](../scripts/galpi_weekly_compare_upgrade.sql), [22차 개인 계획 SQL](../scripts/galpi_weekly_plan_upgrade.sql), [23차 과 주간계획 SQL](../scripts/galpi_weekly_department_upgrade.sql)을 순서대로 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
+신규 초기화에는 23차까지의 테이블이 모두 포함됩니다. 24차 국 계획은 23차 테이블에서 작성 단위를 구분하므로 별도 전환 SQL이 필요하지 않습니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql), [21차 주간 대조 SQL](../scripts/galpi_weekly_compare_upgrade.sql), [22차 개인 계획 SQL](../scripts/galpi_weekly_plan_upgrade.sql), [23차 과 주간계획 SQL](../scripts/galpi_weekly_department_upgrade.sql)을 순서대로 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
@@ -296,7 +305,7 @@ export GALPI_QA_OUT="$BUILD"
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -q \
   tests/galpi/test_collection*.py tests/galpi/test_sharing.py tests/galpi/test_teams.py \
   tests/galpi/test_onedit.py tests/galpi/test_weekly_compilation.py tests/galpi/test_weekly_comparison.py \
-  tests/galpi/test_weekly_plan*.py tests/galpi/test_weekly_department.py tests/galpi/test_draft_places_upgrade.py
+  tests/galpi/test_weekly_plan*.py tests/galpi/test_weekly_department.py tests/galpi/test_weekly_bureau.py tests/galpi/test_draft_places_upgrade.py
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
   scripts/galpi_teams_browser.py "$KIT" --open --collection
 ```
@@ -315,6 +324,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 개인 초안 작성은 같은 브라우저 검사에서 `--open --weekly-plan`을 사용합니다. 두 업무공간을 만들고 온편집에서 생성한 합성 HWPX를 브라우저로 올립니다. 기본 실행은 모의 응답과 문서 추출 중 일시적 실패 복구를 검사합니다. `--live-synthetic`은 전송이 허용된 시험 환경에서만 추가합니다. 이 검사에서는 지정한 세 합성 자료의 텍스트 해시와 날짜·요청 형식이 일치해야만 실제 모델에 전송합니다. 메일을 연결하지 않습니다. `plan.json`에 내려받은 초안과 수정본의 해시·쪽 수·본문을 남깁니다.
 
 과 주간계획은 같은 검사에서 `--open --weekly-department`를 사용합니다. 로컬 HTTPS 모의 네이버웍스로 담당자 3명의 합성 계획과 정정본을 접수합니다. `--live-synthetic`을 추가하면 매번 생성한 합성 HWPX 본문·표와 전송할 내용이 정확히 일치할 때만 실제 모델을 호출합니다. 기본 모의 검사에서는 업무공간에서 선택한 두 파일의 일정이 충돌해 초안을 보류하는 경우도 확인합니다. `department.json`에서 정정 전후의 원문과 초안 해시, 온편집 저장본 보존, 쪽 수를 확인합니다.
+
+국 주간계획은 같은 검사에서 `--open --weekly-bureau`를 사용합니다. 모의 검사에서는 과 계획을 한글 파일로 내려받아 업무공간에 올리고 선택한 자료만 국 계획에 쓰는 과정까지 확인합니다. 승인된 시험 환경에서 `--live-synthetic`을 추가하면 세 과의 합성 문서로 한정하여 실제 모델의 초안과 정정 후 재작성을 확인합니다. 메일은 두 모드 모두 로컬 모의 서버만 사용합니다. `bureau.json`에는 과별 입력 파일과 결과 해시, 온편집 쪽 수 및 본문을 기록합니다.
 
 대화에서 시작하는 경로는 같은 격리 환경에서 아래 명령으로 확인합니다. 로컬 HTTPS 시험 메일함에 합성 요청과 기존 회신을 넣습니다. **취합 시작** 전에는 업무가 생기지 않고 시작 후에는 채팅에서 기존 업무와 한 쪽 집계본을 다시 여는지 확인합니다.
 
