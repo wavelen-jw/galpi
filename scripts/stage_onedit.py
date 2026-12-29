@@ -190,21 +190,26 @@ def member_bytes(archive, item):
         return stream.read()
 
 
+def _archive_items(archive, budget):
+    for i, item in enumerate(archive):
+        # Some tar writers include the root directory and a leading "./".
+        # Strip only that prefix. Validate every remaining component.
+        if item.name == '.' and item.isdir() and not item.size and i < 4096:
+            continue
+        path = item.name.removeprefix('./')
+        budget -= item.size
+        require(i < 4096 and 0 <= item.size and budget >= 0 and len(path) <= 512
+                and re.fullmatch(r'[a-zA-Z0-9_.@+/-]+', path)
+                and not {'', '.', '..'}.intersection(path.split('/'))
+                and (item.isfile() or item.isdir()), 'unsafe release archive')
+        yield path, item
+
+
 def unpack(data, dest, prefix, budget, expected=None):
     """Only regular files in the specified subtree. Never materialize tar links or server scripts."""
     seen = set()
     with tarfile.open(fileobj=io.BytesIO(data), mode='r|gz') as ar:
-        for i, item in enumerate(ar):
-            # Some tar writers include the root directory and a leading "./".
-            # Strip only that prefix. Validate every remaining component.
-            if item.name == '.' and item.isdir() and not item.size and i < 4096:
-                continue
-            path = item.name.removeprefix('./')
-            budget -= item.size
-            require(i < 4096 and 0 <= item.size and budget >= 0 and len(path) <= 512
-                    and re.fullmatch(r'[a-zA-Z0-9_.@+/-]+',path)
-                    and not {'', '.', '..'}.intersection(path.split('/'))
-                    and (item.isfile() or item.isdir()), 'unsafe release archive')
+        for path, item in _archive_items(ar, budget):
             if item.isdir() or not path.startswith(prefix+'/'):
                 continue
             name = path[len(prefix)+1:]
@@ -220,6 +225,40 @@ def unpack(data, dest, prefix, budget, expected=None):
     if expected is not None:
         require(seen == expected.keys(), 'missing runtime asset')
     return seen
+
+
+def read_workspace_archive(path):
+    """Read once so the collaboration kit checked by the caller is the one staged."""
+    with path.open('rb') as stream:
+        payload = stream.read(96 * MIB + 1)
+    require(0 < len(payload) <= 96 * MIB, 'workspace archive size limit')
+    return payload
+
+
+def unpack_local_tree(data, dest, *, compressed=True):
+    """Stage a pinned workspace kit or local Git revision under a private test directory."""
+    require(not os.path.lexists(dest), 'destination already exists')
+    seen = set()
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        root = Path(tmp)
+        mode = 'r|gz' if compressed else 'r|'
+        with tarfile.open(fileobj=io.BytesIO(data), mode=mode) as archive:
+            for path, item in _archive_items(archive, 192 * MIB):
+                require(path not in seen, 'duplicate archive path')
+                seen.add(path)
+                target = root / path
+                if item.isdir():
+                    require(not item.size, 'invalid archive directory')
+                    target.mkdir(parents=True, exist_ok=True)
+                    continue
+                require(item.type in (tarfile.REGTYPE, tarfile.AREGTYPE) and item.sparse is None,
+                        'expected regular archive file')
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open('xb') as output:
+                    output.write(member_bytes(archive, item))
+                    os.fchmod(output.fileno(), 0o700 if item.mode & 0o100 else 0o600)
+        require(seen and not os.path.lexists(dest), 'empty archive or occupied destination')
+        root.rename(dest)
 
 
 def verify_files(folder, manifest):

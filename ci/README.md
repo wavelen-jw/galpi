@@ -14,9 +14,9 @@
 |검토한 코드|확인할 경계|
 |---|---|
 |_market_admin, _market_catalog, _market_publication|review_column의 고정 열 세 개와 고정된 판본·검토 절 선택. 종류와 자료 식별자는 매개변수로 전달한다.|
-|backend/materials, shared, sources|검색 종류에 따라 고정 조건을 고른다. 반복하는 조각은 자리표시자이며 검색어·파일 목록·소유자는 분리한다.|
+|backend/materials, shared|검색 종류에 따라 고정 조건을 고른다. 반복하는 조각은 자리표시자이며 검색어·파일 목록·소유자는 분리한다.|
 |backend/runs, daily, model_usage, sidebar, team_panel|중단·선택·집계·접근 조건은 내부 상수다. 계정과 실행 식별자는 바인딩한다.|
-|core/tools, onedit/checkpoints|가져올 열, 검색 범위, 최신 항목 제한은 정해진 조각이다. 저장본과 대화 식별자를 직접 삽입하지 않는다.|
+|core/tools|가져올 열과 검색 범위는 정해진 조각이다. 대화 식별자를 직접 삽입하지 않는다.|
 |editions|스키마 이름은 pg_transfer.ident에서 형식과 길이를 확인하고 인용한다.|
 |market_diff, plugin_store, writing/market_editions, writing/personal, writing/semantic|고정된 공통 테이블 식과 조인·버전 조건을 조합한다. 소유자·요청·검색어 등 런타임 값은 분리한다. writing/personal의 게시자 표시용 workspace 열은 고정된 SELECT 목록에만 추가했다.|
 

@@ -19,6 +19,44 @@ def mixed(count):
     return out.getvalue()
 
 
+def test_pdf_helpers_only_receive_conversion_settings(monkeypatch):
+    import os
+    import subprocess
+    from pathlib import Path
+    from galpi.backend import extraction, ocr
+
+    # Exercise all three utilities, including the raster used for OCR previews.
+    data = mixed(1)
+    monkeypatch.setenv("GALPI_TEST_PARENT_ONLY", "synthetic")
+    run = subprocess.run
+    observed = {}
+
+    def record(argv, **options):
+        tool = Path(argv[argv.index("--") + 1]).name
+        env = options.get("env")
+        observed[tool] = (
+            env is not None and set(env) == {"PATH", "LANG", "HOME", "OMP_THREAD_LIMIT"},
+            "--core=0" in argv,
+        )
+        return run(argv, **options)
+
+    monkeypatch.setattr(subprocess, "run", record)
+    monkeypatch.setattr(ocr, "_infer", lambda data, deadline: None)
+    result = extraction.extract("example.pdf", data)
+    assert any("Heading 0" in b["text"] for b in result["blocks"])
+    assert set(observed) == {"pdftotext", "pdfimages", "pdftoppm"}
+    assert all(isolated and no_core for isolated, no_core in observed.values())
+    assert os.environ["GALPI_TEST_PARENT_ONLY"] == "synthetic"
+
+
+def test_pdf_tool_failures_keep_their_public_warnings(monkeypatch):
+    from galpi.backend import extraction, ocr
+
+    assert "pdf_conversion_failed" in extraction.extract("empty.pdf", b"")["warnings"]
+    monkeypatch.setattr(ocr.shutil, "which", lambda *args, **kwargs: None)
+    assert "pdf_reader_unavailable" in extraction.extract("draft.pdf", mixed(1))["warnings"]
+
+
 def test_queue_resume_retry_and_citations(tmp_path,monkeypatch):
     store=Store(tmp_path)
     calls=[]

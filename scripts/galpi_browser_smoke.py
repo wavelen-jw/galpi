@@ -1745,10 +1745,27 @@ def check_press_fields(p, luna, editor):
 def check_report_copy(p, luna):
     msg=p.get_by_label("메시지",exact=True)
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
-    luna.replies=["실습 장소는 미정이며 교육 인원은 38명입니다."]
+    luna.replies=["실습 장소는 미정이며 교육 인원은 38명입니다.\n\n"
+                  "[안내](https://example.test/guide?a=1&b=2) · [내부](https://staff@example.test/document)"]
     msg.fill("교육 계획을 간부 보고용으로 요약해 줘")
     btn(p,"전송").click()
     expect(p.locator("article .markdown").last).to_contain_text("38명",timeout=15000)
+    # Check link handling separately from the document converter's supported subset.
+    first=p.locator("article").first
+    expect(btn(first,"재생성")).to_be_enabled(timeout=12000)
+    p.context.grant_permissions(['clipboard-read','clipboard-write'])
+    p.evaluate("navigator.clipboard.writeText('QA')")
+    for label,marker in [("원문 복사","https://staff@example.test/document"),("보고용 복사","안내 · 내부")]:
+        btn(first,label).click()
+        for _ in range(100):
+            copied=p.evaluate("navigator.clipboard.readText()")
+            if marker in copied:
+                break
+            p.wait_for_timeout(50)
+        assert marker in copied
+    links=p.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
+    assert "staff@" not in copied and "staff@" not in links
+    assert 'href="https://example.test/guide?a=1&amp;b=2"' in links
     p.locator('input[type=file][multiple]').first.set_input_files({"name":"교육안.txt","mimeType":"text/plain","buffer":"교육 인원은 38명입니다. 장소는 미정입니다.".encode()})
     expect(p.locator(".uploads")).to_contain_text("교육안.txt")
     answer="""| 항목 | 표현 | 구분 | 해석 |
@@ -1767,7 +1784,6 @@ def check_report_copy(p, luna):
     report=btn(article,"보고용 복사")
     expect(btn(article,"재생성")).to_be_enabled(timeout=12000)
     expect(report).to_be_visible(timeout=15000)
-    p.context.grant_permissions(['clipboard-read','clipboard-write'])
     p.evaluate("navigator.clipboard.writeText('QA')")
     def wait_copy(report_mode):
         # A Promise returned by wait_for_function can resolve before the

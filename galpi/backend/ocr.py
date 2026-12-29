@@ -75,6 +75,25 @@ def _infer(data, deadline):
         _lock.release()
 
 
+def run_poppler(tool, args, data, *, stdout, timeout):
+    """Keep document converters independent of the web process's configuration."""
+    if tool == "pdftotext":
+        limits = ["--as=536870912", "--fsize=16000000", "--cpu=12"]
+    elif tool in ("pdfimages", "pdftoppm"):
+        limits = ["--as=805306368", "--cpu=10"]
+    else:
+        raise ValueError("unsupported_pdf_tool")
+    command = shutil.which(tool, path=os.defpath)
+    limit = shutil.which("prlimit", path=os.defpath)
+    if not command or not limit:
+        raise FileNotFoundError
+    return subprocess.run(
+        [limit, "--core=0", *limits, "--", command, *args],
+        input=data, stdout=stdout, stderr=subprocess.DEVNULL, timeout=timeout, check=True,
+        cwd="/", env={"PATH": os.defpath, "LANG": "C.UTF-8", "HOME": "/nonexistent", "OMP_THREAD_LIMIT": "1"},
+    )
+
+
 class ScanBudget:
     """One budget per upload, also shared by all members of an archive."""
 
@@ -89,18 +108,10 @@ class ScanBudget:
     def _run(self, tool, args, data):
         if not self.deadline:
             self.deadline = time.monotonic() + 180
-        command, limit = shutil.which(tool), shutil.which("prlimit")
-        if not command or not limit:
-            raise FileNotFoundError
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError
-        return subprocess.run(
-            [limit, "--as=805306368", "--cpu=10", "--", command, *args],
-            input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            timeout=min(12, remaining), check=True,
-            env={**os.environ, "OMP_THREAD_LIMIT": "1"},
-        ).stdout
+        return run_poppler(tool, args, data, stdout=subprocess.PIPE, timeout=min(12, remaining)).stdout
 
     def read(self, data, warnings, page=None):
         from ..ops_log import current, emit

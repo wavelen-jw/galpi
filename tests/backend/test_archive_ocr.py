@@ -107,7 +107,7 @@ def test_budget_shared_and_no_invented_text(monkeypatch):
     monkeypatch.setattr("galpi.backend.ocr._infer", lambda *_: None)
     budget = ScanBudget()
     budget.left = 1
-    monkeypatch.setattr("galpi.backend.ocr.shutil.which", lambda _: None)
+    monkeypatch.setattr("galpi.backend.ocr.shutil.which", lambda _, **options: None)
     img = image("PNG")
     result = structured("scan.zip", archive({"1.png": img, "2.png": img, "3.txt": b"ok"}), scans=budget)
     assert {"ocr_limit", "ocr_unavailable"} <= set(result["warnings"])

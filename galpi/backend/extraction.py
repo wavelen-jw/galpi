@@ -5,7 +5,6 @@ import hashlib
 import io
 from itertools import groupby
 import re
-import shutil
 import stat
 import struct
 import subprocess
@@ -19,7 +18,7 @@ from xml.etree.ElementTree import TreeBuilder
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
-from .ocr import ScanBudget
+from .ocr import ScanBudget, run_poppler
 
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_XML = 24 * 1024 * 1024
@@ -864,16 +863,13 @@ def novel_lines(text, native):
 
 
 def _pdf(data, blocks, scans):
-    reader, limit = shutil.which('pdftotext'), shutil.which('prlimit')
-    if not reader or not limit:
-        raise ValueError('pdf_reader_unavailable')
     with tempfile.TemporaryFile() as out:
-        result = subprocess.run(
-            [limit, '--as=536870912', '--fsize=16000000', '--cpu=12', '--',
-             reader, '-layout', '-enc', 'UTF-8', '-', '-'],
-            input=data, stdout=out, stderr=subprocess.DEVNULL, timeout=15, check=False)
-        if result.returncode:
-            raise ValueError('pdf_conversion_failed')
+        try:
+            run_poppler("pdftotext", ["-layout", "-enc", "UTF-8", "-", "-"], data, stdout=out, timeout=15)
+        except FileNotFoundError as exc:
+            raise ValueError("pdf_reader_unavailable") from exc
+        except subprocess.CalledProcessError as exc:
+            raise ValueError("pdf_conversion_failed") from exc
         out.seek(0)
         pages = out.read(16_000_001).decode('utf-8').split('\f')
         if pages and not pages[-1].strip() and len(pages) > 1:

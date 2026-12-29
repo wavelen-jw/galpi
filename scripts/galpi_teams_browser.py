@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import tarfile
 import sys
 import tempfile
 import subprocess
@@ -21,7 +20,7 @@ from defusedxml import ElementTree as ET
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
 from tests.core.test_app import Recorder
-from scripts.stage_onedit import DEV_LINKS, LIVE_KITS
+from scripts.stage_onedit import DEV_LINKS, LIVE_KITS, read_workspace_archive, unpack_local_tree
 from galpi.backend import api
 from galpi.backend.preview import ConversationArchive, new_access_codes
 from galpi.backend.runtime import Luna
@@ -102,12 +101,12 @@ def _stop_workspace(proc):
 @contextmanager
 def init(tmp, wrap=None, *, lab=None):
     path = KIT / "onedit-link-workspace.tar.gz"
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == DEV_LINKS[KIT_VERSION]
+    payload = read_workspace_archive(path)
+    if hashlib.sha256(payload).hexdigest() != DEV_LINKS[KIT_VERSION]:
+        raise ValueError("Onedit workspace digest mismatch")
     kit = tmp / "server"
-    # Pinned test archive with explicit data-only extraction filter.
-    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
-    with tarfile.open(path) as archive:
-        archive.extractall(kit, filter="data")
+    unpack_local_tree(payload, kit)
+    del payload
     subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True)
     original = FIXTURE.read_bytes()
     assert hashlib.sha256(original).hexdigest() == FIXTURE_SHA256
