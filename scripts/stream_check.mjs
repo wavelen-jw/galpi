@@ -334,3 +334,17 @@ test("verified downloads consume the response once and retain binary bytes, leng
     assert.equal(decoded.size,bytes.length);
   }
 });
+
+test("private transcript progress and denial stay specific to this turn", async () => {
+  for (const transcript of [true,false]) {
+    const phases = transcript ? frame("phase","source_private")+frame("phase","source_recheck") : "";
+    const payload=start+phases+frame("done",{turn:"T1",status:"cancelled",error:"permissions_changed"});
+    const stages=[];
+    const reply=await readReply(new ReadableStream({start(c){
+      c.enqueue(new TextEncoder().encode(payload));c.close();
+    }}), {start:()=>{},progress:s=>stages.push(s),text:()=>assert.fail("unexpected answer")});
+    assert.equal(stages.some(s=>s.includes("원문 다시 확인")),transcript);
+    assert.equal(reply.error, transcript ? "transcript_unavailable" : "permissions_changed");
+    assert.equal(responseNotice(reply.error).includes("녹취록"),transcript);
+  }
+});

@@ -85,6 +85,7 @@ const notices: Record<string, string> = {
   max_output_tokens: "답변 길이 한도에 도달했습니다. 이어서 작성을 요청하세요.",
   source_recovery_budget: "원문을 모두 읽지 못했습니다. 필요한 자료나 범위를 좁혀 주세요.",
   memory_changed: "참조한 기억이나 개인화 설정이 변경되어 작성을 중단했습니다. 최신 내용으로 다시 요청하세요.",
+  transcript_unavailable: "녹취록 권한이나 원문을 다시 확인할 수 없어 답변을 표시하지 않았습니다. 연결 상태와 최신 녹취록을 확인한 뒤 다시 선택하세요.",
   permissions_changed: "참조 권한이 변경되어 중단했습니다. 질문은 남아 있습니다. 업무공간에서 권한을 확인한 뒤 다시 요청하세요.",
   EmbeddingError: "자료 색인에 문제가 생겼습니다. 업무공간에서 색인 상태를 확인하세요.",
 };
@@ -131,7 +132,7 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
   progress:(label:string)=>void;
   text:(value:string | ((old:string)=>string))=>void;
 }):Promise<SavedReply> {
-  let fragment="", phase="";
+  let fragment="", phase="", transcript=false;
   let timer:ReturnType<typeof setTimeout> | undefined;
   function flush() {
     clearTimeout(timer);
@@ -154,7 +155,11 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
           }
           break;
         case "phase":
-          if (value==="policy_content") phase="1/2 내용 작성 중";
+          if (value==="source_private") {
+            transcript=true;
+            phase="녹취록 분석 중 · 권한 확인 후 답변이 표시됩니다";
+          } else if (value==="source_recheck") phase="녹취록 접근 권한과 원문 다시 확인 중";
+          else if (value==="policy_content") phase="1/2 내용 작성 중";
           else if (value==="policy_format") phase="2/2 Gemma 4 편집 중";
           else if (value==="policy_format_retry") phase="2/2 Gemma 4 편집 재시도 중";
           else break;
@@ -178,7 +183,7 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
         case "done":
           flush();
           view.progress("대화 저장 확인 중");
-          return value;
+          return transcript && value.error==="permissions_changed" ? {...value, error:"transcript_unavailable"} : value;
       }
     }
     throw new StreamInterrupted();

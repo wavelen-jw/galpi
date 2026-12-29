@@ -864,6 +864,8 @@ class Run(engine.Run):
 
     async def _attempt(self, *args, buffer=False, **kwargs):
         await self._check_transcript()
+        if getattr(self.store, "private_transcript", False):
+            await self.emit("phase", "source_private")
         # Do not concatenate the private working draft and the formatted answer in SSE.
         if not (self.drafting or buffer):
             return await super().attempt(*args, **kwargs)
@@ -912,7 +914,7 @@ class Run(engine.Run):
         super().guard(db)
         if getattr(self, "_transcript_denied", False):
             raise PermissionError("permissions_changed")
-        if self.active_plan and db.execute(
+        if (self.active_plan or getattr(self.store, "private_transcript", False)) and db.execute(
                 "SELECT 1 FROM run_leases WHERE turn=? AND cancelled=1", (self.turn,)).fetchone():
             raise PermissionError("stopped")
         if getattr(self.store, "common", False):
@@ -1112,7 +1114,12 @@ class Run(engine.Run):
             self.receipts[0]["resumeOf"] = self.params.resume_of
         if self.receipts:
             self.receipts[-1]["postSeconds"] = round(time.monotonic()-post_start, 3)
-        await self._check_transcript(final=True)
+        if getattr(self.store, "private_transcript", False):
+            if self.status == "completed":
+                await self.emit("phase", "source_recheck")
+            else:
+                self.answer = ""
+            await self._check_transcript(final=True)
         await super().finish()
 
 
