@@ -162,7 +162,7 @@ export function WeeklyReports({initialPlan,client,jobs,busy,lock,home,visit,crea
   const eligible=jobs?.filter(j=>overview&&!j.closed&&!linked.has(j.id)&&j.deadline>=monday(overview.today));
   const selected=eligible?.find(j=>j.id===job);
   if(writing&&planActions){
-    const controls={client,actions:planActions,home:()=>write(undefined),busy,lock,refresh};
+    const controls={client,actions:planActions,preferredRoute:writing.preferredRoute,home:()=>write(undefined),busy,lock,refresh};
     const {level,workspace,job,source}=writing;
     return level==="mine"?<WeeklyPlan {...controls} initialSpace={workspace} initialPlan={source} setup={writing.setup}/>:
       <DepartmentPlan {...controls} level={level} job={job} initialSpace={workspace} initialPlan={source} reviewChanges={writing.reviewChanges} setup={writing.setup} fromHome/>;

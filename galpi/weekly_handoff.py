@@ -8,6 +8,7 @@ from typing import Annotated
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from . import weekly_deliveries
 from . import collection_close, collection_review, collection_submit, collection_validation
 from . import collection_weekly as weekly, editions, guest_edit, teams, weekly_department, weekly_routes
 from .backend.extraction import MAX_UPLOAD
@@ -68,7 +69,7 @@ def saved(store, db, user, source):
               and (not job or current == before), "stale")
     sha = db.execute("SELECT hash FROM sources WHERE owner=? AND id=?", (owner, source)).fetchone()[0]
     series = weekly.info(db, job)["series"] if job else ""
-    return dict(space=row["space"], input_series=series, file=head["name"], number=head["version"], hash=sha, input_level=level,
+    return dict(root=root, space=row["space"], input_series=series, file=head["name"], number=head["version"], hash=sha, input_level=level,
                 week=row["week"], job=job)
 
 
@@ -142,6 +143,10 @@ def inspect(store, db, user, data, key):
                   review=bool(same and pending), issues=pending["issues"] if same and pending else [])
     if same:
         result["time"] = same["submitted"]
+    elif active:
+        delivery = weekly_routes.last_delivery(db, user, source, target=target, applied=row["applied"])
+        if delivery:
+            result["delivery"] = delivery
     return source, row, result
 
 
@@ -181,6 +186,7 @@ def deliver(store, user, data):
             db, target["id"], "weekly", current["level"] + ":" + current["version"],
             dict(id=sid, number=source["number"]), target["applied"], issues=issues,
         )
+        weekly_deliveries.record(db, user, data.source, source["job"], receipt["id"])
         state = weekly_routes.record(db, user, data, source, target, receipt["id"])
         if state:
             result["route"] = state

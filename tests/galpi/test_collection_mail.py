@@ -209,7 +209,12 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
 
     tables = SCHEMA_FILE.read_text(encoding="utf-8")
     upgrades = []
-    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql", "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql", "galpi_collection_report_upgrade.sql", "galpi_collection_contacts_upgrade.sql", "galpi_collection_dispatch_upgrade.sql"):
+    # Reconstruct the pre-collection schema without later tables that
+    # reference a receipt. Apply those only after the original upgrade.
+    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql",
+                 "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql",
+                 "galpi_collection_report_upgrade.sql", "galpi_collection_contacts_upgrade.sql",
+                 "galpi_collection_dispatch_upgrade.sql", "galpi_weekly_deliveries_upgrade.sql"):
         sql = (ROOT / "scripts" / name).read_text()
         ddl = sql.partition("BEGIN;\n")[2].partition("\nCOMMIT;")[0]
         assert ddl in tables and ddl
@@ -241,6 +246,8 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
             pg.execute(upgrades[4])
             pg.execute(upgrades[5])
             pg.execute(upgrades[6])
+            pg.execute(upgrades[7])
+            assert pg.execute("SELECT count(*) FROM weekly_deliveries").fetchone() == (0,)
             assert pg.execute("SELECT count(*) FROM collection_contacts").fetchone()==(0,)
             assert pg.execute("SELECT generation,requested FROM collection_runs").fetchall() == [(1,42)]
             assert pg.execute("SELECT count(*) FROM collection_reports").fetchone()[0] == 0

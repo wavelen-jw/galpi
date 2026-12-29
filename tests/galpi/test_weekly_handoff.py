@@ -328,3 +328,54 @@ def test_lower_round_correction_invalidates_upper_plan_before_confirmation(manag
     assert rejected.status_code == 409 and rejected.json()["detail"] == "weekly_handoff_stale"
     assert not manager.get(path(upper)).json()["applied"]
     assert len(model.inputs) == 2
+
+
+def test_edit_received_weekly_as_shared_copy_preserves_original_and_sender(manager, model, browsers):
+    owner = browsers()
+    register(owner, SECOND)
+    initial = personal(manager, model)
+    board = start(owner, "담당")
+    link, = board["targets"]
+    _, submit = prepare(manager, initial, link)
+    send(manager, submit)
+    target, = owner.get(path(board)).json()["targets"]
+    endpoint = path(board) + "/" + target["id"] + "/draft"
+    args = dict(id=target["applied"], base=target["draft"], previous=target["applied"], stamp=target["stamp"])
+    assert manager.post(endpoint, json=args).status_code == 404
+    assert owner.post(endpoint, json=dict(args, base="stale")).status_code == 409
+    response = owner.post(endpoint, json=args)
+    assert response.is_success, response.text
+    copied, = response.json()["targets"]
+    assert copied["token"] == target["token"] and not copied["dirty"]
+    assert copied["applied"] == target["applied"] and copied["draft"] != target["draft"]
+    original = manager.get(download(initial["source"])).content
+    assert owner.get(path(board) + "/files/" + copied["draft"] + "/download").content == original
+    assert owner.get(download(copied["history"][0]["source"])).content == original
+
+    amended, _ = edit(manager, initial, VISIT + " 수정")
+    _, resubmit = prepare(manager, amended, link)
+    send(manager, resubmit)
+    latest, = owner.get(path(board)).json()["targets"]
+    assert latest["applied"] != copied["applied"] and latest["draft"] == copied["draft"]
+    assert owner.post(endpoint, json=dict(args, previous=latest["applied"], base=latest["draft"])).status_code == 404
+    assert manager.get(download(initial["source"])).content == original
+
+
+def test_plan_text_is_local_to_latest_owner_edition(manager, model, browsers):
+    other = browsers()
+    register(other, SECOND)
+    plan = personal(manager, model)
+    prefix = PERSONAL + "/"
+    older = prefix + plan["source"] + "/text"
+    assert manager.get(older).is_success
+    assert other.get(older).status_code == 404
+    private = plan["tasks"][0]["evidence"][0]["source"]
+    assert manager.get(prefix + private + "/text").status_code == 403
+    new, _ = edit(manager, plan, VISIT + " 온편집에서 추가")
+    assert manager.get(older).status_code == 409
+    current = prefix + new["source"] + "/text"
+    assert other.get(current).status_code == 404
+    response = manager.get(current)
+    assert response.is_success, response.text
+    assert "온편집에서 추가" in " ".join(response.json()["paragraphs"])
+    assert len(model.inputs) == 1

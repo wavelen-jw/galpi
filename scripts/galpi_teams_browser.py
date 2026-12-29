@@ -468,7 +468,7 @@ def run(kit, host, code, site, browser):
     if REVISION:
         from galpi_weekly_revision_browser import verify_revision
 
-        verify_revision(browser, host, code, site, OUT)
+        verify_revision(browser, host, code, site, OUT, office=OFFICE)
         return
 
     if REPEAT:

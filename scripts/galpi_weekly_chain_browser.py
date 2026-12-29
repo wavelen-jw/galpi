@@ -170,14 +170,14 @@ def _download(page, result, out, bridge, label, *, expected=None):
     return raw, dict(sha256=sha256(raw).hexdigest(), pages=len(pages), lines=lines)
 
 
-def _point_at(page, glyph, value):
+def _point_at(page, glyph, value, *, title="온편집"):
     glyph.scroll_into_view_if_needed()
     point = glyph.evaluate("""(el, value) => {
       const r=el.getExtentOfChar(el.textContent.indexOf(value));
       const p=new DOMPoint(r.x+r.width*.18,r.y+r.height*.5).matrixTransform(el.getScreenCTM());
       return [p.x,p.y]
     }""", value)
-    frame_box = page.locator('iframe[title="온편집"]').bounding_box()
+    frame_box = page.locator(f'iframe[title="{title}"]').bounding_box()
     page.mouse.click(frame_box["x"] + point[0], frame_box["y"] + point[1])
 
 

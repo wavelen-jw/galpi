@@ -142,7 +142,7 @@ def revise(bridge, raw: bytes, changes: dict[int, str], *, additions=None) -> by
             continue
         # Native text offsets use Unicode code points. Work backwards so earlier
         # positions remain valid, even for multiple disjoint changes to one line.
-        diff = SequenceMatcher(None, before[i], replacement)
+        diff = SequenceMatcher(None, before[i], replacement, autojunk=False)
         patches[i] = [(a, b, replacement[x:y]) for op, a, b, x, y in reversed(diff.get_opcodes())
                       if op != "equal"]
         check(all(ord(c) >= 32 for a, b, text in patches[i] for c in before[i][a:b] + text),

@@ -68,10 +68,104 @@ def edit(client, plan, bridge, replacement):
     lines = writer.paragraphs(raw)
     idx = next(i for i, s in enumerate(lines) if "40명" in s)
     changed = writer.revise(bridge, raw, {idx: lines[idx].replace("40명", replacement)})
+    return save_edition(client, plan, doc, changed)
+
+
+def save_edition(client, plan, doc, changed):
     result = client.post(LUNA + "/files", params=dict(workspace=plan["workspace"]), content=changed, headers={
         "x-filename": quote(doc["name"]), "x-version-base": doc["id"], "x-version-token": doc["historyToken"]})
     assert result.is_success, result.text
     return changed
+
+
+def test_same_count_in_a_private_replacement_needs_manager_confirmation(manager, case, bridge):
+    model, board, plan = case
+    doc = files(manager)[plan["source"]]
+    original = manager.get(download(doc["id"])).content
+    lines = writer.paragraphs(original)
+    idx = next(i for i, s in enumerate(lines) if BEFORE in s)
+    local = writer.revise(bridge, original, {idx: "○ 3월 17일 별관 교육 40명"})
+    save_edition(manager, plan, doc, local)
+    model.replies = [correction()]
+    body = command(manager, board)
+    preview = post(manager, CHECK, body)
+    item, = preview["changes"]
+    assert item["conflict"] and "별관 교육 40명" in item["before"]
+    result = post(manager, SAVE, dict(body, key=preview["key"], accept=[], keep=["P2"]))
+    assert result["source"] == body["base"] and manager.get(download(result["source"])).content == local
+    assert "별관 교육" not in str(model.inputs)
+
+
+def test_manager_keeps_private_number_and_accepts_unrelated_change_in_same_line(manager, case, bridge):
+    model, board, plan = case
+    local = edit(manager, plan, bridge, "43명(현장 안내 포함)")
+    record(manager, board, 3, BEFORE.replace("40명", "55명").replace("민원창구", "이동창구"))
+    model.replies = [json.dumps(dict(changes=[
+        dict(line="P2", before=a, after=b, oldRefs=["D1:8"], refs=["D1:8"])
+        for a, b in [("40명", "55명"), ("민원창구", "이동창구")]], notices=[]))]
+    body = command(manager, board)
+    preview = post(manager, CHECK, body)
+    change, = preview["changes"]
+    assert change["conflict"] and "55명" in change["after"]
+    assert change["partial"] == change["before"].replace("민원창구", "이동창구")
+    data = dict(body, key=preview["key"], accept=["P2"], partial=["P2"])
+    for invalid in [dict(partial=["P3"]), dict(partial=["P2", "P2"]), dict(accept=[], keep=["P2"])]:
+        assert manager.post(SAVE, json={**data, **invalid}).status_code == 409
+    result = post(manager, SAVE, data)
+    assert post(manager, SAVE, data) == result and result["current"] and result["edited"]
+    output = writer.paragraphs(manager.get(download(result["source"])).content)
+    assert output == [s.replace("민원창구 합동", "이동창구 합동") for s in writer.paragraphs(local)]
+    assert manager.get(download(body["base"])).content == local
+    record(manager, board, 4, BEFORE.replace("40명", "62명").replace("민원창구", "이동창구"))
+    model.replies = [correction("62명", "55명")]
+    next_change, = post(manager, CHECK, command(manager, board))["changes"]
+    assert next_change["conflict"] and "43명(현장 안내 포함)" in next_change["before"]
+    assert "62명(현장 안내 포함)" in next_change["after"] and "이동창구" in next_change["after"]
+    assert "현장 안내 포함" not in str(model.inputs) and "43명" not in str(model.inputs)
+
+
+@pytest.mark.parametrize("action", ["delete", "duplicate", "move"])
+def test_manager_rearranges_tasks_before_two_corrections(manager, case, bridge, action):
+    model, board, plan = case
+    doc = files(manager)[plan["source"]]
+    original = manager.get(download(doc["id"])).content
+    title, period, *_ = writer.paragraphs(original)
+    memo = "담당자 직접 추가 · 현장 인력 별도 협의"
+    details = {"delete": [OTHER, memo], "duplicate": [BEFORE, memo, BEFORE, OTHER],
+               "move": [OTHER, BEFORE, memo]}[action]
+    local, _ = writer.render(bridge, original, title, period, [dict(title=TITLE, details=details)])
+    save_edition(manager, plan, doc, local)
+    record(manager, board, 3, BEFORE.replace("40명", "55명"), note=OTHER.replace("18일", "19일"))
+    model.replies = [json.dumps(dict(changes=[
+        dict(line="P2", before="40명", after="55명", oldRefs=["D1:8"], refs=["D1:8"]),
+        dict(line="P3", before="18일", after="19일", oldRefs=["D1:12"], refs=["D1:12"]),
+    ], notices=[]))]
+    body = command(manager, board)
+    preview = post(manager, CHECK, body)
+    first, second = preview["changes"]
+    assert second["id"] == "P3" and not second["conflict"]
+    data = dict(body, key=preview["key"], accept=["P2", "P3"])
+    expected = [s.replace("18일", "19일") for s in writer.paragraphs(local)]
+    if action == "move":
+        assert not first["conflict"] and not first.get("unplaced")
+        expected = [s.replace("40명", "55명") for s in expected]
+    else:
+        assert first["unplaced"] and first["conflict"] and "55명" in first["after"]
+        assert manager.post(SAVE, json=data).status_code == 409
+        data.update(accept=["P3"], keep=["P2"])
+    result = post(manager, SAVE, data)
+    assert result["current"] and result["edited"]
+    assert writer.paragraphs(manager.get(download(result["source"])).content) == expected
+    assert manager.get(download(body["base"])).content == local
+    assert memo not in str(model.inputs)
+    if action != "move":
+        record(manager, board, 4, BEFORE.replace("40명", "65명"), note=OTHER.replace("18일", "19일"))
+        model.replies = [correction("65명", "55명")]
+        next_body = command(manager, board)
+        later = post(manager, CHECK, next_body)
+        assert later["changes"][0]["unplaced"]
+        kept = post(manager, SAVE, dict(next_body, key=later["key"], accept=[], keep=["P2"]))
+        assert kept["current"] and kept["source"] == result["source"]
 
 
 def test_partial_revision_reuses_preview_records_review_and_preserves_same_line_edits(manager, case, bridge):
@@ -432,3 +526,69 @@ def test_already_merged_unchanged_receipts_do_not_invalidate_an_unrelated_correc
     task["mergedDetails"] = []
     with pytest.raises(ValueError):
         merge(["D1:1", "D2:1"])
+
+
+def test_upper_notice_clears_only_for_review_of_the_delivered_edition(manager, browsers, bridge, clock, monkeypatch):
+    from tests.galpi.test_collection import JOBS
+    from tests.galpi.test_weekly_handoff import TITLE as REQUEST, prepare as delivery, send
+    from tests.galpi.test_weekly_organization import _tasks
+
+    monkeypatch.setattr(manager.web.work.state, "onedit", bridge, raising=False)
+    model = manager.web.models.allowed["luna"]
+    board = create(manager, names=("개별 담당자",))
+    record(manager, board, 1, BEFORE)
+    model.replies = [reply(detail(BEFORE, "D1:8"), detail(OTHER, "D1:12"))]
+    scope = dict(job=board["id"])
+    plan = write(manager, draft(view(manager, **scope), **scope))
+    receiver = browsers()
+    register(receiver, SECOND)
+    # The upper request uses a text outline, like the compiled plan. A form
+    # requiring a specific input table would be held for review, not applied.
+    template, _ = writer.render(bridge, None, REQUEST, "2027. 3. 15. ~ 3. 21.",
+                                [dict(title="업무명", details=["추진 내용"])])
+    fields = dict(requestId=uuid4().hex, title=REQUEST, deadline="2027-03-11",
+                  names=json.dumps(["민원과"]), weekly=json.dumps(dict(time="16:00")))
+    upper = receiver.post(JOBS, data=fields, files={"file": ("계획.hwpx", template)}).json()
+    target, = upper["targets"]
+    preview, request = delivery(manager, plan, target)
+    assert not preview["issues"] and send(manager, request)["sent"]
+
+    def waiting():
+        item, = _tasks(receiver)["managed"]
+        page = view(receiver, job=upper["id"], level="bureau")
+        assert item.get("downstream", []) == page["downstream"]
+        assert "개별 담당자" not in json.dumps(item, ensure_ascii=False)
+        return page["downstream"]
+
+    def keep():
+        body = command(manager, board)
+        model.replies = ['{"changes":[],"notices":[]}']
+        change = post(manager, CHECK, body)
+        return post(manager, SAVE, dict(body, key=change["key"], accept=[]))
+
+    assert not waiting()
+    record(manager, board, 2, BEFORE, note=OTHER+" (준비물 별도 통보)")
+    assert waiting() == ["민원과"]
+    assert keep()["source"] == plan["source"]
+    assert not waiting()
+    raw = manager.get(download(plan["source"])).content
+    save_edition(manager, plan, files(manager)[plan["source"]], raw)
+    same = view(manager, **scope)["plans"][0]
+    assert same["source"] != plan["source"] and delivery(manager, same, target)[0]["same"]
+    record(manager, board, 3, BEFORE, note=OTHER+" (준비물 별도 공지)")
+    assert waiting() == ["민원과"]
+    assert keep()["source"] == same["source"]
+    assert not waiting()
+    edited = edit(manager, same, bridge, "43명")
+    assert not waiting()
+    record(manager, board, 4, BEFORE, note=OTHER+" (참석자 별도 통보)")
+    private = keep()
+    assert waiting() == ["민원과"]
+    assert private["source"] != plan["source"]
+    received = view(receiver, job=upper["id"], level="bureau")["files"][0]
+    assert receiver.get(download(received["id"])).content != edited
+    _, correction_request = delivery(manager, private, target)
+    assert send(manager, correction_request)["sent"]
+    assert not waiting()
+    applied = view(receiver, job=upper["id"], level="bureau")["files"][0]
+    assert receiver.get(download(applied["id"])).content == edited

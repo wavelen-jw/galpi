@@ -1,4 +1,4 @@
-"""One correction through four accounts, preserving the manager's separate Onedit edit."""
+"""Correct a delivered plan across four or five accounts, preserving private Onedit edits."""
 
 from datetime import date
 import json
@@ -13,7 +13,7 @@ from galpi_collection_browser import _rendered
 from galpi_weekly_ui import calendar
 from galpi_panel_browser import btn
 from galpi_weekly_chain_browser import (
-    BASE, LABELS, NAMES, PERIOD, STEPS, UNITS, ChainTrialModel, _compose, _download, _examples,
+    BASE, DIRECT, PERIOD, VIA_OFFICE, ChainTrialModel, _compose, _download, _examples,
     _lines, _open, _point_at, _prepare, _reopen, _sent, _submit, _weekly, folder,
 )
 from galpi_weekly_repeat_browser import _manage
@@ -25,10 +25,13 @@ MARK = " (현장 안전 확인)"
 class RevisionTrialModel(ChainTrialModel):
     """Allow only the exact received pair and our own generated lines, before manual edits."""
 
+    def prior_calls(self, step, conflict):
+        return 2 * len(self.stages) - 1 if conflict else len(self.stages) + step - 1
+
     def authorize_update(self, step, previous, current, conflict):
-        if conflict and step != 3:
+        if conflict and step != len(self.stages) - 1:
             raise ValueError("Unexpected conflict case")
-        if self.expected or step not in (1, 2, 3) or len(self.calls) != (7 if conflict else len(STEPS) + step - 1):
+        if self.expected or not 0 < step < len(self.stages) or len(self.calls) != self.prior_calls(step, conflict):
             raise ValueError("Unexpected revision order")
 
         def document(raw):
@@ -42,9 +45,10 @@ class RevisionTrialModel(ChainTrialModel):
         assert (step != 1 or MARK not in dump(plan)) and "80명" in dump(plan)
         if conflict:
             plan = {k: line.replace("80명", "90명") for k, line in plan.items()}
-        data = dict(start=PERIOD["start"], end=PERIOD["end"], level=STEPS[step],
+        label = self.stages[step].level
+        data = dict(start=PERIOD["start"], end=PERIOD["end"], level=label,
                     documents=document(current), previous=document(previous), plan=plan)
-        self.expected = (STEPS[step] + "-update", weekly_revision.PROMPT, data)
+        self.expected = (label + "-update", weekly_revision.PROMPT, data)
 
     @staticmethod
     def mock_answer(data):
@@ -84,7 +88,7 @@ def _edit_department(page, result, out):
     frame.locator("#status-fit-page").click()
     expect(frame.locator("#pages .page").first).to_be_in_viewport(ratio=0.999999)
     _rendered(frame, MARK)
-    page.screenshot(path=out / "department-before-onedit.png")
+    page.screenshot(path=out / "department-edited-onedit.png")
     return _reopen(page, 1)
 
 
@@ -99,14 +103,15 @@ def _review(page, host, step, out, model, previous, current, *, conflict=False):
     panel = _tasks(page, host)
     change = panel.locator('.weekly-task[data-kind="manage"]')
     expect(change).to_contain_text("자료 변경")
-    expect(change).to_contain_text(UNITS[step-1])
-    label = STEPS[step]
+    expect(change).to_contain_text(model.stages[step-1].unit)
+    expect(change.locator(".weekly-downstream")).to_have_count(0)
+    label = model.stages[step].level
     page.screenshot(path=out / (label + "-changed.png"))
     btn(change, "변경 내용 확인").click()
     form = panel.locator(".weekly-update")
     preview = btn(form, "변경안 확인")
     expect(preview).to_be_disabled()
-    calls = 7 if conflict else len(STEPS) + step - 1
+    calls = model.prior_calls(step, conflict)
     assert len(model.calls) == calls
     form.get_by_role("checkbox", name="변경안 작성에 필요한 자료 전송에 동의합니다.", exact=True).check()
     model.authorize_update(step, previous, current, conflict)
@@ -139,32 +144,35 @@ def _review(page, host, step, out, model, previous, current, *, conflict=False):
     return result
 
 
-def _kept_previous(page, step, out, bridge, before):
+def _kept_previous(page, stage, out, bridge, before):
     panel = _weekly(page)
     calendar(panel)
     btn(panel, "2027-01-04 회차 열기").click()
-    btn(panel, LABELS[step] + " 주간계획 작성").click()
+    btn(panel, stage.label + " 주간계획 작성").click()
     history = panel.locator(".weekly-plan-history .collection-job")
     expect(history).to_have_count(2)
     expect(history.first).not_to_contain_text("자료 변경")
     history.last.click()
     result = panel.locator(".weekly-plan-result")
     expect(result).to_contain_text("자료 변경")
-    old, _ = _download(page, result, out, bridge, STEPS[step] + "-history",
+    old, _ = _download(page, result, out, bridge, stage.level + "-history",
                        expected=lambda text: _check(text, "80명"))
     assert old == before
 
 
-def _conflict(pages, host, site, model, bridge, out, previous, receipts):
+def _conflict(contexts, host, site, model, bridge, out, previous, receipts):
     """Two synthetic reviewers independently replace the same headcount."""
     out.mkdir(exist_ok=True)
     model.out = out
-    bureau, agency = pages[2:]
+    stages = model.stages
+    last = len(stages) - 1
+    lower = stages[last-1].level
     docs = {}
-    for step, page, digit in ((3, agency, "7"), (2, bureau, "6")):
+    for step, digit in ((last, "7"), (last-1, "6")):
+        page = contexts[step].new_page()
         page.goto(host + "/")
-        result = _reopen(page, step)
-        label = STEPS[step]
+        result = _reopen(page, step, stages=stages)
+        label = stages[step].level
         _open(page, result, out, label, count="90명")
         frame = page.frame_locator('iframe[title="온편집"]')
         frame.locator("#status-fit-width").click()
@@ -175,33 +183,107 @@ def _conflict(pages, host, site, model, bridge, out, previous, receipts):
         _rendered(frame, digit + "0명")
         btn(page, "저장").click()
         expect(page.locator(".onedit-pane .editor-status")).to_contain_text("v2", timeout=30000)
-        result = _reopen(page, step)
+        result = _reopen(page, step, stages=stages)
+        expect(result.locator(".weekly-saved-text")).to_contain_text(digit + "0명")
         _, docs[label] = _download(page, result, out, bridge, label,
                                    expected=lambda text: _check(text, digit + "0명"))
-        if step == 2:
-            _submit(page, result, site, step, None, receipts, out, repeat=True, edition=2)
-            assert _sent(site, step) == receipts + [docs[label]["sha256"]]
-        page.goto("about:blank")
-    result = _review(agency, host, 3, out, model, previous, (out / "bureau.hwpx").read_bytes(), conflict=True)
+        if step == last-1:
+            _submit(page, result, site, step, None, receipts, out, repeat=True, edition=2, stages=stages)
+            assert _sent(site, step, stages=stages) == receipts + [docs[label]["sha256"]]
+        page.close()
+    agency = contexts[last].new_page()
+    result = _review(agency, host, last, out, model, previous, (out / (lower + ".hwpx")).read_bytes(), conflict=True)
     _, docs["preserved"] = _download(agency, result, out, bridge, "preserved",
                                      expected=lambda text: _check(text, "70명"))
-    assert docs["preserved"] == docs["agency"] and len(model.calls) == 8
+    assert docs["preserved"] == docs["agency"] and len(model.calls) == 2 * len(stages)
     managed = _tasks(agency, host).locator('.weekly-task[data-kind="manage"]')
-    expect(managed).to_contain_text(UNITS[3])
+    expect(managed).to_contain_text(stages[last].unit)
     expect(managed).not_to_contain_text("자료 변경")
+    expect(managed.locator(".weekly-downstream")).to_have_count(0)
     (out / "result.json").write_text(json.dumps(docs, ensure_ascii=False, indent=2))
+    agency.close()
     print("PASS conflict 70 vs 60, explicit preserve, same bytes after re-download", flush=True)
 
 
-def verify_revision(browser, host, code, site, out):
+def _waiting(contexts, host, stages, out):
+    """Only the immediate requesting department may see the submitter of the correction."""
+    for step in range(2, len(stages)):
+        page = contexts[step].new_page()
+        panel = _tasks(page, host)
+        managed = panel.locator('.weekly-task[data-kind="manage"]')
+        badge = managed.locator(".weekly-downstream")
+        expect(badge).to_contain_text("하위 부서 변경 검토 중")
+        expect(badge).to_contain_text(stages[step-1].unit)
+        for hidden in stages[:step-1]:
+            expect(badge).not_to_contain_text(hidden.unit)
+        expect(btn(managed, "변경 내용 확인")).to_have_count(0)
+        page.screenshot(path=out / (stages[step].level + "-waiting.png"))
+        btn(managed, "저장본 열기").click()
+        plan = panel.locator(".weekly-plan-result")
+        expect(plan.locator(".weekly-downstream")).to_contain_text("하위 부서 변경 검토 중")
+        expect(plan).to_contain_text("80명")
+        expect(plan).not_to_contain_text("90명")
+        page.close()
+    print("PASS upper managers see pending reviews only for immediate units, prior plans remain", flush=True)
+
+
+def _shared_revision(page, host, site, out):
+    """An explicit manager edit of one submission uses the existing coauthor copy."""
+    panel = _tasks(page, host)
+    btn(panel.locator('.weekly-task[data-kind="manage"]'), "제출 현황").click()
+    btn(panel.locator(".collection-row"), "상세").click()
+    detail = page.locator(".collection-detail")
+    applied = detail.locator(".collection-submission[data-current=true]")
+    btn(applied, "공동 작성본으로 수정").click()
+    modal = page.locator(".collection-mail-draft")
+    expect(modal).to_contain_text("같은 작성 링크")
+    page.screenshot(path=out / "manager-copy.png")
+    with page.expect_response(lambda r: r.request.method == "POST" and r.url.endswith("/draft")) as response:
+        btn(modal, "작성본에 적용").click()
+    assert response.value.ok, response.value.status
+    target, = response.value.json()["targets"]
+    original = target["applied"]
+    expect(modal).not_to_be_visible()
+    btn(detail, "작성본 보기").click()
+    title = "온편집 공동편집"
+    frame = page.frame_locator(f'iframe[title="{title}"]')
+    _rendered(frame, "90명")
+    expect(btn(page, "수정 제출")).to_be_enabled()
+    frame.locator("#status-fit-width").click()
+    expect(frame.locator("#view-status")).to_have_attribute("data-view-mode", "width")
+    _point_at(page, frame.locator("#pages .page svg text").filter(has_text="9").first, "9", title=title)
+    page.keyboard.press("Delete")
+    page.keyboard.insert_text("5")
+    _rendered(frame, "50명")
+    with site.db() as db:
+        assert db.execute("SELECT applied FROM hwpx_targets WHERE id=?", (target["id"],)).fetchone()[0] == original
+    btn(page, "수정 제출").click()
+    expect(page.locator(".submission-status")).to_contain_text("제출 완료", timeout=30000)
+    with site.db() as db:
+        rows = db.execute("""SELECT h.id,h.channel,t.applied FROM hwpx_submissions h
+                             JOIN hwpx_targets t ON t.id=h.target WHERE t.id=? ORDER BY h.rowid""",
+                          (target["id"],)).fetchall()
+        assert rows[-2]["id"] == original and rows[-1]["channel"] == "coauthor"
+        assert rows[-1]["applied"] == rows[-1]["id"] != original
+    page.screenshot(path=out / "manager-resubmitted.png")
+    print("PASS manager edits received copy in Onedit, original retained after explicit resubmission", flush=True)
+
+
+def verify_revision(browser, host, code, site, out, *, office=False):
     assert site.works_lab is None
     expect.set_options(timeout=30000)
     bridge = site.work.state.onedit
     model = site.recorders[0]
+    assert not office or not model.live
+    stages = model.stages = VIA_OFFICE if office else DIRECT
     prior, memo, form = _examples(bridge, out)
-    pages, uploads, links, docs = [], [], {}, {}
+    contexts, uploads, links, docs = [], [], {}, {}
     before, after = [], []
     transfers = {}
+
+    def observe(tab):
+        tab.set_viewport_size({"width": 1440, "height": 1000})
+        tab.on("filechooser", lambda _: uploads.append(True))
 
     def today():
         return date.fromisoformat(PERIOD["today"])
@@ -212,61 +294,86 @@ def verify_revision(browser, host, code, site, out):
 
     def save():
         (out / "revision.json").write_text(json.dumps(dict(
-            chrome=browser.version, mail=False, accounts=len(pages), model=model.calls[0]["model"],
+            chrome=browser.version, mail=False, accounts=len(contexts), model=model.calls[0]["model"],
             modelCalls=len(model.calls), documents=docs, transfers=transfers, reuploads=len(uploads),
             manualEdit=MARK.strip(),
         ), ensure_ascii=False, indent=2) + "\n")
 
     with patch.object(collection_weekly, "today", today), patch.object(collection, "today", today):
         try:
-            for step, name in enumerate(NAMES):
-                page = _member(browser, host, code, name, f"revision{step}@example.org", enter=False,
+            for step, stage in enumerate(stages):
+                page = _member(browser, host, code, stage.name, f"revision{step}@example.org", enter=False,
                                login_form=out / "00-login.png" if not step else None)
-                pages.append(page)
+                # Keep the authenticated context, not five rendered editors.
+                # A new tab also checks that delivery and drafts survive closing it.
+                contexts.append(page.context)
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 if step:
-                    links[step-1] = _prepare(page, host, step, form)
+                    links[step-1] = _prepare(page, host, step, form, stages=stages)
                 else:
                     btn(page, "업무공간").click()
                     folder(page, "대중교통", {BASE: prior, "교통시설 운영회의.hwpx": memo})
-                    page.goto("about:blank")
-                page.on("filechooser", lambda _: uploads.append(True))
-            assert len(set(links.values())) == 3 and not model.calls
-            print("PASS four members, three links, no mail", flush=True)
+                page.context.on("page", observe)
+                page.close()
+            assert len(set(links.values())) == len(stages)-1 and not model.calls
+            print("PASS", len(stages), "members, unique links, no mail", flush=True)
 
-            for step, label in enumerate(STEPS):
-                page = pages[step]
+            for step, stage in enumerate(stages):
+                label = stage.level
+                page = contexts[step].new_page()
                 page.goto(host + "/")
                 approved = [before[-1]] if step else [prior, memo]
                 result, _ = _compose(page, step, model, approved, out)
-                if step == 1:
+                early_edit = step == 1 and not office
+                if early_edit:
                     original = download(page, result, "department-original", "80명")
                     result = _edit_department(page, result, out)
                 key = label + "-before"
                 raw = download(page, result, key, "80명")
                 before.append(raw)
-                if step == 1:
+                if early_edit:
                     assert _lines(original) == [line.replace(MARK, "") for line in _lines(raw)]
                     assert sum(MARK in line for line in _lines(raw)) == 1
                 if step in links:
-                    _submit(page, result, site, step, links[step], [], out, repeat=True, edition=2 if step == 1 else 1)
+                    _submit(page, result, site, step, links[step], [], out, repeat=True,
+                            edition=2 if early_edit else 1, stages=stages)
                     transfers[label] = [docs[key]["sha256"]]
-                    assert _sent(site, step) == transfers[label]
-                if step != 1:
+                    assert _sent(site, step, stages=stages) == transfers[label]
+                if not early_edit:
                     _open(page, result, out, key, count="80명")
                 assert len(model.calls) == step+1 and not uploads
-                page.goto("about:blank")
+                page.close()
                 print("PASS", label, "reviewed 80-person plan downloaded and opened", flush=True)
                 save()
 
             links.clear()
-            for page in pages[1:]:
+            for context in contexts[1:]:
+                page = context.new_page()
                 row = _manage(_tasks(page, host), "연결 허용")
                 expect(row).to_contain_text("연결됨")
-                page.goto("about:blank")
+                page.close()
 
-            for step, label in enumerate(STEPS):
-                page = pages[step]
+            # In the five-step flow the manager edits after the agency has its plan.
+            # Keep this private save distinct from the 80-person receipt held by the bureau.
+            saved = list(before)
+            if office:
+                page = contexts[1].new_page()
+                page.goto(host + "/")
+                result = _edit_department(page, _reopen(page, 1), out)
+                expect(result.locator(".weekly-saved-text")).to_contain_text(MARK.strip())
+                saved[1] = download(page, result, "department-edited", "80명")
+                edited = _lines(saved[1])
+                assert _lines(before[1]) == [line.replace(MARK, "") for line in edited]
+                assert sum(MARK in line for line in edited) == 1
+                assert _sent(site, 1, stages=stages) == transfers[stages[1].level]
+                assert len(model.calls) == len(stages)
+                page.screenshot(path=out / "department-edited.png")
+                page.close()
+                print("PASS local edit after agency draft shown in saved preview, original receipt untouched", flush=True)
+
+            for step, stage in enumerate(stages):
+                label = stage.level
+                page = contexts[step].new_page()
                 key = label + "-after"
                 if step:
                     result = _review(page, host, step, out, model, before[step-1], after[step-1])
@@ -282,36 +389,48 @@ def verify_revision(browser, host, code, site, out):
                     page.screenshot(path=out / "personal-after-onedit.png")
                     assert _sent(site, step) == transfers[label]
                     result = _reopen(page, step)
+                    expect(result.locator(".weekly-saved-text")).to_contain_text("90명")
                 raw = download(page, result, key, "90명")
                 after.append(raw)
-                assert _lines(raw) == [line.replace("80명", "90명") for line in _lines(before[step])]
+                assert _lines(raw) == [line.replace("80명", "90명") for line in _lines(saved[step])]
                 if step == 1:
                     assert any(MARK in line for line in _lines(raw))
-                if step < 3:
+                if step < len(stages)-1:
                     # Neither looking up the change nor saving the new HWPX submits it.
-                    assert _sent(site, step) == transfers[label]
+                    assert _sent(site, step, stages=stages) == transfers[label]
+                    if office and label == "bureau":
+                        expect(btn(result, "실에 제출")).to_be_visible()
+                        expect(btn(result, "기관에 제출")).not_to_be_visible()
                     _submit(page, result, site, step, None, transfers[label], out, repeat=True,
-                            edition=1 if step else 2)
+                            edition=1 if step else 2, stages=stages)
                     transfers[label].append(docs[key]["sha256"])
-                    assert _sent(site, step) == transfers[label]
+                    assert _sent(site, step, stages=stages) == transfers[label]
                 if step:
                     _open(page, result, out, key, count="90명")
                     if step == 1:
                         _rendered(page.frame_locator('iframe[title="온편집"]'), MARK)
-                assert len(model.calls) == len(STEPS)+step and not uploads
-                page.goto("about:blank")
+                assert len(model.calls) == len(stages)+step and not uploads
+                page.close()
                 print("PASS", label, "only headcount changed, exact reviewed bytes verified", flush=True)
                 save()
+                if office and step == 0:
+                    _waiting(contexts, host, stages, out)
 
-            for step in (1, 2, 3):
-                page = pages[step]
-                page.goto(host + "/")
-                _kept_previous(page, step, out, bridge, before[step])
-                page.goto("about:blank")
-            assert not uploads and len(model.calls) == 7
-            print("PASS all prior upper plans re-downloaded unchanged, seven model calls, no uploads", flush=True)
-            _conflict(pages, host, site, model, bridge, out / "conflict", after[2], transfers["bureau"])
+            for step in range(1, len(stages)):
+                page = contexts[step].new_page()
+                managed = _tasks(page, host).locator('.weekly-task[data-kind="manage"]')
+                expect(managed).to_contain_text("1/1")
+                expect(managed.locator(".weekly-downstream")).to_have_count(0)
+                expect(managed).not_to_contain_text("자료 변경")
+                page.reload()
+                _kept_previous(page, stages[step], out, bridge, saved[step])
+                page.close()
+            assert not uploads and len(model.calls) == 2 * len(stages) - 1
+            print("PASS all prior upper plans re-downloaded unchanged, no pending changes, no uploads", flush=True)
+            _conflict(contexts, host, site, model, bridge, out / "conflict", after[-2], transfers[stages[-2].level])
+            if office:
+                _shared_revision(contexts[1].new_page(), host, site, out)
             assert not uploads
         finally:
-            for page in pages:
-                page.context.close()
+            for context in contexts:
+                context.close()

@@ -383,6 +383,7 @@ def _apply(store, bridge, user, body):
     require(accept.isdisjoint(keep) and len(accept) == len(body.accept) and len(keep) == len(body.keep))
     require(accept | keep == {c["id"] for c in preview["changes"]})
     require(keep <= {c["id"] for c in preview["changes"] if c["conflict"]})
+    require({c["id"] for c in preview["changes"] if c.get("unplaced")} <= keep)
     patches = {anchors[c["id"]]: c["after"] for c in preview["changes"]
                if c["id"] in anchors and c["id"] in accept}
     packet = snap.packet

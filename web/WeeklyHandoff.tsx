@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from "react";
+import {useEffect,useRef,useState,type ReactNode} from "react";
 import {Icon,Modal} from "./ui";
 import type {Doc} from "./chatTypes";
 import {HandoffError,request} from "./Teams";
@@ -13,9 +13,11 @@ type Level=keyof typeof destinations;
 export const targetsByPlan:Record<NonNullable<Doc["weeklyPlan"]>,Level[]>={
   personal:["department"],department:["bureau"],bureau:["office","agency"],office:["agency"],agency:[]
 };
-type Destination={id:string;title:string;name:string;manager:string;level:Level;deadline:string};
+type Delivery={number:number;time:number;same:boolean;state?:"review"|"applied"|"replaced"};
+type Destination={id:string;title:string;name:string;manager:string;level:Level;deadline:string;delivery?:Delivery};
+type Directory={number?:number;items:Destination[];delivery?:Delivery;error?:string};
 type Receipt={
-  route?:"pending"|"active";
+  route?:"pending"|"active";delivery?:Delivery;
   title:string;name:string;manager:string;deadline:string;start:string;end:string;level:Level;
   file:string;number:number;version:string;previous:boolean;issues:Issue[];
   same:boolean;sent:boolean;review:boolean;time?:number;
@@ -30,7 +32,7 @@ const reasons:Record<string,string>={
   weekly_handoff_level:"이 링크에는 이 단계의 계획을 제출할 수 없습니다. 상위 담당자의 작성 링크를 확인하세요.",
   weekly_handoff_source:"내가 작성한 개인·과·국·실 주간계획에서 제출할 수 있습니다.",
   weekly_handoff_changed:"저장본이나 제출 상태가 바뀌었습니다. 목록에서 최신 저장본을 다시 열어 주세요.",
-  weekly_handoff_stale:"작성 자료가 바뀌었습니다. 최신 자료로 계획을 다시 작성해 주세요.",
+  weekly_handoff_stale:"작성 자료가 바뀌었습니다. 주간업무보고에서 변경 내용을 확인한 뒤 제출하세요.",
   weekly_handoff_material:"저장한 한글 문서를 읽을 수 없습니다. 온편집에서 다시 확인하세요.",
   limited:"시도 횟수가 많습니다. 잠시 후 다시 확인하세요."
 };
@@ -44,15 +46,92 @@ function invitation(value:string){
   }catch{/* Incomplete pasted URL. */}
 }
 
-type Props=Pick<Controls,"client"|"lock"|"busy">&{
-  plan:Pick<Plan,"source"|"edited">;next:Level;fileLabel?:string;
-};
-
-export function WeeklyHandoff(props:Props){
-  return <HandoffForm key={props.plan.source+props.next} {...props}/>;
+function problem(e:unknown,fallback:string){
+  const code=e instanceof HandoffError?e.code:"";
+  return Object.hasOwn(reasons,code)?reasons[code]:fallback;
 }
 
-function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
+function deliveryNote(sent:Delivery,current?:number){
+  const prior="내 제출본 v"+sent.number+" ("+stamp(sent.time)+")";
+  const saved=current?" · 현재 저장본 v"+current:"";
+  if(sent.state==="replaced")return prior+saved+" · 다른 판본이 접수됐습니다. 총괄자에게 확인하세요.";
+  if(sent.state==="review")return prior+saved+" · 보완 후 수정 제출하세요.";
+  if(!sent.same)return prior+saved+" · 저장본이 다릅니다. 변경 내용을 보내려면 수정 제출하세요.";
+  return prior+saved+" · "+(sent.state==="applied"?"반영 중":"같은 내용으로 제출한 기록이 있습니다.");
+}
+
+type ActionProps=Pick<Controls,"client"|"lock"|"busy">&{
+  plan:Pick<Plan,"source"|"edited">;level?:Doc["weeklyPlan"];preferredRoute?:string;children?:ReactNode;
+};
+type Props=Pick<ActionProps,"plan"|"client"|"lock"|"busy">&{
+  next:Level;fileLabel?:string;items:Destination[];preferredRoute?:string;sent:()=>void;
+};
+
+export function PlanHandoff(props:ActionProps){
+  return <HandoffActions key={props.plan.source} {...props}/>;
+}
+
+function HandoffActions({plan,level,preferredRoute,children,client,lock,busy,editor}:ActionProps&{
+  editor?:{file:string;disabled:boolean};
+}){
+  const choices=level&&targetsByPlan[level];
+  const [next,show]=useState<Level>();
+  const [more,expand]=useState(false);
+  const [directory,list]=useState<Directory>();
+  const [revision,refresh]=useState(0);
+  useEffect(()=>{
+    if(!choices?.length)return;
+    let active=true;
+    request(client,"/weekly/destinations?source="+encodeURIComponent(plan.source))
+      .then((data:Directory)=>{if(active)list(data);})
+      .catch(e=>{if(active)list({items:[],error:problem(e,"연결한 제출처를 확인하지 못했습니다. 전용 작성 링크를 사용할 수 있습니다.")});});
+    return ()=>{active=false;};
+  },[client,plan.source,choices,revision]);
+  if(!choices?.length)return editor?null:<div className="weekly-line">{children}</div>;
+  // Never substitute a different recipient for a revoked assignment. A
+  // one-time delivery can provide a receipt, never a reusable destination.
+  const items=directory?.items??[];
+  const selected=preferredRoute?items.find(r=>r.id===preferredRoute):items.length===1?items[0]:undefined;
+  const delivery=selected?.delivery??directory?.delivery;
+  const note=directory?.error||(preferredRoute&&!selected?"요청받은 제출처를 다시 확인하세요.":"");
+  const actionHint=selected?"제출 전에 받는 곳과 저장본을 확인하세요.":choices.length>1?
+    "요청을 보낸 실 또는 기관을 선택하고 제출처를 확인하세요.":"‘"+destinations[choices[0]]+"에 제출’에서 먼저 제출처를 확인하세요.";
+  const buttons=<>
+    {choices.filter(target=>!selected||more||selected.level===target).map(target=>
+      <button type="button" key={target} className={editor?"use-selection":"secondary"} aria-expanded={next===target}
+        disabled={!directory||busy||editor?.disabled}
+        title={editor?.disabled?"변경한 내용을 저장한 뒤 제출하세요.":selected?.level===target?selected.title:undefined}
+        onClick={()=>show(next===target?undefined:target)}>
+        {!editor&&<Icon name="send" size={17}/>}{destinations[target]}에 제출
+      </button>)}
+    {selected&&choices.length>1&&!more&&<button type="button" className={editor?"use-selection":"collection-more"}
+      disabled={busy||editor?.disabled} onClick={()=>expand(true)}>다른 제출처</button>}
+  </>;
+  const form=next&&directory&&<HandoffForm key={next} client={client} plan={plan} next={next} busy={busy||!!editor?.disabled} lock={lock}
+    items={items} preferredRoute={preferredRoute} sent={()=>refresh(n=>n+1)} fileLabel={editor?.file}/>;
+  if(editor)return <>
+    {buttons}
+    {next&&<Modal title={destinations[next]+"에 제출"} close={()=>{if(!busy)show(undefined);}}>
+      <div className="panel-body weekly-reports weekly-plan editor-handoff">
+        {note&&<small>{note}</small>}
+        {form}
+      </div>
+    </Modal>}
+  </>;
+  return <>
+    {selected&&!next&&<small><b>{destinations[selected.level]}에 제출 · {selected.title} · {selected.name}</b> · 총괄 {selected.manager} · {selected.deadline}까지</small>}
+    <div className="weekly-line">{children}{buttons}</div>
+    {!next&&<small className="personal-send-note plan-delivery-note">
+      {!directory?"이번 주 제출처를 확인하고 있습니다…":<>
+        {note&&<b>{note} </b>}
+        {delivery?deliveryNote(delivery,directory.number):!note&&"저장만으로는 제출되지 않습니다. "+actionHint}
+      </>}
+    </small>}
+    {form}
+  </>;
+}
+
+function HandoffForm({plan,next,client,lock,busy,fileLabel,items,preferredRoute,sent}:Props){
   const [link,setLink]=useState("");
   const [password,setPassword]=useState("");
   const [protectedLink,protect]=useState(false);
@@ -61,7 +140,8 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
   const pending=useRef(false);
   const label=destinations[next];
 
-  const [routes,list]=useState<Destination[]>();
+  const [routes]=useState(()=>items.filter(item=>item.level===next));
+  const [ready,setReady]=useState(false);
   const [manual,paste]=useState(false);
   const [remember,keep]=useState(true);
   const [route,select]=useState("");
@@ -69,44 +149,33 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
   const box=useRef<HTMLFieldSetElement>(null);
   const source=plan.source;
   useEffect(()=>{
-    if(routes)box.current?.scrollIntoView({block:"nearest"});
-  },[routes,preview,protectedLink,error]);
-
-  function problem(e:unknown,fallback:string){
-    const code=e instanceof HandoffError?e.code:"";
-    return Object.hasOwn(reasons,code)?reasons[code]:fallback;
-  }
+    if(ready)box.current?.scrollIntoView({block:"nearest"});
+  },[ready,preview,protectedLink,error]);
 
   useEffect(()=>{
     let active=true;
     async function discover(){
-      // Never send a file while looking up this week's request. The confirmation
-      // still binds this exact saved edition to the manager's current round.
-      let options:Destination[]=[];
+      const choice=preferredRoute?routes.find(r=>r.id===preferredRoute):routes.length===1?routes[0]:undefined;
+      if(!choice){setReady(true);return;}
       try{
-        const data:{items:Destination[]}=await request(client,"/weekly/destinations?source="+encodeURIComponent(source));
+        // A preview revalidates permissions and never confirms a delivery.
+        const item:Receipt=await request(client,"/weekly/handoff","POST",{source,route:choice.id,level:next});
         if(!active)return;
-        options=data.items.filter(item=>item.level===next);
-        if(options.length===1){
-          const id=options[0].id;
-          const item:Receipt=await request(client,"/weekly/handoff","POST",{source,route:id,level:next});
-          if(!active)return;
-          if(item.level!==next){fail(reasons.weekly_handoff_level);return;}
-          select(id);setPreview(item);
-        }
+        if(item.level!==next){fail(reasons.weekly_handoff_level);return;}
+        select(choice.id);setPreview(item);
       }catch(e){
         if(!active)return;
-        if(options.length===1&&e instanceof HandoffError&&e.code==="weekly_handoff_password"){
-          select(options[0].id);protect(true);return;
+        if(e instanceof HandoffError&&e.code==="weekly_handoff_password"){
+          select(choice.id);protect(true);return;
         }
         fail(problem(e,"연결한 제출처를 확인하지 못했습니다. 이번 주 전용 작성 링크를 사용할 수 있습니다."));
       }finally{
-        if(active)list(options);
+        if(active)setReady(true);
       }
     }
     void discover();
     return ()=>{active=false;};
-  },[client,source,next]);
+  },[client,source,next,routes,preferredRoute]);
 
   function change(toLink:boolean){
     setLink("");setPassword("");protect(false);select("");
@@ -127,7 +196,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
       });
       if(result.level!==next){setPreview(undefined);fail(reasons.weekly_handoff_level);return;}
       select(destination);setPreview(result);
-      if(result.sent){setLink("");setPassword("");}
+      if(result.sent){setLink("");setPassword("");sent();}
     }catch(e){
       setPreview(undefined);
       if(e instanceof HandoffError&&e.code==="weekly_handoff_password"){
@@ -144,12 +213,13 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
   const protectedRoute=protectedLink&&routes?.find(item=>item.id===route);
   const inputRoute=protectedRoute?route:"";
   return <fieldset ref={box} className="plan-handoff" disabled={busy||!!checking} aria-label={label+"에 제출"}>
-    {!routes?<small role="status">이번 주 제출처를 확인하고 있습니다…</small>:!preview?<div>
+    {!ready?<small role="status">이번 주 제출처를 확인하고 있습니다…</small>:!preview?<div>
       {fileLabel&&<p>{fileLabel}</p>}
       {!!routes.length&&!manual&&!protectedRoute?<div className="plan-routes">
         <b>이번 주 제출처 선택</b>
         {routes.map(item=><button type="button" className="secondary" key={item.id} onClick={()=>void send(item.id)}>
           {item.title} · {item.name}<small>총괄 {item.manager} · {item.deadline}까지</small>
+          {item.delivery&&<small>{deliveryNote(item.delivery)}</small>}
         </button>)}
         <button type="button" className="collection-more" onClick={()=>change(true)}>다른 작성 링크 사용</button>
       </div>:<>
@@ -180,6 +250,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
         <small>총괄 {preview.manager} · 제출 기한 {preview.deadline}</small>
         <small>계획 기간 {preview.start} ~ {preview.end}</small>
         <div><Icon name="file" size={16}/>{preview.file} · v{preview.number}</div>
+        {!preview.sent&&preview.delivery&&<small className="plan-delivery-note">{deliveryNote(preview.delivery,preview.number)}</small>}
       </div>
       {!!preview.issues.length&&<><b>보완 필요</b><Issues items={preview.issues}/></>}
       {preview.sent?<div role="status" className="handoff-receipt" data-review={preview.review}>
@@ -216,20 +287,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
 }
 
 export function EditorHandoff({doc,client,disabled}:{doc:Doc;client:Controls["client"];disabled:boolean}){
-  const [next,show]=useState<Level>();
   const [busy,lock]=useState(false);
-  const choices=doc.weeklyPlan&&targetsByPlan[doc.weeklyPlan];
-  if(!choices?.length)return null;
-  return <>
-    {choices.map(target=><button type="button" key={target} className="use-selection" disabled={disabled}
-      title={disabled?"변경한 내용을 저장한 뒤 제출하세요.":undefined} onClick={()=>show(target)}>
-      {destinations[target]}에 제출
-    </button>)}
-    {next&&<Modal title={destinations[next]+"에 제출"} close={()=>{if(!busy)show(undefined);}}>
-      <div className="panel-body weekly-reports weekly-plan editor-handoff">
-        <WeeklyHandoff client={client} fileLabel={doc.name+" · v"+doc.version} plan={{source:doc.id,edited:doc.series!==doc.id}}
-          next={next} busy={busy} lock={lock}/>
-      </div>
-    </Modal>}
-  </>;
+  return <HandoffActions client={client} plan={{source:doc.id,edited:doc.series!==doc.id}} level={doc.weeklyPlan}
+    busy={busy} lock={lock} editor={{file:doc.name+" · v"+doc.version,disabled}}/>;
 }

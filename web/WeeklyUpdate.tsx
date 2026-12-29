@@ -5,7 +5,9 @@ import type {Draft,PlanLevel} from "./DepartmentPlan";
 import {period,Quotes,type Controls,type Plan} from "./WeeklyPlan";
 
 export type Revision={previous:string[];current:string[];blocked?:string;prepared?:Preview&{requestId:string}};
-type Change={id:string;before:string;after:string;conflict:boolean;evidence:Plan["tasks"][number]["evidence"]};
+type Change={id:string;before:string;after:string;conflict:boolean;evidence:Plan["tasks"][number]["evidence"];
+  unplaced?:boolean;partial?:string};
+type Choice="keep"|"partial"|"accept";
 export type Preview={key:string;changes:Change[];notices:string[];files?:number;questions?:Plan["questions"];merged?:Plan["questions"]};
 type Props=Controls&{
   job:string;level:PlanLevel;label:string;model:string;version:string;draft:Draft;revision:Revision;
@@ -26,27 +28,35 @@ function sentence(text:string,other:string){
   return <>{a.slice(0,i).join("")}<mark>{a.slice(i,end).join("")}</mark>{a.slice(end).join("")}</>;
 }
 
-function Item({change,choice,choose}:{change:Change;choice?:boolean;choose:(value:boolean)=>void}){
-  const {id,before,after,conflict,evidence}=change;
+function Item({change,choice,choose}:{change:Change;choice?:Choice;choose:(value?:Choice)=>void}){
+  const {id,before,after,conflict,evidence,unplaced,partial}=change;
   return <div className="weekly-update-item">
-    {conflict&&<b>직접 수정한 문장과 겹칩니다. 반영할 문장을 선택하세요.</b>}
-    {before&&<div className="update-sentence"><small>저장본</small><span>{sentence(before,after)}</span></div>}
+    {unplaced?<b>저장본에서 이 문장의 위치를 특정할 수 없어 그대로 둡니다.</b>:
+      conflict&&<b>직접 수정한 문장과 겹칩니다. 반영할 문장을 선택하세요.</b>}
+    {before&&<div className="update-sentence"><small>{unplaced?"기존 초안":"저장본"}</small><span>{sentence(before,after)}</span></div>}
     <div className="update-sentence"><small>{before?"변경안":"새 업무"}</small><span style={{whiteSpace:"pre-line"}}>
       {before?(after?sentence(after,before):"문장 삭제"):after}</span></div>
+    {partial&&<div className="update-sentence"><small>부분 반영</small><span>{sentence(partial,before)}</span></div>}
     <Quotes list={evidence}/>
-    {conflict&&<div className="update-choice">
-      <label><input type="radio" name={id} checked={choice===false} onChange={()=>choose(false)}/>내 문장 유지</label>
-      <label><input type="radio" name={id} checked={choice===true} onChange={()=>choose(true)}/>변경안 반영</label>
+    {unplaced?<div className="update-choice">
+      <label><input type="checkbox" checked={choice==="keep"} onChange={e=>choose(e.target.checked?"keep":undefined)}/>
+        저장본 유지 · 필요하면 온편집에서 직접 수정</label>
+    </div>:conflict&&<div className="update-choice">
+      <label><input type="radio" name={id} checked={choice==="keep"} onChange={()=>choose("keep")}/>내 문장 유지</label>
+      {partial&&<label><input type="radio" name={id} checked={choice==="partial"} onChange={()=>choose("partial")}/>
+        겹치지 않는 변경만 부분 반영</label>}
+      <label><input type="radio" name={id} checked={choice==="accept"} onChange={()=>choose("accept")}/>변경안 반영</label>
     </div>}
   </div>;
 }
 
 function useReview(preview?:Preview, department=false){
-  const [choices,pick]=useState(new Map<string,boolean>());
+  const [choices,pick]=useState(new Map<string,Choice>());
   const changes=preview?.changes??[];
   const conflicts=changes.filter(c=>c.conflict&&!choices.has(c.id)).length;
-  const accept=changes.filter(c=>!c.conflict||choices.get(c.id)).map(c=>c.id);
-  const keep=changes.filter(c=>c.conflict&&choices.get(c.id)===false).map(c=>c.id);
+  const accept=changes.filter(c=>!c.conflict||choices.get(c.id)==="accept"||choices.get(c.id)==="partial").map(c=>c.id);
+  const keep=changes.filter(c=>c.conflict&&choices.get(c.id)==="keep").map(c=>c.id);
+  const partial=changes.filter(c=>choices.get(c.id)==="partial").map(c=>c.id);
   const additions=changes.filter(c=>!c.before).length;
   const summary=[additions?"새 업무 "+additions+"건":"",changes.length>additions?
     "변경할 문장 "+(changes.length-additions)+"개":""].filter(Boolean).join(" · ");
@@ -54,7 +64,11 @@ function useReview(preview?:Preview, department=false){
     <h4>{summary||(preview.notices.length||preview.questions?.length?
       "원문 확인이 필요합니다.":"이 계획에서 바꿀 문장이 없습니다.")}</h4>
     {changes.map(change=><Item key={change.id} change={change} choice={choices.get(change.id)}
-      choose={value=>pick(new Map(choices).set(change.id,value))}/>)}
+      choose={value=>{
+        const next=new Map(choices);
+        if(value)next.set(change.id,value);else next.delete(change.id);
+        pick(next);
+      }}/>)}
     {!!preview.merged?.length&&<section className="plan-review">
       <b>중복 통합 {preview.merged.length}건</b>
       {preview.merged.map((item,i)=><div key={i}><p>{item.text}</p><Quotes list={item.evidence}/></div>)}
@@ -68,7 +82,7 @@ function useReview(preview?:Preview, department=false){
       {preview.notices.map((note,i)=><p key={i}>{note}</p>)}
     </section>}
   </>;
-  return {details,changes,conflicts,accept,keep};
+  return {details,changes,conflicts,accept,keep,partial};
 }
 
 export function PersonalUpdate({client,busy,lock,workspace,base,preview,saved}:Pick<Controls,"client"|"busy"|"lock">&{
@@ -110,14 +124,14 @@ export function WeeklyUpdate({client,job,level,label,model,version,draft,revisio
   const requestId=useRef(revision.prepared?.requestId??"");
   const pending=useRef(false);
   const {previous,current,blocked}=revision;
-  const {details,changes,conflicts,accept,keep}=useReview(preview,true);
+  const {details,changes,conflicts,accept,keep,partial}=useReview(preview,true);
   async function proceed(){
     if(unavailable||pending.current||busy||!model||blocked||!consent||conflicts)return;
     pending.current=true;lock(true);fail("");
     const body={job,level,version,base:draft.source,model,fullText:true,requestId:requestId.current||=crypto.randomUUID()};
     try{
       if(preview){
-        const item:Draft=await request(client,path+"/apply","POST",{...body,key:preview.key,accept,keep});
+        const item:Draft=await request(client,path+"/apply","POST",{...body,key:preview.key,accept,keep,partial});
         saved(item);
       }else{
         const result:Preview=await request(client,path,"POST",body);

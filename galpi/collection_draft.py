@@ -1,4 +1,4 @@
-"""Explicit handoff from an immutable mail original to the existing live document."""
+"""Explicit handoff from an immutable submitted original to the existing live document."""
 
 import asyncio
 
@@ -17,7 +17,9 @@ async def continue_writing(app, user, job, target, change, login):
         item = db.execute(
             """SELECT t.*,s.hash,h.source FROM hwpx_targets t JOIN hwpx_submissions h ON h.target=t.id
                JOIN sources s ON s.id=h.source WHERE t.id=? AND t.collection=? AND h.id=?
-               AND EXISTS(SELECT 1 FROM collection_mail_items i WHERE i.submission=h.id)""",
+               AND ((h.channel='weekly' AND h.id=t.applied AND EXISTS(
+                     SELECT 1 FROM weekly_rounds w WHERE w.job=t.collection))
+                    OR EXISTS(SELECT 1 FROM collection_mail_items i WHERE i.submission=h.id))""",
             (target, job, change.id),
         ).fetchone()
         require(item)

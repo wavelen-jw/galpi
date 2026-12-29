@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
-import {WeeklyHandoff,destinations,targetsByPlan} from "./WeeklyHandoff";
+import {PlanHandoff,destinations} from "./WeeklyHandoff";
 import {UnavailableSchedule,WeeklySchedule,type Schedule} from "./WeeklySchedule";
 import {PersonalUpdate,type Preview} from "./WeeklyUpdate";
 import "./weeklyPlan.css";
@@ -22,7 +22,7 @@ export type PlanActions={
   edit?:(plan:Plan)=>Promise<void>;download:(doc:{id:string;name:string})=>Promise<void>;
   library:(space?:string,level?:import("./DepartmentPlan").PlanLevel)=>void;
 };
-export type Controls={client:TeamClient;actions:PlanActions;busy:boolean;lock:(b:boolean)=>void;refresh:()=>void};
+export type Controls={preferredRoute?:string;client:TeamClient;actions:PlanActions;busy:boolean;lock:(b:boolean)=>void;refresh:()=>void};
 
 const path="/weekly/plan";
 export const period=({start,end}:Pick<Plan,"start"|"end">)=>start+" (월) ~ "+end+" (일)";
@@ -243,14 +243,36 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved,setu
   </>;
 }
 
+export function WaitingForChanges({names}:{names?:string[]}){
+  if(!names?.length)return null;
+  return <div className="weekly-downstream" role="status">
+    <b>하위 부서 변경 검토 중 · {names.join(", ")}</b>
+    <small>현재 제출본을 유지합니다. 수정본이 도착하면 바뀐 내용을 확인하세요.</small>
+  </div>;
+}
+
+function SavedText({client,source}:{client:TeamClient;source:string}){
+  const [lines,show]=useState<string[]>();
+  useEffect(()=>{
+    let active=true;
+    request(client,path+"/"+source+"/text").then(data=>{if(active)show(data.paragraphs);})
+      .catch(()=>{if(active)show([]);});
+    return ()=>{active=false;};
+  },[client,source]);
+  return <div className="weekly-saved-text">
+    <h4>내가 저장한 한글 문서</h4>
+    {!lines?<small role="status">저장한 내용을 불러오고 있습니다…</small>:
+      lines.length?lines.map((text,i)=><p key={i}>{text}</p>):
+        <small>본문을 표시할 수 없습니다. 온편집에서 저장한 문서를 확인하세요.</small>}
+  </div>;
+}
+
 export function PlanResult({plan,actions,department,reviewChanges,applied,...controls}:Controls&{
   reviewChanges?:()=>void;applied?:(item:Plan)=>void;
-  plan:Plan;department?:{level:keyof typeof destinations;unit:string;names:string[];changed:string[];current:boolean}
+  plan:Plan;department?:{level:keyof typeof destinations;unit:string;names:string[];changed:string[];current:boolean;downstream?:string[]}
 }){
   const [saving,save]=useState(false);
-  const [handoff,expand]=useState<keyof typeof destinations>();
   const {busy}=controls;
-  const choices=department?.current===false?[]:targetsByPlan[department?.level??"personal"];
   const [error,fail]=useState("");
   async function download(){
     fail("");save(true);
@@ -284,6 +306,7 @@ export function PlanResult({plan,actions,department,reviewChanges,applied,...con
     </div>}
     {scan&&plan.update&&applied&&<PersonalUpdate key={plan.update.key} {...controls} preview={plan.update}
       workspace={scan.workspace} base={plan.source} saved={applied}/>}
+    <WaitingForChanges names={department?.downstream}/>
     {department&&!department.current&&<div className="collection-notice" role="status">
       <b>{department.changed.length?"자료 변경 · 이전 자료로 작성한 문서입니다.":"이전 주간계획입니다."}</b>
       {!!department.changed.length&&<small>{department.unit&&"변경된 "+department.unit+"별 자료 · "}{department.changed.join(", ")}</small>}
@@ -293,26 +316,21 @@ export function PlanResult({plan,actions,department,reviewChanges,applied,...con
     <div className="plan-document">
       <div><Icon name="file"/><b>{plan.name}</b></div>
       <small>{stamp(plan.time)} · {department?"자료 "+department.names.length+"개":plan.template?"지난주 계획 서식":"기본 서식"} · 내 문서로 저장</small>
-      <div className="weekly-line">
+      <PlanHandoff plan={plan} level={department?.current===false?undefined:department?.level??"personal"} {...controls}>
         {actions.edit&&<button type="button" className="primary" disabled={busy} onClick={()=>void actions.edit?.(plan)}>
           <Icon name="editor" size={17}/>온편집에서 열기</button>}
-        {choices.map(target=><button key={target} type="button" className="secondary" aria-expanded={handoff===target} disabled={busy}
-          onClick={()=>expand(handoff===target?undefined:target)}><Icon name="send" size={17}/>{destinations[target]}에 제출</button>)}
         <button type="button" className="secondary" disabled={busy||saving} onClick={()=>void download()}>
           <Icon name="download" size={17}/>HWPX 다운로드</button>
-      </div>
-      {!!choices.length&&!handoff&&<small className="personal-send-note">저장만으로는 제출되지 않습니다. {choices.length>1?
-        "요청을 보낸 실 또는 기관을 선택하고 제출처를 확인하세요.":"‘"+destinations[choices[0]]+"에 제출’에서 먼저 제출처를 확인하세요."}</small>}
-      {handoff&&choices.includes(handoff)&&<WeeklyHandoff plan={plan} next={handoff} {...controls}/>}
+      </PlanHandoff>
     </div>
     {error&&<div role="alert">{error}</div>}
     {department&&<details>
       <summary>작성에 쓴 {department.unit&&department.unit+"별 "}자료 {department.names.length}개</summary>
       <small>{department.names.join(", ")}</small>
     </details>}
-    {plan.edited&&<p>{!plan.revised&&"아래 내용은 AI가 처음 작성한 초안입니다. "}직접 수정한 내용은 저장한 한글 파일에서 확인하세요.</p>}
+    {plan.edited&&<SavedText key={plan.source} client={controls.client} source={plan.source}/>}
     <PlanQuestions questions={plan.update?.questions??plan.questions}/>
-    {plan.revised&&plan.edited?<details><summary>AI 변경안과 작성 근거 보기</summary>{outline}</details>:outline}
+    {plan.edited?<details><summary>{plan.revised?"AI 변경안과 작성 근거 보기":"처음 작성한 초안과 근거 보기"}</summary>{outline}</details>:outline}
   </section>;
 }
 

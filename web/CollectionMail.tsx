@@ -260,22 +260,25 @@ function CandidateRow({item,board,busy,act,preview}:MailActions & {item:Candidat
 export function MailDraft({target,submission,busy,act,preview,live,close}:Pick<MailActions,"busy"|"act"|"preview"> & {
   target:Target;submission:Submission;live:()=>void;close:()=>void;
 }){
+  const weekly=submission.channels.includes("weekly");
+  const original=weekly?"주간계획 원문":"메일 원문";
   const [error,fail]=useState("");
   async function apply(){
     fail("");
     try{
       await act("/"+target.id+"/draft",{id:submission.id,base:target.draft,previous:target.applied,stamp:target.stamp});
       close();
-    }catch{fail("작성본이나 반영본이 변경되었거나 공동편집을 저장하지 못했습니다. 동기화한 뒤 이 창을 닫고 ‘작성본으로 보완’을 다시 여세요.");}
+    }catch{fail("작성본이나 반영본이 변경되었거나 공동편집을 저장하지 못했습니다. 동기화한 뒤 이 창을 닫고 다시 시도하세요.");}
   }
-  return <Modal title="메일 제출본으로 보완" variant="collection collection-mail-draft" close={()=>{if(!busy)close();}}>
+  return <Modal title={weekly?"제출받은 주간계획 수정":"메일 제출본으로 보완"} variant="collection collection-mail-draft" close={()=>{if(!busy)close();}}>
     <div className="panel-body">
-      <h3>{target.name} · {stamp(submission.mailTime??submission.time)} 메일 발송</h3>
-      <p>메일 원문을 같은 링크의 새 작성본으로 사용합니다. 기존 판본은 보존하고, 수정 제출하기 전까지 현재 반영본을 유지합니다.</p>
+      <h3>{target.name} · {stamp(submission.mailTime??submission.time)}{weekly?" 제출":" 메일 발송"}</h3>
+      {weekly&&<p><b>같은 작성 링크로 참여한 사람도 수정 내용을 볼 수 있습니다.</b> 혼자 검토할 내용은 취합한 주간계획에서 고치세요.</p>}
+      <p>{original}을 같은 링크의 새 작성본으로 사용합니다. 기존 판본은 보존하고, 수정 제출하기 전까지 현재 반영본을 유지합니다.</p>
       <div className="collection-mail-actions">
         <button className="secondary" onClick={()=>preview({
-          ...submitted(target,submission),title:target.name+" · 메일 원문",time:submission.mailTime??submission.time
-        })}>메일 원문 열기</button>
+          ...submitted(target,submission),title:target.name+" · "+original,time:submission.mailTime??submission.time
+        })}>{original} 열기</button>
         {target.draft&&<button className="secondary" onClick={()=>preview({source:target.draft!,
           title:target.name+" · 작성본 마지막 저장본",filename:target.name+"_작성본.hwpx"})}>마지막 저장본 열기</button>}
         {target.opened&&<button className="secondary" onClick={live}>작성본 보기</button>}

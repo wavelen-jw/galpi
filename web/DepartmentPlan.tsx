@@ -4,7 +4,7 @@ import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
 import {ManagerSchedule,preparing,type Automation} from "./ManagerSchedule";
 import {WeeklyUpdate,type Revision} from "./WeeklyUpdate";
-import {period,PlanResult,PlanQuestions,type Controls,type Plan} from "./WeeklyPlan";
+import {period,PlanResult,PlanQuestions,WaitingForChanges,type Controls,type Plan} from "./WeeklyPlan";
 
 const levels={
   department:{label:"과",unit:"",icon:"people",hint:"담당자별 업무를 하나로 정리"},
@@ -16,7 +16,7 @@ export type PlanLevel=keyof typeof levels;
 type Options={start:string;spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string;level?:PlanLevel}[]};
 type Material={id:string;target:string;name:string;unit?:string;allowed:boolean;reason:string;time:number;applied:string};
 export type Draft=Plan&{revision?:Revision;title:string;units?:Record<string,string>;current:boolean;names:string[];changed:string[]};
-type Scope={level:PlanLevel;model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[];automation?:Automation};
+type Scope={downstream?:string[];level:PlanLevel;model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[];automation?:Automation};
 type Props=Controls&{
   level:PlanLevel;home:()=>void;job?:string;editions?:string;
   initialSpace?:string;initialPlan?:string;fromHome?:boolean;reviewChanges?:boolean;setup?:boolean;
@@ -156,10 +156,11 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
         say(item.source===latest.source?"문서를 그대로 두고 최신 제출 자료를 확인한 것으로 표시했습니다.":
           "변경안을 새 한글 파일로 저장했습니다. 기존 저장본과 제출본은 유지됩니다.");
       }}/>:
-      plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,level,unit}}
+      plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,level,unit,downstream:scope?.downstream}}
         reviewChanges={revision&&plan===latest?compare:undefined}/>:<>
       <div className="weekly-line plan-heading"><h3>{label} 주간계획 {scheduling?"자동 작성 예약":"작성"}</h3>
         {!scheduling&&scope&&<span>{period(scope)}</span>}</div>
+      <WaitingForChanges names={scope?.downstream}/>
       <fieldset disabled={busy}>
         {options&&!scheduling&&!!available&&<label className="plan-select">자료 선택
           <select aria-label="자료 선택" value={choice} onChange={e=>select(e.target.value)}>

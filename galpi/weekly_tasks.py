@@ -1,7 +1,7 @@
 """This week's assignments. Read saved plans and applied versions, never run a model."""
 
 from . import collection_close, collection_review, collection_weekly as weekly
-from . import editions, weekly_department, weekly_plan, weekly_routes, workspace
+from . import editions, weekly_deliveries, weekly_department, weekly_plan, weekly_routes, workspace
 
 
 def current_rounds(db, user, week):
@@ -126,7 +126,13 @@ def assignment(db, route, jobs, personal, plans, spaces):
     elif route["applied"] and route["applied"] != route["receipt"]:
         state = "replaced"
     elif route["applied"]:
-        state = "changed" if source and route["submitted_source"] != source else "submitted"
+        # Saving an identical file creates another edition, not another task.
+        different = source and route["submitted_source"] != source and not db.execute(
+            """SELECT 1 FROM hwpx_submissions h JOIN sources sent ON sent.id=h.source
+               JOIN sources saved ON saved.hash=sent.hash AND saved.id=? WHERE h.id=? AND h.target=?""",
+            (source, route["applied"], route["target"])
+        ).fetchone()
+        state = "changed" if different else "submitted"
     else:
         state = "draft" if source else "ready"
     return dict(item, state=state)
@@ -168,6 +174,10 @@ def overview(store, db, user):
     linked = {item.get("source") for item in routes + schedules}
     saved = [dict(workspace=space, title=spaces[space], level=level, source=source)
              for (space, level), source in drafts.items() if space in spaces and source not in linked]
-    return dict(**period, outgoing=routes, saved=saved,
-                managed=[managed(store, db, user, row, plans) for row in owned],
+    boards = [managed(store, db, user, row, plans) for row in owned]
+    waiting = weekly_deliveries.waiting(db, [item["job"] for item in boards if item["applied"]])
+    for item in boards:
+        if item["job"] in waiting:
+            item["downstream"] = waiting[item["job"]]
+    return dict(**period, outgoing=routes, saved=saved, managed=boards,
                 schedules=schedules, connections=weekly_routes.connections(db, user))

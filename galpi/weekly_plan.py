@@ -433,6 +433,26 @@ def install(app, routes, user_auth):
     store = app.state.store
     path = "/teams/weekly/plan"
 
+    @routes.get(path + "/{source}/text")
+    def saved_text(user: Annotated[str, user_auth], source: str):
+        # Only the owner's current weekly document. This local text must not
+        # be cached in the manuscript, evidence, or the next model request.
+        owner = "@account-" + user
+        with store.file_db() as db:
+            db.execute("BEGIN")
+            head = editions.family(db, owner, source)[0]
+            require(head["id"] == source)
+            root = head["series"] or source
+            row = db.execute(
+                """SELECT hash FROM sources WHERE owner=? AND id=? AND
+                   (EXISTS(SELECT 1 FROM weekly_plans WHERE source=?) OR
+                    EXISTS(SELECT 1 FROM weekly_department_plans WHERE source=?))""",
+                (owner, source, root, root)
+            ).fetchone()
+            require(row, "permission", 403)
+            raw = teams.original(store, row)
+        return dict(paragraphs=writer.paragraphs(raw))
+
     @routes.get(path)
     def choices(user: Annotated[str, user_auth]):
         with store.db() as db:

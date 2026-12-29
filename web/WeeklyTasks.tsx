@@ -1,12 +1,13 @@
 import {useEffect,useRef,useState} from "react";
 import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
+import {WaitingForChanges} from "./WeeklyPlan";
 import type {PlanLevel} from "./DepartmentPlan";
 import {ScheduleSummary,type Schedule} from "./WeeklySchedule";
 import {ManagerStatus,preparing,type Automation} from "./ManagerSchedule";
 import {destinations} from "./WeeklyHandoff";
 
-export type PlanEntry={level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string;reviewChanges?:boolean;setup?:boolean};
+export type PlanEntry={preferredRoute?:string;level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string;reviewChanges?:boolean;setup?:boolean};
 type Role={id:string;title:string;name:string;level:PlanLevel};
 type Route=Role&{
   inputLevel?:"personal"|"department"|"bureau"|"office";
@@ -15,7 +16,7 @@ type Route=Role&{
 };
 type Managed={
   job:string;title:string;deadline:string;level?:PlanLevel;automation?:Automation;
-  total:number;applied:number;review:number;changed:string[];closed:boolean;plans:number;source?:string;
+  downstream?:string[];total:number;applied:number;review:number;changed:string[];closed:boolean;plans:number;source?:string;
 };
 type Connection=Role&{sender:string;email:string;active:boolean};
 type Saved={workspace:string;title:string;level:PlanEntry["level"];source:string};
@@ -36,7 +37,7 @@ function inputLevel(item:Route):PlanEntry["level"]{
 
 function SendTask({item,write,paired=false}:{item:Route;write:Props["write"];paired?:boolean}){
   const {state,job,source,workspace}=item;
-  const entry={level:inputLevel(item),job,source,workspace};
+  const entry={level:inputLevel(item),job,source,workspace,preferredRoute:item.id};
   const waiting=state==="waiting"||state==="pending";
   const label=state!=="pending"?states[state]:item.review?"보완 필요":item.submitted?"이번 주 제출 완료":"연결 요청 중";
   return <article className="weekly-task" data-kind="send" data-state={state}>
@@ -64,7 +65,7 @@ function SendTask({item,write,paired=false}:{item:Route;write:Props["write"];pai
   </article>;
 }
 
-function ManageTask({item,visit,write}:{item:Managed;visit:Props["visit"];write:Props["write"]}){
+function ManageTask({item,visit,write,preferredRoute}:{item:Managed;preferredRoute?:string;visit:Props["visit"];write:Props["write"]}){
   const {job,level,changed,automation}=item;
   const schedule=automation?.enabled?automation:undefined;
   const unit=level==="department"?"명":level?"곳":"건";
@@ -78,6 +79,7 @@ function ManageTask({item,visit,write}:{item:Managed;visit:Props["visit"];write:
       <b>{item.title}</b>
       <small>{item.applied}/{item.total}{unit} 반영{!!item.review&&" · 보완 필요 "+item.review+unit}
         {!!item.plans&&" · 계획 "+item.plans+"건 작성"}</small>
+      <WaitingForChanges names={item.downstream}/>
       {schedule&&<ManagerStatus item={schedule}/>}
       {!item.closed&&!item.applied&&!item.review&&<small>제출 현황에서 작성 링크를 복사해 한 명씩 전달하세요.</small>}
       {!!changed.length&&<div className="weekly-changes">
@@ -87,7 +89,7 @@ function ManageTask({item,visit,write}:{item:Managed;visit:Props["visit"];write:
     </div>
     <div className="weekly-task-action">
       {write&&level&&((item.applied>0&&!pending)||source)&&<button className="primary" type="button"
-        onClick={()=>write({level,job,reviewChanges:revise,source:revise?undefined:source})}>
+        onClick={()=>write({level,job,preferredRoute,reviewChanges:revise,source:revise?undefined:source})}>
         {revise?"변경 내용 확인":source?schedule?.state==="ready"?"초안 열기":"저장본 열기":destinations[level]+" 계획 작성"}
       </button>}
       {write&&!level&&item.applied>0&&<button className="primary" type="button" aria-expanded={choosing}
@@ -215,7 +217,7 @@ export function WeeklyTasks({client,busy,lock,write,visit,activity}:Props){
         </div>
         {write&&<div className="weekly-task-action">
           {item.source&&<button className="primary" type="button"
-            onClick={()=>write({level:"mine",workspace:item.workspace,source:item.source})}>
+            onClick={()=>write({level:"mine",workspace:item.workspace,source:item.source,preferredRoute:routes.length===1?routes[0].id:undefined})}>
             {routes.some(r=>r.state==="review")?"보완하기":routes.length&&routes.every(r=>r.state==="submitted")?"저장본 열기":"초안 열기"}
           </button>}
           <button className="collection-more" type="button"
@@ -225,7 +227,7 @@ export function WeeklyTasks({client,busy,lock,write,visit,activity}:Props){
         {routes.map(route=><SendTask key={route.id} paired={!!item.source} item={route} write={item.source?undefined:write}/>)}
       </div>)}
       {[...grouped.values()].map(({item,routes})=><div className="weekly-assignment" key={item.job}>
-        <ManageTask item={item} visit={visit} write={write}/>
+        <ManageTask item={item} visit={visit} write={write} preferredRoute={routes.length===1?routes[0].id:undefined}/>
         {routes.map(route=>{
           const sameDraft=(item.automation?.source||item.source)===route.source&&!!route.source;
           return <SendTask key={route.id} paired item={route} write={sameDraft?undefined:write}/>;

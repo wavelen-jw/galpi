@@ -1,7 +1,7 @@
 """Review corrections against a weekly manuscript without regenerating the saved HWPX."""
 
 import asyncio
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date, timedelta
 from difflib import SequenceMatcher
 import json
@@ -61,6 +61,8 @@ class Apply(Preview):
     key: str
     accept: list[str]
     keep: list[str] = Field(default_factory=list)
+    # Subset of accepted lines on which only independent changes were approved.
+    partial: list[str] = Field(default_factory=list, exclude_if=lambda ids: not ids)
 
 
 def _record(db, user, job, source):
@@ -269,6 +271,10 @@ def _operations(answer, lines, docs, previous, start, sources, added=None):
 _BULLET = re.compile(r"^\s*(?:[□■ㅁ○◦ㅇ●•-]\s+)?")
 
 
+def _plain(text):
+    return " ".join(_BULLET.sub("", text).split())
+
+
 def _positions(packet, lines, root, saved):
     # Reconcile whole paragraphs first. Insertions in the reviewed document
     # must never shift an update to the next, unrelated activity.
@@ -277,17 +283,26 @@ def _positions(packet, lines, root, saved):
         anchors = {}
         i = 0
         for name, (_, _, prefix, text) in lines.items():
-            while i < len(root) and " ".join(_BULLET.sub("", root[i]).split()) != prefix + text:
+            while i < len(root) and _plain(root[i]) != prefix + text:
                 i += 1
             require(i < len(root), "revision", 422)
             anchors[name] = i
             i += 1
     if root == saved:
         return anchors
-    positions = {}
-    for tag, i, j, a, b in SequenceMatcher(None, root, saved, autojunk=False).get_opcodes():
-        if tag == "equal" or (tag == "replace" and j-i == b-a):
-            positions.update(zip(range(i, j), range(a, b)))
+    # A manager can move a whole task, copy a line, or remove just its text.
+    # Exact unique matches survive a reorder. Never guess which copy should
+    # be changed, or pair a removed line with a neighbour that actually moved.
+    old, new = list(map(_plain, root)), list(map(_plain, saved))
+    before, now = Counter(old), Counter(new)
+    unique = {v: i for i, v in enumerate(new) if v and now[v] == 1}
+    positions = {i: unique[v] for i, v in enumerate(old) if before[v] == 1 and v in unique}
+    for tag, i, j, a, b in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
+        if tag == "replace" and j-i == b-a:
+            for src, dest in zip(range(i, j), range(a, b)):
+                if (before[old[src]] == 1 and not now[old[src]] and new[dest] in unique
+                        and not before[new[dest]]):
+                    positions[src] = dest
     return {key: positions.get(n) for key, n in anchors.items()}
 
 
@@ -359,6 +374,29 @@ def _refresh_quotes(packet, docs, previous):
         item["evidence"] = evidence
 
 
+def _independent(base, saved, ops):
+    """Preserve each overlapping decision as a whole, including multi-token dates."""
+    kept = base
+    for start, end, text, *_ in sorted(ops, reverse=True):
+        _, conflict = _merge(base, saved, base[:start] + text + base[end:])
+        if not conflict:
+            kept = kept[:start] + text + kept[end:]
+    alternative, conflict = _merge(base, saved, kept)
+    return alternative if not conflict else saved
+
+
+def _same_context(text, saved, ops):
+    # Equal paragraph offsets and an identical count alone are not proof
+    # that a replacement describes the same activity. Require confirmation
+    # when no wording outside the corrected fragments remains in common.
+    if text in saved:
+        return True
+    for start, end, *_ in sorted(ops, reverse=True):
+        text = text[:start] + " " + text[end:]
+    words = {word for word in re.findall(r"\w+", text) if word.isalpha()}
+    return not words.isdisjoint(re.findall(r"\w+", saved))
+
+
 def rebase(packet, lines, edits, anchors, saved, prefixes=None):
     changes = []
     for name, ops in edits.items():
@@ -384,16 +422,33 @@ def rebase(packet, lines, edits, anchors, saved, prefixes=None):
             task["details"][index-1] = new_prefix + updated
         else:
             task["title"] = updated
+        proof = [dict(q, name=label + " · " + q["name"])
+                 for label, quotes in (("현재", evidence), ("이전", prior)) for q in quotes]
         n = anchors[name]
-        require(n is not None, "revision", 422)
+        if n is None:
+            # Let the reviewer acknowledge a deletion or an ambiguous move.
+            # Do not resurrect a deleted task or block unrelated corrections.
+            changes.append(dict(id=name, before=prefix+text, after=new_prefix+updated,
+                                conflict=True, unplaced=True, evidence=proof))
+            continue
         original = saved[n]
         marker = _BULLET.match(original)[0]
-        after, conflict = _merge(prefix + text, original[len(marker):], new_prefix + updated)
+        local = original[len(marker):]
+        after, conflict = _merge(prefix + text, local, new_prefix + updated)
         if marker + after != original:
-            proof = [dict(q, name=label + " · " + q["name"])
-                     for label, quotes in (("현재", evidence), ("이전", prior)) for q in quotes]
-            changes.append(dict(id=name, before=original, after=marker+after,
-                                conflict=conflict, evidence=proof))
+            conflict = conflict or not _same_context(text, local, ops)
+            change = dict(id=name, before=original, after=marker+after, conflict=conflict, evidence=proof)
+            if conflict and prefixes is not None and len(ops) > 1:
+                # Only offer a partial alternative for separate verified edits.
+                # A local decision on a count need not suppress a venue change.
+                offset = len(prefix)
+                pieces = [(a+offset, b+offset, fragment) for a, b, fragment, *_ in ops if a != b]
+                if new_prefix != prefix:
+                    pieces.append((0, offset, new_prefix))
+                partial = _independent(prefix + text, local, pieces)
+                if marker+partial not in (original, marker+after):
+                    change["partial"] = marker+partial
+            changes.append(change)
     return changes
 
 
@@ -613,10 +668,14 @@ def apply(store, bridge, user, body):
     require(len(selected) == len(body.accept) and len(kept) == len(body.keep) and selected.isdisjoint(kept))
     require(selected | kept == {c["id"] for c in all_changes})
     require(kept <= {c["id"] for c in all_changes if c["conflict"]})
+    require({c["id"] for c in all_changes if c.get("unplaced")} <= kept)
+    partial = set(body.partial)
+    require(len(partial) == len(body.partial) and partial <= selected
+            and partial <= {c["id"] for c in all_changes if c.get("partial")})
     anchors = packet["_revision"]["anchors"]
-    patches = {anchors[c["id"]]: c["after"] for c in all_changes
+    patches = {anchors[c["id"]]: c["partial" if c["id"] in partial else "after"] for c in all_changes
                if c["id"] in selected and c["id"] in anchors}
-    packet["keptEdits"] |= bool(kept)
+    packet["keptEdits"] |= bool(kept or partial)
 
     def commit(db, sid=None):
         row, existing, _, owner, _, binding = _select(store, db, user, body, provider)
@@ -624,10 +683,13 @@ def apply(store, bridge, user, body):
         require(existing["_revision"]["pending"]["binding"] == binding)
         if sid is None:
             # No document change means no replacement, duplicate file or upstream delivery.
+            from . import weekly_deliveries
+
             packet["_revision"]["reviewed"] = key
             original = writer.paragraphs(loaded[-1])
             packet["_revision"]["anchors"] = _positions(existing, _plan_lines(existing), original, original)
             _update(db, row["source"], packet)
+            weekly_deliveries.acknowledge(db, user, body.job, body.base)
         else:
             shared.inherit(db, owner, sid, [body.base, row["source"], *(f["id"] for f in current.values())])
             db.execute(

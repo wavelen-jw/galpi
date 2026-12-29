@@ -335,7 +335,8 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
     try{
       const result:Board=await request(client,path+suffix,"POST",body);
       update(result);warn(false);refresh();
-      if(suffix.endsWith("/draft"))say("메일 제출본을 작성본에 적용했습니다. 같은 링크에서 보완 후 수정 제출하세요.");
+      if(suffix.endsWith("/draft"))say(result.weekly?"공동 작성본에 복사했습니다. ‘작성본 보기’에서 고친 뒤 수정 제출하세요.":
+        "메일 제출본을 작성본에 적용했습니다. 같은 링크에서 보완 후 수정 제출하세요.");
       return result;
     }finally{lock(false);}
   }
@@ -580,8 +581,8 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
               {s.mailTime&&s.number>0?<small>메일 발송 {hhmm.format(s.mailTime*1000)}</small>:null}
               {s.senders.map(sender=><small key={sender}>{sender}</small>)}
             </span>
-            {!board.closed&&s.channels.includes("mail")&&current.draft&&s.state!=="candidate"&&s.state!=="ignored"&&
-              <button className="secondary" disabled={busy} onClick={()=>{clear();prepare({target:current,submission:s});}}>작성본으로 보완</button>}
+            {!board.closed&&(s.channels.includes("mail")||board.weekly&&active&&s.channels.includes("weekly"))&&current.draft&&s.state!=="candidate"&&s.state!=="ignored"&&
+              <button className="secondary" disabled={busy} onClick={()=>{clear();prepare({target:current,submission:s});}}>{s.channels.includes("weekly")?"공동 작성본으로 수정":"작성본으로 보완"}</button>}
             <button className="secondary" onClick={()=>view(submitted(current,s))}>열기</button>
             {!!s.issues?.length&&s.id!==current.review&&<details className="collection-history-issues">
               <summary>접수 당시 보완 항목 {s.issues.length}건</summary><Issues items={s.issues}/>

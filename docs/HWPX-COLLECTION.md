@@ -112,13 +112,20 @@
 
 반복 연결은 계정, 주간보고 일정과 명단의 원래 대상, 작성 단계, 내 업무공간 또는 하위 취합 일정에 묶입니다. 명단을 다른 취합에서 가져와 교체한 경우 이름이 같아도 권한이 자동 승계되지 않습니다. 연결한 업무공간을 삭제하거나 휴지통으로 이동하면 반복 연결이 해제되고 이미 제출한 문서는 보존됩니다. 건너뛴 주에는 제출처가 없어도 다음 정상 회차부터 다시 제안합니다.
 
+### 취합 담당자가 직접 수정할 때
+
+- **내 부서 계획을 고칠 때**는 저장본을 온편집에서 열어 고칩니다. 다시 열면 저장한 한글 본문이 먼저 보입니다. 이전 AI 원고와 근거는 펼쳐서 확인합니다. 내 저장본은 상위 부서에 직접 제출하기 전까지 내 문서에만 남습니다.
+- **한 사람이 제출한 계획을 함께 고칠 때**는 **제출 현황 → 상세 → 공동 작성본으로 수정**을 선택합니다. 제출 원문과 기존 작성본을 확인한 뒤 **작성본에 적용 → 작성본 보기**로 엽니다. 전용 링크로 참여한 사람도 이 내용을 볼 수 있습니다. 수정 제출 전까지 기존 반영본을 유지하고, 제출 후에도 이전 원문은 이력에 남깁니다.
+- 이번 주 연결된 제출처가 하나면 해당 부서를 먼저 보여 줍니다. 여러 곳이면 받은 요청을 확인하고 선택합니다. 내 제출본과 현재 저장본의 번호, 제출 시각과 내용 일치 여부를 확인하세요. 일회성 전용 링크로 제출한 경우에는 내 기록만 표시하며 반복 제출 권한은 생기지 않습니다.
+- **하위 부서 변경 검토 중**이면 해당 부서에 들어온 정정이나 추가 제출이 아직 상위 제출본에 반영되지 않은 상태입니다. 상위 담당자에게는 바로 아래 부서명만 표시합니다. 개인의 비공개 저장이나 아직 반영되지 않은 보완본은 알림을 만들지 않습니다. 같은 제출본을 유지하기로 검토를 마치거나 수정 제출하면 상태가 갱신됩니다.
+
 ### 제출한 뒤 일부 내용이 바뀌었을 때
 
 1. 과·국·실·기관 담당자는 **이번 주 할 일 → 자료 변경 → 변경 내용 확인**을 누릅니다. 해당 주간보고의 최근 저장본이나 작성 화면에서도 열 수 있습니다. 아직 반영하지 않은 보완본은 변경 대상에 포함되지 않습니다.
 2. 미리 준비한 변경안은 바로 검토할 수 있습니다. 직접 요청하려면 **전송할 자료 목록**에서 교체된 제출처의 이전 반영본, 현재 반영본 전체와 모델을 확인합니다. 동의하고 **변경안 확인**을 누르면 각 자료의 본문·표와 계획 기간, 상위 계획의 AI 원고로 변경할 부분을 찾습니다. 상위 담당자가 온편집에서 직접 고친 문장은 갈피 안에서 대조합니다. 저장본을 직접 상위에 제출한 뒤에는 그 제출본도 다음 단계 담당자가 전송 범위를 확인할 하위 자료에 포함됩니다.
-3. 달라지는 문장과 **작성 근거**를 확인합니다. 같은 문장에 직접 덧붙인 다른 내용은 유지합니다. 동일한 부분을 서로 다르게 고쳤다면 **내 문장 유지** 또는 **변경안 반영**을 선택합니다. 저장 전에 다른 제출본이 반영되거나 문서가 바뀌면 최신 자료로 다시 확인합니다.
+3. 달라지는 문장과 **작성 근거**를 확인합니다. 같은 문장에 직접 덧붙인 다른 내용은 유지합니다. 동일한 부분을 서로 다르게 고쳤다면 **내 문장 유지** 또는 **변경안 반영**을 선택합니다. 같은 문장의 다른 변경을 따로 적용할 수 있으면 **겹치지 않는 변경만 부분 반영**을 선택할 수 있습니다. 지우거나 복사해서 위치가 모호한 문장은 저장본 유지를 확인하고, 필요한 경우 온편집에서 직접 고칩니다. 저장 전에 다른 제출본이 반영되거나 문서가 바뀌면 최신 자료로 다시 확인합니다.
 4. **변경안 저장**은 검토한 한글 파일에서 해당 부분만 바꾼 별도 HWPX를 만듭니다. 변경할 내용이 없으면 확인 후 기존 파일을 그대로 사용합니다. 근거만 확인한 경우 새 파일도, 상위 제출도 생기지 않습니다. 기존 한글 파일과 제출 이력은 보존됩니다.
-5. 상위 제출이 필요하면 저장본에서 **국에 제출** 또는 **기관에 제출 → 수정 제출**을 누릅니다. 다음 단계에서는 이 제출이 반영돼야 변경을 확인할 수 있습니다.
+5. 상위 제출이 필요하면 저장본에서 받는 국·실·기관을 확인한 뒤 **수정 제출**을 누릅니다. 다음 단계에서는 이 제출이 반영돼야 변경을 확인할 수 있습니다.
 
 같은 회차에서 뒤늦게 받은 첫 제출과 정정 제출을 함께 검토합니다. 공동 업무의 중복 근거는 합치고 추가된 업무는 기존 개조식 본문이나 마지막 단순 2열 업무표에 이어 붙입니다. 취소된 일정은 취소 사실을 표시합니다. 기존 반영 대상을 제외하거나 문서 구성을 전면 변경해야 한다면 **전체 계획 다시 작성**을 사용합니다. 여러 구역이나 지원하지 않는 개체가 있거나 대응하는 문장을 찾지 못하면 기존 문서를 보존합니다. 상위 계획에 넣을 내용의 판단과 최종 제출은 담당자가 합니다.
 
@@ -345,7 +352,7 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 33차까지의 변경이 모두 포함됩니다. 30차는 기존 예약과 주간계획에 전송 범위와 변경안 정보를 저장하며 추가 전환 SQL은 필요하지 않습니다. 24~26차와 28차는 기존 계획과 제출 이력을 사용하므로 별도 전환 SQL이 필요하지 않습니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql), [21차 주간 대조 SQL](../scripts/galpi_weekly_compare_upgrade.sql), [22차 개인 계획 SQL](../scripts/galpi_weekly_plan_upgrade.sql), [23차 과 주간계획 SQL](../scripts/galpi_weekly_department_upgrade.sql), [27차 반복 제출처 SQL](../scripts/galpi_weekly_routes_upgrade.sql), [29차 개인 초안 예약 SQL](../scripts/galpi_weekly_auto_upgrade.sql), [31차 취합 초안 예약 SQL](../scripts/galpi_weekly_manager_upgrade.sql), [33차 제출 단계 SQL](../scripts/galpi_weekly_office_upgrade.sql)을 순서대로 실행합니다. 31~32차까지 적용한 설치에서는 33차 SQL만 실행합니다. 반복 연결에 작성 단위를 기록하며 기존 기관 제출 연결은 국에서 직접 제출하는 경로로 유지합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
+신규 초기화에는 34차까지의 변경이 모두 포함됩니다. 30차는 기존 예약과 주간계획에 전송 범위와 변경안 정보를 저장하며 추가 전환 SQL은 필요하지 않습니다. 24~26차와 28차는 기존 계획과 제출 이력을 사용하므로 별도 전환 SQL이 필요하지 않습니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql), [21차 주간 대조 SQL](../scripts/galpi_weekly_compare_upgrade.sql), [22차 개인 계획 SQL](../scripts/galpi_weekly_plan_upgrade.sql), [23차 과 주간계획 SQL](../scripts/galpi_weekly_department_upgrade.sql), [27차 반복 제출처 SQL](../scripts/galpi_weekly_routes_upgrade.sql), [29차 개인 초안 예약 SQL](../scripts/galpi_weekly_auto_upgrade.sql), [31차 취합 초안 예약 SQL](../scripts/galpi_weekly_manager_upgrade.sql), [33차 제출 단계 SQL](../scripts/galpi_weekly_office_upgrade.sql), [34차 제출 이력 연결 SQL](../scripts/galpi_weekly_deliveries_upgrade.sql)을 순서대로 실행합니다. 33차까지 적용한 설치에서는 34차 SQL만 실행합니다. 변경 추적과 제출 시점의 판본 안내는 전환 후 제출한 파일부터 지원합니다. 이전 이력은 그대로 보존하고 원본을 추측해서 연결하지 않습니다. 반복 연결에 작성 단위를 기록하며 기존 기관 제출 연결은 국에서 직접 제출하는 경로로 유지합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
@@ -380,7 +387,9 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 # 31차 과·국·기관 취합 예약과 회차별 작성 상태
 PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_weekly_manager_upgrade.sql || exit 1
 # 33차 반복 연결에서 실과 직속 국의 작성 단위 구분
-PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_weekly_office_upgrade.sql
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_weekly_office_upgrade.sql || exit 1
+# 34차 실제 전송한 파일과 반영 근거 연결
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_weekly_deliveries_upgrade.sql
 ```
 
 웹 실행 계정이 별도라면 [회원 데이터베이스 준비](INSTALL.md#회원-데이터베이스-준비)에 따라 새 테이블과 시퀀스에도 기존과 같은 권한을 부여합니다. 온편집 서버의 별도 변경은 필요하지 않습니다.
@@ -425,6 +434,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 개인부터 기관까지는 `--open --weekly-chain`으로 확인합니다. 서로 다른 네 계정이 세 회차의 전용 링크를 이용합니다. 검토한 HWPX와 각 제출본의 해시를 대조하고, 온편집에서 고친 인원수가 과·국·기관 본문에 유지되는지 확인합니다. `--live-synthetic`은 격리 DB에서 합성 원본과 직전 단계의 검토본을 대조한 뒤 각 단계의 동의 범위만 실제 모델에 전송합니다. 메일함은 연결하지 않습니다. `chain.json`에 단계별 파일과 반영본의 해시, 본문, 쪽 수, 파일 재업로드 횟수를 남깁니다.
 
 실을 거치는 경로는 같은 키트로 `--open --weekly-office`를 실행합니다. 다섯 계정과 모의 모델로 개인 → 과 → 국 → 실 → 기관까지 검증합니다.
+
+실을 거쳐 기관까지 작성한 뒤 개인이 정정하는 과정은 `--open --weekly-revision --weekly-office`로 확인합니다. 합성 자료와 모의 모델을 사용합니다. 취합 담당자가 직접 추가한 문장, 상위 단계별 변경 안내, 검토 후 수정 제출, 기관 담당자와 실의 수치 충돌, 받은 자료를 공동 작성본으로 고쳐 제출하는 동작을 검사합니다. `revision.json`에는 첫 작성 5회와 순차 정정 4회, `conflict/`에는 마지막 충돌 검토가 포함됩니다.
 
 부분 변경은 같은 키트로 `--open --weekly-revision`을 실행합니다. 전송이 허용된 합성 자료 시험은 `--live-synthetic`을 추가합니다. 처음 네 단계 작성과 세 단계 정정, 기관 담당자 직접 수정과 국의 정정이 겹치는 추가 시험을 순서대로 진행합니다. 변경 전후 브라우저 다운로드, 과거 판본 재다운로드, 온편집 재개봉, 실제 전송 문서와 제안·검토 화면을 대조합니다. `revision.json`과 `model-calls.json`은 기본 7회, `conflict/`는 마지막 충돌 시험까지 기록합니다.
 

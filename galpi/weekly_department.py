@@ -434,7 +434,7 @@ async def generate(store, bridge, user, draft, request, *, guard=None):
 
 
 def install(app, routes, user_auth):
-    from . import weekly_manager, weekly_revision
+    from . import weekly_deliveries, weekly_manager, weekly_revision
     store = app.state.store
     path = "/teams/weekly/department"
     weekly_revision.install(app, routes, user_auth, path)
@@ -451,6 +451,7 @@ def install(app, routes, user_auth):
             if job and plans and plans[0]["changed"]:
                 weekly_revision.offer(store, db, user, job, page, plans[0])
             if job:
+                page["downstream"] = weekly_deliveries.waiting(db, [job]).get(job, [])
                 page["automation"] = weekly_manager.status(store, db, user, job, level, page, plans)
             return dict(**page, plans=plans)
 

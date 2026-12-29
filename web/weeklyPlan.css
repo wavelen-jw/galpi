@@ -91,3 +91,7 @@
 .weekly-plan-result .weekly-update {margin:14px 0;border-top:1px solid var(--line)}
 .weekly-plan-result .weekly-update h3 {font-size:16px;margin:14px 0 0}
 .weekly-plan-result .weekly-update h4 {margin:4px 0;color:var(--sub);font-weight:500;font-size:14px}
+.weekly-downstream {margin:10px 0;padding:9px 12px;border-left:3px solid var(--brand);background:var(--tint);font-size:14px;overflow-wrap:anywhere}
+.weekly-downstream small {display:block;margin-top:3px}
+.weekly-saved-text {overflow-wrap:anywhere;margin-bottom:15px}
+.weekly-saved-text p {white-space:pre-wrap;margin:4px 0;font-size:14px}

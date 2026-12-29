@@ -326,7 +326,11 @@ async def dashboard(store, panel, user, job, *, brief=None):
         closed=closing.receipt(db,job)
         sent=db.execute("SELECT count(*) FROM collection_dispatch WHERE job=? AND kind='request' AND state='accepted'",(job,)).fetchone()[0]
     by_id = {h["id"]:h for entries in history.values() for h in entries}
-    changes = await asyncio.gather(*(changed(panel, r, by_id.get(r["applied"]), bool(mail)) for r in rows))
+    changes = await asyncio.gather(*(
+        changed(panel, r, by_id.get(r["applied"]),
+                bool(mail) or (r["applied"] in by_id and by_id[r["applied"]]["channel"] == "weekly"))
+        for r in rows
+    ))
     targets, dirty = [], []
     for row, (edited,stamp) in zip(rows, changes, strict=True):
         applied=row["applied"]

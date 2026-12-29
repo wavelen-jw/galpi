@@ -120,6 +120,33 @@ def describe(row):
                 deadline=row["deadline"] + " " + row["clock"] if row["target"] else None)
 
 
+def last_delivery(db, user, source, *, target=None, applied=None):
+    """Return sender-owned version metadata only. A receipt confers no grant.
+
+    A link holder may have submitted once without enrolling. On reopen show
+    only that document family's own record, never a target or its live state.
+    An authorized destination may additionally show whether this sender's
+    latest delivery to that target is still applied or needs correction.
+    """
+    where = "h.target=?" if target else "e.series=?"
+    row = db.execute(
+        """SELECT h.id,h.number,h.submitted,s.hash,r.state
+           FROM weekly_deliveries d JOIN hwpx_submissions h ON h.id=d.receipt
+           JOIN sources s ON s.id=d.source
+           LEFT JOIN galpi_editions e ON e.source=s.id
+           LEFT JOIN collection_reviews r ON r.source=h.source
+           WHERE d.sender=? AND s.owner=? AND h.channel='weekly' AND """ + where + " ORDER BY h.rowid DESC LIMIT 1",
+        (user, "@account-" + user, target or source["root"]),
+    ).fetchone()
+    if not row:
+        return None
+    delivery = dict(number=row["number"], time=row["submitted"], same=row["hash"] == source["hash"])
+    if target:
+        delivery["state"] = ("review" if row["state"] == "pending" else
+                             "applied" if row["id"] == applied else "replaced")
+    return delivery
+
+
 def resolve(db, user, data, source):
     week = weekly.monday(weekly.today())
     if source["week"] == weekly.following(week).isoformat():
@@ -156,8 +183,15 @@ def install(app, routes_api, user_auth):
             if plans["week"] == weekly.following(week).isoformat():
                 for row in routes(db, user, week.isoformat()):
                     if matches(row, plans) and available(db, row) and row["job"] != plans["job"]:
-                        items.append(describe(row))
-            return dict(items=items)
+                        item = describe(row)
+                        delivery = last_delivery(db, user, plans, target=row["target"], applied=row["applied"])
+                        if delivery:
+                            item["delivery"] = delivery
+                        items.append(item)
+            result = dict(items=items, number=plans["number"])
+            if not items and (delivery := last_delivery(db, user, plans)):
+                result["delivery"] = delivery
+            return result
 
     @routes_api.get("/teams/weekly/tasks")
     def tasks(user: Annotated[str, user_auth]):

@@ -68,6 +68,70 @@ def test_one_time_preview_and_opt_out_never_enroll(manager, owner, model):
     assert len(model.inputs) == 1
 
 
+def _directory(sender, plan):
+    result = sender.get(BASE + "/destinations", params=dict(source=plan["source"]))
+    assert result.is_success, result.text
+    return result.json()
+
+
+def test_one_time_receipt_shows_only_my_sent_edition_and_follows_private_edits(manager, owner, model, browsers):
+    original = personal(manager, model)
+    board = start(owner, "개인 담당자")
+    target, = board["targets"]
+    _, request = prepare(manager, original, target, remember=False)
+    assert _directory(manager, original) == {"items": [], "number": 1}
+    sent = send(manager, request)
+    receipt = dict(number=1, time=sent["time"], same=True)
+    assert _directory(manager, original) == dict(items=[], number=1, delivery=receipt)
+    # A colleague's correction doesn't reveal the live application or the
+    # colleague's document to the holder of a past one-time receipt.
+    colleague = browsers()
+    register(colleague, "other-writer@example.org")
+    other, _ = edit(colleague, personal(colleague, model), VISIT + " 별도 업무")
+    assert _directory(colleague, other) == {"items": [], "number": 2}
+    _, second = prepare(colleague, other, target)
+    send(colleague, second)
+    assert _directory(manager, original) == dict(items=[], number=1, delivery=receipt)
+    changed, _ = edit(manager, original, VISIT + " 수정")
+    assert _directory(manager, changed) == dict(items=[], number=2, delivery=dict(receipt, same=False))
+    preview, _ = prepare(manager, changed, target)
+    assert preview["delivery"] == dict(receipt, same=False, state="replaced")
+    assert not _tasks(manager)["outgoing"]
+    assert len(owner.get(path(board)).json()["targets"][0]["history"]) == 2
+
+
+def test_connected_delivery_tracks_each_recipient_separately_and_flags_pending(manager, owner, model):
+    plan, first, a = _connected(manager, owner, model)
+    second = start(owner, "다른 담당")
+    _, enroll = prepare(manager, plan, second["targets"][0], remember=True)
+    assert send(manager, enroll)["route"] == "pending"
+    b, = [r["id"] for r in _tasks(owner)["connections"] if not r["active"]]
+    _connection(owner, b, "accept")
+    changed, _ = edit(manager, plan, VISIT + " 수정")
+
+    def deliveries(current):
+        return {item["id"]: item["delivery"] for item in _destinations(manager, current)}
+
+    both = deliveries(changed)
+    assert set(both) == {a, b}
+    assert all(d["number"] == 1 and d["state"] == "applied" and not d["same"] for d in both.values())
+    preview, correction = prepare(manager, changed, first["targets"][0])
+    assert preview["delivery"] == both[a]
+    send(manager, correction)
+    updated = deliveries(changed)
+    assert updated[b] == both[b] and updated[a]["same"] and updated[a]["number"] == 2
+    empty, _ = edit(manager, changed, "")
+    _, correction = prepare(manager, empty, first["targets"][0])
+    assert send(manager, correction)["review"]
+    assert deliveries(empty)[a]["state"] == "review"
+    assert deliveries(empty)[b] == both[b]
+    assert owner.get(path(first)).json()["applied"] == 1
+    _connection(manager, a, "remove")
+    assert _directory(manager, empty)["items"][0]["id"] == b
+    assert set(deliveries(empty)) == {b}
+    assert len(model.inputs) == 1
+
+
 def test_only_owner_can_accept_and_only_parties_can_remove(manager, owner, browsers, model):
     guest, stranger = browsers(), browsers()
     register(stranger, "stranger@example.org")
@@ -252,6 +316,15 @@ def test_upgrade_keeps_existing_plans_and_routes():
             office = (scripts / "galpi_weekly_office_upgrade.sql").read_text()
             db.execute(office)
             db.execute(office)
+            db.execute("CREATE TABLE hwpx_submissions(id TEXT PRIMARY KEY)")
+            deliveries = (scripts / "galpi_weekly_deliveries_upgrade.sql").read_text()
+            assert deliveries.partition("BEGIN;\n")[2].partition("\nCOMMIT;")[0] in SCHEMA_FILE.read_text()
+            db.execute(deliveries)
+            db.execute("INSERT INTO hwpx_submissions VALUES('receipt')")
+            db.execute("INSERT INTO weekly_deliveries(receipt,sender,source) VALUES('receipt','sender','plan')")
+            db.execute(deliveries)
+            assert db.execute("SELECT receipt,sender,source FROM weekly_deliveries").fetchall() == [
+                ("receipt", "sender", "plan")]
             assert db.execute("SELECT sender,active,input_level FROM weekly_routes").fetchall() == [("sender", 0, "")]
         finally:
             db.rollback()
