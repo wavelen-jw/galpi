@@ -1,0 +1,192 @@
+import {useEffect,useRef,useState} from "react";
+import {request} from "./Teams";
+import {Icon} from "./ui";
+import {failure,stamp} from "./CollectionMail";
+import {period,PlanResult,PlanQuestions,type Controls,type Plan} from "./WeeklyPlan";
+
+type Options={spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string}[]};
+type Material={id:string;target:string;name:string;allowed:boolean;reason:string;time:number;applied:string};
+type Draft=Plan&{title:string;current:boolean;names:string[];changed:string[]};
+type Scope={model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[]};
+type Props=Controls&{home:()=>void;job?:string;editions?:string};
+const path="/weekly/department";
+
+export function DepartmentStart({open,busy,count}:{open:()=>void;busy:boolean;count?:number}){
+  return <button type="button" className="weekly-plan-start" aria-label="과 주간계획 작성" disabled={busy} onClick={open}>
+    <Icon name="people" size={22}/>
+    <span>과 주간계획 작성<small>{count===undefined?"담당자별 계획을 모아 중복 업무를 정리합니다.":
+      count?"현재 반영본 "+count+"개로 중복 업무를 정리합니다.":"담당자별 계획이 들어오면 한글 초안을 만들 수 있습니다."}</small></span>
+    <Icon name="right" size={18}/>
+  </button>;
+}
+
+export function DepartmentPlan({home,job,editions,...controls}:Props){
+  const {client,busy,actions}=controls;
+  const [options,list]=useState<Options>();
+  const [choice,choose]=useState(job?"job="+job:"");
+  const [scope,setScope]=useState<Scope>();
+  const [source,open]=useState("");
+  const [error,fail]=useState("");
+  const [revision,reload]=useState(0);
+  const body=useRef<HTMLDivElement>(null);
+  const workspace=choice.startsWith("workspace=")?choice.slice(10):"";
+  const round=choice.startsWith("job=")?choice.slice(4):"";
+  const query=choice?"?"+new URLSearchParams(workspace?{workspace}:{job:round}).toString():"";
+  useEffect(()=>{
+    if(job)return;
+    let active=true;
+    request(client,path).then((data:Options)=>{
+      if(!active)return;
+      list(data);
+      if(data.rounds.length+data.spaces.length===1){
+        choose(data.rounds.length?"job="+data.rounds[0].id:"workspace="+data.spaces[0].id);
+      }
+    }).catch(e=>{if(active)fail(failure(e));});
+    return ()=>{active=false;};
+  },[client,job,revision]);
+  useEffect(()=>{
+    if(!query||busy)return;
+    let active=true,pending=false;
+    async function load(){
+      if(pending||document.hidden)return;
+      pending=true;
+      try{
+        const next:Scope=await request(client,path+query);
+        if(active){setScope(next);fail("");}
+      }catch(e){if(active)fail(failure(e));}
+      finally{pending=false;}
+    }
+    void load();
+    // Access to a cited edition can be revoked without changing the applied ID.
+    const timer=window.setInterval(load,15000);
+    document.addEventListener("visibilitychange",load);
+    return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
+  },[client,query,job,editions,revision,busy]);
+
+  const plan=scope?.plans.find(p=>p.source===source);
+  function view(item?:Draft){
+    open(item?.source??"");
+    body.current?.scrollTo(0,0);
+  }
+  function select(value:string){
+    setScope(undefined);choose(value);fail("");view();
+  }
+  return <div className="panel-body weekly-reports weekly-plan department-plan" ref={body}>
+    <div className="weekly-line">
+      <button type="button" className="collection-back" disabled={busy} onClick={plan?()=>view():home}>
+        <Icon name="right" size={16}/>{plan?"작성 자료와 이력":job?"제출 현황":"주간업무보고"}
+      </button>
+      {!plan&&<button className="collection-more" disabled={busy} onClick={()=>{select(choice);reload(n=>n+1);}}>
+        <Icon name="refresh" size={15}/>새로고침</button>}
+    </div>
+    {error&&<div role="alert">{error}</div>}
+    {plan?<PlanResult plan={plan} department={plan} actions={actions}/>:<>
+      <div className="weekly-line plan-heading"><h3>과 주간계획 작성</h3>{scope&&<span>{period(scope)}</span>}</div>
+      <fieldset disabled={busy}>
+        {options&&<label className="plan-select">자료 선택
+          <select aria-label="자료 선택" value={choice} onChange={e=>select(e.target.value)}>
+            <option disabled value="">주간보고 회차 또는 업무공간 선택</option>
+            {!!options.rounds.length&&<optgroup label="주간보고 반영본">
+              {options.rounds.map(r=><option value={"job="+r.id} key={r.id}>{r.title} · {r.week} 주</option>)}
+            </optgroup>}
+            {!!options.spaces.length&&<optgroup label="업무공간의 한글 파일">
+              {options.spaces.map(s=><option value={"workspace="+s.id} key={s.id}>{s.title}</option>)}
+            </optgroup>}
+          </select>
+        </label>}
+        {!choice&&options?<p>주간보고 회차를 선택하거나, 담당자별 계획을 한글 파일(HWPX)로 모아 둔 업무공간을 선택하세요.</p>:
+          !scope&&!error&&<p role="status">작성 자료를 확인하고 있습니다…</p>}
+        {scope&&<Composer {...controls} key={choice+scope.version+scope.model} scope={scope}
+          job={round} workspace={workspace} view={view} unavailable={!!error}
+          created={item=>{setScope({...scope,plans:[item,...scope.plans]});view(item);controls.refresh();}}/>}
+        {!job&&(!choice||workspace)&&<button type="button" className="collection-more" onClick={()=>actions.library(workspace||undefined)}>
+          <Icon name="folder" size={16}/>업무공간에서 자료 관리
+        </button>}
+      </fieldset>
+    </>}
+  </div>;
+}
+
+function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable}:Controls&{
+  scope:Scope;job:string;workspace:string;view:(p:Draft)=>void;created:(p:Draft)=>void;unavailable:boolean;
+}){
+  const [title,name]=useState(scope.plans.find(p=>p.start===scope.start)?.title??scope.title);
+  const [review,showReview]=useState<Plan["questions"]>([]);
+  const [checked,pick]=useState(new Set<string>());
+  const [consent,agree]=useState(false);
+  const [error,fail]=useState("");
+  const requestId=useRef("");
+  const inflight=useRef(false);
+  const {model,files,plans}=scope;
+  const selected=files.filter(f=>f.allowed&&(job||checked.has(f.id)));
+  const skipped=files.filter(f=>!f.allowed);
+  function reset(){
+    requestId.current="";
+    agree(false);fail("");showReview([]);
+  }
+  async function write(){
+    if(!title.trim()||!selected.length||!model||!consent||busy||inflight.current||unavailable)return;
+    inflight.current=true;lock(true);fail("");
+    try{
+      const result:Draft|{reviewOnly:true;questions:Plan["questions"]}=await request(client,path,"POST",{
+        job,workspace,version:scope.version,title:title.trim(),model,sources:selected.map(f=>f.id),
+        requestId:requestId.current||=crypto.randomUUID(),fullText:true
+      });
+      if("reviewOnly" in result){
+        reset();showReview(result.questions);
+      }else created(result);
+    }catch(e){fail(failure(e));agree(false);}
+    finally{lock(false);inflight.current=false;}
+  }
+  return <>
+    {!!plans.length&&<section className="weekly-plan-history">
+      <h4>과 주간계획 이력</h4>
+      {plans.map(item=><button type="button" key={item.source} className="collection-job" onClick={()=>view(item)}>
+        <Icon name="file" size={17}/><span>{item.name}
+          <small>{item.edited?"수정한 저장본":"초안"} · {stamp(item.time)} · 자료 {item.names.length}개</small>
+          {!item.current&&<small>{item.changed.length?"자료 변경 · "+item.changed.join(", "):"이전 주간계획"}</small>}
+        </span><Icon name="right" size={16}/>
+      </button>)}
+    </section>}
+    <label className="plan-select">문서 제목
+      <input aria-label="문서 제목" value={title} onChange={e=>{reset();name(e.target.value);}}/>
+    </label>
+    {job?<section className="plan-files">
+      <b>작성에 사용할 반영본 {selected.length}/{files.length}개</b>
+      {!!selected.length&&<small>{selected.map(f=>f.reason?f.name+" ("+f.reason+")":f.name).join(", ")}</small>}
+      {skipped.map(f=><small key={f.target}>{f.name} · {f.reason||"AI 사용 제외"}</small>)}
+      {!selected.length&&<p>반영할 수 있는 담당자별 제출본이 있어야 작성할 수 있습니다.</p>}
+    </section>:<section className="plan-files">
+      <b>담당자별 한글 파일 {selected.length}개 선택</b>
+      {!files.length&&<p>담당자별 계획을 HWPX로 추가해 주세요.</p>}
+      {files.map(f=><label key={f.target}>
+        <input type="checkbox" disabled={!f.allowed} checked={checked.has(f.id)} onChange={e=>{
+          const next=new Set(checked);
+          if(e.target.checked)next.add(f.id);else next.delete(f.id);
+          reset();pick(next);
+        }}/>
+        <span>{f.name}<small>{f.allowed?stamp(f.time):f.reason||"AI 사용 제외"}</small></span>
+      </label>)}
+    </section>}
+    {!model?<p>현재 AI를 사용할 수 없습니다. 저장한 계획은 열어볼 수 있습니다.</p>:
+      !!selected.length&&<section className="plan-consent">
+        <b>{model}에 자료 {selected.length}개 전송</b>
+        <small>작성 기간과 본문·표 텍스트 전체를 보냅니다. 문서에 적힌 이름 등 개인정보가 포함될 수 있습니다.</small>
+        <div className="weekly-line">
+          <label><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>제출 자료 전문 전송에 동의합니다.</label>
+          <button type="button" className="primary" disabled={!consent||!title.trim()||busy||unavailable} onClick={()=>void write()}>
+            <Icon name="memoEdit" size={17}/>{plans.length?"다시 작성":"초안 작성"}
+          </button>
+        </div>
+      </section>}
+    {!!review.length&&!busy&&<section className="weekly-plan-result" role="status">
+      <p>모든 업무에 확인이 필요해 한글 초안을 만들지 않았습니다. 원문을 확인하고 자료를 보완해 주세요.</p>
+      <PlanQuestions questions={review}/>
+    </section>}
+    {error&&<div role="alert">{error}</div>}
+    {busy?<p role="status">중복된 업무와 서로 다른 일정을 확인하고 한글 초안을 작성하고 있습니다…</p>:
+      <small className="plan-private"><Icon name="lock" size={14}/>
+        {plans.length?"직접 수정한 내용은 이전 파일에 남습니다. ":""}내 문서로 새로 저장하며 자동 공유·제출하지 않습니다.
+      </small>}
+  </>;
+}

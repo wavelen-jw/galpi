@@ -38,3 +38,9 @@
   .weekly-plan-start,.plan-consent,.plan-document {padding:12px}
   .weekly-plan :is(.secondary,.primary) {flex:1 1 auto;min-height:38px;padding:7px 10px;font-size:13px}
 }
+.weekly-plan-start+.weekly-plan-start {margin-top:10px}
+.collection-board .weekly-plan-start {margin:12px 0}
+.collection-board .weekly-plan-start small {display:block;line-height:1.5;color:var(--sub);font-size:13px}
+.department-plan .collection-notice {position:static}
+.department-plan .plan-files small {margin:3px 0}
+.department-plan .plan-merged {display:inline-block;margin-right:6px;padding:1px 6px;border-radius:5px;background:var(--tint);color:var(--strong);font-size:12px;font-weight:600}

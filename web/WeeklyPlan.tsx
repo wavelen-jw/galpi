@@ -6,9 +6,9 @@ import "./weeklyPlan.css";
 
 type Material={id:string;name:string;time:number;version:number;allowed:boolean;reason:string;hwpx:boolean;historical:boolean};
 type Evidence={source:string;name:string;location:string;text:string};
-type Plan={
+export type Plan={
   source:string;name:string;time:number;start:string;end:string;workspace:string;template:boolean;edited:boolean;
-  tasks:{title:string;details:string[];evidence:Evidence[]}[];questions:{text:string;evidence:Evidence[]}[];
+  tasks:{title:string;details:string[];evidence:Evidence[];mergedDetails?:number[]}[];questions:{text:string;evidence:Evidence[]}[];
 };
 type Space={id:string;title:string;version:string;files:Material[];previous:string;plans:Plan[];shared:boolean};
 type Inputs={model:string;start:string;end:string;spaces:Space[]};
@@ -16,10 +16,10 @@ export type PlanActions={
   edit?:(plan:Plan)=>Promise<void>;download:(doc:{id:string;name:string})=>Promise<void>;
   library:(space?:string)=>void;
 };
-type Controls={client:TeamClient;actions:PlanActions;busy:boolean;lock:(b:boolean)=>void;refresh:()=>void};
+export type Controls={client:TeamClient;actions:PlanActions;busy:boolean;lock:(b:boolean)=>void;refresh:()=>void};
 
 const path="/weekly/plan";
-const period=({start,end}:Pick<Plan,"start"|"end">)=>start+" (월) ~ "+end+" (일)";
+export const period=({start,end}:Pick<Plan,"start"|"end">)=>start+" (월) ~ "+end+" (일)";
 
 export function WeeklyPlan({home,...props}:Controls&{home:()=>void}){
   const {client,actions,busy}=props;
@@ -58,7 +58,7 @@ export function WeeklyPlan({home,...props}:Controls&{home:()=>void}){
     </div>
     {error&&<div role="alert">{error}</div>}
     {!inputs&&!error&&<div role="status">내 업무자료를 확인하고 있습니다…</div>}
-    {plan?<Result plan={plan} actions={actions}/>:inputs&&<>
+    {plan?<PlanResult plan={plan} actions={actions}/>:inputs&&<>
       <div className="weekly-line plan-heading"><h3>다음 주 계획 작성</h3><span>{period(inputs)}</span></div>
       <fieldset disabled={busy}>
         {inputs.spaces.length>0&&<label className="plan-select">내 업무공간
@@ -162,7 +162,7 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
   </>;
 }
 
-function Result({plan,actions}:{plan:Plan;actions:PlanActions}){
+export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActions;department?:{names:string[];changed:string[];current:boolean}}){
   const [saving,save]=useState(false);
   const [error,fail]=useState("");
   async function download(){
@@ -171,13 +171,20 @@ function Result({plan,actions}:{plan:Plan;actions:PlanActions}){
     catch(e){fail(failure(e));}
     finally{save(false);}
   }
-  return <section className="weekly-plan-result">
+  const merged=plan.tasks.reduce((n,t)=>n+(t.mergedDetails?.length??0),0);
+  return <section className={"weekly-plan-result"+(department?" department-result":"")}>
     <div className="weekly-line plan-heading">
-      <h3>{plan.edited?"수정한 주간업무계획":"주간업무계획 초안"}</h3><span>{period(plan)}</span>
+      <h3>{department?(plan.edited?"수정한 과 주간계획":"과 주간계획 초안"):
+        plan.edited?"수정한 주간업무계획":"주간업무계획 초안"}</h3><span>{period(plan)}</span>
     </div>
+    {department&&!department.current&&<div className="collection-notice" role="status">
+      <b>{department.changed.length?"자료 변경 · 이전 자료로 작성한 문서입니다.":"이전 주간계획입니다."}</b>
+      {!!department.changed.length&&<small>{department.changed.join(", ")}</small>}
+      <small>‘작성 자료와 이력’에서 작성 기간과 자료를 확인하고 다시 작성하세요.</small>
+    </div>}
     <div className="plan-document">
       <div><Icon name="file"/><b>{plan.name}</b></div>
-      <small>{stamp(plan.time)} · {plan.template?"지난주 계획 서식":"기본 서식"} · 내 문서로 저장</small>
+      <small>{stamp(plan.time)} · {department?"자료 "+department.names.length+"개":plan.template?"지난주 계획 서식":"기본 서식"} · 내 문서로 저장</small>
       <div className="weekly-line">
         {actions.edit&&<button type="button" className="primary" onClick={()=>void actions.edit?.(plan)}>
           <Icon name="editor" size={17}/>온편집에서 열기</button>}
@@ -186,18 +193,28 @@ function Result({plan,actions}:{plan:Plan;actions:PlanActions}){
       </div>
     </div>
     {error&&<div role="alert">{error}</div>}
+    {department&&<details>
+      <summary>작성에 쓴 자료 {department.names.length}개</summary>
+      <small>{department.names.join(", ")}</small>
+    </details>}
     {plan.edited&&<p>아래 내용은 AI가 처음 작성한 초안입니다. 수정한 내용은 저장한 한글 파일에서 확인하세요.</p>}
-    {!!plan.questions.length&&<section className="plan-review">
-      <b>확인할 사항 {plan.questions.length}건</b>
-      {plan.questions.map((q,i)=><div key={i}><p>{q.text}</p><Quotes list={q.evidence}/></div>)}
-    </section>}
-    <h4>다음 주 할 일 {plan.tasks.reduce((n,t)=>n+t.details.length,0)}건</h4>
+    <PlanQuestions questions={plan.questions}/>
+    <h4>{department?"과 주간 업무":"다음 주 할 일"} {plan.tasks.reduce((n,t)=>n+t.details.length,0)}건{department&&" · 중복 통합 "+merged+"건"}</h4>
     {plan.tasks.map((task,i)=><article key={i}>
       <b>{task.title}</b>
-      {task.details.length>0&&<ul>{task.details.map((text,j)=><li key={j}>{text}</li>)}</ul>}
+      {task.details.length>0&&<ul>{task.details.map((text,j)=><li key={j}>
+        {task.mergedDetails?.includes(j)&&<span className="plan-merged">중복 통합</span>}{text}
+      </li>)}</ul>}
       <Quotes list={task.evidence}/>
     </article>)}
   </section>;
+}
+
+export function PlanQuestions({questions}:{questions:Plan["questions"]}){
+  return questions.length?<section className="plan-review">
+    <b>확인할 사항 {questions.length}건</b>
+    {questions.map((q,i)=><div key={i}><p>{q.text}</p><Quotes list={q.evidence}/></div>)}
+  </section>:null;
 }
 
 function Quotes({list}:{list:Evidence[]}){

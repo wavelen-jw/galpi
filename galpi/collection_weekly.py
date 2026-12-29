@@ -289,7 +289,8 @@ async def attached(work):
 
 
 def install(app, routes, user_auth):
-    from . import weekly_comparison, weekly_plan
+    from . import weekly_comparison, weekly_department, weekly_plan
+    weekly_department.install(app, routes, user_auth)
     weekly_plan.install(app, routes, user_auth)
     weekly_comparison.install(app, routes, user_auth)
     store = app.state.store

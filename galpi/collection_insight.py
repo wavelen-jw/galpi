@@ -157,9 +157,13 @@ def model_access(store, db, manager, destination, *, formatting=True, workspace=
 
 def authorized(store, db, manager, job, destination, *, formatting=True):
     provider, owner, blocked = model_access(store, db, manager, destination, formatting=formatting)
+    return provider, permitted_submissions(db, owner, job, blocked)
+
+
+def permitted_submissions(db, owner, job, blocked):
     # The full-text grant is bound to the current application set and model.
     # It never grants general library access. Individual revocations take priority.
-    permitted = {
+    return {
         r[0]
         for r in db.execute(
             """SELECT s.id FROM sources s JOIN hwpx_submissions h ON h.source=s.id
@@ -169,7 +173,6 @@ def authorized(store, db, manager, job, destination, *, formatting=True):
             (job, owner),
         )
     } - blocked
-    return provider, permitted
 
 
 def packet(store, db, task, facts):

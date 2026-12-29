@@ -264,34 +264,47 @@ def parse(answer, sources, data):
 
 
 
-def build_file(bridge, template, output, data):
+def build_file(bridge, template, output, data, title):
     start, end = map(date.fromisoformat, (data["start"], data["end"]))
     when = f"{start.year}. {start.month}. {start.day}. ~ {end.year}. {end.month}. {end.day}."
-    return writer.render(bridge, template, "주간업무계획", when, output["tasks"])
+    return writer.render(bridge, template, title, when, output["tasks"])
 
 
-def save(store, user, draft, provider, raw, packet):
-    name = "주간업무계획 " + packet["start"]
+def publish(store, user, title, start, raw, register, *, approval):
     owner = "@account-" + user
+    # Fit the library's 200-character filename field, including the date and
+    # revision suffix. The full title in the document is independent of it.
     with store.db() as db:
         existing = {r[0] for r in db.execute(
-            "SELECT name FROM sources WHERE owner=? AND name LIKE ?", (owner, name + "%")
+            "SELECT name FROM sources WHERE owner=? AND name LIKE ?", (owner, "% " + start + "%.hwpx")
         )}
-    filename = name + ".hwpx"
-    suffix = 1
-    while filename in existing:
-        suffix += 1
-        filename = f"{name} ({suffix}).hwpx"
+    number = 1
+    while True:
+        version = "" if number == 1 else f" ({number})"
+        suffix = f" {start}{version}.hwpx"
+        filename = title[:200 - len(suffix)] + suffix
+        if filename not in existing:
+            break
+        number += 1
 
     def reserve(db, sid, status):
         require(status in ("extracted", "partial"), "render", 422)
-        page, _, member = selection(store, db, user, draft, provider)
-        target = "" if page["spaces"][0]["shared"] else draft.workspace
         require(not db.execute("SELECT 1 FROM sources WHERE owner=? AND name=?", (owner, filename)).fetchone())
-        require(not db.execute("SELECT 1 FROM weekly_plans WHERE request=?", (token(user, draft),)).fetchone())
         # A fresh series never updates the input plan, a shared document or a
         # currently open editor. Use the ordinary personal document lifecycle.
         db.execute("INSERT INTO galpi_editions VALUES(?,?,'')", (sid, sid))
+        register(db, sid)
+
+    sid = ingest(store, owner, filename, raw, reserve_version=reserve, defer_vectors=True, initial_approval=approval)
+    if index := getattr(store, "history_index", None):
+        index.submit_file(owner, sid)
+
+
+def save(store, user, draft, provider, raw, packet):
+    def register(db, sid):
+        page, _, member = selection(store, db, user, draft, provider)
+        target = "" if page["spaces"][0]["shared"] else draft.workspace
+        require(not db.execute("SELECT 1 FROM weekly_plans WHERE request=?", (token(user, draft),)).fetchone())
         workspace.connect(db, sid, target)
         shared.inherit(db, member, sid, draft.sources)
         db.execute(
@@ -299,9 +312,7 @@ def save(store, user, draft, provider, raw, packet):
             (sid, draft.workspace, packet["start"], token(user, draft), dump(packet))
         )
 
-    sid = ingest(store, owner, filename, raw, reserve_version=reserve, defer_vectors=True, initial_approval=1)
-    if index := getattr(store, "history_index", None):
-        index.submit_file(owner, sid)
+    publish(store, user, "주간업무계획", packet["start"], raw, register, approval=1)
 
 
 def saved_plan(store, user, draft):
@@ -320,21 +331,10 @@ def saved_plan(store, user, draft):
             raise HTTPException(409, "weekly_plan_changed")
 
 
-async def generate(store, bridge, user, draft, request):
-    try:
-        provider, data, sources, template = await asyncio.to_thread(material, store, user, draft)
-    except HTTPException:
-        raise
-    except Exception as exc:
-        log.warning("Weekly plan input unavailable (%s)", type(exc).__name__)
-        raise HTTPException(422, "weekly_plan_material") from None
-    items = reading.request(PROMPT + MARKER + dump(data))
+async def compose(bridge, request, provider, data, sources, template, recheck, *, prompt, parser, title, allow_review=False):
+    """Shared single-call path for the personal plan and the department manuscript."""
+    items = reading.request(prompt + dump(data))
     require(reading.room(provider, items) >= 0, "size", 422)
-
-    def recheck():
-        with store.db() as db:
-            db.execute("BEGIN")
-            selection(store, db, user, draft, provider)
 
     await asyncio.to_thread(recheck)
     require(not await request.is_disconnected())
@@ -346,17 +346,40 @@ async def generate(store, bridge, user, draft, request):
         log.warning("Weekly plan response unavailable (%s)", type(exc).__name__)
         raise HTTPException(503, "weekly_plan_model") from None
     try:
-        output = parse(answer, sources, data)
+        output = parser(answer, sources, data)
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         raise HTTPException(422, "weekly_plan_evidence") from None
+    if allow_review and not output["tasks"] and output["questions"]:
+        await asyncio.to_thread(recheck)
+        require(not await request.is_disconnected())
+        return None, output
     require(output["tasks"], "empty", 422)
     try:
-        raw, used = await asyncio.to_thread(build_file, bridge, template, output, data)
+        raw, used = await asyncio.to_thread(build_file, bridge, template, output, data, title)
     except Exception as exc:
         log.warning("Weekly plan generation failed (%s)", type(exc).__name__)
         raise HTTPException(422, "weekly_plan_render") from None
     require(not await request.is_disconnected())
     packet = dict(**output, template=used, start=data["start"], end=data["end"])
+    return raw, packet
+
+
+async def generate(store, bridge, user, draft, request):
+    try:
+        provider, data, sources, template = await asyncio.to_thread(material, store, user, draft)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        log.warning("Weekly plan input unavailable (%s)", type(exc).__name__)
+        raise HTTPException(422, "weekly_plan_material") from None
+
+    def recheck():
+        with store.db() as db:
+            db.execute("BEGIN")
+            selection(store, db, user, draft, provider)
+
+    raw, packet = await compose(bridge, request, provider, data, sources, template, recheck,
+                                prompt=PROMPT + MARKER, parser=parse, title="주간업무계획")
     await asyncio.to_thread(save, store, user, draft, provider, raw, packet)
     plan = await asyncio.to_thread(saved_plan, store, user, draft)
     require(plan)
@@ -366,7 +389,6 @@ async def generate(store, bridge, user, draft, request):
 def install(app, routes, user_auth):
     store = app.state.store
     path = "/teams/weekly/plan"
-    pending = set()
 
     @routes.get(path)
     def choices(user: Annotated[str, user_auth]):
@@ -374,8 +396,15 @@ def install(app, routes, user_auth):
             db.execute("BEGIN")
             return catalog(store, db, user)[0]
 
+    install_writer(app, routes, user_auth, path, Draft, saved_plan, generate)
+
+
+def install_writer(app, routes, user_auth, path, payload, saved_plan, generate):
+    store = app.state.store
+    pending = set()
+
     @routes.post(path)
-    async def write(user: Annotated[str, user_auth], draft: Draft, request: Request):
+    async def write(user: Annotated[str, user_auth], draft: payload, request: Request):
         require(draft.fullText, "permission", 403)
         key = token(user, draft)
         require(key not in pending, "busy")

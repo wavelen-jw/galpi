@@ -3,6 +3,7 @@ import {Icon,Modal} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
 import type {PlanActions} from "./WeeklyPlan";
+import {DepartmentPlan,DepartmentStart} from "./DepartmentPlan";
 import {WeeklyReports} from "./WeeklyReports";
 import {WeeklyComparison} from "./WeeklyComparison";
 import {collectionDrafts} from "./collectionDraft";
@@ -146,7 +147,7 @@ export function Collections(props:Props){
           </button>
         </div>
         <button className="weekly-open" aria-label="주간업무보고" disabled={loading}
-          onClick={()=>{resume(undefined);showWeekly(true);}}>주간업무보고 · 다음 주 계획 작성과 매주 취합<Icon name="right" size={16}/></button>
+          onClick={()=>{resume(undefined);showWeekly(true);}}>주간업무보고 · 개인과 부서의 계획 작성, 매주 취합<Icon name="right" size={16}/></button>
         {savedFile&&<button type="button" className="collection-more" disabled={loading} onClick={()=>{
           if(!confirm("작성 중인 취합 요청을 지우고 새로 시작할까요? 원본 파일과 이미 시작한 취합은 유지됩니다."))return;
           props.drafts.file.save();
@@ -202,8 +203,9 @@ function reportWarnings(board:Board,mailbox:Mailbox,stale:boolean,held:number){
   return notes.join(" · ");
 }
 
-function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
+function Dashboard({composer,client,editReport,planActions,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
+  const [department,compose]=useState(false);
   const [filter,select]=useState<"all"|"attention"|Target["status"]>(entry==="attention"?"attention":entry==="waiting"?"waiting":entry==="review"?"review":"all");
   const [query,search]=useState("");
   const controls=useRef<HTMLDivElement>(null);
@@ -422,6 +424,9 @@ function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,
     {!stale&&board.delayed>0&&<div role="alert">{board.delayed}곳의 작성 상태를 확인 중입니다. 제출 이력은 그대로 유지됩니다.</div>}
     {stale&&<div role="alert">갱신이 지연되어 마지막으로 확인한 현황을 표시합니다. 자동으로 다시 시도합니다.</div>}
   </>;
+  if(department&&planActions&&board.weekly)return <DepartmentPlan client={client} actions={planActions}
+    job={board.id} editions={JSON.stringify(board.targets.map(t=>[t.id,t.applied,applied(t)?.source,t.review]))}
+    home={()=>compose(false)} busy={busy} lock={lock} refresh={refresh}/>;
   return <div className="panel-body collection-board">
     <div className="collection-overview">
       <Back home={home} disabled={busy}/>
@@ -437,6 +442,7 @@ function Dashboard({composer,client,editReport,home,initial,entry,refresh,close,
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
+    {board.weekly&&planActions&&<DepartmentStart busy={busy} open={()=>compose(true)} count={board.applied}/>}
     {board.weekly&&<WeeklyComparison board={board} client={client} view={view} stale={stale} busy={busy}/>}
     {(!loadingMail||settings)&&<div className="collection-results">
       <CollectionReport question={entry==="analysis"?composer?.text:undefined} editCopy={editReport?async item=>{

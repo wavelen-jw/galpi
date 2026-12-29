@@ -31,8 +31,9 @@ REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
 PLAN = "--weekly-plan" in sys.argv
+DEPARTMENT = "--weekly-department" in sys.argv
 COMPARE = "--weekly-compare" in sys.argv
-WEEKLY = "--collection-weekly" in sys.argv or COMPARE
+WEEKLY = "--collection-weekly" in sys.argv or COMPARE or DEPARTMENT
 WORKS = REPORT or REVIEW or AGENT or WEEKLY or "--collection-works" in sys.argv
 if WORKS:
     from galpi_test_works import WorksLab
@@ -64,6 +65,7 @@ if "--live-synthetic" in sys.argv:
     if not TEST_PG or not (
         flags == {"--open", "--weekly-compare", "--live-synthetic"}
         or flags == {"--open", "--weekly-plan", "--live-synthetic"}
+        or flags == {"--open", "--weekly-department", "--live-synthetic"}
         or flags - {"--field-notes"} == {"--open", "--collection-report", "--live-synthetic"}
         or flags - {"--agent-document"} == {"--open", "--collection-agent", "--live-synthetic"}
         or flags - {"--agent-mixed"} == {"--open", "--collection-agent", "--live-synthetic"}
@@ -187,6 +189,10 @@ process.exit(0);""")
             from galpi_weekly_plan_model import PlanTrialModel
 
             one = PlanTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif DEPARTMENT:
+            from galpi_weekly_department_model import DepartmentTrialModel
+
+            one = DepartmentTrialModel(OUT, live="--live-synthetic" in sys.argv)
         elif COMPARE:
             from galpi_weekly_model import WeeklyTrialModel
 
@@ -400,6 +406,12 @@ def run(kit, host, code, site, browser):
         from galpi_weekly_plan_browser import verify_weekly_plan
 
         verify_weekly_plan(browser, host, code, site, OUT)
+        return
+
+    if DEPARTMENT:
+        from galpi_weekly_department_browser import verify_weekly_department
+
+        verify_weekly_department(browser, host, code, site, OUT)
         return
 
     if COMPARE:

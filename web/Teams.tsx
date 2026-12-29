@@ -49,7 +49,7 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
     body:form??file??JSON.stringify(body)});
   if(!r.ok){
     if(r.status===401)client.onExpired?.();
-    if(path==="/weekly/plan"){
+    if(path==="/weekly/plan"||path.split("?")[0]==="/weekly/department"){
       const reasons:Record<string,string>={
         weekly_plan_changed:"자료나 작성 기간이 달라졌습니다. 새로고침한 뒤 전송할 자료를 확인하세요.",
         weekly_plan_permission:"자료 사용 권한이 바뀌었습니다. 업무공간에서 AI 사용 권한을 확인하세요.",
@@ -58,7 +58,7 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
         weekly_plan_evidence:"작성한 내용의 근거를 확인하지 못했습니다. 참고할 자료와 일정을 확인하고 다시 시도하세요.",
         weekly_plan_busy:"이미 초안을 작성하고 있습니다. 잠시 후 새로고침해 보세요.",
         weekly_plan_model:"AI를 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
-        weekly_plan_render:"한글 문서를 만들지 못했습니다. 지난주 계획 파일을 확인하고 다시 시도하세요.",
+        weekly_plan_render:"한글 문서를 만들지 못했습니다. 계획 파일을 확인하고 다시 시도하세요.",
         weekly_plan_empty:"다음 주에 할 일을 찾지 못했습니다. 추진 일정이 담긴 자료를 더해 주세요."
       };
       const code=(await r.json().catch(()=>null))?.detail;
