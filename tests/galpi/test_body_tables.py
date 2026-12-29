@@ -87,6 +87,9 @@ def test_styles_cells_and_unique_ids():
     paragraphs = {el.get("id"): el for el in h.iter("{*}paraPr")}
     chars = {el.get("id"): el for el in h.iter("{*}charPr")}
     for table in s.iter("{*}tbl"):
+        assert table.get("pageBreak") == "CELL" and table.get("repeatHeader") == "1"
+        pos = table.find("{*}pos")
+        assert pos.get("treatAsChar") == "0" and pos.get("flowWithText") == "1"
         assert table.get("rowCnt") == "3" and table.get("colCnt") == "3"
         assert table.find("{*}sz").get("width") == "51000"
         assert len(table.findall(".//{*}tc")) == 9

@@ -105,3 +105,68 @@ def test_mapped_table_cell_never_acquires_a_nested_table():
     _, section = parts(result)
     assert len(section.findall(".//{*}tbl")) == 1
     assert "|200|새 항목|" in "".join(section.itertext())
+
+
+def test_header_list_is_opt_in_and_does_not_read_body_labels():
+    raw = reading.render("기관\n참여자 명단\n확인")
+    slots = {"P0_1": "참여자", "P0_2": "본문"}
+    text = "참여자: 운영팀\n참여자： 기획팀\n참여자: 운영팀\n## 안내\n참여자: 다음 회의에서 확정"
+    for enabled in (False, True):
+        properties = {"P0_1": {"repeated": "join"}} if enabled else {}
+        result, summary = template_fill.render(raw, text, slots=slots, properties=properties)
+        _, section = parts(result)
+        assert "".join(section[1].itertext()) == ("운영팀, 기획팀" if enabled else "")
+        assert "".join(section[2].itertext()) == "참여자: 다음 회의에서 확정"
+        assert ("참여자" in summary["pending"]) != enabled
+
+
+def test_align_existing_ending_and_numbered_list_only():
+    rule = dict(indent="outline", listLabel="참고", endMark="완료.")
+    _, section = parts(fill("본문\n참고 1. 공고 1부.\n참고 2. 서식 1부.\n\n완료.", rule))
+    assert "".join(section[-2].itertext()) == "참고  1. 공고 1부."
+    assert "".join(section[-1].itertext()) == "2. 서식 1부.  완료."
+    assert section[-2].get("paraPrIDRef") != section[-1].get("paraPrIDRef")
+    for keep in (
+        "참고 1. 공고\n참고 3. 확인",
+        "참고 1. 공고\n별도 설명\n2. 확인",
+        "문서 완료.\n추가 설명",
+        "표제와 내용",
+    ):
+        _, section = parts(fill(keep, rule))
+        assert "".join(section.itertext()).endswith(keep.replace("\n", ""))
+    _, section = parts(fill(TABLE + "\n완료.", rule))
+    assert section[-2].find(".//{*}tbl") is not None
+    assert "".join(section[-1].itertext()) == "  완료."
+    _, section = parts(fill("문장. 완료.", rule))
+    assert "".join(section[-1].itertext()) == "문장.  완료."
+    _, section = parts(fill("문장. 완료.", dict(rule, size="fixed")))
+    assert "".join(section[-1].itertext()) == "문장. 완료."
+
+
+def test_repeated_header_and_explicit_affixes_in_example():
+    from pathlib import Path
+    from runpy import run_path
+
+    spec = run_path(str(Path(__file__).parents[2] / "examples/official-letter/build_template.py"))
+    raw = spec["build"]("예시 기관", "예시 기관장")
+    layout = spec["mapping"](raw)
+    text = "수신: 가 기관\n수신: 나 기관\n경유: 시청\n## 행사\n안내합니다.  끝."
+    result, _ = template_fill.render(raw, text, slots=layout["slots"], properties=layout["properties"])
+    _, section = parts(result)
+    assert "".join(section[1].itertext()) == "수신  가 기관, 나 기관"
+    assert "".join(section[2].itertext()) == "(경유)  시청"
+    footer = section.find(".//{*}tbl")
+    cell = footer.findall("{*}tr")[1].find("{*}tc")
+    assert cell.get("hasMargin") == "1" and int(cell.find("{*}cellMargin").get("bottom")) > 0
+
+
+def test_header_list_preserves_a_single_value_and_its_punctuation():
+    raw = reading.render("기관\n참여자 명단\n확인")
+    slots = {"P0_1": "참여자", "P0_2": "본문"}
+    props = {"P0_1": {"repeated": "join"}}
+    text = "참여자: 운영팀(09：30)\n## 안내\n참여자: 다음 회의에서 확정"
+    result, summary = template_fill.render(raw, text, slots=slots, properties=props)
+    _, section = parts(result)
+    assert "".join(section[1].itertext()) == "운영팀(09：30)"
+    assert "".join(section[2].itertext()) == "참여자: 다음 회의에서 확정"
+    assert "참여자" not in summary["pending"]

@@ -5,10 +5,11 @@ export const options={
   duplicate:{exclude:"별도 배치 시 제외",keep:"본문에도 유지"},
   missing:{blank:"비우기",remove:"문단 삭제",original:"원문 유지"},
   size:{auto:"자동 조정",fixed:"문단 수 고정"},
+  repeated:{original:"원본 처리",join:"쉼표로 연결"},
   indent:{original:"원본 문단 유지",outline:"항목별 내어쓰기"},
   next:{auto:"자동",link:"함께 배치",split:"연결 해제"}
 };
-export type Rule={[K in keyof typeof options]?:keyof typeof options[K]} & {prefix?:string;suffix?:string;headings?:string};
+export type Rule={[K in keyof typeof options]?:keyof typeof options[K]} & {prefix?:string;suffix?:string;headings?:string;listLabel?:string;endMark?:string};
 export type Rules=Record<string,Rule>;
 export type LayoutMap=Omit<Scan,"items">&{slots:Record<string,string>;properties?:Rules};
 export const keys=["제목","부제","본문","전체","발표 기관","보도시점","온라인시점","지면시점","배포일","담당부서","담당자","연락처","실국","책임자","책임자 직위","책임자 연락처","담당자 직위","일시","장소","사업명","기간","대상","주소","신청기간","비우기"];

@@ -276,7 +276,8 @@ class BodyTables:
         et.SubElement(
             table,
             _HP + "pos",
-            treatAsChar="1",
+            # Keep the table in the text flow but allow cell pagination across pages.
+            treatAsChar="0",
             affectLSpacing="0",
             flowWithText="1",
             allowOverlap="0",

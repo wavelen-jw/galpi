@@ -1,6 +1,7 @@
 """Paragraph and table layout for editable HWPX template regions."""
 
 from copy import deepcopy
+from unicodedata import east_asian_width
 import re
 
 import lxml.etree as etree
@@ -73,6 +74,46 @@ class VariableBody:
                     blocks.append(raw[i])
                 i += 1
         return blocks, grids
+
+    @staticmethod
+    def align_ending(lines, grids, rule):
+        """Only space existing marks. Do not infer, insert or remove any words."""
+        if not lines or rule.get("indent") != "outline" or rule.get("size") == "fixed":
+            return
+        mark = rule.get("endMark", "").strip()
+        last = len(lines) - 1
+        if mark and lines[last].strip() == mark and last:
+            if last - 1 in grids:
+                lines[last] = "  " + mark
+            elif lines[last - 1].endswith((".", "!", "?", "。")):
+                lines[last - 1] += "  " + mark
+                lines.pop()
+        elif mark and lines[last].endswith(mark):
+            before = lines[last][: -len(mark)]
+            if before and before[-1].isspace() and before.rstrip().endswith((".", "!", "?", "。")):
+                lines[last] = before.rstrip() + "  " + mark
+
+        # Align a final, explicitly labelled numbered list. A gap in the
+        # numbering or intervening prose leaves the original paragraphs intact.
+        label = rule.get("listLabel", "").strip()
+        if not label:
+            return
+        start = len(lines) - 1
+        numbered = re.compile(r"(?:%s\s+)?(?:[2-9]|[1-9]\d{1,2})\.\s+\S" % re.escape(label))
+        while start > 0 and numbered.match(lines[start].lstrip()):
+            start -= 1
+        first = re.fullmatch(re.escape(label) + r"\s+(.+)", lines[start])
+        if not first:
+            return
+        if start < len(lines) - 1:
+            if not first[1].startswith("1. "):
+                return
+            tail = [re.sub("^" + re.escape(label) + r"\s+", "", line.lstrip()) for line in lines[start + 1 :]]
+            if any(not row.startswith(f"{i}. ") for i, row in enumerate(tail, 2)):
+                return
+            columns = sum(2 if east_asian_width(c) in "FW" else 1 for c in label) + 2
+            lines[start + 1 :] = [" " * columns + row for row in tail]
+        lines[start] = label + "  " + first[1]
 
     def place(self, p, grid, rule):
         if grid:

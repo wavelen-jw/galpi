@@ -127,11 +127,11 @@ def validate(store, db, owner, mapping):
         for key, value in rule.items():
             check(isinstance(value, str) and (
                 value in OPTIONS.get(key, ()) or
-                (key in ("prefix", "suffix", "headings") and len(value) <= (80 if key=="headings" else 32)
+                (key in ("prefix", "suffix", "headings", "listLabel", "endMark") and len(value) <= (80 if key=="headings" else 32)
                  and value.isprintable())), "editor_input", 422)
 
 
-OPTIONS = dict(indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
+OPTIONS = dict(repeated=("original","join"), indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
                missing=("blank","remove","original"), size=("auto","fixed"),
                next=("auto","link","split"))
 
@@ -321,8 +321,20 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
         if key:
             groups.setdefault(key, []).append((p,info))
     fields, aliases = named_values(values, slots, groups)
+    # An opt-in header list may span several labelled lines. Only combine
+    # values above the title, never conflicting labels in a document body.
+    header = re.split(r"(?m)^#{1,2}\s+", values.get("전체", ""), maxsplit=1)
     for key, nodes in groups.items():
         value = fields.get(re.sub(r"\s+", "", key), "")
+        if len(header) == 2 and all(properties.get(info["id"], {}).get("repeated") == "join"
+                                    for _, info in nodes):
+            entries = []
+            for line in header[0].splitlines():
+                parts = re.split("[:：]", line, maxsplit=1)
+                if len(parts) == 2 and _compact(parts[0]) == _compact(key) and parts[1].strip():
+                    entries.append(parts[1].strip())
+            if entries:
+                value = ", ".join(dict.fromkeys(entries))
         if key == "비우기":
             value = ""
         elif value:
@@ -337,6 +349,8 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
         # Do not repeat a separate labelled footer in the body.
         if key == "본문":
             _trim_body(lines, slots, fields, properties, aliases)
+        if body and len(nodes) == 1 and nodes[0][0].getparent() is root:
+            body.align_ending(lines, grids, properties.get(nodes[0][1]["id"], {}))
         remaining[0] -= len(value)
         check(remaining[0] >= 0, "editor_size", 413)
         first = nodes[0][0]

@@ -155,7 +155,7 @@ def build(agency, sender):
                     _HP + "tc",
                     name="",
                     header="0",
-                    hasMargin="0",
+                    hasMargin="1" if y == 1 else "0",
                     protect="0",
                     editable="0",
                     dirty="0",
@@ -185,7 +185,10 @@ def build(agency, sender):
                     width=str(width * (x + span) // 12 - width * x // 12),
                     height=str(height),
                 )
-                ET.SubElement(cell, _HP + "cellMargin", left="0", right="0", top="0", bottom="0")
+                # Leave room for the thick rule under a wrapping recipients list.
+                ET.SubElement(
+                    cell, _HP + "cellMargin", left="0", right="0", top="0", bottom="620" if y == 1 else "0"
+                )
                 x += span
         replaced = {
             f"Contents/{key}.xml": ET.tostring(root, encoding="UTF-8", xml_declaration=True)
@@ -204,8 +207,10 @@ def mapping(template):
     rules = {
         position: dict(prefix=name + "  ", size="auto", missing="blank") for position, name in slots.items()
     }
-    rules["P0_2"].update(prefix="(경유)  ", missing="original")
-    rules["P0_4"].update(prefix="", indent="outline")
+    for position in ("P0_1", "P0_7"):
+        rules[position]["repeated"] = "join"
+    rules["P0_2"].update(prefix="(경유)  ", suffix="", missing="original")
+    rules["P0_4"].update(prefix="", indent="outline", listLabel="붙임", endMark="끝.")
     return dict(sha256=hashlib.sha256(template).hexdigest(), slots=slots, properties=rules)
 
 
