@@ -158,3 +158,58 @@ def verify_citation(registry, owner, key, revision, workspace, epoch, content):
     scope = Scope(owner, workspace, "", epoch, False, False)
     if not _unchanged(registry, uid, bound, scope, content, locator):
         raise invalid
+
+
+def committed_stream(run):
+    """Do not publish or persist a private draft before its final authorization check."""
+    send = run.emit
+
+    async def emit(kind, data):
+        if kind in ("delta", "retry"):
+            return
+        if kind == "done" and data["status"] == "completed" and run.answer:
+            await send("delta", run.answer)
+        await send(kind, data)
+
+    return emit
+
+
+def revalidate(run, final):
+    """Renew outside write transactions. A local OAuth lease alone cannot prove note access."""
+    from .connectors import _one
+    from .oauth_sessions import _ensure
+
+    view = run.store
+    registry = getattr(view.store.live_sources, "registry", None)
+    owner, workspace, epoch = run.owner, run.row["workspace"], run.row["epoch"]
+    uid = owner.rsplit("-", 1)[-1]
+    model = owner.destinations.get(run.provider.key)
+    notes_to_check = [r for r in view.connector_records if "_note" in r]
+    if not notes_to_check or not registry or not registry.provider or not model:
+        raise PermissionError("permissions_changed")
+    renew = {}
+    with registry.store.db() as db:
+        for record in notes_to_check:
+            _, key, grant = record["claim"].split(".")
+            if key in renew:
+                continue
+            item = _one(db, key)
+            if not item or not item.get("_clovanote") or not registry.allowed(item, uid, model):
+                raise PermissionError("permissions_changed")
+            bound = logins.current(registry, db, uid, item)
+            if bound and bound["_grant"] == int(grant):
+                continue
+            handle = logins.renewal(registry, db, uid, item, int(grant))
+            if not handle:
+                raise PermissionError("permissions_changed")
+            renew[key] = (handle, item)
+    if not renew and not final:
+        return
+    try:
+        for handle, item in renew.values():
+            _ensure(registry, handle, uid, item["oauth"], item["_oauth"])
+        for record in notes_to_check:
+            _, key, grant = record["claim"].split(".")
+            verify_citation(registry, owner, key, int(grant), workspace, epoch, record)
+    except (Denied, Unavailable, HTTPException):
+        raise PermissionError("permissions_changed") from None

@@ -1081,7 +1081,7 @@ def add_passages(run, frame, records):
         title = record["name"] + " · " + record["title"]
         ref = run.evidence.cite(source, "자료원 조회", title)
         run.evidence.refs[int(ref[1:])-1]["version"] = record["version"]
-        passage = dict(_reference(record), title=title, ref=ref)
+        passage = dict(_reference(record), source_name=record["name"], ref=ref)
         if "statistics" in record:
             # The citation retains the complete query URL. Avoid repeating
             # potentially hundreds of query parameters and country codes.

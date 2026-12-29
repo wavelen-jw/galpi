@@ -1,5 +1,7 @@
 """Closed-network ClovaNote proof. Disposable PostgreSQL, fake issuer/API and Recorder only."""
+import asyncio
 import json
+import os
 from pathlib import Path
 
 import certifi
@@ -17,11 +19,11 @@ from tests.galpi.test_connector_admin import get_api
 from tests.galpi.test_connector_config import settings
 from tests.galpi.test_connector_use import user
 from tests.galpi.test_institution_oauth import start, expire
-from tests.galpi.test_website import LUNA, _thread, site
+from tests.galpi.test_website import LUNA, SOLAR, _thread, site
 
 
 @pytest.fixture
-def notes_lab(browsers, site, tmp_path, monkeypatch, settings):
+def notes_lab(browsers, site, tmp_path, monkeypatch, settings, request):
     portal = ClovaPortal()
     members = {}
     for subject, email in (("staff", "staff@example.org"), ("other", SECOND)):
@@ -40,7 +42,7 @@ def notes_lab(browsers, site, tmp_path, monkeypatch, settings):
     monkeypatch.setenv("GALPI_OPS_ADMINS", members["staff"])
     settings(get_api(key="clovanote", name="클로바노트", endpoint=paths[0], auth="bearer",
                      clovanote_workspace="org-A", personal=True, oauth="records", auto_enable=True,
-                     audience="selected", orgs=[portal.issuer]),
+                     audience="selected", orgs=[portal.issuer], **getattr(request, "param", {})),
              routes=[dict(endpoint=p, ip="10.246.144.11") for p in paths])
 
     def transport(self, url):
@@ -109,9 +111,11 @@ def test_explicit_transcript_only(notes_lab):
     assert not model.inputs and len(portal.calls) == 3
     model.replies = ["확인 [S1]"]
     turn = say(c, _thread(c), "luna", "이 회의의 발언 확인", connectors=[chosen["token"]])
-    assert len(model.inputs) == 1 and len(portal.calls) == 4
+    assert len(model.inputs) == 1 and len(portal.calls) == 5
     serialized = json.dumps(model.inputs[0], ensure_ascii=False)
     payload, = json.loads(model.inputs[0][0]["content"][0]["text"].split("\n", 1)[1])
+    assert payload["title"] == "시범 운영 회의"
+    assert payload["source_name"] == "클로바노트"
     assert payload["body"] == preview["body"]
     for block in portal.data["staff"]["note-1"]["scripts"]:
         assert block["text"] in payload["body"]
@@ -120,7 +124,9 @@ def test_explicit_transcript_only(notes_lab):
     assert all(k not in serialized for k in ("note-1", "attendee-only", "block-only", "summary-only",
         "시설 점검", "미선택 녹취록", "다른 사용자 전용", "org-A", chosen["token"], *portal.tokens, *portal.refresh))
     citation = LUNA + "/turns/" + turn + "/references/1"
-    assert c.get(citation).json()["excerpt"] == preview["body"]
+    cited = c.get(citation).json()
+    assert cited["excerpt"] == preview["body"]
+    assert cited["title"] == "클로바노트 · 시범 운영 회의"
     user(c, "disconnect", item)
     with c.web.db() as db:
         assert not db.execute("SELECT 1 FROM galpi_connector_results WHERE connector=?", (item["id"],)).fetchone()
@@ -320,3 +326,106 @@ def test_previous_transcript_is_not_automatically_replayed(notes_lab):
     say(c, path, "luna", "다음 질문")
     assert "파생된 비공개" not in str(model.inputs[1]) and "전체 확대" not in str(model.inputs[1])
     assert len(portal.calls) == count
+
+
+@pytest.mark.parametrize("case", ["valid", "refresh", "revoked", "expired", "unavailable",
+                                  "updated", "replaced", "late_denial", "refresh_denied",
+                                  "refresh_unavailable", "second_removed", "disconnect_final"])
+def test_delayed_note(notes_lab, monkeypatch, case):
+    member, portal, model = notes_lab
+    c = member()
+    item = connect(c)
+    _, _, chosen = stages(c, item)
+    tokens = [chosen["token"]]
+    if case == "second_removed":
+        _, hit = user(c, "search", item, query="")["records"]
+        detail, = user(c, "read", item, token=hit["token"])["records"]
+        extra, = user(c, "select", item, token=detail["token"])["records"]
+        tokens.append(extra["token"])
+    path = _thread(c)
+    stream = model.stream
+    secret = "검증 전에는 공개 금지"
+    model.replies = [secret]
+    completed = []
+
+    async def delayed(*args, **kwargs):
+        # Optional real-time run without touching the 30s lease.
+        delay = float(os.environ.get("CLOVA_TEST_DELAY", "0")) if case == "valid" else 0
+        await asyncio.sleep(delay or .01)
+        if case in ("refresh", "refresh_denied", "refresh_unavailable"):
+            expire(c)
+            if case == "refresh_denied":
+                portal.refresh.clear()
+            if case == "refresh_unavailable":
+                portal.fault = "token"
+        elif case == "replaced":
+            await asyncio.to_thread(user, c, "disconnect", item)
+            await asyncio.to_thread(connect, c)
+        elif case not in ("late_denial", "disconnect_final"):
+            with c.web.db() as db:
+                if delay:
+                    from galpi.backend.store import now
+                    assert db.execute("SELECT checked_until FROM galpi_oauth WHERE connector<>''").fetchone()[0] <= now()
+                else:
+                    db.execute("UPDATE galpi_oauth SET checked_until=0 WHERE connector<>'' AND checked_until>0")
+                if case == "expired":
+                    db.execute("UPDATE galpi_oauth SET expires=0 WHERE connector<>''")
+        async for event in stream(*args, **kwargs):
+            yield event
+            if event[0] == "delta":
+                with c.web.db() as db:
+                    assert not db.execute("SELECT answer FROM turns WHERE status='running'").fetchone()[0]
+                if case in ("revoked", "late_denial"):
+                    portal.status = 403
+                if case == "unavailable":
+                    portal.status = 503
+                if case == "second_removed":
+                    del portal.data["staff"]["note-2"]
+                if case == "disconnect_final":
+                    original = portal.notes
+
+                    def disconnect_after_read(request):
+                        result = original(request)
+                        user(c, "disconnect", item)
+                        return result
+
+                    portal.notes = disconnect_after_read
+                if case == "updated":
+                    portal.data["staff"]["note-1"]["scripts"][0]["text"] = "수정됨"
+            if event[0] == "response":
+                completed.append(event[1]["status"])
+
+    monkeypatch.setattr(model, "stream", delayed)
+    response = c.post(path + "/send", json=dict(text="회의 정리", approve=True, model="luna",
+                      auto_tools=True, use_attached=True, connectors=tokens))
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    assert completed == ["completed"] and len(model.inputs) == 1
+    assert events[-1]["type"] == "done"
+    result = events[-1]["value"]
+    with c.web.db() as db:
+        turn = (result["turn"],)
+        answer, refs = db.execute("SELECT answer,refs FROM turns WHERE id=?", turn).fetchone()
+        if case in ("valid", "refresh"):
+            assert result["status"] == "completed" and answer == secret
+            assert [e["value"] for e in events if e["type"] == "delta"] == [secret]
+            assert len(portal.calls) == 6 and portal.rotations == int(case == "refresh")
+        else:
+            assert result["status"] == "cancelled" and result["error"] == "permissions_changed"
+            assert secret not in response.text and not answer and not json.loads(refs)
+            assert not db.execute("SELECT 1 FROM items WHERE turn=?", turn).fetchone()
+            assert not db.execute("SELECT 1 FROM galpi_connector_citations WHERE turn=?", turn).fetchone()
+
+
+@pytest.mark.parametrize("notes_lab", [{"models": ["luna", "solar"]}], indirect=True)
+def test_solar_model_receives_original_title(notes_lab, site):
+    member, _, _ = notes_lab
+    c = member()
+    item = connect(c)
+    hit, _ = user(c, "search", item, model="solar", query="")["records"]
+    preview, = user(c, "read", item, model="solar", token=hit["token"])["records"]
+    chosen, = user(c, "select", item, model="solar", token=preview["token"])["records"]
+    say(c, _thread(c, SOLAR), "solar", "회의결과를 정리해 줘", connectors=[chosen["token"]])
+    inputs, = site.models[1].inputs
+    payload, = json.loads(inputs[0]["content"][0]["text"].split("\n", 1)[1])
+    assert payload["title"] == "시범 운영 회의" and payload["source_name"] == "클로바노트"
+    assert payload["body"] == preview["body"] and "미선택 녹취록" not in str(inputs)
