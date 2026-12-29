@@ -128,7 +128,8 @@ def test_merged_nested_blocks_match_across_paths_even_on_old_edition(store, lega
     for key in (old,rows[0]["ref"]):
         with pytest.raises(PermissionError):
             read(ev,key)
-    assert hits(ev, old, "표식") == []
+    with pytest.raises(PermissionError, match="^unavailable_document$"):
+        hits(ev, old, "표식")
 
 
 def test_lookup_preview_codepoints_and_exact_restoration(store):
@@ -222,7 +223,8 @@ def test_no_forged_id_other_owner_or_branch(store):
     for key in ("S1",hidden,"S2"):
         with pytest.raises((ValueError,PermissionError)):
             read(ev,key)
-    assert hits(ev,hidden,"다른소유자") == []
+    with pytest.raises(PermissionError, match="^unavailable_document$"):
+        hits(ev, hidden, "다른소유자")
     assert search(ev,"다른소유자")["results"] == {}
     with pytest.raises((ValueError,PermissionError)):
         read(view(store),"S1")

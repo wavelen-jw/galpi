@@ -16,6 +16,30 @@ from .pg_transfer import postgres
 from .storage import checksum, copy_objects, destination, manifest, tree
 
 
+def _run_client(name, args):
+    """Select the operator's PostgreSQL tools without searching the caller's PATH."""
+    from psycopg.pq import Conninfo
+
+    directory = os.environ.get("GALPI_PG_BIN")
+    if os.environ.get("GALPI_TEST_PG") == "1":
+        directory = os.environ.get("GALPI_TEST_PG_BIN", directory)
+    if directory is None:
+        default = Path("/usr/lib/postgresql/16/bin")
+        directory = default if default.is_dir() else Path("/usr/bin")
+    executable = Path(directory) / name
+    if not executable.is_absolute():
+        raise ValueError("absolute_pg_bin_required")
+
+    # Keep libpq routing, TLS and authentication consistent with the parent.
+    # Service files and Kerberos are resolved outside PQconndefaults.
+    keys = {"HOME", "LANG", "LC_ALL", "PGSERVICEFILE", "PGSYSCONFDIR",
+            "KRB5_CONFIG", "KRB5CCNAME", "KRB5_CLIENT_KTNAME"}
+    keys.update(opt.envvar.decode() for opt in Conninfo.get_defaults() if opt.envvar)
+    env = {key: os.environ[key] for key in keys if key in os.environ}
+    env["PATH"] = "/usr/bin:/bin"
+    subprocess.run([str(executable), *args], check=True, env=env)
+
+
 def _links(pg, links, quiesced):
     nodes = {r[0] for r in pg.execute("SELECT DISTINCT node FROM team_routes")}
     if not links:
@@ -82,9 +106,9 @@ def backup(root, dest, links=(), *, quiesced=False, saved_only=False):
             for name in (MARKER, ".galpi"):
                 shutil.copyfile(root / name, work / name)
             # Share the exact DB snapshot with the file enumeration above/below.
-            subprocess.run(
+            _run_client(
+                "pg_dump",
                 [
-                    "pg_dump",
                     "-w",
                     "-Fc",
                     "--schema",
@@ -99,7 +123,6 @@ def backup(root, dest, links=(), *, quiesced=False, saved_only=False):
                     "--file",
                     str(stage / "primary.dump"),
                 ],
-                check=True,
             )
             copy_objects(pg, files, work)
             for i, link in enumerate(links):
@@ -143,9 +166,9 @@ def restore(src, dest, expected):
         }:
             raise ValueError("restored_bytes_mismatch")
         # No clean/overwrite. pg_restore rolls back DDL on conflicts.
-        subprocess.run(
+        _run_client(
+            "pg_restore",
             [
-                "pg_restore",
                 "-w",
                 "--no-owner",
                 "--no-privileges",
@@ -154,7 +177,6 @@ def restore(src, dest, expected):
                 pg.info.dbname,
                 str(src / "primary.dump"),
             ],
-            check=True,
         )
         select_schema(pg, marker)
         copy_objects(pg, stage / "work")

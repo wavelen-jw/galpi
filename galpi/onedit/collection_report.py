@@ -6,13 +6,13 @@ import mimetypes
 import os
 from pathlib import Path
 import secrets
-import shutil
 from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from .assets import CSP
+from .tools import browser_binary
 from ..backend.store import digest
 
 
@@ -184,9 +184,9 @@ def _render_once(bridge, markdown):
         if len(markdown.encode()) > 524288:
             return {"error": "overflow"}
         scratch = _Scratch(bridge)
+        chrome = browser_binary()
     except (ImportError, ValueError, KeyError, OSError, AttributeError):
         return {"error": "runtime"}
-    chrome = os.getenv("CHROME_BIN") or shutil.which("google-chrome") or shutil.which("chromium")
     try:
         with TemporaryDirectory(prefix="galpi-report-") as tmp, sync_playwright() as pw:
             browser = pw.chromium.launch(

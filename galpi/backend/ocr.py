@@ -43,7 +43,7 @@ def _infer(data, deadline):
         if time.monotonic() < _retry:
             return None
         if _worker is None:
-            python = Path(os.getenv("GALPI_OCR_PYTHON", _ROOT / ".venv-ocr/bin/python"))
+            python = Path(os.getenv("GALPI_OCR_PYTHON", _ROOT / ".venv-ocr/bin/python")).absolute()
             weights = Path(os.getenv("GALPI_OCR_MODEL", _ROOT / ".models/ocr/ko.onnx"))
             if not python.is_file() or not weights.is_file():
                 return None

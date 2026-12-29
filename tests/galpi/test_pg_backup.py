@@ -169,3 +169,34 @@ def test_restoring_solar_ledger_preserves_holds_but_requires_reconciliation(tmp_
             assert tuple(db.execute("SELECT id,micro_usd,measured FROM galpi_solar_spend").fetchone()) == (hold, 1600, False)
     # The source continues to use its own current accounting.
     assert original.reserve(1, 1, (2, 4)) > hold
+
+
+@pytest.mark.parametrize("name", ["pg_dump", "pg_restore"])
+def test_client_uses_configured_directory_and_only_database_settings(name, monkeypatch, tmp_path):
+    from unittest.mock import Mock
+
+    run = Mock()
+    monkeypatch.setattr(pg_backup.subprocess, "run", run)
+    monkeypatch.delenv("GALPI_TEST_PG")
+    monkeypatch.setenv("GALPI_PG_BIN", str(tmp_path))
+    monkeypatch.setenv("PATH", ".")
+    monkeypatch.setenv("GALPI_WORK_DATA", "unrelated")
+    monkeypatch.setenv("PG_UNRELATED", "unrelated")
+    monkeypatch.setenv("PGSERVICEFILE", str(tmp_path / "service"))
+    monkeypatch.setenv("PGSSLMODE", "verify-full")
+    pg_backup._run_client(name, ["-w"])
+    run.assert_called_once()
+    assert run.call_args.args == ([str(tmp_path / name), "-w"],)
+    assert run.call_args.kwargs["check"] is True
+    env = run.call_args.kwargs["env"]
+    assert env["PATH"] == "/usr/bin:/bin"
+    for key in ("PGHOST", "PGDATABASE", "PGSERVICEFILE", "PGSSLMODE"):
+        assert env[key] == os.environ[key]
+    assert "GALPI_WORK_DATA" not in env and "PG_UNRELATED" not in env
+
+
+@pytest.mark.parametrize("directory", ["", ".", "relative/bin"])
+def test_client_rejects_relative_installation(directory, monkeypatch):
+    monkeypatch.setenv("GALPI_TEST_PG_BIN", directory)
+    with pytest.raises(ValueError, match="absolute_pg_bin_required"):
+        pg_backup._run_client("pg_dump", ["-w"])

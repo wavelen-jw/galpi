@@ -2,6 +2,7 @@
 from base64 import b64encode
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -18,6 +19,7 @@ from galpi.backend.store import digest
 from ..workspace import label, linked
 from .policy import check, exact, ident, record, sha
 from .review import EDITOR_BYTES
+from .tools import installed
 
 _SLOTS = BoundedSemaphore(2)
 
@@ -180,7 +182,7 @@ def _run(root, count, with_cover, *, collection=False, sections=False, guide=Fal
 
 
 def _worker(root, script, *args):
-    limit, node = shutil.which("prlimit"), shutil.which("node")
+    limit, node = shutil.which("prlimit", path=os.defpath), installed("node")
     check(limit and node, "editor_weekly_runtime", 503)
     command = [limit, "--cpu=40", "--fsize="+str(EDITOR_BYTES), "--core=0", "--nofile=96", "--", node,
                "--permission", "--allow-fs-read="+str(root), "--allow-fs-write="+str(root),

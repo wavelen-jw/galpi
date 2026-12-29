@@ -33,7 +33,8 @@ def test_chat_navigation_and_copy(browsers, site):
             h = {
                 k: v
                 for k, v in q.headers.items()
-                if k in ("x-galpi-workspace", "content-type", "x-filename", "x-reuse-identical", "x-library-delta")
+                if k in ("x-galpi-workspace", "x-galpi-request", "content-type", "x-filename",
+                         "x-reuse-identical", "x-library-delta")
             }
             r = c.request(
                 q.method,
@@ -45,11 +46,7 @@ def test_chat_navigation_and_copy(browsers, site):
             route.fulfill(
                 status=r.status_code,
                 headers={
-                    **(
-                        {"x-galpi-chat": r.headers["x-galpi-chat"]}
-                        if "x-galpi-chat" in r.headers
-                        else {}
-                    ),
+                    **{k: r.headers[k] for k in ("x-galpi-chat", "x-galpi-turn") if k in r.headers},
                     "content-security-policy": r.headers.get(
                         "content-security-policy", ""
                     ),
