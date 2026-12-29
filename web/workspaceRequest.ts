@@ -1,3 +1,5 @@
+import {TemporaryReadFailure} from "./turnStream.ts";
+
 export async function workspaceRequest(
   base: string,
   auth: Record<string, string>,
@@ -29,6 +31,8 @@ export async function workspaceRequest(
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(failure);
   if (!r.ok) {
+    if (method==="GET" && [502,503,504].includes(r.status) && path.startsWith("/chats/"))
+      throw new TemporaryReadFailure("저장된 대화에 연결하지 못했습니다. 잠시 후 다시 확인해 주세요.");
     if (r.status===503 && (await r.clone().json().catch(()=>null))?.detail==="storage_unavailable")
       throw Error("저장소에 연결하지 못했습니다. 잠시 후 처리 결과를 확인해 주세요.");
     if (r.status===409 && (path.includes("/versions") || (method==="DELETE" && path.startsWith("/files/")))) {

@@ -108,3 +108,15 @@ test("hosted session, local token, demo quota and storage failure use the correc
   }
   assert.equal(fetch.mock.callCount(), cases.length);
 });
+
+test("only transient transcript GET failures qualify for accepted turn recovery", async t => {
+  const {TemporaryReadFailure}=await import("../web/turnStream.ts");
+  let status=503;
+  const fetch=t.mock.method(globalThis,"fetch",async()=>Response.json({},{status}));
+  for(status of [502,503,504])await assert.rejects(request("/chats/C1"),TemporaryReadFailure);
+  for(const [path,method,code] of [["/chats/C1","GET",403],["/chats/C1/send","POST",503],["/files","GET",503]]){
+    status=code;
+    await assert.rejects(request(path,method),e=>!(e instanceof TemporaryReadFailure));
+  }
+  assert.equal(fetch.mock.calls.length,6);
+});

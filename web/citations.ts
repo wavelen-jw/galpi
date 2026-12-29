@@ -252,8 +252,9 @@ export function combinedAnswer(parts: Turn[]) {
   const labels=new Map<string,number>();
   const used=new Set<number>();
   let extra=parts.reduce((n,t)=>Math.max(n,t.refs.length),0);
-  if(!extra) return {body:parts.map(t=>t.answer).join(""),targets,broken:false};
-  const pieces=parts.map((t,i)=>displayCitations(i ? remainder(parts[i-1],t) : t.answer,t.refs));
+  const fragments=parts.map((t,i)=>i ? remainder(parts[i-1],t) : t.answer);
+  if(!extra) return {body:fragments.join(""),targets,broken:false};
+  const pieces=fragments.map((text,i)=>displayCitations(text,parts[i].refs));
   let end=0;
   const ends=pieces.map(piece=>end+=piece.length);
   let part=0, offset=0, fence="", broken=false;

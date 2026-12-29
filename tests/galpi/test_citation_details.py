@@ -1,4 +1,5 @@
 import base64
+from hashlib import sha256
 import io
 from zipfile import ZipFile
 
@@ -21,8 +22,15 @@ def test_pptx_order_internal_media_and_selected_slide(tmp_path):
             z.writestr(f"ppt/slides/_rels/slide{i}.xml.rels",
                        f'<rels><r Id="a" Target="../media/mark.png" TargetMode="{mode}"/></rels>')
         z.writestr("ppt/media/mark.png", pic.getvalue())
-    slides = slide_details(path, "file")["slides"]
+    expected = sha256(path.read_bytes()).hexdigest()
+    slides = slide_details(path, "file", expected)["slides"]
     assert len(slides) == 1 and slides[0]["page"] == 2
     assert base64.b64decode(slides[0]["data"]) == pic.getvalue()
-    assert slide_details(path, "ppt/slides/slide2.xml/0/p") == {"slides": [], "slideNumber": 1}
-    assert slide_details(path, "ppt/slides/slide1.xml/0/p")["slides"] == slides
+    assert slide_details(path, "ppt/slides/slide2.xml/0/p", expected) == {"slides": [], "slideNumber": 1}
+    assert slide_details(path, "ppt/slides/slide1.xml/0/p", expected)["slides"] == slides
+    # A readable ZIP from a different revision must not supply the preview.
+    with ZipFile(path, "a") as z:
+        z.writestr("revision", "changed")
+    assert slide_details(path, "file", expected) == {"slides": []}
+    path.unlink()
+    assert slide_details(path, "file", expected) == {"slides": []}

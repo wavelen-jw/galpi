@@ -11,7 +11,6 @@ from galpi.backend.compaction import policy
 from galpi.backend.postgres import StorageUnavailable
 from galpi.backend.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, limits
 from galpi.backend.store import digest, dump
-from galpi.model_usage import record_calls
 
 from .context import assemble, fit, flatten
 from .tools import Access, available, Sources
@@ -50,6 +49,7 @@ class Run:
         self.access = access(self.evidence, self.row, params, provider, self.guard,
                              self.deadline - ANSWER_RESERVE_SECONDS)
         self.receipts: list[dict] = []
+        self.usage_attempt = None
         self.answer, self.status, self.error = "", "failed", None
         self.remaining = 500000
         self._tool_settings()
@@ -131,6 +131,12 @@ class Run:
             raise ValueError("media_input_count_unavailable")
         return estimate
 
+    async def account_attempt(self, usage=None):
+        if self.usage_attempt:
+            attempts, token = self.usage_attempt
+            self.usage_attempt = None
+            await asyncio.to_thread(attempts.complete, token, usage)
+
     async def consume_stream(self, events, replace_partial):
         """Keep replacement text private until the complete response passes the run guard."""
         result = first = None
@@ -146,6 +152,13 @@ class Run:
                         raise RuntimeError("invalid_response")
                     self.response_at = time.monotonic()
                     result = value
+                    if getattr(self, "usage_attempt", None):
+                        # Preserve usage before stream cleanup. Keep local
+                        # fsync and DB wait out of provider/teardown metrics.
+                        try:
+                            await self.account_attempt(value.get("usage"))
+                        finally:
+                            self.usage_wait = time.monotonic() - self.response_at
                 elif event == "delta":
                     if not isinstance(value, str):
                         raise RuntimeError("invalid_text_delta")
@@ -171,16 +184,25 @@ class Run:
             raise ValueError("format_requires_tool_free_call")
         if omit_tools and (not final or text_recovery or replace_partial):
             raise ValueError("invalid_terminal_attempt")
-        with self.store.db() as db:
-            self.guard(db)
-        start = time.monotonic()
-        tools = [] if omit_tools else self.request_tools(items, final=final)
         route = {}
         if formatting:
             from .gemma import GemmaEditor
             editor = self.provider
             if isinstance(editor, GemmaEditor):
                 route["editorModel"] = "gemma"
+        meter = getattr(getattr(self.store, "store", self.store), "model_usage", None)
+        with self.store.db() as db:
+            self.guard(db)
+            tools = [] if omit_tools else self.request_tools(items, final=final)
+            # Mark only an actual dispatch, after permission and input checks.
+            # A new dispatch for a tool follow-up gets its own receipt.
+            if meter:
+                token = meter.attempts.start(db, self.owner, self.provider, self.row["created"], self.turn,
+                                             editing=bool(route))
+                if token:
+                    self.usage_attempt = meter.attempts, token
+        self.usage_wait = 0.
+        start = time.monotonic()
         try:
             formatter = getattr(self.provider, "format_stream", None) if formatting else None
             events = (formatter(items, cap) if formatter else
@@ -192,9 +214,11 @@ class Run:
             # time already spent waiting for the provider.
             self.receipts.append(dict(**route, operation="stream_interrupted",
                                       modelStartSeconds=round(start - self.started, 4),
-                                      seconds=round(time.monotonic() - start, 4)))
+                                      seconds=round(time.monotonic() - start - self.usage_wait, 4)))
             raise
-        stream_end = time.monotonic()
+        finally:
+            await self.account_attempt()  # interrupted before any usage report
+        stream_end = time.monotonic() - self.usage_wait
         usage = result.get("usage") or {}
         self.remaining -= usage.get("total_tokens") or (count + cap)
         self.receipts.append(dict(
@@ -589,7 +613,4 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
             run.receipts.append(dict(operation="provider_error", error=safe))
         run.error = safe if isinstance(safe, str) and safe.isidentifier() and len(safe) < 64 else type(exc).__name__
     finally:
-        try:
-            await record_calls(store, owner, provider, run.receipts, run.row["created"])
-        finally:
-            await run.finish()
+        await run.finish()

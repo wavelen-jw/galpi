@@ -50,6 +50,88 @@ def test_file_lease_finishes_transaction_and_drops_temporary_scope(store):
         assert db.execute(sql, ("member",)).fetchone()[0] == "D1"
 
 
+def _thread_view(store, files, linked=(), blocked=(), spaces=("",)):
+    from types import SimpleNamespace
+    from galpi.web_access import ThreadView
+
+    view = ThreadView.__new__(ThreadView)
+    view.store = store
+    view.common = view.shared = False
+    view.thread_only = view.workspace_links = True
+    view.files, view.blocked, view.search_spaces = files, blocked, spaces
+    view.references = SimpleNamespace(documents=False, linked=linked)
+    return view
+
+
+def test_clean_thread_lease_reuses_socket_without_file_grants_or_temporary_view(store):
+    with store.db() as db:
+        socket = db.pg
+        normal = db.pg.execute("SHOW search_path").fetchone()
+        for sid, owner, grant in (("D1", "a", None), ("D2", "a", 1), ("D3", "a", 1), ("D4", "b", 1)):
+            db.execute("INSERT INTO sources(id,owner,approved) VALUES(?,?,?)", (sid, owner, grant))
+        db.execute("INSERT INTO galpi_work_files VALUES('D4','other')")
+    sql = "SELECT id,approved FROM sources WHERE owner=? ORDER BY id"
+    for i in range(10):  # warm prepared file queries across different workspaces
+        with _thread_view(store, ["D1"], ["D2", "D3"], ["D3"]).db() as db:
+            assert db.pg is socket
+            assert list(db.execute(sql, ("a",))) == [("D1", 1), ("D2", 1)]
+            assert not db.execute(sql, ("b",)).fetchone()
+            if i == 0:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("INSERT INTO settings VALUES('saved','1')")
+        with store.file_db() as db:
+            assert db.pg is socket and not db.in_transaction
+            assert db.pg.execute("SHOW search_path").fetchone() == normal
+            assert db.pg.execute("SELECT to_regclass('pg_temp.sources')").fetchone() == (None,)
+            for k in ("in_thread", "in_recall", "previous_private", "in_space"):
+                assert not db.pg.execute("SELECT current_setting(%s,true)", ("galpi."+k,)).fetchone()[0]
+            assert list(db.execute(sql, ("a",))) == [("D1", None), ("D2", 1), ("D3", 1)]
+            assert db.execute("SELECT value FROM settings WHERE name='saved'").fetchone()[0] == "1"
+        with _thread_view(store, ["D4"], spaces=["other"]).db() as db:
+            assert db.pg is socket
+            assert not db.execute(sql, ("a",)).fetchone()
+            assert list(db.execute(sql, ("b",))) == [("D4", 1)]
+
+
+def test_template_in_recall_requires_explicit_attachment_on_reused_lease(store):
+    with store.db() as db:
+        socket = db.pg
+        db.execute("INSERT INTO sources(id,owner,approved) VALUES('D1','a',1)")
+        db.execute("INSERT INTO galpi_templates(handle,source,method,workspace) VALUES('h','D1','m','')")
+    for attached in (False, True, False):
+        with _thread_view(store, ["D1"] if attached else [], ["D1"]).db() as db:
+            assert db.pg is socket
+            assert bool(db.execute("SELECT id FROM sources WHERE owner='a'").fetchone()) == attached
+
+
+def test_unclean_thread_lease_is_discarded_even_after_successful_commit(store, monkeypatch):
+    import psycopg
+
+    view = _thread_view(store, ["D1"])
+    with pytest.raises(LookupError), view.db() as db:
+        aborted = db.pg
+        db.execute("INSERT INTO settings VALUES('rollback','1')")
+        raise LookupError
+    assert aborted.closed
+    with monkeypatch.context() as patch:
+        with view.db() as db:
+            broken = db.pg
+            db.execute("INSERT INTO settings VALUES('saved','1')")
+            execute = broken.execute
+
+            def fail_cleanup(statement, *args, **kwargs):
+                if "DISCARD TEMP" in str(statement):
+                    raise psycopg.OperationalError("connection lost after commit")
+                return execute(statement, *args, **kwargs)
+
+            patch.setattr(broken, "execute", fail_cleanup)
+    assert broken.closed
+    with store.db() as db:
+        assert db.pg is not broken
+        assert db.execute("SELECT value FROM settings WHERE name='saved'").fetchone()[0] == "1"
+        assert not db.execute("SELECT 1 FROM settings WHERE name='rollback'").fetchone()
+
+
 def test_static_gzip_keeps_cache_and_range_boundaries(site, tmp_path):
     dist = tmp_path / "dist"
     assets = dist / "assets"
@@ -194,6 +276,7 @@ def test_startup_is_private_and_matches_the_authorized_model(browsers):
 
 
 def test_rapid_download_retains_headers_and_streaming(tmp_path):
+    from hashlib import sha256
     from starlette.requests import Request
     from starlette.responses import FileResponse
     from galpi.backend.download import attachment_response
@@ -203,19 +286,47 @@ def test_rapid_download_retains_headers_and_streaming(tmp_path):
     scope = dict(type="http", method="GET", headers=[])
     for size in (0, 1, FileResponse.chunk_size, FileResponse.chunk_size + 1):
         file.write_bytes(b"x" * size)
-        response = attachment_response(Request(scope), file, name)
+        response = attachment_response(Request(scope), file, name, sha256(file.read_bytes()).hexdigest())
         standard = FileResponse(file, filename=name, media_type="application/octet-stream",
                                 stat_result=file.stat())
+        standard.headers["X-Galpi-SHA256"] = sha256(file.read_bytes()).hexdigest()
         assert dict(response.headers) == dict(standard.headers)
         if size <= FileResponse.chunk_size:
             assert not isinstance(response, FileResponse)
             assert response.body == file.read_bytes()
         else:
             assert isinstance(response, FileResponse)
+            response.stream.close()
     file.write_bytes(b"short")
     for overrides in (dict(method="HEAD"), dict(headers=[(b"range", b"bytes=1-2")]),
                       dict(extensions={"http.response.pathsend": {}})):
-        assert isinstance(attachment_response(Request(scope | overrides), file, name), FileResponse)
+        response = attachment_response(Request(scope | overrides), file, name, sha256(b"short").hexdigest())
+        assert isinstance(response, FileResponse)
+        response.stream.close()
+
+
+def test_inline_download_returns_only_the_bytes_it_hashed(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from starlette.requests import Request
+    from galpi.backend import objects
+    from galpi.backend.download import attachment_response
+
+    file = tmp_path / "original"
+    file.write_bytes(b"verified")
+    expected = sha256(b"verified").hexdigest()
+    request = Request(dict(type="http", method="GET", headers=[]))
+
+    def change_after_digest(data):
+        checked = sha256(data)
+        file.write_bytes(b"tampered")
+        return checked
+
+    with monkeypatch.context() as patch:
+        patch.setattr(objects, "sha256", change_after_digest)
+        response = attachment_response(request, file, "a.bin", expected)
+        assert file.read_bytes() == b"tampered" and response.body == b"verified"
+        assert response.headers["X-Galpi-SHA256"] == expected
+    assert attachment_response(request, file, "a.bin", expected).status_code == 503
 
 
 def test_download_rechecks_library_session_and_ranges(browsers):

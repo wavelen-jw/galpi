@@ -8,6 +8,13 @@ from .store import dump, now
 # Keep room for a short writer promotion and renew well before expiry.
 TTL = 24
 
+# The status trigger deletes the lease. Read the acknowledged stop in the
+# same statement, before the trigger can discard it.
+ABANDON = """UPDATE turns SET status=CASE WHEN EXISTS (
+    SELECT 1 FROM run_leases WHERE turn=turns.id AND cancelled=1
+    ) THEN 'cancelled' ELSE 'interrupted' END WHERE status='running'"""
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS run_leases(
  turn TEXT PRIMARY KEY, worker TEXT NOT NULL, expires INTEGER NOT NULL, cancelled INTEGER DEFAULT 0);
@@ -108,10 +115,10 @@ def heartbeat(store, worker, active=None, watch=None):
                 AND t.status='running' AND t.answer<>''""", (worker,))
             stale = watch.stalled(tuple(r) for r in rows)
             if stale:
-                db.execute("""UPDATE turns SET status='interrupted' WHERE status='running'
+                db.execute(ABANDON + """
                     AND id IN (SELECT value FROM json_each(?))""", (dump(stale),))
         db.execute(
-            """UPDATE turns SET status='interrupted' WHERE status='running'
+            ABANDON + """
                   AND NOT EXISTS (SELECT 1 FROM run_leases WHERE turn=turns.id AND expires>?)""",
             (stamp,),
         )

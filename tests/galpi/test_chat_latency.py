@@ -88,6 +88,31 @@ def test_call_and_failure_timing(browsers, site, monkeypatch, capsys):
     assert "PRIVATE" not in str(row)
 
 
+def test_usage_checkout_wait_is_not_provider_latency(browsers, site, monkeypatch, capsys):
+    import time
+    from galpi.core import engine
+
+    client = browsers()
+    register(client)
+    monkeypatch.setenv("GALPI_CHAT_TIMING", "1")
+    attempts = client.web.usage.attempts
+    complete = attempts.complete
+    start = clock = time.monotonic()
+
+    def delayed(token, usage):
+        nonlocal clock
+        complete(token, usage)
+        clock += 3
+
+    # Only the simulated accounting wait advances the model clock.
+    monkeypatch.setattr(engine, "time", SimpleNamespace(monotonic=lambda: clock))
+    monkeypatch.setattr(attempts, "complete", delayed)
+    say(client, _thread(client), "luna", "모의 시간 확인")
+    row, = samples(capsys)
+    assert clock == start + 3 and row["calls"] == 1
+    assert row["modelMs"] == row["streamCloseMs"] == 0
+
+
 def test_clock_allowlist_and_opt_out(monkeypatch, capsys):
     monkeypatch.setenv("GALPI_CHAT_TIMING", "1")
     clock = ChatTiming("PRIVATE-email")

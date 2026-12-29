@@ -51,6 +51,8 @@ export function transfer(url:string, headers:Record<string,string>, limit?:numbe
     req.onerror=req.onabort=()=>reject(Error("연결을 확인한 뒤 다시 시도하세요."));
     req.onload=()=>{
       if (req.status>=200 && req.status<300 && typeof req.response?.id==="string") resolve(req.response);
+      else if (req.status===503 && req.response?.detail==="attachment_storage_unavailable")
+        reject(Error("첨부 저장소에 연결할 수 없습니다. 잠시 후 다시 시도하세요."));
       else if (req.status===409 && req.response?.detail==="history_draft") reject(Error("온편집 임시본을 먼저 저장해 주세요."));
       else if (req.status===409 && headers["X-Version-Base"]) reject(Error("버전이 변경되었습니다. 업무공간을 다시 열고 등록해 주세요."));
       else if (req.status===413) reject(Error(limit ? "문서 처리 한도("+limit/1048576+"MiB)를 초과했습니다." : "파일 크기 제한을 초과했습니다."));

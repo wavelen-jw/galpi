@@ -1,34 +1,55 @@
 """Build a download on the endpoint worker, after releasing the database lease."""
 
+from contextlib import asynccontextmanager
 from pathlib import Path
-import stat
 
+import anyio
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
+from .objects import verified_attachment
 
-def attachment_response(request: Request, path: Path, name: str) -> Response:
-    response = FileResponse(path, filename=name, media_type="application/octet-stream")
-    if (request.method != "GET" or "range" in request.headers or "if-range" in request.headers
-            or "http.response.pathsend" in request.scope.get("extensions", {})):
-        return response
 
-    # A small immutable original fits in one streaming chunk. Read it on this
-    # worker instead of queueing separate stat/open/read/close jobs under load.
+class _CheckedFileResponse(FileResponse):
+    """Serve ranges and large files from the descriptor checked before sending headers."""
+
+    def __init__(self, path, name, stream, info):
+        super().__init__(path, filename=name, media_type="application/octet-stream",
+                         stat_result=info)
+        self.stream = stream
+
+    @asynccontextmanager
+    async def _open_file(self):
+        yield anyio.wrap_file(self.stream)
+
+    async def __call__(self, scope, receive, send):
+        # pathsend would reopen the path, which may now name a different object.
+        extensions = dict(scope.get("extensions", {}))
+        extensions.pop("http.response.pathsend", None)
+        try:
+            await super().__call__(dict(scope, extensions=extensions), receive, send)
+        finally:
+            self.stream.close()
+
+
+def attachment_response(request: Request, path: Path, name: str, expected: str) -> Response:
+    # An intact DB row may point to a missing, truncated or stale shared object.
+    # Never return 200 or 206 for those, even if the requested range is intact.
+    stream = None
     try:
-        info = path.stat()
-    except FileNotFoundError:
-        return response
-    if not stat.S_ISREG(info.st_mode):
-        return response
-    if info.st_size <= response.chunk_size:
-        with path.open("rb") as stream:
-            content = stream.read(info.st_size + 1)
-        if len(content) != info.st_size:
+        inline = (request.method == "GET" and "range" not in request.headers
+                  and "if-range" not in request.headers
+                  and "http.response.pathsend" not in request.scope.get("extensions", {}))
+        stream, info, content = verified_attachment(
+            path, expected, inline_limit=FileResponse.chunk_size if inline else -1)
+        response = _CheckedFileResponse(path, name, stream, info)
+        response.headers["X-Galpi-SHA256"] = expected
+        if content is None:
+            stream = None  # the response owns it through disconnects and errors
             return response
-        response.set_stat_headers(info)
-        return Response(content, headers=response.headers)
-
-    response.stat_result = info
-    response.set_stat_headers(info)
-    return response
+    except OSError:
+        return Response(status_code=503, headers={"Cache-Control": "no-store"})
+    finally:
+        if stream is not None:
+            stream.close()
+    return Response(content, headers=response.headers)

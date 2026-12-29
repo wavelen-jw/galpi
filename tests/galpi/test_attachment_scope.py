@@ -70,10 +70,15 @@ def test_current_turn_in_signed_in_chat(browsers, site, q, manual, auto):
     pc.put(LUNA+'/memories/new',json=dict(body='prefer paired tables',scope='global',confirmed=True)).raise_for_status()
     luna.replies = ['old12345']
     say(pc, path, 'luna', 'orchard baseline', files=[doc])
+    selection = []
+    if auto:
+        catalog = pc.post(LUNA+"/onedit/personal-list", json={}).json()["items"]
+        report = next(item["key"] for item in catalog if item["title"] == "보고서")
+        selection = [action("writing_method", "f", method=report), "새 초안"]
     tid = None
     for retry in (False, True):
         start = len(luna.inputs)
-        luna.replies = ([action('writing_method','f',method='policy-report'), "새 초안"] if auto else []) + ['## 보고\n\n□ 검토']
+        luna.replies = selection + ['## 보고\n\n□ 검토']
         tid = say(pc,path,'luna',q,writing_mode='auto' if auto else 'off',
                   **({'retry_of':tid} if retry else {'current_only':manual,'onedit':{'mode':'working'}}))
         assert len(luna.inputs) - start == (3 if auto else 1)

@@ -12,6 +12,7 @@ type Request = {
   chat?:string;
   turn?:string;
   ended:boolean;
+  checking?:AbortController;
 };
 
 // One instance per account. Request identity exists before the server assigns
@@ -53,8 +54,17 @@ export class TurnSessions {
     };
   }
 
+  watch(request:Request, chat:string, turn:string) {
+    if(!this.owns(request) || !request.ended)throw new Error("stale turn");
+    request.chat=chat;
+    request.turn=turn;
+    request.checking=new AbortController();
+    return request.checking.signal;
+  }
+
   leave() {
-    if(!this.active?.turn || !this.active.chat || this.active.ended)return false;
+    if(!this.active?.turn || !this.active.chat || (this.active.ended && !this.active.checking))return false;
+    this.active.checking?.abort();
     this.active=undefined;
     return true;
   }
@@ -84,6 +94,7 @@ export class TurnSessions {
   }
 
   clear() {
+    for(const request of this.pending)request.checking?.abort();
     this.pending.clear();
     this.active=undefined;
   }

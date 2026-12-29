@@ -100,7 +100,7 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
   personal: boolean;
   memories: () => void;
   copy: (id: string, answer: string, report?:boolean) => void;
-  source: (turn: Turn, index: number, combined?:boolean) => void;
+  source: (turn: Turn, index: number) => void;
   repeat: (turn: Turn, regenerate: boolean|"continue") => void;
 };
 
@@ -121,7 +121,7 @@ const Combined = memo(function Combined({parts,open,show}:{parts:Turn[];open:Tra
       {!!targets.length && <p>같은 번호가 다른 자료를 가리키면 새 번호를 붙입니다. 번호를 눌러 원문을 확인하세요.</p>}
       {broken && <p role="status">일부 출처 번호를 원래 답변의 자료와 연결할 수 없습니다.</p>}
       <Body text={answerNotices(body)} labels={targets.map(t=>t.label)}
-        source={i=>open(targets[i].turn,targets[i].index,true)}/>
+        source={i=>open(targets[i].turn,targets[i].index)}/>
     </div>
   </Modal>;
 }, (a,b)=>a.open===b.open && a.show===b.show && a.parts.length===b.parts.length &&

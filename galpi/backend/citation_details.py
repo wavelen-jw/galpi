@@ -9,6 +9,7 @@ from xml.etree.ElementTree import ParseError
 from PIL import Image
 
 from .extraction import _xml, _XmlBudget
+from .objects import open_verified
 
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
@@ -38,12 +39,12 @@ def _targets(z, part, budget):
     }
 
 
-def slide_details(path, location):
+def slide_details(path, location, expected):
     """Use actual presentation order. Show bounded raster evidence, never fetch external URLs."""
     images = []
     details: dict[str, object] = {"slides": images}
     try:
-        with ZipFile(path) as z:
+        with open_verified(path, expected) as original, ZipFile(original) as z:
             budget = _XmlBudget()
             part = "ppt/presentation.xml"
             slides = _targets(z, part, budget)

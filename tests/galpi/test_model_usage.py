@@ -1,5 +1,6 @@
 """Hosted usage. Only synthetic accounts, models and the disposable PG cluster."""
 import asyncio
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal
@@ -251,6 +252,66 @@ def test_statistics_failure_does_not_resend_or_discard_an_answer(browsers, site,
     assert any(row[2] == "model.usage.write" and row[3] == 503 for row in c.web.ops.q.queue)
 
 
+def test_checkout_outage_defers_only_unattempted_usage(browsers, site, monkeypatch):
+    from galpi.backend.postgres import StorageUnavailable
+
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = usage.ModelUsage(c.web.usage.store)
+    owner = "@account-"+uid
+    month = "2024-12"
+    stamp = datetime(2024, 12, 31, 23, tzinfo=usage.KST).timestamp()
+    original = meter.store.db
+
+    @contextmanager
+    def disconnected():
+        raise StorageUnavailable("postgres_unavailable")
+        yield
+
+    @contextmanager
+    def ambiguous():
+        with original() as db:
+            yield db
+        raise StorageUnavailable("postgres_unavailable")
+
+    def total():
+        return c.get(DATA, params={"month":month}).json()["total"]["calls"]
+
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", disconnected)
+        meter.record(owner, site.models[0], LUNA_USAGE, None, stamp=stamp)
+        meter.flush_pending()
+    assert total() == 0
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: meter.flush_pending(), range(8)))
+    assert total() == 2
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", ambiguous)
+        meter.record(owner, site.models[0], LUNA_USAGE, stamp=stamp)
+    meter.flush_pending()
+    assert total() == 3
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", disconnected)
+        meter.record(owner, site.models[0], LUNA_USAGE, stamp=stamp)
+        m.setattr(meter.store, "db", ambiguous)
+        meter.flush_pending()
+    meter.flush_pending()
+    assert total() == 4
+    assert not site.models[0].inputs
+
+    # A full buffer is observable and does not replace an earlier batch.
+    from queue import Queue
+    meter._pending = Queue(maxsize=1)
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", disconnected)
+        meter.record(owner, site.models[0], LUNA_USAGE, stamp=stamp)
+        failures = sum(row[2:4] == ("model.usage.write", 503) for row in c.web.ops.q.queue)
+        meter.record(owner, site.models[0], None, None, stamp=stamp)
+    meter.flush_pending()
+    assert total() == 5
+    assert sum(row[2:4] == ("model.usage.write", 503) for row in c.web.ops.q.queue) == failures+1
+
+
 def test_disabled_operations_collect_nothing(browsers, site, monkeypatch):
     from galpi.website import Site
 
@@ -262,3 +323,202 @@ def test_disabled_operations_collect_nothing(browsers, site, monkeypatch):
     assert c.get(DATA).status_code == 403
     with app.db() as db:
         assert not db.execute("SELECT 1 FROM galpi_model_usage").fetchone()
+
+
+def test_two_webs_settle_only_abandoned_calls_once(browsers, site, monkeypatch):
+    from galpi.backend import runs
+
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    owner = "@account-" + uid
+    meter = c.web.usage
+    other = usage.ModelUsage(meter.store)
+    stamp = datetime(2024, 12, 31, 23, 59, tzinfo=usage.KST).timestamp()
+    meter.settings.orgs[uid] = "시험 기관"
+    turn = "test-lease"
+    with c.web.db() as db:
+        db.execute("INSERT INTO turns(id,owner,status) VALUES (?,?,'running')", (turn, owner))
+        runs.start(db, turn, "web-1")
+        first, second = [meter.attempts.start(db, owner, site.models[0], stamp, turn) for _ in range(2)]
+    meter.settings.orgs[uid] = "다른 기관"
+    meter.attempts.complete(first, LUNA_USAGE)
+    other.attempts.recover()
+    report = c.get(DATA, params={"month":"2024-12"}).json()
+    assert report["total"]["calls"] == 1
+    assert report["total"]["total_tokens"] == 1250
+    assert report["by_org"][0]["org"] == "시험 기관"
+    with c.web.db() as db:
+        assert db.execute("SELECT count(*) FROM settings WHERE name LIKE 'usage.attempt.%'").fetchone()[0] == 1
+        db.execute("UPDATE turns SET status='interrupted' WHERE id=?", (turn,))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda m: m.attempts.recover(), (meter,other)*3))
+    # A late receipt, including one with token counts, is never a second charge.
+    other.attempts.complete(second, LUNA_USAGE)
+    with c.web.db() as db:
+        assert not db.execute("SELECT 1 FROM settings WHERE name LIKE 'usage.attempt.%'").fetchone()
+    total = c.get(DATA, params={"month":"2024-12"}).json()["total"]
+    assert (total["calls"], total["total_tokens"], total["missing_usage"]) == (2, 1250, 1)
+    assert not site.models[0].inputs
+
+
+@pytest.mark.parametrize("lost_ack", [False, True])
+def test_deferred_call_survives_worker_exit_and_ambiguous_commit(browsers, site, monkeypatch, lost_ack):
+    from galpi.backend.postgres import StorageUnavailable
+
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = c.web.usage
+    store = meter.store
+    original = store.db
+    owner = "@account-" + uid
+    with original() as db:
+        token = meter.attempts.start(db, owner, site.models[1], None, "local-turn")
+    @contextmanager
+    def disconnected():
+        if lost_ack:
+            with original() as db:
+                yield db
+        raise StorageUnavailable("postgres_unavailable")
+
+    with monkeypatch.context() as m:
+        m.setattr(store, "db", disconnected)
+        meter.attempts.complete(token, dict(SOLAR_USAGE, cost_source="provider_reported",
+                                            private="FAKE_UNEXPECTED_USAGE_FIELD"))
+    directory = meter.attempts.directory
+    disk = (directory / token).read_text()
+    for secret in (uid,"local-turn","solar","FAKE_UNEXPECTED_USAGE_FIELD", EMAIL, site.models[1].key):
+        assert secret not in disk
+    assert (directory / token).stat().st_mode & 0o077 == 0
+    assert c.get(DATA).json()["total"]["calls"] == int(lost_ack)
+    peers = [usage.ModelUsage(store) for _ in range(3)]
+    with ThreadPoolExecutor(3) as pool:
+        list(pool.map(lambda m: m.attempts.recover(), peers*2))
+    assert not (directory / token).exists()
+    assert [r for r in c.web.ops.q.queue if r[2] == "model.usage.deferred"]
+    total = c.get(DATA).json()["total"]
+    assert (total["calls"],total["total_tokens"],total["missing_usage"]) == (1,1100,0)
+    assert total["reported"] == 1 and Decimal(total["cost_usd"]) == Decimal("0.00014")
+    assert not site.models[1].inputs
+
+
+def test_monthly_failure_rolls_back_consumption_without_replaying_provider(browsers, site, monkeypatch):
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    attempts = c.web.usage.attempts
+    with c.web.db() as db:
+        token = attempts.start(db, "@account-"+uid, site.models[0], None, "gone")
+        db.pg.execute("ALTER TABLE galpi_model_usage ADD CONSTRAINT reject_usage CHECK (calls < 1)")
+    attempts.complete(token, LUNA_USAGE)
+    with c.web.db() as db:
+        assert db.execute("SELECT 1 FROM settings WHERE name=?", (usage.ATTEMPT+token,)).fetchone()
+        assert not db.execute("SELECT 1 FROM galpi_model_usage").fetchone()
+        db.pg.execute("ALTER TABLE galpi_model_usage DROP CONSTRAINT reject_usage")
+    attempts.recover()
+    attempts.recover()
+    total = c.get(DATA).json()["total"]
+    assert (total["calls"],total["total_tokens"],total["missing_usage"]) == (1,1250,0)
+    assert not site.models[0].inputs
+
+
+def test_settlement_uses_the_dispatch_group_and_existing_pricing_threshold(browsers, site, monkeypatch):
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = c.web.usage
+    owner = "@account-"+uid
+    org = '합성 "기관" / 공백 포함'
+    meter.settings.orgs[uid] = org
+    n = usage.LUNA_THRESHOLD
+    for i, tokens in ((0, n), (0, n+1), (1, n+1)):
+        with c.web.db() as db:
+            token = meter.attempts.start(db, owner, site.models[i], None, "turn-id")
+        meter.attempts.complete(token, dict(input_tokens=tokens, output_tokens=3))
+        meter.attempts.complete(token, LUNA_USAGE)
+    with c.web.db() as db:
+        rows = list(db.pg.execute("""
+            SELECT org,model,long_context,calls,input_tokens FROM galpi_model_usage
+            WHERE account_id=%s ORDER BY model,long_context""", (uid,)))
+        assert rows == [(org, "luna", False, 1, n), (org, "luna", True, 1, n+1),
+                        (org, "solar", False, 1, n+1)]
+
+
+def test_usage_received_before_stream_cleanup_failure_survives(browsers, site, monkeypatch):
+    c = browsers()
+    admin(c, monkeypatch)
+    attempts = []
+
+    async def interrupted_after_response(*args):
+        attempts.append(1)
+        yield "delta", "일부 응답"
+        yield "response", dict(status="completed", usage=LUNA_USAGE, output=[])
+        raise RuntimeError("end of stream unavailable")
+
+    site.models[0].stream = interrupted_after_response
+    c.post(_thread(c)+"/send", json=dict(text="확인",approve=True,model="luna")).raise_for_status()
+    assert attempts == [1]
+    total = c.get(DATA).json()["total"]
+    assert (total["calls"],total["total_tokens"],total["missing_usage"]) == (1,1250,0)
+
+
+def test_web_death_during_monthly_checkout_preserves_received_usage(browsers, site, monkeypatch):
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = c.web.usage
+    with c.web.db() as db:
+        token = meter.attempts.start(db, "@account-"+uid, site.models[0], None, "no-lease")
+
+    @contextmanager
+    def stopped():
+        # A hard stop cannot run the database failure handler.
+        raise SystemExit
+        yield
+
+    with monkeypatch.context() as patch:
+        patch.setattr(meter.store, "db", stopped)
+        with pytest.raises(SystemExit):
+            meter.attempts.complete(token, LUNA_USAGE)
+    replacement = usage.ModelUsage(meter.store)
+    replacement.attempts.recover()
+    replacement.attempts.recover()
+    total = c.get(DATA).json()["total"]
+    assert (total["calls"], total["total_tokens"], total["missing_usage"]) == (1,1250,0)
+    assert not (meter.attempts.directory / token).exists()
+    assert not site.models[0].inputs
+
+
+def test_unwritable_pending_directory_does_not_block_database_count(browsers, site, monkeypatch):
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = c.web.usage
+    with c.web.db() as db:
+        token = meter.attempts.start(db, "@account-"+uid, site.models[0], None, "no-lease")
+    meter.attempts.directory.touch()
+    meter.attempts.complete(token, LUNA_USAGE)
+    total = c.get(DATA).json()["total"]
+    assert (total["calls"], total["total_tokens"], total["missing_usage"]) == (1,1250,0)
+    assert not site.models[0].inputs
+
+
+def test_unreadable_pending_report_does_not_block_others_or_fake_a_count(browsers, site, monkeypatch):
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = c.web.usage
+    attempts = meter.attempts
+    with c.web.db() as db:
+        first, second = sorted(attempts.start(db, "@account-"+uid, site.models[0], None, "gone")
+                               for _ in range(2))
+    # Keep the first count pending during a temporary read failure. Recovery
+    # must still apply the other worker's complete, independent measurement.
+    unavailable = attempts.directory / first
+    unavailable.mkdir(parents=True)
+    attempts._preserve(second, usage._measure(LUNA_USAGE))
+    attempts.recover()
+    total = c.get(DATA).json()["total"]
+    assert (total["calls"], total["total_tokens"], total["missing_usage"]) == (1,1250,0)
+    assert unavailable.is_dir()
+    unavailable.rmdir()
+    attempts._preserve(first, usage._measure(LUNA_USAGE))
+    attempts.recover()
+    attempts.recover()
+    total = c.get(DATA).json()["total"]
+    assert (total["calls"], total["total_tokens"], total["missing_usage"]) == (2,2500,0)
+    assert not site.models[0].inputs

@@ -136,7 +136,7 @@ def _check_scope(db, store, state, owner, request: Send, policy: TurnPolicy):
             raise HTTPException(400, "conflicting_source_scope")
 
 
-def _attachments(db, store, state, owner, request: Send, parent, policy: TurnPolicy, one, direct_chat):
+def _attachments(db, store, state, owner, request: Send, parent, policy: TurnPolicy, one, direct_chat, checked):
     """Check visible sources before granting a new unsent edition for this turn."""
     resume_of = getattr(request, "resume_of", None)
     workspace = (request.workspace or "").strip().casefold()
@@ -168,8 +168,11 @@ def _attachments(db, store, state, owner, request: Send, parent, policy: TurnPol
             raise HTTPException(403, "previous_private")
         if resume_of:
             resume_blocked = masked | limited
+    originals = set()
     for sid in request.files:
-        access = one(db, "sources", sid, owner)["approved"]
+        source = one(db, "sources", sid, owner)
+        access = source["approved"]
+        originals.add(source["hash"])
         if work:
             work.attachment(db, sid, workspace, allowed, access is None)
         if direct_chat and isinstance(request, DirectSend) and request.use_attached and access is None:
@@ -180,6 +183,8 @@ def _attachments(db, store, state, owner, request: Send, parent, policy: TurnPol
                            (owner, sid))
         elif not access:
             raise HTTPException(403, "file_transfer_not_approved")
+    if checked is not None and not originals.issubset(checked):
+        raise HTTPException(503, "attachment_storage_unavailable")
     return workspace, resume_blocked
 
 
@@ -193,10 +198,10 @@ def offers_collection(state, policy: TurnPolicy, request: Send) -> bool:
     )
 
 
-def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPolicy, *, one, invalidate, direct_chat):
+def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPolicy, *, one, invalidate, direct_chat, checked=None):
     """Keep attachment consent, connector claims, and target validation atomic with turn creation."""
     _check_scope(db, store, state, owner, request, policy)
-    workspace, resume_blocked = _attachments(db, store, state, owner, request, parent, policy, one, direct_chat)
+    workspace, resume_blocked = _attachments(db, store, state, owner, request, parent, policy, one, direct_chat, checked)
     resume_of = getattr(request, "resume_of", None)
     if request.correction:
         invalidate(db, owner)

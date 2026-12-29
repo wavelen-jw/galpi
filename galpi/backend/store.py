@@ -92,7 +92,7 @@ class Store:
             raise RuntimeError("missing_or_invalid_primary")
         self.connections = Primary(json.loads(marker.read_text(encoding="utf-8")))
         with self.db() as db:
-            from .objects import root_for
+            from .objects import root_for, require_volume, VOLUME_KEY
             from .navigation import initialize
             db.require_tables("blocks", "galpi_skill_vectors", "galpi_block_windows")
             self.objects = root_for(db)
@@ -100,6 +100,12 @@ class Store:
             if not all(path.is_dir() and not path.is_symlink()
                        for path in (self.file_dir, self.objects / "drafts")):
                 raise RuntimeError("object_storage_unavailable")
+            volume = db.execute("SELECT value FROM settings WHERE name=?", (VOLUME_KEY,)).fetchone()
+            try:
+                self.file_volume = volume[0] if volume else self.file_dir.stat()
+                require_volume(self.file_dir, self.file_volume)
+            except OSError:
+                raise RuntimeError("object_storage_unavailable") from None
             initialize(db)
 
     def db(self):
@@ -334,12 +340,15 @@ class Store:
         """Only isolated preview data has a business-content TTL."""
         if days < 1:
             raise ValueError("positive_retention_required")
+        from .first_send import WINDOW
         self.purge_trash()
         cutoff = now() - days * 86400
         with self.db() as db:
             db.execute("""DELETE FROM items WHERE rowid IN (
                 SELECT i.rowid FROM items i JOIN turns t ON i.turn=t.id
                 WHERE i.kind='incomplete_output' AND t.status<>'running' AND t.created<? LIMIT 256)""",(cutoff,))
+            db.execute("DELETE FROM settings WHERE name>=? AND name<?",
+                       ("first.send.", "first.send." + str(now()-WINDOW) + "."))
             for kind in ("account-session", "browser", "session"):
                 db.execute("""DELETE FROM settings WHERE name IN (
                     SELECT name FROM settings WHERE name GLOB ? AND substr(value,33,1)=':'

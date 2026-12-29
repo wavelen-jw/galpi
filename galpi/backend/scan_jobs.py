@@ -6,8 +6,10 @@ import time
 from .embeddings import contract
 from .extraction import MAX_BLOCKS, MAX_CHARS, novel_lines
 from .materials import embedding_input, insert_blocks
+from .objects import InvalidOriginal, open_verified
 from .ocr import ScanBudget
-from .store import digest, dump
+from .postgres import StorageUnavailable
+from .store import dump
 
 KEY = "ocr.pdf.v1."
 FAILED = "ocr.retry.v1."
@@ -44,8 +46,8 @@ def retry(db, owner, sid):
 
 def claim(store):
     with store.db() as db:
-        rows = db.execute("SELECT name,value FROM settings WHERE name>=? AND name<? ORDER BY rowid",
-                          (KEY,KEY+"~")).fetchall()
+        rows = db.execute("SELECT name,value FROM settings WHERE starts_with(name,?) ORDER BY rowid",
+                          (KEY,)).fetchall()
         for key, raw in (tuple((r[0],r[1])) for r in rows):
             pages, failed, lease = json.loads(raw)
             if lease > time.time():
@@ -71,8 +73,17 @@ def step(store):
     started=time.monotonic()
     scans, notes = ScanBudget(), set()
     try:
-        data = (store.file_dir / fingerprint).read_bytes()
-        text = scans.read(data, notes, page) if digest(data)==fingerprint else ""
+        with open_verified(store.file_dir / fingerprint, fingerprint) as original:
+            data = original.read()
+    except OSError:
+        # No recognition ran. Keep the page and release only this claim,
+        # without reviving deleted jobs or overwriting a newer worker.
+        with store.db() as db:
+            db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
+                       (dump([[page, *pages], failed, time.time()+4]), KEY+sid, stamp))
+        return False
+    try:
+        text = scans.read(data, notes, page)
     except OSError:
         text = ""
     with store.db() as db:
@@ -134,12 +145,24 @@ def step(store):
 
 
 async def run(store):
+    paused = False
     while True:
         try:
             more = await asyncio.to_thread(step,store)
+        except StorageUnavailable:
+            # Repeated driver traces include connection details. Record the
+            # outage once and keep the usual cadence for the next claim.
+            if not paused:
+                logging.getLogger(__name__).warning("PDF scan worker paused, storage unavailable")
+            paused = True
+            more = False
         except Exception:
             logging.getLogger(__name__).exception("PDF scan worker paused")
             more = False
+        else:
+            if paused:
+                logging.getLogger(__name__).info("PDF scan worker resumed")
+            paused = False
         await asyncio.sleep(0.2 if more else 4)
 
 
@@ -157,9 +180,13 @@ def preview(store,owner,sid,location):
                             WHERE s.id=? AND s.owner=? AND b.loc=?""",(sid,owner,location)).fetchone()
         if not row:
             raise HTTPException(404)
-    data = (store.file_dir / row[0]).read_bytes()
-    if digest(data)!=row[0]:
-        raise HTTPException(409,"original_file_changed")
+    try:
+        with open_verified(store.file_dir / row[0], row[0]) as stream:
+            data = stream.read()
+    except InvalidOriginal:
+        raise HTTPException(409, "original_file_changed") from None
+    except OSError:
+        raise HTTPException(503, "attachment_storage_unavailable") from None
     if match[1]:
         budget = ScanBudget()
         budget.deadline = time.monotonic()+12

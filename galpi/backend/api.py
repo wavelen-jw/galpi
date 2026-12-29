@@ -1,4 +1,5 @@
 from . import runs
+from .first_send import Opening
 from .postgres import StorageUnavailable
 from .chat_timing import ChatTiming
 from .compaction import context_settings
@@ -17,6 +18,7 @@ from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle
 from .turn_admission import admit_sources, check_request
 from .store import DEFAULT_DATA_DIR, match_excerpt, visible_answer, search_text, Store, uid, dump, digest, now, studio_turn
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt, passage_row
+from .objects import collect_file, intact, valid_key
 from .extraction import ExtractionBusy, MAX_UPLOAD
 from .runtime import Luna, generate
 from .preview import ARCHIVE_AGE, ARCHIVE_COOKIE, COOKIE, Preview
@@ -89,12 +91,16 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         runs.heartbeat(store, worker)
         maintenance = asyncio.create_task(expire())
         watcher = asyncio.create_task(monitor())
+        meter = getattr(store, "model_usage", None)
+        usage_recovery = asyncio.create_task(meter.recover()) if meter is not None else None
         from . import scan_jobs
         scans = asyncio.create_task(scan_jobs.run(store)) if hasattr(app.state,"work") else None
         try:
             yield
         finally:
             tasks = [maintenance, watcher] + [job for _, job in active.values()]
+            if usage_recovery:
+                tasks.append(usage_recovery)
             if scans:
                 tasks.append(scans)
             for job in tasks:
@@ -470,9 +476,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                             for p in store.history(db, o, tid) if p["epoch"] == epoch)
                 ):
                     raise HTTPException(404, "reference_unavailable")
-                if work and doc["name"].lower().endswith(".pptx"):
+                if work and doc["name"].lower().endswith(".pptx") and valid_key(doc["hash"]):
                     from .citation_details import slide_details
-                    r = r | slide_details(store.file_dir / doc["hash"], r["location"])
+                    r = r | slide_details(store.file_dir / doc["hash"], r["location"], doc["hash"])
                 if work and r["location"] != "file":
                     # Resolve the exact cited block here. The old client fetched
                     # every preceding page just to locate a single paragraph.
@@ -534,11 +540,29 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 branch_sources(db, o, cid, id)
         return {"id": id, "target": target} if target else {"id": id}
 
-    async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False):
+    def checked_attachments(owner, files, opening):
+        # Read without the global admission lock. Permission and the exact
+        # selected revision are checked again in the admission transaction.
+        with store.file_db() as db:
+            if opening and db.execute("SELECT 1 FROM settings WHERE name=?", (opening.name,)).fetchone():
+                return set()  # re-presenting a receipt never requires the original bytes
+            rows = db.execute("""SELECT DISTINCT hash FROM sources WHERE owner=? AND
+                (approved=1 OR approved IS NULL) AND id IN (SELECT value FROM json_each(?))""",
+                (owner, dump(files))).fetchall()
+        return {h for (h,) in rows if valid_key(h) and intact(store.file_dir / h, h)}
+
+    async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False, request_id=None):
         timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
+        original = p.model_copy(deep=True) if request_id is not None else None
         policy = check_request(app.state, o, p, preview=preview, studio=studio, plugin=plugin)
         common = policy.destinations
         writing_spec = policy.writing_spec
+        opening = None
+        if request_id is not None:
+            if cid != "new" or not common or preview or studio or plugin:
+                raise HTTPException(409, "invalid_request_scope")
+            opening = Opening.identify(request_id, o, policy.provider.key, original)
+        checked = await asyncio.to_thread(checked_attachments, o, p.files, opening) if common and p.files else None
         with store.db() as db:
             db.execute("begin immediate")
             # Account-only first send. A rejected turn rolls back the chat too.
@@ -546,6 +570,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if create:
                 if p.parent or p.target or getattr(p, "retry_of", None):
                     raise HTTPException(409, "refresh_chat")
+                if opening:
+                    accepted = opening.existing(db, o, one)
+                    if accepted is not None:
+                        return accepted
                 cid = uid("C")
                 db.execute("insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now()))
             c = one(db, "chats", cid, o)
@@ -554,7 +582,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 raise HTTPException(409, "refresh_chat")
             turn_store, key, epoch, workspace = admit_sources(
                 db, store, app.state, o, p, parent, policy,
-                one=one, invalidate=invalidate, direct_chat=direct_chat)
+                one=one, invalidate=invalidate, direct_chat=direct_chat, checked=checked)
             if common and not (preview or studio or plugin) and getattr(p, "auto_tools", False):
                 from ..connector_auto import admit
                 admit(db, turn_store, o, p, cid, workspace, policy)
@@ -582,6 +610,8 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             values(?,?,?,?,'running',?,?,?,?,?)""",
                 (rid, o, p.parent, p.text, dump(p.files), epoch, key, now(), workspace),
             )
+            if opening:
+                opening.save(db, cid, rid)
             runs.start(db, rid, worker)
             if studio:
                 db.execute("INSERT INTO settings VALUES(?,?)", ("studio.turn." + rid, cid))
@@ -630,22 +660,22 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
         def completed(t):
             active.pop(rid, None)
-            if timing and not timing.finished:
-                timing.event("done", {"status": "interrupted"}, listening)
             if ended:
                 return
             # Even if storage is still down, terminate the event stream. The
             # surviving server's lease monitor can clean up the abandoned turn.
+            status = "interrupted"
             try:
                 with store.db() as db:
-                    db.execute(
-                        "update turns set status='interrupted' where id=? and status='running'",
-                        (rid,),
-                    )
+                    row = db.execute(runs.ABANDON + " AND id=? RETURNING status", (rid,)).fetchone()
+                if row:
+                    status = row[0]
             except StorageUnavailable:
                 pass
+            if timing and not timing.finished:
+                timing.event("done", {"status": status}, listening)
             if listening:
-                events.put_nowait(("done", {"status": "interrupted", "turn": rid}))
+                events.put_nowait(("done", {"status": status, "turn": rid}))
 
         job.add_done_callback(completed)
 
@@ -671,19 +701,27 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             stream(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no",
-                     **({"X-Galpi-Chat": cid} if create else {})},
+                     **({"X-Galpi-Chat": cid, "X-Galpi-Turn": rid} if create else {})},
         )
 
     # Register exactly one request schema. The preview cannot opt into direct uploads.
     async def standard_send(cid: str, p: Send, o: Annotated[str, authenticated]):
         return await send(cid, p, o)
 
-    async def direct_send(cid: str, p: DirectSend, o: Annotated[str, authenticated]):
-        return await send(cid, p, o)
+    async def direct_send(cid: str, p: DirectSend, o: Annotated[str, authenticated],
+                          request_id: Annotated[str | None, Header(alias="X-Galpi-Request")] = None):
+        return await send(cid, p, o, request_id=request_id)
 
     app.post("/api/chats/{cid}/send", name="send")(direct_send if direct_chat else standard_send)
 
     if direct_chat:
+        # A distinct route prevents old servers from silently ignoring the
+        # request key during a mixed-version rollout.
+        @app.post("/api/chats/new/once/send")
+        async def first_send(p: DirectSend, o: Annotated[str, authenticated],
+                             request_id: Annotated[str, Header(alias="X-Galpi-Request")]):
+            return await send("new", p, o, request_id=request_id)
+
         @app.post("/api/plugins/run")
         async def plugin_run(request: Request, p: DirectSend, o: Annotated[str, authenticated]):
             plugins = getattr(app.state, "plugins", None)
@@ -757,6 +795,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             raise HTTPException(503, str(exc)) from None
         except ExtractionBusy:
             raise HTTPException(503, "office_extraction_busy", headers={"Retry-After": "1"}) from None
+        except StorageUnavailable:
+            raise
+        except OSError:
+            raise HTTPException(503, "attachment_storage_unavailable") from None
         except ValueError:
             raise HTTPException(422, "invalid_file") from None
         from ..ops_log import emit
@@ -811,7 +853,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             row = db.execute("SELECT hash, name FROM sources WHERE id=? AND owner=?", (sid, o)).fetchone()
             if not row:
                 raise HTTPException(404, "not_found")
-        return attachment_response(request, store.file_dir / row["hash"], row["name"])
+        if not valid_key(row["hash"]):
+            raise HTTPException(503, "attachment_storage_unavailable")
+        return attachment_response(request, store.file_dir / row["hash"], row["name"], row["hash"])
 
     @app.get("/api/files/{sid}/passages")
     def passages(sid: str, o: Annotated[str, authenticated], start: int = 1, review_details: bool = False, with_total: bool = False):
@@ -835,10 +879,10 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             db.execute("delete from blocks where source=?", (sid,))
             db.execute("delete from sources where id=?", (sid,))
             revoke_file(db, o, sid)
-            if not db.execute(
-                "select 1 from sources where hash=?", (s["hash"],)
-            ).fetchone():
-                (store.file_dir / s["hash"]).unlink(missing_ok=True)
+        try:
+            await asyncio.to_thread(collect_file, store, s["hash"])
+        except StorageUnavailable:
+            pass  # deletion is already committed, a later sweep owns the bytes
         return {"ok": True}
 
     @app.get("/api/memories")

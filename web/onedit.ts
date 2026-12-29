@@ -5,6 +5,7 @@ import {
   type Check, type DeskItem, type DraftLocation, type Grant, type OpenPlan, type Plan, type Review,
 } from "./editorReview";
 export type {DeskItem, DraftLocation} from "./editorReview";
+import {downloadFile} from "./turnStream";
 import {traceId,measureOps,diagnostics} from "./operations";
 import {watchSelection,same,type SelectionGate} from "./selectionStatus";
 export {same};
@@ -874,13 +875,11 @@ export class Editor {
       )
         throw Error("검증된 파일 열기가 지원되지 않습니다. 기존 문서는 유지됩니다.");
       const url = this.auth.apiRoot + "/files/" + encodeURIComponent(choice.id) + "/download";
-      const bytes = await (
-        await checkResponse(plan.recovered || fill || reading ?
-          await fetch(this.auth.apiRoot+(reading?"/onedit/reading-open":fill?"/onedit/template-open":"/onedit/checkpoint-open"),{method:"POST",redirect:"error",cache:"no-store",
+      const bytes = plan.recovered || fill || reading ?
+        await (await checkResponse(await fetch(this.auth.apiRoot+(reading?"/onedit/reading-open":fill?"/onedit/template-open":"/onedit/checkpoint-open"),{method:"POST",redirect:"error",cache:"no-store",
             headers:{...this.auth.headers,"Content-Type":"application/json"},
-            body:JSON.stringify({sessionId:this.session.sessionId,operationId:plan.operationId})}) :
-          await fetch(url, { headers: this.auth.headers, cache: "no-store", redirect: "error" }))
-      ).arrayBuffer();
+            body:JSON.stringify({sessionId:this.session.sessionId,operationId:plan.operationId})}))).arrayBuffer() :
+        await downloadFile(url,this.auth.headers,async r=>(await checkResponse(r)).arrayBuffer());
       if (bytes.byteLength !== plan.file.byteLength || (await hash(bytes)) !== plan.file.sha256)
         throw Error("원본 크기나 해시가 일치하지 않습니다.");
       const { openApprovalDigest } = sdkModule;

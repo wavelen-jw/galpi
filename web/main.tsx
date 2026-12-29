@@ -12,7 +12,7 @@ import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import {TurnSessions} from "./turnSessions";
 import { readChat, recoveredTurnStatus, readOlder, recentChatPath, onAccountResume } from "./chatSync";
-import { postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply } from "./turnStream";
+import { downloadFile, downloadBlob, openingReceipt, postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
@@ -265,6 +265,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const sessions=useMemo(()=>new TurnSessions(),[demo?.workspace,token]);
   useLayoutEffect(()=>()=>sessions.clear(),[sessions]);
   const regenerating=!!sessions.current?.retry;
+  const receipt=useMemo(()=>openingReceipt(draftStore),[draftStore]);
   const [startedAt,setStartedAt]=useState(0);
   const [streaming,setStreaming]=useState(false);
   const [acceptedChat,setAcceptedChat]=useState<string>();
@@ -1437,7 +1438,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(!stream)return;
     setStartedAt(sentAt);
     B(true);
-    let visible=false;
+    let visible=false, watchAccepted=false;
+    let started:string|undefined;
     const mark=(label:string)=>requestAnimationFrame(()=>performance.measure("대화 · "+label,{start:sentAt}));
     let auto: Awaited<ReturnType<typeof work.beforeSend>> | undefined;
     P(text);
@@ -1463,6 +1465,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         : edit.context?.mode==="form" || edit.context?.mode==="working" || edit.exactReplacement!==undefined
           ? files.filter(id=>id!==edit.editor?.source) : files;
       const requestWeb = !retry && web, requestCorrection = !retry && correction;
+      watchAccepted=directChat && common && !edit.context && !selectedSources.length && !requestWeb;
       const pendingNote=noteTask.current;
       const turnHeaders={...auth,"X-Galpi-Trace":traceId()};
       const res = await postTurn(apiRoot + "/chats/" + (id ?? "new") + "/send", turnHeaders, {
@@ -1484,10 +1487,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         workspace: !parent && !requestWeb ? scope.trim() || null : null,
         retry_of:directChat && !continuing ? retry?.id : undefined,
         resume_of:continuing ? retry?.id : undefined,
-      }, {preview:!!demo?.enabled, common:!!common});
+      }, {preview:!!demo?.enabled, common:!!common, receipt:directChat ? receipt : undefined,
+        commonOpenings:firstSend ? me.commonModels?.filter(home=>info(home)).map(home=>apiFor(home)+"/chats/new/send") : undefined,
+        opening:!!firstSend && !edit.context && !selectedSources.length && !requestWeb});
       if(!sessions.owns(stream))return;
       if (firstSend) {
         id=res.headers.get("X-Galpi-Chat") ?? undefined;
+        started=res.headers.get("X-Galpi-Turn") ?? undefined;
         if(!id) {
           fetchList();
           throw Error("새 대화가 생성됐는지 목록에서 확인해 주세요.");
@@ -1556,32 +1562,52 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       if(!sessions.end(stream))return;
       setStreaming(false);
       const interrupted = e instanceof StreamInterrupted;
-      E(interrupted ? directChat ? "연결이 끊겼습니다. 대화를 다시 열어 저장된 내용과 작업 상태를 확인하세요."
+      const accepted=stream.turn ?? started;
+      const recover = directChat && !!accepted && !!id &&
+        (interrupted || e instanceof TemporaryReadFailure || e instanceof TypeError);
+      E(recover ? "연결이 끊겨 저장된 대화를 다시 확인하고 있습니다." : interrupted ? directChat ? "연결이 끊겼습니다. 대화를 다시 열어 저장된 내용과 작업 상태를 확인하세요."
         : "응답 연결이 끊겼습니다. 대화의 저장 상태를 확인한 뒤 다시 요청하세요."
         : e instanceof TypeError && !navigator.onLine ? "인터넷 연결을 확인하고 대화 기록을 다시 열어 주세요."
         : work.attached ? explain(e) : String(e));
       if (id) {
         try {
-          const restored: Chat = await req(recentChatPath(id));
+          const path = recentChatPath(id);
+          const restored: Chat = recover
+            ? await recoverTranscript(signal=>req(path,"GET",undefined,storage,signal),watchAccepted ? ()=>{
+                // Keep the already displayed text and next draft with this
+                // accepted chat. Navigation can now end the read-only wait.
+                const signal=sessions.watch(stream,id!,accepted!);
+                setStreaming(true);
+                G("저장된 대화 확인 중");
+                E("연결이 복구되면 저장된 답변을 불러옵니다. 다른 대화로 이동해도 됩니다.");
+                return {signal,visible:()=>document.visibilityState==="visible" && navigator.onLine};
+              } : undefined)
+            : await req(path);
           if(!sessions.owns(stream) || restored.id!==id)return;
           setChat(restored);
-          if(interrupted){
-            const status=recoveredTurnStatus(restored,id,stream.turn,directChat,parent,text);
+          if(recover) {
+            E("");
+            void syncList().catch(()=>setListState("failed"));
+          }
+          if(interrupted || recover){
+            const status=recoveredTurnStatus(restored,id,accepted,directChat,parent,text);
             if(status==="completed"){
               E("연결이 끊겨 서버에 저장된 답변을 불러왔습니다.");
               if(!directChat && !retry) I(current => current === text ? "" : current);
               if(!retry) select([]);
-              void syncList().catch(()=>setListState("failed"));
+              if(!recover) void syncList().catch(()=>setListState("failed"));
             } else if (status==="running") {
               E(directChat ? "저장된 답변을 불러왔습니다. 작업 상태를 확인하고 있습니다."
                 : "서버에서 아직 처리 중입니다. 다시 보내기 전에 대화를 다시 열어 확인하세요.");
               if (directChat) {
                 if(!retry) select([]);
-                void syncList().catch(()=>setListState("failed"));
+                if(!recover) void syncList().catch(()=>setListState("failed"));
               }
             }
           }
-        } catch { /* Keep the last visible conversation and the original error. */ }
+        } catch {
+          if(recover && sessions.owns(stream)) E("저장 상태를 확인하지 못했습니다. 다시 보내기 전에 대화를 열어 확인하세요.");
+        }
       } else if (directChat) void syncList().catch(()=>setListState("failed"));
     } finally {
       // Only a live review owns the temporary selection after this send.
@@ -1746,10 +1772,16 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
   async function fileDownload(d: Pick<Doc,"id" | "name">, archive = false) {
     const id = encodeURIComponent(d.id);
-    const r = archive
-      ? await fetch("/api/demo/archive/files/" + id, {cache:"no-store"})
-      : await fetch(apiRoot + "/files/" + id + "/download", {headers: auth});
-    if (archive && r.status === 401) {
+    if(!archive) {
+      const blob=await downloadFile(apiRoot + "/files/" + id + "/download",auth,downloadBlob).catch(e=>{
+        if(e instanceof TypeError) throw Error("다운로드가 중단됐습니다. 연결이 복구되면 원본 다운로드를 다시 누르세요.");
+        throw e;
+      });
+      saveBlob(blob,d.name);
+      return;
+    }
+    const r=await fetch("/api/demo/archive/files/" + id, {cache:"no-store"});
+    if (r.status === 401) {
       returnToEntry();
       setArchiveError("보관함 열람 시간이 지났습니다. 다시 접속해 주세요.");
       return;
@@ -1939,6 +1971,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           setRestoredFiles([]);setLostSkill(false);
           if(clearing || question || task || project){
             setNeedsReview(undefined);
+            receipt.clear();
             draftStore.discard("");
           }
           // Only keep the unsent draft's shortcuts when restoring that same draft.

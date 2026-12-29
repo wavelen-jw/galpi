@@ -1,4 +1,5 @@
 """Database results, owner separation, OCR locations and atomic batch boundaries."""
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -84,6 +85,32 @@ def test_novel_lines_retain_coordinates_and_ocr_duplicates():
         (3, "세 번째"), (4, "세 번째"), (6, "가나다")]
 
 
+def test_scan_worker_reports_each_database_outage_once(monkeypatch, caplog):
+    from galpi.backend.postgres import StorageUnavailable
+
+    outcomes = iter([False, False, True, False, True])
+    pauses = []
+
+    async def step(*_):
+        available = next(outcomes, None)
+        if available is None:
+            raise asyncio.CancelledError
+        if not available:
+            raise StorageUnavailable("private_driver_details")
+        return False
+
+    async def pause(seconds):
+        pauses.append(seconds)
+
+    monkeypatch.setattr(scan_jobs, "asyncio", SimpleNamespace(to_thread=step, sleep=pause))
+    with caplog.at_level("INFO", logger=scan_jobs.__name__), pytest.raises(asyncio.CancelledError):
+        asyncio.run(scan_jobs.run(object()))
+    assert pauses == [4]*5
+    assert caplog.text.count("PDF scan worker paused") == 2
+    assert caplog.text.count("PDF scan worker resumed") == 2
+    assert "private_driver_details" not in caplog.text
+
+
 def test_failed_ocr_page_does_not_schedule_embeddings(store, monkeypatch):
     sid = materials.ingest(store, "owner", "sample.txt", b"one", initial_approval=1, defer_vectors=True)
     with store.db() as db:
@@ -157,3 +184,76 @@ def test_archive_version_reservations_across_batches(store):
         work_bin._remember_versions(db,"A",dump([*ids,"secret"]))
         rows = {r[0]:r[1] for r in db.execute("SELECT name,value FROM settings WHERE name LIKE 'galpi.deleted.version.%'")}
         assert rows == {materials.file_version_key("A",sid):("7" if sid=="doc1" else "3") for sid in ids}
+
+
+def test_temporary_original_outage_does_not_consume_pending_ocr_page(store, monkeypatch):
+    import time
+
+    sid = materials.ingest(store, "owner", "sample.txt", b"one", initial_approval=1, defer_vectors=True)
+    with store.db() as db:
+        scan_jobs.save(db, sid, [2], [])
+    calls = []
+    monkeypatch.setattr(scan_jobs.ScanBudget, "read", lambda *a: calls.append(1) or "second page")
+    offline = store.file_dir.with_name("offline")
+    store.file_dir.rename(offline)
+    try:
+        scan_jobs.step(store)
+        with store.db() as db:
+            assert scan_jobs.info(db,sid) == {"remaining":1, "failed":0, "pages":[]}
+        assert not calls
+    finally:
+        offline.rename(store.file_dir)
+    monkeypatch.setattr(scan_jobs, "time", SimpleNamespace(time=lambda: time.time()+180, monotonic=time.monotonic))
+    assert scan_jobs.step(store)
+    assert not scan_jobs.step(store) and calls == [1]
+    with store.db() as db:
+        assert scan_jobs.info(db,sid) == {"remaining":0,"failed":0,"pages":[]}
+        assert db.execute("SELECT count(*) FROM blocks WHERE source=?", (sid,)).fetchone()[0] == 2
+
+
+def test_ocr_preview_unavailable_preserves_original_reference(store):
+    from fastapi import HTTPException
+
+    sid = materials.ingest(store, "owner", "sample.txt", b"one", initial_approval=1, defer_vectors=True)
+    location = "page 2/OCR 1"
+    with store.db() as db:
+        db.execute("UPDATE blocks SET loc=? WHERE source=?", (location, sid))
+    offline = store.file_dir.with_name("offline")
+    store.file_dir.rename(offline)
+    try:
+        for owner, status in (("other",404), ("owner",503)):
+            with pytest.raises(HTTPException) as blocked:
+                scan_jobs.preview(store, owner, sid, location)
+            assert blocked.value.status_code == status
+    finally:
+        offline.rename(store.file_dir)
+    with store.db() as db:
+        assert db.execute("SELECT loc FROM blocks WHERE source=?", (sid,)).fetchone()[0] == location
+
+
+def test_recovery_queues_do_not_depend_on_tilde_sorting_last(store):
+    from psycopg import sql
+    from galpi.model_usage import ModelUsage
+
+    store.model_profiles = [SimpleNamespace(id="luna", matches=lambda key: key == "synthetic")]
+    meter = ModelUsage(store)
+    owner = "@account-"+"1"*32
+    sid = materials.ingest(store, owner, "sample.txt", b"sample", initial_approval=1, defer_vectors=True)
+    with store.db() as db:
+        # Only this test's disposable schema. English and ICU collations
+        # commonly sort punctuation before letters and digits.
+        collation = db.pg.execute("""SELECT collname FROM pg_collation
+            WHERE collnamespace='pg_catalog'::regnamespace
+            AND collname IN ('en_US.utf8', 'und-x-icu', 'en-US-x-icu')
+            ORDER BY collname='en_US.utf8' DESC LIMIT 1""").fetchone()
+        if not collation:
+            pytest.skip("requires an English or ICU collation")
+        db.pg.execute(sql.SQL("ALTER TABLE settings ALTER COLUMN name TYPE text COLLATE {}")
+                      .format(sql.Identifier("pg_catalog", collation[0])))
+        scan_jobs.save(db, sid, [4], [])
+        meter.attempts.start(db, owner, SimpleNamespace(key="synthetic"), None, "ended")
+    meter.attempts.recover()
+    job = scan_jobs.claim(store)
+    with store.db() as db:
+        counts = db.execute("SELECT count(*),sum(calls),sum(missing_usage) FROM galpi_model_usage").fetchone()
+    assert (tuple(counts), job and job[0]) == ((1, 1, 1), sid)

@@ -97,3 +97,23 @@ test("the SSE reader can finish out of order without publishing into the visible
   assert.equal(manager.current,undefined);
   assert.equal(b.request.answer,"별개");
 });
+
+test("leaving an accepted transcript wait cancels reads and prevents a stale rejoin",()=>{
+  const manager=new TurnSessions();
+  const request=manager.begin("first",false,1);
+  // The server sent acceptance headers but no start frame.
+  assert.equal(manager.end(request),true);
+  const wait=manager.watch(request,"a","T1");
+  assert.equal(manager.leave(),true);
+  assert.equal(wait.aborted,true);
+  assert.equal(manager.rejoin(snapshot()),undefined);
+  const next=manager.begin("second",false,2);
+  assert.equal(manager.finish(request),"background");
+  assert.equal(manager.current,next);
+  assert.throws(()=>manager.watch(request,"a","T1"));
+  manager.end(next);
+  const second=manager.watch(next,"b","T2");
+  manager.clear();
+  assert.equal(second.aborted,true);
+  assert.equal(manager.finish(next),"stale");
+});

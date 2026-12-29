@@ -121,6 +121,10 @@ def test_member_editor_routes(site, monkeypatch, tmp_path):
                 assert len(author.inputs) - before == 1 + int(auto)
                 assert "## 출력 서식" in str(author.inputs[-1])
         assert len(posts) == 6
+        with work.state.store.db() as db:
+            usage = dict(db.pg.execute("SELECT model, sum(calls) FROM galpi_model_usage GROUP BY model"))
+            assert usage == {**{spec.id: len(author.inputs) for spec, author in bindings}, "gemma": len(posts)}
+            assert not db.execute("SELECT 1 FROM settings WHERE name LIKE 'usage.attempt.%'").fetchone()
         work.state.store.document_editor = False
         author.replies = [DRAFT,"must not fall back"]
         path = _thread(client,api)

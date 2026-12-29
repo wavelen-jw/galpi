@@ -32,6 +32,7 @@ def check_work_store(root):
 
 def _provision(root, pg, namespace, objects=None):
     """Create a fresh schema without changing any existing application identity."""
+    from .backend.objects import mark_volume, VOLUME_KEY
     if not _NAMESPACE.fullmatch(namespace):
         raise ValueError("new_galpi_namespace_required")
     if root.is_symlink() or os.path.lexists(root / MARKER):
@@ -43,6 +44,8 @@ def _provision(root, pg, namespace, objects=None):
             raise ValueError("invalid_object_directory")
         path.mkdir(mode=0o700, exist_ok=True)
     token = secrets.token_hex(24)
+    volume = secrets.token_hex(16)
+    mark_volume(root / "files", volume)
     with pg.transaction():
         pg.execute(statement("CREATE SCHEMA {}", namespace))
         pg.execute(statement("SET LOCAL search_path TO {},pg_temp", namespace))
@@ -58,6 +61,7 @@ def _provision(root, pg, namespace, objects=None):
             "INSERT INTO settings(name,value) VALUES('navigation.v1','1'),('objects.path',%s)",
             (str((objects or root).resolve()),),
         )
+        pg.execute("INSERT INTO settings(name,value) VALUES(%s,%s)", (VOLUME_KEY, volume))
     # A marker can only expose a committed schema. Never replace another store's marker.
     pg.commit()
     with TemporaryDirectory(dir=root) as staging:

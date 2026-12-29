@@ -262,5 +262,5 @@ class ThreadView:
                            CASE WHEN s.approved IS NULL AND """,grant,""" THEN 1
                                 ELSE s.approved END AS approved,s.status,s.warnings,s.created
                     FROM main.sources s""",join,condition))
-                db.scope(view,self.files,self.blocked,self.search_spaces if self.workspace_links else (), linked)
+                db.thread_scope(view, self.files, self.blocked, self.search_spaces if self.workspace_links else (), linked)
             yield db

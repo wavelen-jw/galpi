@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import time
 
-from .backend.objects import object_path
+from .backend.objects import mark_volume, object_path, require_volume, VOLUME_KEY
 from .pg_transfer import postgres
 
 
@@ -47,6 +47,12 @@ def copy_objects(pg, root, dest=None):
             raise ValueError("linked_object_directory")
         if dest:
             (dest / area).mkdir(mode=0o700)
+        if area == "files":
+            identity = pg.execute("SELECT value FROM settings WHERE name=%s", (VOLUME_KEY,)).fetchone()
+            if identity:
+                require_volume(root / area, identity[0])
+                if dest:
+                    mark_volume(dest / area, identity[0])
         with pg.cursor(name="snapshot_objects") as cursor:
             for (key,) in cursor.execute(query):
                 path = object_path(root, area, key)
