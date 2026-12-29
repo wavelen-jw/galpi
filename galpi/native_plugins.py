@@ -1,5 +1,21 @@
 """Host-owned operations. Never resolve an uploaded package, URL or client-supplied handler."""
 
+from collections.abc import Callable
+from typing import TypedDict
+
+
+class HostOperation(TypedDict):
+    version: Callable[[str, str], str | None]
+    operation: str
+    name: str
+    field: str
+    short: str
+    tags: list[str]
+    description: str
+    example: str
+    permissions: list[str]
+    conditions: list[str]
+
 
 def _compilation_version(key, operation):
     # The verified guide fingerprint also binds the optional cover to old receipts.
@@ -11,8 +27,8 @@ def _compilation_version(key, operation):
 
 # Only host code can add an operation and its version provider. IDs are
 # outside the 32-hex package namespace. Local apps need no writing guide.
-OPERATIONS = {
-    "weekly-compilation": dict(
+OPERATIONS: dict[str, HostOperation] = {
+    "weekly-compilation": HostOperation(
         version=_compilation_version,
         operation="compile-hwpx", name="파일 합치기", field="업무 자동화",
         short="여러 HWPX 합치기", tags=["주간업무보고 취합"],

@@ -178,7 +178,9 @@ def test_registration_and_auth_boundaries(browsers,site):
     assert c.get(ARCHIVE+'/files/'+STAMP).status_code==401
     assert c.get(SIDEBAR).json()["chats"]==[]
     with c.web.db() as db:
-        entry=db.execute("select * from galpi_accounts").fetchone()
+        # Built-in connectors can provision the market publisher before signup.
+        entry=db.execute("select * from galpi_accounts where email=?", (EMAIL,)).fetchone()
+        assert entry is not None
         assert entry["verifier"].startswith("scrypt$") and entry["workspace"]==uid
         assert_not_stored(db, pw, c.code, c.invite, c.cookies.get(accounts.COOKIE))
     assert not any(m.inputs for m in site.models)

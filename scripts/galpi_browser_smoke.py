@@ -1954,7 +1954,7 @@ def run(root, browser):
         choices = preview.locator(".intro-features button")
         expect(choices).to_have_text(["자료 취합", "공동편집", "AI 보고서 작성"])
         paper = preview.locator(".story-paper")
-        for index, (scene, before, action, middle, confirm, result) in enumerate([
+        for index, (scene, before, first_action, middle, confirm, result) in enumerate([
                 ("collection", "2,021", "정정 메일 열기", "2,031", "변경안 채택", "대체 인력이 필요한 기관"),
                 ("coauthor", "오후 6시", "동료와 함께 열기", "오후 9시", "함께 쓴 문서 확인", "3월 25일"),
                 ("report", "100명", "AI에 초안 요청", "13명 추가 요청", "한 쪽 보고서 열기", "261만 원")]):
@@ -1962,7 +1962,7 @@ def run(root, browser):
             expect(choices.nth(index)).to_have_attribute("aria-pressed", "true")
             expect(preview).to_have_attribute("data-scene", scene)
             expect(paper).to_contain_text(before)
-            btn(preview, action).click()
+            btn(preview, first_action).click()
             expect(paper).to_contain_text(middle)
             btn(preview, confirm).click()
             expect(paper).to_contain_text(result)
