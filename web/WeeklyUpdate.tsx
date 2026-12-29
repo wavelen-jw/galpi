@@ -4,9 +4,9 @@ import {failure} from "./CollectionMail";
 import type {Draft,PlanLevel} from "./DepartmentPlan";
 import {period,Quotes,type Controls,type Plan} from "./WeeklyPlan";
 
-export type Revision={previous:string[];current:string[];blocked?:string};
+export type Revision={previous:string[];current:string[];blocked?:string;prepared?:Preview&{requestId:string}};
 type Change={id:string;before:string;after:string;conflict:boolean;evidence:Plan["tasks"][number]["evidence"]};
-export type Preview={key:string;changes:Change[];notices:string[];files?:number;questions?:Plan["questions"]};
+export type Preview={key:string;changes:Change[];notices:string[];files?:number;questions?:Plan["questions"];merged?:Plan["questions"]};
 type Props=Controls&{
   job:string;level:PlanLevel;label:string;model:string;version:string;draft:Draft;revision:Revision;
   saved:(item:Draft)=>void;unavailable:boolean;
@@ -30,8 +30,9 @@ function Item({change,choice,choose}:{change:Change;choice?:boolean;choose:(valu
   const {id,before,after,conflict,evidence}=change;
   return <div className="weekly-update-item">
     {conflict&&<b>직접 수정한 문장과 겹칩니다. 반영할 문장을 선택하세요.</b>}
-    <div className="update-sentence"><small>저장본</small><span>{before?sentence(before,after):"문장 없음"}</span></div>
-    <div className="update-sentence"><small>변경안</small><span>{after?sentence(after,before):"문장 삭제"}</span></div>
+    {before&&<div className="update-sentence"><small>저장본</small><span>{sentence(before,after)}</span></div>}
+    <div className="update-sentence"><small>{before?"변경안":"새 업무"}</small><span style={{whiteSpace:"pre-line"}}>
+      {before?(after?sentence(after,before):"문장 삭제"):after}</span></div>
     <Quotes list={evidence}/>
     {conflict&&<div className="update-choice">
       <label><input type="radio" name={id} checked={choice===false} onChange={()=>choose(false)}/>내 문장 유지</label>
@@ -40,17 +41,28 @@ function Item({change,choice,choose}:{change:Change;choice?:boolean;choose:(valu
   </div>;
 }
 
-function useReview(preview?:Preview){
+function useReview(preview?:Preview, department=false){
   const [choices,pick]=useState(new Map<string,boolean>());
   const changes=preview?.changes??[];
   const conflicts=changes.filter(c=>c.conflict&&!choices.has(c.id)).length;
   const accept=changes.filter(c=>!c.conflict||choices.get(c.id)).map(c=>c.id);
   const keep=changes.filter(c=>c.conflict&&choices.get(c.id)===false).map(c=>c.id);
+  const additions=changes.filter(c=>!c.before).length;
+  const summary=[additions?"새 업무 "+additions+"건":"",changes.length>additions?
+    "변경할 문장 "+(changes.length-additions)+"개":""].filter(Boolean).join(" · ");
   const details=preview&&<>
-    <h4>{changes.length?"변경할 문장 "+changes.length+"개":preview.notices.length?
-      "원문 확인이 필요합니다.":"이 계획에서 바꿀 문장이 없습니다."}</h4>
+    <h4>{summary||(preview.notices.length||preview.questions?.length?
+      "원문 확인이 필요합니다.":"이 계획에서 바꿀 문장이 없습니다.")}</h4>
     {changes.map(change=><Item key={change.id} change={change} choice={choices.get(change.id)}
       choose={value=>pick(new Map(choices).set(change.id,value))}/>)}
+    {!!preview.merged?.length&&<section className="plan-review">
+      <b>중복 통합 {preview.merged.length}건</b>
+      {preview.merged.map((item,i)=><div key={i}><p>{item.text}</p><Quotes list={item.evidence}/></div>)}
+    </section>}
+    {department&&!!preview.questions?.length&&<section className="plan-review">
+      <b>확인할 사항 {preview.questions.length}건</b>
+      {preview.questions.map((item,i)=><div key={i}><p>{item.text}</p><Quotes list={item.evidence}/></div>)}
+    </section>}
     {!!preview.notices.length&&<section className="plan-review">
       <b>확인할 사항</b>
       {preview.notices.map((note,i)=><p key={i}>{note}</p>)}
@@ -92,13 +104,13 @@ export function PersonalUpdate({client,busy,lock,workspace,base,preview,saved}:P
 }
 
 export function WeeklyUpdate({client,job,level,label,model,version,draft,revision,saved,unavailable,busy,lock}:Props){
-  const [preview,show]=useState<Preview>();
-  const [consent,agree]=useState(false);
+  const [preview,show]=useState<Preview|undefined>(revision.prepared);
+  const [consent,agree]=useState(!!revision.prepared);
   const [error,fail]=useState("");
-  const requestId=useRef("");
+  const requestId=useRef(revision.prepared?.requestId??"");
   const pending=useRef(false);
   const {previous,current,blocked}=revision;
-  const {details,changes,conflicts,accept,keep}=useReview(preview);
+  const {details,changes,conflicts,accept,keep}=useReview(preview,true);
   async function proceed(){
     if(unavailable||pending.current||busy||!model||blocked||!consent||conflicts)return;
     pending.current=true;lock(true);fail("");
@@ -124,6 +136,7 @@ export function WeeklyUpdate({client,job,level,label,model,version,draft,revisio
     </div>
     <b>{draft.changed.join(", ")} 제출 자료 변경</b>
     <small>기준 문서 · {draft.name}</small>
+    {revision.prepared&&<small>예약에 따라 변경안을 준비했습니다. 저장 전까지 검토한 한글 파일은 그대로 유지됩니다.</small>}
     {blocked||!model?<p role="alert">{blocked||"현재 AI를 사용할 수 없습니다. 기존 저장본은 그대로 유지됩니다."}</p>:
       <fieldset disabled={unavailable||busy}>
         {preview?<>
@@ -133,11 +146,11 @@ export function WeeklyUpdate({client,job,level,label,model,version,draft,revisio
               "새 한글 파일로 저장합니다. 제출은 저장 후 직접 진행하세요.":
               "기존 문서를 유지하고 최신 제출 자료를 확인한 것으로 표시합니다."}</small>
             <button type="button" className="primary" disabled={!!conflicts} onClick={()=>void proceed()}>
-              {!changes.length?(preview.notices.length?"검토 후 기존 문서 유지":"변경 없음 확인"):!conflicts&&!accept.length?"기존 문장 유지 확인":"변경안 저장"}
+              {!changes.length?(preview.notices.length||preview.questions?.length?"검토 후 기존 문서 유지":"변경 없음 확인"):!conflicts&&!accept.length?"기존 문장 유지 확인":"변경안 저장"}
             </button>
           </div>
         </>:<section className="plan-consent">
-          <b>직접 고친 내용은 유지하고 달라진 문장만 제안합니다.</b>
+          <b>추가 업무와 달라진 문장을 검토합니다. 직접 고친 내용은 유지됩니다.</b>
           <small>저장본과 겹치는 수정 사항은 직접 선택할 수 있습니다.</small>
           <details>
             <summary>전송할 자료 목록</summary>

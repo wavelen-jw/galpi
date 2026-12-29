@@ -32,8 +32,10 @@ REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
 CHAIN = "--weekly-chain" in sys.argv
 REPEAT = "--weekly-repeat" in sys.argv
+MANAGER_CORRECTION = "--weekly-manager-correction" in sys.argv
+WEEKLY_MANAGER = "--weekly-manager" in sys.argv or MANAGER_CORRECTION
 WEEKLY_DISCOVERY = "--weekly-discovery" in sys.argv
-WEEKLY_AUTO = "--weekly-auto" in sys.argv or WEEKLY_DISCOVERY
+WEEKLY_AUTO = "--weekly-auto" in sys.argv or WEEKLY_DISCOVERY or WEEKLY_MANAGER
 REVISION = "--weekly-revision" in sys.argv
 PLAN = "--weekly-plan" in sys.argv
 PLAN_LEVEL = next((level for level in ("department", "bureau", "agency") if "--weekly-" + level in sys.argv), None)
@@ -74,6 +76,8 @@ if "--live-synthetic" in sys.argv:
         or flags == {"--open", "--weekly-repeat", "--live-synthetic"}
         or flags == {"--open", "--weekly-auto", "--live-synthetic"}
         or flags == {"--open", "--weekly-discovery", "--live-synthetic"}
+        or flags == {"--open", "--weekly-manager", "--live-synthetic"}
+        or flags == {"--open", "--weekly-manager-correction", "--live-synthetic"}
         or flags == {"--open", "--weekly-revision", "--live-synthetic"}
         or flags == {"--open", "--weekly-department", "--live-synthetic"}
         or flags == {"--open", "--weekly-bureau", "--live-synthetic"}
@@ -197,7 +201,11 @@ process.exit(0);""")
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if WEEKLY_DISCOVERY:
+        if WEEKLY_MANAGER:
+            from galpi_weekly_manager_browser import ManagerTrialModel
+
+            one = ManagerTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif WEEKLY_DISCOVERY:
             from galpi_weekly_discovery_browser import DiscoveryTrialModel
 
             one = DiscoveryTrialModel(OUT, live="--live-synthetic" in sys.argv)
@@ -436,6 +444,12 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if WEEKLY_MANAGER:
+        from galpi_weekly_manager_browser import verify_manager
+
+        verify_manager(browser, host, code, site, OUT, correction_only=MANAGER_CORRECTION)
         return
 
     if WEEKLY_DISCOVERY:

@@ -47,7 +47,7 @@ export function WeeklyTime({deadline,time,edit}:{deadline:string;time:string;edi
     <label>제출 시각<input type="time" required value={time} onChange={e=>edit(e.target.value)}/></label>
     <div><b>매주 {days[offset(deadline)]}요일 {time}까지</b>
       <small>첫 보고 주 {week} ~ {shift(week,6).slice(5)} · 다음 준비 {shift(week,7)}(월)</small>
-      <small>원본 서식과 명단으로 매주 새 링크를 만듭니다. 발송과 AI 전송은 매번 직접 확인합니다.</small>
+      <small>원본 서식과 명단으로 매주 새 링크를 만듭니다. 메일은 직접 발송하며 AI 자동 작성은 별도로 예약할 수 있습니다.</small>
     </div>
   </div>;
 }
@@ -163,7 +163,7 @@ export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActio
     const controls={client,actions:planActions,home:()=>write(undefined),busy,lock,refresh};
     const {level,workspace,job,source}=writing;
     return level==="mine"?<WeeklyPlan {...controls} initialSpace={workspace} initialPlan={source}/>:
-      <DepartmentPlan {...controls} level={level} job={job} initialSpace={workspace} initialPlan={source} reviewChanges={writing.reviewChanges} fromHome/>;
+      <DepartmentPlan {...controls} level={level} job={job} initialSpace={workspace} initialPlan={source} reviewChanges={writing.reviewChanges} setup={writing.setup} fromHome/>;
   }
   return <div className="panel-body weekly-reports">
     <button type="button" className="collection-back" disabled={busy} onClick={home}><Icon name="right" size={16}/>자료 취합 목록</button>

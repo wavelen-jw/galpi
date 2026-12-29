@@ -1,5 +1,6 @@
 """Review changes against two immutable receipts and the current, privately edited HWPX."""
 
+import asyncio
 import json
 from urllib.parse import quote
 from uuid import uuid4
@@ -266,3 +267,168 @@ def test_temporary_wording_change_does_not_erase_link_to_original_task(manager, 
     record(manager, board, 4, BEFORE.replace("40명", "78명"))
     changed = post(manager, CHECK, command(manager, board))
     assert "78명" in changed["changes"][0]["after"]
+
+
+def prepare(manager, command):
+    user = manager.headers["X-Galpi-Workspace"]
+    committed = []
+
+    def guard(db, *, prepared=False):
+        if prepared:
+            committed.append(True)
+
+    result = asyncio.run(revision.preview(manager.web.work.state.store, user, revision.Preview(**command),
+                                          None, guard=guard))
+    assert committed == [True]
+    return result
+
+
+def test_scheduled_proposal_rebases_a_later_private_edit_and_rejects_stale_apply(manager, case, bridge):
+    model, board, plan = case
+    model.replies = [correction()]
+    body = command(manager, board)
+    preview = prepare(manager, body)
+    raw = edit(manager, plan, bridge, "43명")
+    view_after = view(manager, job=board["id"])["plans"][0]
+    item = view_after["revision"]["prepared"]
+    assert item["requestId"] == body["requestId"] and item["key"] == preview["key"]
+    assert item["changes"][0]["conflict"] and "43명" in item["changes"][0]["before"]
+    assert not preview["changes"][0]["conflict"]
+    assert len(model.inputs) == 2
+    payload = dict(body, key=item["key"], accept=["P2"])
+    assert manager.post(SAVE, json=payload).status_code == 409
+    assert manager.post(SAVE, json=dict(payload, base=view_after["source"], requestId="other")).status_code == 409
+    fresh = post(manager, SAVE, dict(payload, base=view_after["source"], accept=[], keep=["P2"]))
+    assert fresh["source"] == view_after["source"] and manager.get(download(fresh["source"])).content == raw
+    assert len(model.inputs) == 2
+
+
+def test_auto_reuses_privately_reviewed_response_and_revocation_hides_citations(manager, case):
+    model, board, plan = case
+    model.replies = [correction()]
+    body = command(manager, board)
+    manual = post(manager, CHECK, body)
+    auto = prepare(manager, dict(body, requestId="scheduled"))
+    assert manual["changes"] == auto["changes"] and len(model.inputs) == 2
+    assert manager.post(CHECK, json=dict(body, requestId="new")).status_code == 409
+    old = plan["tasks"][0]["evidence"][0]["source"]
+    assert manager.put(LUNA + "/files/" + old + "/permission", json=dict(enabled=False)).is_success
+    scope = view(manager, job=board["id"])["plans"][0]["revision"]
+    assert scope["blocked"] and "prepared" not in scope
+    assert manager.post(SAVE, json=dict(body, key=auto["key"], requestId="scheduled",
+                                       accept=["P2"])).status_code == 403
+
+
+@pytest.mark.parametrize("level", ["department", "bureau", "agency"])
+def test_late_submitter_before_original_in_roster_merges_then_corrects_new_task(
+        manager, monkeypatch, clock, bridge, level):
+    monkeypatch.setattr(manager.web.work.state, "onedit", bridge, raising=False)
+    model = manager.web.models.allowed["luna"]
+    names = ("누리과", "다온과")
+    board = create(manager, names=names)
+    scope = dict(job=board["id"], level=level)
+    submit(manager, board, document(project=TITLE, plan=BEFORE), index=1)
+    model.replies = [reply(detail(BEFORE, "D1:8"))]
+    initial = write(manager, dict(draft(view(manager, **scope), job=board["id"]), level=level))
+    raw = edit(manager, initial, bridge, "40명(직접 고친 안내)")
+    extra = "3월 19일 별관 교육 30명 참석"
+    submit(manager, board, document(project=TITLE, plan=BEFORE, note=extra), index=0)
+    page = view(manager, **scope)
+    saved = page["plans"][0]
+    assert saved["revision"]["previous"] == [] and saved["changed"] == [names[0]]
+    cmd = dict(scope, model=page["model"], base=saved["source"], version=page["version"],
+               requestId=uuid4().hex, fullText=True)
+    answer = dict(changes=[], merges=[dict(line="P2", refs=["D2:8", "D1:8"])],
+                  additions=[dict(title="별관 교육", details=[detail(extra, "D1:12")])],
+                  notices=[], questions=[])
+    model.replies = [json.dumps(answer)]
+    preview = prepare(manager, cmd)
+    sent = json.loads(model.inputs[-1][0]["content"].split(revision.PROMPT)[1])
+    assert sent["added"] == ["D1"] and not sent["previous"]
+    assert not any(s in str(sent) for s in (*names, "직접 고친 안내"))
+    assert len(preview["merged"]) == 1
+    accept = [c["id"] for c in preview["changes"]]
+    assert accept == (["A1"] if level == "department" else ["P2", "A1"])
+    payload = dict(cmd, key=preview["key"], accept=accept)
+    result = post(manager, SAVE, payload)
+    assert result == post(manager, SAVE, payload)
+    original, added = result["tasks"]
+    assert original["mergedDetails"] == [0] and len(original["evidence"]) == 2
+    assert added["evidence"][0]["name"] == names[0]
+    lines = writer.paragraphs(manager.get(download(result["source"])).content)
+    assert lines[-1].endswith(extra) and lines[-2].endswith("별관 교육")
+    assert sum("40명(직접 고친 안내)" in text for text in lines) == 1
+    if level != "department":
+        assert "(다온과·누리과)" in lines[-3] and "(누리과)" in lines[-1]
+    assert manager.get(download(saved["source"])).content == raw
+    submit(manager, board, document(project=TITLE, plan=BEFORE, note=extra.replace("참석", "참석 취소")),
+           index=0, number=2)
+    page = view(manager, **scope)
+    cmd.update(version=page["version"], base=result["source"], requestId=uuid4().hex)
+    model.replies = [correction("참석 취소", "참석", line="P4", oldRefs=["D1:12"], refs=["D1:12"])]
+    followup = post(manager, CHECK, cmd)
+    after = post(manager, SAVE, dict(cmd, key=followup["key"], accept=["P4"]))
+    assert writer.paragraphs(manager.get(download(after["source"])).content) == [*lines[:-1], lines[-1] + " 취소"]
+
+
+def test_current_plan_rejects_unrelated_addition_and_preserves_disputed_schedule_as_question(manager, case):
+    model, board, plan = case
+    cmd = command(manager, board)
+    # Both invalid additions would turn a new draft into an unsupported promise.
+    invalid = [dict(title="행사", details=[detail("3월 17일 교육 999명", "D1:8")]),
+               dict(title="행사", details=[detail(OTHER, "D1:12")])]
+    question = detail("합동 점검과 현장 교육의 담당자 확인", "D1:8", "D1:12")
+    model.replies = [json.dumps(dict(changes=[], additions=[task], notices=[])) for task in invalid]
+    model.replies.append(json.dumps(dict(changes=[], questions=[question], notices=[])))
+    for _ in invalid:
+        assert manager.post(CHECK, json=cmd).status_code == 422
+    result = post(manager, CHECK, cmd)
+    assert len(result["questions"][0]["evidence"]) == 2
+    reviewed = post(manager, SAVE, dict(cmd, key=result["key"], accept=[]))
+    assert reviewed["source"] == plan["source"] and reviewed["questions"] == result["questions"]
+
+
+def test_edit_while_auto_call_is_running_never_sends_or_overwrites_private_text(
+        manager, case, bridge, monkeypatch):
+    model, board, plan = case
+    body = command(manager, board)
+    calls = []
+
+    async def delayed(provider, items, check):
+        calls.append(items)
+        edit(manager, plan, bridge, "40명(직접 수정)")
+        check()
+        return correction()
+
+    monkeypatch.setattr(revision.insight, "complete", delayed)
+    prepare(manager, body)
+    page = view(manager, job=board["id"])
+    latest = page["plans"][0]
+    assert latest["source"] != body["base"] and not latest["current"]
+    proposal = latest["revision"]["prepared"]
+    assert "55명(직접 수정)" in proposal["changes"][0]["after"]
+    assert len(calls) == 1 and "직접 수정" not in str(calls)
+    assert "40명(직접 수정)" in "\n".join(writer.paragraphs(manager.get(download(latest["source"])).content))
+
+
+def test_already_merged_unchanged_receipts_do_not_invalidate_an_unrelated_correction():
+    # Two unchanged offices cite the same seminar. Only the third changed a headcount.
+    docs = {k: dict(source=k, name=k, lines=[OTHER, "별도 일정"], locations=[]) for k in ("D1", "D2", "D3")}
+    evidence = revision._quotes(docs, ["D1:1", "D2:1"])
+    task = dict(title="교육", details=[OTHER], evidence=evidence, merged=True, mergedDetails=[0])
+    targets = {"P2": ["A", "B"]}
+    lines = {"P2": (task, 1, "", OTHER)}
+    current = {"A": {"id": "D1"}, "B": {"id": "D2"}, "C": {"id": "D3"}}
+    edits = {"P4": [(0, 3, "55명", [], [])]}
+
+    def merge(refs):
+        answer = dict(merges=[dict(line="P2", refs=refs)])
+        return revision._merges(answer, docs, {"D3"}, current, lines, targets, edits)
+
+    assert merge(["D1:1", "D2:1"]) == ({}, [])
+    assert set(edits) == {"P4"} and len(task["evidence"]) == 2
+    with pytest.raises(ValueError):
+        merge(["D1:1", "D2:2"])
+    task["mergedDetails"] = []
+    with pytest.raises(ValueError):
+        merge(["D1:1", "D2:1"])

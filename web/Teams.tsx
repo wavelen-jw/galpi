@@ -57,7 +57,7 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
       const code=(await r.json().catch(()=>null))?.detail;
       throw new HandoffError(r.status===429?"limited":typeof code==="string"?code:"");
     }
-    if(path==="/weekly/plan"||path==="/weekly/plan/schedule"||path==="/weekly/plan/update"||path.split("?")[0]==="/weekly/department"||path.startsWith("/weekly/department/revision")){
+    if(path==="/weekly/plan"||path==="/weekly/plan/schedule"||path==="/weekly/plan/update"||path.split("?")[0]==="/weekly/department"||path==="/weekly/department/automation"||path.startsWith("/weekly/department/revision")){
       const reasons:Record<string,string>={
         weekly_plan_changed:"자료나 작성 기간이 달라졌습니다. 새로고침한 뒤 전송할 자료를 확인하세요.",
         weekly_plan_revision:"변경할 위치를 확인할 수 없어 저장본을 그대로 두었습니다. 제출 자료와 저장본을 확인하거나 전체 계획을 다시 작성하세요.",

@@ -3,16 +3,17 @@ import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import type {PlanLevel} from "./DepartmentPlan";
 import {ScheduleSummary,type Schedule} from "./WeeklySchedule";
+import {ManagerStatus,preparing,type Automation} from "./ManagerSchedule";
 import {destinations} from "./WeeklyHandoff";
 
-export type PlanEntry={level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string;reviewChanges?:boolean};
+export type PlanEntry={level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string;reviewChanges?:boolean;setup?:boolean};
 type Role={id:string;title:string;name:string;level:PlanLevel};
 type Route=Role&{
   manager:string;deadline:string|null;state:keyof typeof states;submitted?:boolean;review?:boolean;
   job?:string;workspace?:string;source?:string;
 };
 type Managed={
-  job:string;title:string;deadline:string;level?:PlanLevel;
+  job:string;title:string;deadline:string;level?:PlanLevel;automation?:Automation;
   total:number;applied:number;review:number;changed:string[];closed:boolean;plans:number;
 };
 type Connection=Role&{sender:string;email:string;active:boolean};
@@ -58,21 +59,30 @@ function SendTask({item,write,paired=false}:{item:Route;write:Props["write"];pai
 }
 
 function ManageTask({item,visit,write}:{item:Managed;visit:Props["visit"];write:Props["write"]}){
-  const {job,level,changed}=item;
+  const {job,level,changed,automation}=item;
+  const schedule=automation?.enabled?automation:undefined;
+  const unit=level==="department"?"명":"곳";
+  const pending=preparing(schedule);
+  const revise=!pending&&(!!changed.length||schedule?.state==="proposal");
   return <article className="weekly-task" data-kind="manage">
     <div>
       <small>{level?destinations[level]+" 계획 취합":"주간보고 취합"} · {item.closed?"마감":item.deadline+"까지"}</small>
       <b>{item.title}</b>
-      <small>{item.applied}/{item.total}곳 반영{!!item.review&&" · 보완 필요 "+item.review+"곳"}
+      <small>{item.applied}/{item.total}{unit} 반영{!!item.review&&" · 보완 필요 "+item.review+unit}
         {!!item.plans&&" · 계획 "+item.plans+"건 작성"}</small>
+      {schedule&&<ManagerStatus item={schedule}/>}
       {!!changed.length&&<div className="weekly-changes">
         <b>자료 변경 · {changed.join(", ")}</b>
-        <small>저장한 계획에 바뀐 내용을 반영할지 확인하세요.</small>
+        {!pending&&<small>저장한 계획에 바뀐 내용을 반영할지 확인하세요.</small>}
       </div>}
     </div>
     <div className="weekly-task-action">
-      {write&&level&&item.applied>0&&<button className="secondary" type="button" onClick={()=>write({level,job,reviewChanges:!!changed.length})}>
-        {changed.length?"변경 내용 확인":destinations[level]+" 계획 작성"}
+      {write&&level&&((item.applied>0&&!pending)||schedule?.source)&&<button className="secondary" type="button"
+        onClick={()=>write({level,job,reviewChanges:revise,source:revise?undefined:schedule?.source})}>
+        {revise?"변경 내용 확인":pending&&schedule?.source?"저장본 열기":schedule?.source?"초안 열기":destinations[level]+" 계획 작성"}
+      </button>}
+      {write&&<button className="collection-more" type="button" onClick={()=>write({level:schedule?.level??level??"department",job,setup:!schedule})}>
+        {schedule?"예약 관리":"자동 작성 예약"}
       </button>}
       <button className="collection-more" type="button" onClick={()=>visit(job)}>제출 현황</button>
     </div>
@@ -186,7 +196,10 @@ export function WeeklyTasks({client,busy,lock,write,visit}:Props){
       </article>)}
       {[...grouped.values()].map(({item,routes})=><div className="weekly-assignment" key={item.job}>
         <ManageTask item={item} visit={visit} write={write}/>
-        {routes.map(route=><SendTask key={route.id} paired item={route} write={write}/>)}
+        {routes.map(route=>{
+          const sameDraft=item.automation?.state==="ready"&&item.automation.source===route.source&&route.state==="draft";
+          return <SendTask key={route.id} paired item={route} write={sameDraft?undefined:write}/>;
+        })}
       </div>)}
       {other?.map(item=><SendTask key={item.id} item={item} write={write}/>)}
       {!!(tasks.connections.length||tasks.outgoing.length)&&<Connections tasks={tasks} change={change}/>}

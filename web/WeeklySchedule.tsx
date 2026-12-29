@@ -9,12 +9,27 @@ export type Schedule={
   source?:string;sources:string[];previous:string;usePrevious:boolean;discover?:boolean;
   update?:{state:"working"|"ready"|"failed"|"blocked";message:string;changes:number};
 };
-const days=["월요일","화요일","수요일","목요일","금요일","토요일","일요일"];
+export const days=["월요일","화요일","수요일","목요일","금요일","토요일","일요일"];
 const states={waiting:"예약 대기",running:"초안 작성 중",ready:"초안 준비됨",existing:"저장본 있음",skipped:"건너뜀",failed:"작성 실패"};
 const success={
   save:"예약을 저장했습니다.",pause:"예약을 일시정지했습니다.",skip:"다음 한 번은 건너뜁니다.",
   remove:"예약을 해제했습니다.",retry:"다시 작성을 요청했습니다.",retryUpdate:"변경안 작성을 다시 요청했습니다."
 };
+
+export function ScheduleTime({weekday,day,time,at}:{
+  weekday:number;day:(n:number)=>void;time:string;at:(value:string)=>void;
+}){
+  return <div className="weekly-line">
+    <label>예약 요일
+      <select aria-label="예약 요일" value={weekday} onChange={e=>day(Number(e.target.value))}>
+        {days.map((name,i)=><option key={name} value={i}>{name}</option>)}
+      </select>
+    </label>
+    <label>예약 시각 (한국 시간)
+      <input aria-label="예약 시각" type="time" value={time} onChange={e=>at(e.target.value)}/>
+    </label>
+  </div>;
+}
 
 export function ScheduleSummary({item}:{item:Schedule}){
   const update=!item.paused&&item.update;
@@ -72,16 +87,7 @@ export function WeeklySchedule({client,busy,lock,space,model,sources,previous,ed
     {notice&&!editing&&!error&&<div role="status">{notice}</div>}
     {editing?<>
       <b>다음 주 계획을 매주 자동으로 작성합니다</b>
-      <div className="weekly-line">
-        <label>예약 요일
-          <select aria-label="예약 요일" value={weekday} onChange={e=>day(Number(e.target.value))}>
-            {days.map((name,i)=><option key={name} value={i}>{name}</option>)}
-          </select>
-        </label>
-        <label>예약 시각 (한국 시간)
-          <input aria-label="예약 시각" type="time" value={time} onChange={e=>at(e.target.value)}/>
-        </label>
-      </div>
+      <ScheduleTime weekday={weekday} day={day} time={time} at={at}/>
       <label><input type="checkbox" checked={discover} onChange={e=>include(e.target.checked)}/>
         새로 추가한 업무자료 자동 포함</label>
       {discover?<small>‘{space.title}’에 새로 들어온 자료 중 AI 사용이 허용된 파일을 함께 보냅니다.

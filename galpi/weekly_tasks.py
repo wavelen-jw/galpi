@@ -15,7 +15,8 @@ def current_rounds(db, user, week):
     ).fetchall()
 
 
-def managed(db, user, row, plans):
+def managed(store, db, user, row, plans):
+    from . import weekly_manager
     job = row["job"]
     counts = db.execute(
         """SELECT count(*) AS total,count(t.applied) AS applied,
@@ -43,11 +44,18 @@ def managed(db, user, row, plans):
     item = dict(job=job, title=row["title"], deadline=row["deadline"] + " " + row["clock"],
                 closed=bool(collection_close.receipt(db, job)), **dict(counts), plans=0, changed=[])
     level = authored[0] if authored else next(iter(levels)) if len(levels) == 1 else None
+    schedule = weekly_manager.status(store, db, user, job, level)
+    if schedule["enabled"]:
+        item["automation"] = schedule
+        level = schedule["level"]
     if level:
         item["level"] = level
-    if authored:
+    if authored or schedule["enabled"]:
         history = plans(job, "", level)
         if history:
+            # Pausing or losing a model grant does not revoke the manager's own saved HWPX.
+            if schedule["enabled"]:
+                schedule["source"] = history[0]["source"]
             item.update(plans=len(history), changed=history[0]["changed"])
     return item
 
@@ -142,5 +150,5 @@ def overview(store, db, user):
         return cache[key]
 
     return dict(**period, outgoing=[assignment(db, r, jobs, heads, plans, spaces) for r in outgoing],
-                managed=[managed(db, user, row, plans) for row in owned],
+                managed=[managed(store, db, user, row, plans) for row in owned],
                 schedules=weekly_auto.overview(store, db, user), connections=weekly_routes.connections(db, user))

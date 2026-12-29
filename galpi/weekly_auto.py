@@ -331,8 +331,9 @@ async def tick(work):
             if not isinstance(exc, HTTPException):
                 log.warning("Scheduled plan unavailable (%s)", type(exc).__name__)
 
-    from . import weekly_discovery
+    from . import weekly_discovery, weekly_manager
     await weekly_discovery.tick(work)
+    await weekly_manager.tick(work)
 
 
 async def poll(work, stop):

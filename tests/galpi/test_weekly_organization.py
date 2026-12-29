@@ -1,17 +1,18 @@
 """Three reporting weeks with 19 separate accounts, real receipts and synthetic HWPX."""
 
 from contextlib import ExitStack
-from datetime import date, timedelta
+import asyncio
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
 
-from galpi import collection_text, collection_weekly
+from galpi import collection_text, collection_weekly, weekly_auto, weekly_manager
 from tests.galpi.test_accounts import HOST, register
 from tests.galpi.test_collection import JOBS, browsers, invitation, manager, site
 from tests.galpi.test_collection_weekly import BASE, clock, rounds
 from tests.galpi.test_weekly_comparison import path
-from tests.galpi.test_weekly_department import detail, download, draft, model, reply, view, write
+from tests.galpi.test_weekly_department import PATH, detail, download, draft, model, reply, view, write
 from tests.galpi.test_weekly_handoff import HANDOFF, TITLE, edit, send, start
 from tests.galpi.test_weekly_plan import PATH as PERSONAL, answer, command, hwpx, options, space
 
@@ -82,7 +83,7 @@ def _deliver(sender, plan, owner, board, target, route, *, correction=False):
     return route
 
 
-def _compile(owner, board, level, event, inputs, model):
+def _compile(owner, board, level, event, inputs, model, *, scheduled=False):
     received = owner.get(path(board)).json()
     assert received["applied"] == len(inputs) == len(received["targets"])
     for target, expected in zip(received["targets"], inputs, strict=True):
@@ -96,7 +97,20 @@ def _compile(owner, board, level, event, inputs, model):
     # The same joint action is cited once, with evidence from each actual recipient.
     refs = [f"D{i}:6" for i in range(1, len(inputs) + 1)]
     model.replies = [reply(detail(event, *refs))]
-    plan = write(owner, request)
+    if scheduled:
+        if not page["automation"]["enabled"]:
+            assert page["start"] == "2027-03-15"
+            response = owner.post(PATH + "/automation", json=dict(action="save", expected="", level=level,
+                                  version=page["version"], model=page["model"], job=board["id"],
+                                  weekday=0, time="11:00", early=True, updates=True, fullText=True))
+            assert response.is_success, response.text
+        asyncio.run(weekly_manager.tick(owner.app.work))
+        ready = view(owner, **scope, level=level)
+        assert ready["automation"]["state"] == "ready", ready["automation"]
+        plan, = ready["plans"]
+        assert plan["automatic"] and ready["automation"]["merged"] == 1
+    else:
+        plan = write(owner, request)
     task, = plan["tasks"]
     assert task["merged"] and {e["source"] for e in task["evidence"]} == set(request["sources"])
     item, = _tasks(owner)["managed"]
@@ -105,7 +119,11 @@ def _compile(owner, board, level, event, inputs, model):
     return plan
 
 
-def test_three_weeks_of_individual_department_bureau_and_agency_plans(manager, accounts, clock, model):
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_three_weeks_of_individual_department_bureau_and_agency_plans(manager, accounts, clock, model,
+                                                                     monkeypatch, scheduled):
+    monkeypatch.setattr(weekly_auto, "now", lambda: datetime.combine(
+        collection_weekly.today(), datetime.min.time(), tzinfo=collection_weekly.KST).replace(hour=11))
     # All departments ask for the same three roles, and all seven series share a title.
     # A name-based join would deliver at least one report to the wrong owner.
     folders = {i: space(accounts[i]) for i in PEOPLE}
@@ -174,7 +192,7 @@ def test_three_weeks_of_individual_department_bureau_and_agency_plans(manager, a
                 sender, plan = accounts[key], plans[key]
                 routes[key] = _deliver(sender, plan, client, board, target, routes.get(key))
                 originals.append(sender.get(download(plan["source"])).content)
-            plans[unit] = _compile(client, board, level, event, originals, model)
+            plans[unit] = _compile(client, board, level, event, originals, model, scheduled=scheduled)
             if week == 1 and unit == DEPARTMENTS[0]:
                 # Changing the lower receipt must alert the owner, not overwrite their plan.
                 key = children[0]

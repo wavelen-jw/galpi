@@ -369,7 +369,7 @@ def saved_plan(store, user, draft):
             return plans[0]
 
 
-async def generate(store, bridge, user, draft, request):
+async def generate(store, bridge, user, draft, request, *, guard=None):
     title = " ".join(draft.title.split())
     require(title, "material", 422)
     try:
@@ -384,6 +384,8 @@ async def generate(store, bridge, user, draft, request):
         with store.db() as db:
             db.execute("BEGIN")
             selection(store, db, user, draft, provider)
+            if guard:
+                guard(db)
 
     prompt = WRITING[draft.level]
     raw, packet = await weekly_plan.compose(bridge, request, provider, data, sources, template, recheck,
@@ -396,6 +398,9 @@ async def generate(store, bridge, user, draft, request):
 
     def register(db, sid):
         _, _, member, _ = selection(store, db, user, draft, provider)
+        if guard:
+            guard(db, source=sid)
+            packet["automatic"] = True
         key = weekly_plan.token(user, draft)
         require(not db.execute("SELECT 1 FROM weekly_department_plans WHERE request=?", (key,)).fetchone())
         shared.inherit(db, member, sid, draft.sources)
@@ -414,10 +419,11 @@ async def generate(store, bridge, user, draft, request):
 
 
 def install(app, routes, user_auth):
-    from . import weekly_revision
+    from . import weekly_manager, weekly_revision
     store = app.state.store
     path = "/teams/weekly/department"
     weekly_revision.install(app, routes, user_auth, path)
+    weekly_manager.install(app, routes, user_auth, path)
 
     @routes.get(path)
     def choices(user: Annotated[str, user_auth], job: str = "", workspace: str = "", level: Level = "department"):
@@ -429,6 +435,8 @@ def install(app, routes, user_auth):
             plans = history(db, user, job, workspace, page)
             if job and plans and plans[0]["changed"]:
                 weekly_revision.offer(store, db, user, job, page, plans[0])
+            if job:
+                page["automation"] = weekly_manager.status(store, db, user, job, level, page, plans)
             return dict(**page, plans=plans)
 
     weekly_plan.install_writer(app, routes, user_auth, path, Draft, saved_plan, generate)
