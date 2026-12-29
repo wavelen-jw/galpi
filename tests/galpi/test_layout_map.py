@@ -37,6 +37,7 @@ def test_private_link_saved_only_after_review(browsers,site):
     state = dict(snapshot(),layoutMap=dict(layout,slots={"P0_999":"본문"}))
     rev=checkpoint(c,state)
     assert act(c,"save",studioRevision=rev,**PUBLIC).status_code == 422
+    layout["properties"] = {"P0_2": {"size": "auto", "next": "split", "duplicate": "keep"}}
     state.update(layoutMap=layout)
     rev=checkpoint(c,state,revision=rev)
     saved=act(c,"save",studioRevision=rev,**PUBLIC,audience="people",emails=[SECOND])
@@ -63,11 +64,14 @@ def test_map_reuse_does_not_touch_source(api):
         args=dict(sessionId=sid,kind="open",binding=LOCAL,workspace="",source=source,template=handle,
                   turn=tid,hash=digest(text.encode()),fill=True)
         assert post(api,"plan",**args,layoutMap=dict(layout,sha256="0"*64)).status_code==409
+        for bad in ({"P0_4": {}}, {"P0_1": {"missing":"keep"}}, {"P0_1":{"prefix":"a\n"}}):
+            assert post(api,"plan",**args,layoutMap=dict(layout,properties=bad)).status_code == 422
+        layout["properties"] = {"P0_1":{"prefix":"[시험] "}}
         plan=post(api,"plan",**args,layoutMap=layout).json()
         assert plan["mapping"]["pending"] == ["연락처"]
         result=post(api,"template-open",sessionId=sid,operationId=plan["operationId"])
         xml=ZipFile(BytesIO(result.content)).read("Contents/section0.xml").decode()
-        assert all(t in xml for t in ("고정 문구",label+" 제목",label+" 본문","세부 안내"))
+        assert all(t in xml for t in ("고정 문구","[시험] "+label+" 제목",label+" 본문","세부 안내"))
         assert "지난" not in xml
     assert api.get("/api/files/"+source+"/download").content==raw
 
@@ -215,3 +219,114 @@ def test_footer_group_only_for_adjacent_short_mapped_tables():
         assert props.get("itemCnt")=="2"
         assert [x.get("keepWithNext") for x in props.iter("breakSetting")]==["0","1"]
         assert link_footer(root, {info.find(".//{*}p")}, updated) is None
+
+
+def test_event_form_properties_preserve_prose_and_partial_duplicates():
+    from lxml import etree
+    raw = form()
+    slots = {"P0_1":"제목", "P0_2":"본문", "P0_3":"장소"}
+    text = "## 제목: 설명회\n\n장소 정보\n참석 전 장소 정보 확인\n\n장소 정보\n장소: 시민관"
+    rules = {"P0_1":{"label":"hide", "prefix":"[", "suffix":"]"},
+             "P0_2":{"size":"fixed"}, "P0_3":{"label":"show", "headings":"장소 정보, 위치"}}
+
+    def paragraphs():
+        output, _ = render(raw, text, slots=slots, properties=rules)
+        xml = etree.fromstring(ZipFile(BytesIO(output)).read("Contents/section0.xml"))
+        return ["".join(p.itertext()) for p in xml.iter("{*}p")]
+
+    assert paragraphs()[1:] == ["[설명회]", "장소 정보 참석 전 장소 정보 확인", "장소: 시민관"]
+    rules["P0_3"]["duplicate"] = "keep"
+    assert paragraphs()[2].endswith("장소 정보 장소: 시민관")
+    rules["P0_2"]["size"] = "auto"
+    assert paragraphs()[1:-1] == ["[설명회]", "장소 정보", "참석 전 장소 정보 확인", "장소 정보", "장소: 시민관"]
+    slots["P0_1"] = "일시"
+    text = "## 일정\n\n내용\n위치\n일시: 5월\n장소: 시민관"
+    rules["P0_1"]["headings"] = "위치"
+    assert "일시: 5월" not in paragraphs()[2:-1]
+    assert paragraphs()[2:-1] == ["내용","위치","장소: 시민관"]
+
+
+def test_optional_field_explicit_retention_and_safe_removal():
+    from lxml import etree
+    for mode, count, old in (("blank",4,False), ("original",4,True), ("remove",3,False)):
+        output, info = render(form(), "## 행사", slots={"P0_1":"제목","P0_3":"문의"},
+                              properties={"P0_3":{"missing":mode}})
+        xml = etree.fromstring(ZipFile(BytesIO(output)).read("Contents/section0.xml"))
+        assert len(xml.findall("{*}p")) == count
+        assert ("지난 전화번호" in "".join(xml.itertext())) == old
+        assert info.get("retained", []) == (["문의"] if old else [])
+
+
+def test_explicit_native_link_and_unlink_respect_breaks():
+    from lxml import etree
+    from galpi.onedit.footer_group import apply_links
+    header = b'<header><paraProperties itemCnt="1"><paraPr id="0"><breakSetting keepWithNext="0"/></paraPr></paraProperties></header>'
+    root = etree.fromstring('<sec><p paraPrIDRef="0"/><p paraPrIDRef="0"/><p paraPrIDRef="0" pageBreak="1"/></sec>')
+    first, second, third = root
+    linked = apply_links(root, set(), header, {first:"link", second:"link"}, False)
+    assert [p.get("paraPrIDRef") for p in root] == ["1","0","0"]
+    assert etree.fromstring(linked).findall(".//breakSetting")[-1].get("keepWithNext") == "1"
+    split = apply_links(root, set(), linked, {first:"split"}, False)
+    assert etree.fromstring(split).findall(".//breakSetting")[-1].get("keepWithNext") == "0"
+
+
+def test_custom_symbol_and_literal_override():
+    raw = package('<p><run><t>【기존 사업】</t></run></p>')
+    for rule, expected in (({"label":"hide"}, "【도서 지원】"),
+                           ({"prefix":"", "suffix":""}, "도서 지원")):
+        data, _ = render(raw, "사업명: 도서 지원", slots={"P0_0":"사업명"}, properties={"P0_0":rule})
+        assert "<t>"+expected+"</t>" in ZipFile(BytesIO(data)).read("Contents/section0.xml").decode()
+
+
+def test_generic_tagged_dates_and_qualified_footer():
+    from lxml import etree
+    slots = {"P0_1": "오전", "P0_2": "본문", "P0_3": "내선"}
+    text = "(오전) 10:30\n## 행사\n\n회의 진행\n총괄: 가온\n총괄 내선: 0123"
+    slots["P0_0"] = "총괄"
+    new, info = render(form(), text, slots=slots)
+    xml = etree.fromstring(ZipFile(BytesIO(new)).read("Contents/section0.xml"))
+    assert not info["pending"]
+    assert ["".join(p.itertext()) for p in xml.iter("{*}p")] == ["가온", "10:30", "회의 진행", "0123"]
+
+
+def test_ambiguous_fields_do_not_borrow_values():
+    from galpi.onedit.layout_map import named_values
+    from galpi.onedit.template_fill import fields
+    slots = dict(enumerate(["오전일정", "오전장소", "총괄", "진행", "번호"]))
+    sample = {"오전일정": [(None, {"sample": "(오전) 08:30"})]}
+    data = fields("(오전) 10:30\n## 행사")
+    assert named_values(data, slots, sample)[0]["오전일정"] == "10:30"
+    sample["오전장소"] = [(None, {"sample": "(오전) 광장"})]
+    assert "오전일정" not in named_values(data, slots, sample)[0]
+    for text in ("(오전) 10:30\n## 행사", "## 행사\n(오전) 10:30"):
+        values, _ = named_values(fields(text), slots)
+        assert not {"오전일정", "오전장소"} & values.keys()
+    text = "총괄 번호: A\n진행 번호: B"
+    assert "번호" not in named_values(fields(text), slots)[0]
+    assert named_values(fields(text+"\n번호: C"), slots)[0]["번호"] == "C"
+    assert "번호" not in named_values(fields("미등록 번호: X"), slots)[0]
+
+
+def test_template_is_not_an_implicit_source(browsers, site):
+    from tests.galpi.test_account_continuity import say, upload
+    from tests.galpi.test_application import action, result
+    from tests.galpi.test_website import _thread
+    c = browsers()
+    register(c)
+    model = site.models[0]
+    raw = package("<p><run><t>별무리 행사 기념품 872개</t></run></p>")
+    source = c.post(LUNA+"/files", content=raw, headers={"x-filename":"shape.hwpx"}).json()["id"]
+    question = "별무리 행사 기념품 관련 자료를 찾아줘"
+    def ask(**options):
+        say(c, _thread(c), "luna", question, **options)
+        return str(model.inputs[-1])
+    assert "872개" in ask()
+    pin = c.post(LUNA+"/onedit/template-add", json=dict(source=source, method="document", workspace="")).json()
+    upload(c, LUNA, "별무리 행사 기념품 312개")
+    model.replies = [action("read", "hidden", source=source, start=1, count=1), "답변"]
+    prompt = ask()
+    assert "872개" not in prompt and "312개" in prompt
+    assert "error" in result(model, "hidden")
+    assert "872개" in ask(files=[source])
+    c.post(LUNA+"/onedit/template-remove", json=dict(handle=pin["handle"])).raise_for_status()
+    assert "872개" in ask()

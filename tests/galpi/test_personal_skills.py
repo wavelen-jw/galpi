@@ -116,18 +116,18 @@ def test_direct_grant_published_passages_only_and_private_copy(browsers, site, g
     assert skill["owned"] and skill["emails"] == [SECOND]
     assert [a["original"] for a in skill["attachments"]] == [public, private]
     assert act(a, "get", SOLAR, key=skill["key"]).json() == skill
-    assert not act(stranger, "list").json()["items"]
+    assert all(x["key"] != skill["key"] for x in act(stranger, "list").json()["items"])
     assert act(stranger, "get", key=skill["key"]).status_code == 403
     assert act(stranger, "copy", **pin(skill)).status_code == 403
     assert act(b, "save", **SKILL, **pin(skill)).status_code == 403
     assert act(b, "delete", **pin(skill)).status_code == 403
-    assert not act(b, "list").json()["items"][0]["added"]
+    assert not next(x for x in act(b, "list").json()["items"] if x["key"]==skill["key"])["added"]
     shared = act(b, "get", key=skill["key"]).json()
     assert not shared["owned"] and not shared["emails"]
     assert [x["name"] for x in shared["attachments"]] == ["agenda.txt"]
     assert not any(x in str(shared) for x in (private, public, "author-only", EMAIL, SECOND))
     with site.web.db() as db:
-        assert not personal.candidates(db, member(b))
+        assert not any(v["key"] == skill["key"] for v in personal.candidates(db, member(b)))
         with pytest.raises(HTTPException):
             personal.check(db, member(b), pin(skill), "auto")
     chat = SOLAR + "/chats/" + b.post(SOLAR + "/chats").json()["id"]
@@ -139,7 +139,8 @@ def test_direct_grant_published_passages_only_and_private_copy(browsers, site, g
     assert act(b, "add", **pin(skill), added=True).is_success
     with site.web.db() as db:
         candidates = personal.candidates(db, member(b))
-        assert [c["key"] for c in candidates] == [skill["key"]]
+        candidates = [c for c in candidates if c["key"] == skill["key"]]
+        assert len(candidates) == 1
         assert not any(k in candidates[0] for k in ("prompt", "attachments", "emails", "team"))
         assert not personal.origins(db, member(b), dict(kind="personal", **pin(skill)))
     assert act(b, "add", **pin(skill), added=False).is_success
@@ -157,7 +158,7 @@ def test_direct_grant_published_passages_only_and_private_copy(browsers, site, g
     assert act(b, "get", key=changed["key"]).is_success
     assert not act(a, "get", key=changed["key"]).json()["available"]
     with site.web.db() as db:
-        assert not personal.candidates(db, member(a))
+        assert not any(v["key"] == skill["key"] for v in personal.candidates(db, member(a)))
         with pytest.raises(HTTPException):
             personal.bind(db, member(a), pin(changed), "개막식 일정", "manual")
     assert a.delete(LUNA + "/files/" + public).is_success
@@ -186,7 +187,7 @@ def test_workspace_membership_at_use(browsers, site):
     assert a.put(path + "/members/" + grant, json=dict(action="remove")).is_success
     assert act(b, "get", key=skill["key"]).status_code == 403
     with site.web.db() as db:
-        assert not personal.candidates(db, member(b))
+        assert not any(v["key"] == skill["key"] for v in personal.candidates(db, member(b)))
         with pytest.raises(HTTPException):
             personal.check(db, member(b), pin(skill), "manual")
     assert act(c, "get", key=skill["key"]).is_success

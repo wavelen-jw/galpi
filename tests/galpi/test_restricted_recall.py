@@ -68,7 +68,9 @@ def test_previous_attachments_without_account_recall(library, question, mode):
     if mode != "off":
         model.replies.insert(0, "개관 행사 원고")
     if mode == "auto":
-        model.replies.insert(0, action("writing_method", "w", method="policy-report"))
+        from tests.galpi.test_tool_market import publications
+        report = publications(client)["보고서"]
+        model.replies.insert(0, action("writing_method", "w", method=report["id"]))
     say(client, path, "solar", question, **params)
     assert len(menus) == {"off": 1, "auto": 3, "direct": 2}[mode]
     assert ("writing_method" in menus[0]) == (mode == "auto")
@@ -87,6 +89,53 @@ def test_previous_attachments_without_account_recall(library, question, mode):
         assert instruction == {"role": "user", "content": FINISH + "\n" + POLICY_SHAPE}
     sources = {ref["source"] for ref in client.get(path).json()["turns"][-1]["refs"]}
     assert set(files) <= sources and not {old, other} & sources
+
+
+def test_restricted_market_editions_and_live_access(library):
+    from galpi.writing.lookup import Lookup, restricted_starter
+    from tests.galpi.test_personal_skills import act, member, pin
+    from tests.galpi.test_tool_market import market, publications
+    from tests.galpi.test_writing import compose
+
+    client, path, model, _, _, _ = library
+    owner = member(client)
+    cards = publications(client)
+    report, press, spoken = (cards[name] for name in ("보고서", "보도자료", "말씀자료"))
+    copy = act(client, "copy", key=report["id"], sha256=report["version"]).json()
+    lookup = Lookup()
+    lookup.offer(client.web, None, None, preference_owner=owner)
+    assert set(lookup.methods) == {report["id"], press["id"], spoken["id"]}
+    assert copy["key"] not in lookup.methods
+    with client.web.db() as db:
+        item = lookup.methods[report["id"]]
+        assert restricted_starter(db, item)
+        for change in (dict(sha256="0"*64), dict(attached=True), dict(connection="external")):
+            assert not restricted_starter(db, {**item, **change})
+    market(client, "skillAutomatic", report, enabled=False)
+    market(client, "skillRegistration", press, enabled=False)
+    with client.web.db() as db, pytest.raises(PermissionError):
+        lookup.guard(db)
+    current = Lookup()
+    current.offer(client.web, None, None, preference_owner=owner)
+    assert set(current.methods) == {spoken["id"]}
+    before = len(model.inputs)
+    response = client.post(path + "/send", json=dict(
+        text="보고서 작성", parent=client.get(path).json()["head"], approve=True, model="solar",
+        auto_tools=True, current_only=True, onedit=compose(**pin(copy))))
+    assert response.status_code == 400 and response.json()["detail"] == "conflicting_source_scope"
+    assert len(model.inputs) == before
+
+
+def test_restricted_spoken_uses_current_duration(library):
+    from tests.galpi.test_tool_market import publications
+    client, path, model, _, _, _ = library
+    key = publications(client)["말씀자료"]["id"]
+    start = len(model.inputs)
+    model.replies = [action("writing_method", "spoken", method=key), "여러분, 반갑습니다."]
+    say(client, path, "solar", "90초 축사를 작성해 줘.", current_only=True, writing_mode="auto")
+    assert len(model.inputs) == start + 2
+    assert "375~412자" in result(model, "spoken")["guidance"]
+    assert not any(s in dump(model.inputs[start:]) for s in EXCLUDED)
 
 
 def test_permitted_search_then_restricted_reuse(library):

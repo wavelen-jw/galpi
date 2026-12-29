@@ -14,6 +14,7 @@ type Audience = keyof typeof audiences;
 export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
 export type Fields = {title:string; description:string; prompt:string};
 export type PersonalSummary = MarketFields & {
+  command?:string; short?:string;
   removed?:boolean;viaMarket?:boolean; automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };

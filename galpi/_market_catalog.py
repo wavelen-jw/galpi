@@ -89,12 +89,11 @@ def skill_material(a):
 
 def _skills(db, owner, uid, rows, allowed, detail=None):
     for skill in directory.registered(db, owner, include_removed=True):
-        combine = skill.get("operation") == "compile-hwpx"
         yield entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
                      "갈피", field=skill["field"], builtin=True, installed=not skill.get("removed"),
                      removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
                      short=skill["short"], operation=skill.get("operation"),
-                     conditions=["직접 실행" if combine else "기본 제공 스킬"],
+                     conditions=["직접 실행"],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
     visible = list(personal._visible(db, owner, discovery=True))
     author = "사용자"
@@ -131,6 +130,8 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
                       direct=s.get("direct", False), available=s["available"], _offerTime=s.get("_offerTime", 0),
                       updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"],
                       example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.")
+        if s.get("short"):
+            item["short"] = s["short"]
         if detail is not None and "skill/"+key != detail:
             # Keep availability accurate, but only resolve materials for the opened edition.
             conn = s.get("connection")

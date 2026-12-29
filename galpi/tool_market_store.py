@@ -5,6 +5,9 @@ from time import time_ns
 from .backend.store import now
 
 
+PUBLISHER = "galpi-publisher"  # No email address, login, personal workspace or direct grants.
+
+
 def bundles_enabled() -> bool:
     return os.getenv("GALPI_TOOL_BUNDLES") == "1"
 

@@ -76,12 +76,14 @@ def test_member_editor_routes(site, monkeypatch, tmp_path):
     with TestClient(app,base_url=HOST,headers={"Origin":HOST}) as client:
         client.invite = site.invite
         register(client, EMAIL)
+        catalog = client.post("/work/luna/api/onedit/personal-list", json={}).json()["items"]
+        keys = {i["title"]: i["key"] for i in catalog}
         for spec, author in bindings:
             api = f"/work/{spec.id}/api"
             question = "도서관 운영 개선 보고서 작성해 줘."
             for auto in (False,True):
                 path = _thread(client,api)
-                author.replies = ([action("writing_method","pick",method="policy-report")] if auto else [])+[DRAFT]
+                author.replies = ([action("writing_method","pick",method=keys["보고서"])] if auto else [])+[DRAFT]
                 opts = dict(writing_mode="auto") if auto else dict(onedit=selected())
                 send(client,path,question,model=spec.id,auto_tools=True,**opts)
                 t = client.get(path).json()["turns"][-1]
@@ -103,14 +105,14 @@ def test_member_editor_routes(site, monkeypatch, tmp_path):
                 assert [v["content"] for v in req["messages"][:3]] == [COMMON_INSTRUCTIONS,question,DRAFT]
             author.replies = ["안녕하세요."]
             send(client,path,"안녕",model=spec.id,auto_tools=True,writing_mode="off")
-            author.replies = [action("writing_method","edit",method="policy-report"),"수정 결과"]
+            author.replies = [action("writing_method","edit",method=keys["보고서"]),"수정 결과"]
             send(client,path,"선택 범위만 수정",model=spec.id,auto_tools=True,writing_mode="auto")
             assert client.get(path).json()["turns"][-1]["answer"] == "수정 결과"
             assert "private-state" not in str(author.inputs)
             for auto in (False, True):
                 path = _thread(client, api)
                 before = len(author.inputs)
-                author.replies = ([action("writing_method","press",method="press-release")] if auto else []) + ["## 새 소식\n\n발표 내용"]
+                author.replies = ([action("writing_method","press",method=keys["보도자료"])] if auto else []) + ["## 새 소식\n\n발표 내용"]
                 opts = dict(writing_mode="auto") if auto else dict(onedit=selected("press-release"))
                 send(client,path,"보도자료 작성",model=spec.id,auto_tools=True,**opts)
                 result = client.get(path).json()["turns"][-1]

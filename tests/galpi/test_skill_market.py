@@ -13,7 +13,7 @@ from tests.galpi.test_personal_skills import global_skill_sharing, SKILL, act, m
 def items(c):
     response = act(c, "list")
     response.raise_for_status()
-    return response.json()["items"]
+    return [v for v in response.json()["items"] if not v.get("viaMarket")]
 
 
 def test_public_metadata_requires_visibility_and_only_contains_reference(operator, browsers):
@@ -59,6 +59,9 @@ def test_per_member_switch_survives_owner_edits_and_forces_shared_review(browser
     register(a)
     register(b, SECOND)
     original = act(a, "save", **SKILL, audience="all").json()
+    def candidates(db, c):
+        return [v for v in personal.candidates(db, member(c)) if v["key"] == original["key"]]
+
     assert original["automatic"] and not original["updatedEdition"]
     assert act(b, "automatic", **pin(original), enabled=True).status_code == 403
     act(b, "add", **pin(original), added=True).raise_for_status()
@@ -67,16 +70,16 @@ def test_per_member_switch_survives_owner_edits_and_forces_shared_review(browser
     receiver, = items(b)
     assert receiver["added"] and not receiver["automatic"]
     with site.web.db() as db:
-        assert personal.candidates(db, member(a)) == items(a)
-        assert not personal.candidates(db, member(b))
+        assert candidates(db, a) == items(a)
+        assert not candidates(db, b)
         assert personal.check(db, member(b), pin(original), "manual")
         with pytest.raises(HTTPException):
             personal.check(db, member(b), pin(original), "auto")
     act(b, "automatic", **pin(original), enabled=True).raise_for_status()
     act(a, "automatic", **pin(original), enabled=False).raise_for_status()
     with site.web.db() as db:
-        assert not personal.candidates(db, member(a))
-        assert personal.candidates(db, member(b)) == items(b)
+        assert not candidates(db, a)
+        assert candidates(db, b) == items(b)
     revised = act(a, "save", **pin(original), **SKILL, tags=["수정"], audience="all").json()
     assert not revised["automatic"]
     pending, = items(b)
@@ -84,7 +87,7 @@ def test_per_member_switch_survives_owner_edits_and_forces_shared_review(browser
     assert act(b, "add", **pin(original), added=True).status_code == 409
     assert act(b, "automatic", **pin(revised), enabled=True).status_code == 403
     with site.web.db() as db:
-        assert not personal.candidates(db, member(b))
+        assert not candidates(db, b)
         with pytest.raises(HTTPException):
             personal.check(db, member(b), pin(revised), "auto")
     act(b, "add", **pin(revised), added=False).raise_for_status()
@@ -96,7 +99,7 @@ def test_per_member_switch_survives_owner_edits_and_forces_shared_review(browser
     assert not items(b)
     assert act(b, "get", key=private["key"]).status_code == 403
     with site.web.db() as db:
-        assert not personal.candidates(db, member(b))
+        assert not candidates(db, b)
     act(a, "delete", **pin(private)).raise_for_status()
     with site.web.db() as db:
         assert not db.execute("SELECT 1 FROM galpi_skill_additions WHERE skill=?", (private["key"],)).fetchone()

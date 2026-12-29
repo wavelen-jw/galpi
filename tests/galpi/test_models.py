@@ -203,7 +203,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
     from galpi.backend.runtime import Luna
     from galpi.core.inkling import Inkling
     from galpi.core.solar import _Provider
-    from galpi.writing.profiles import REPORT_SHAPE
+    from galpi.writing.profiles import REPORT_DRAFT, FINISH, POLICY_SHAPE, PAGE, PRESS_CONTENT
     from galpi.writing.stages import DRAFT_ROLE
     from tests.galpi.test_policy_stages import selected
     from tests.galpi.test_accounts import EMAIL, register
@@ -234,6 +234,8 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
     with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
         client.invite = site.invite
         register(client, EMAIL)
+        items = client.post("/work/luna/api/onedit/personal-list", json={}).json()["items"]
+        keys = {i["title"]: i["key"] for i in items}
         settings = {k: v for entries in registry().values() for k, (_, v, _) in entries.items()}
         if custom:
             app.ops.enabled = True
@@ -244,7 +246,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
         for spec, adapter in providers:
             path = _thread(client, f"/work/{spec.id}/api")
             opts = dict(model=spec.id, auto_tools=True, writing_mode="auto")
-            adapter.replies = [action("writing_method", "report", method="policy-report"),
+            adapter.replies = [action("writing_method", "report", method=keys["보고서"]),
                                "의견 수렴을 거쳐 결정할 사안입니다.", "## 보고\n\n○ 의견 수렴을 거쳐 결정"]
             question = "접수 사유는 120자 이내야. 부서별 보고서를 한 쪽으로 작성해 줘."
             send(client, path, question, **opts)
@@ -263,7 +265,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert draft[0] == base
             assert final[0] == settings["base"] + "\n" + settings["citation"]
             result = next(i for i in author if i.get("type") == "function_call_output")
-            assert json.loads(result["output"])["guidance"] == settings["report"]
+            assert json.loads(result["output"])["guidance"] == REPORT_DRAFT
             direct = _thread(client, f"/work/{spec.id}/api")
             adapter.replies = ["직접 지정 초안", "## 보고\n\n○ 의견 수렴 후 결정"]
             send(client, direct, question, model=spec.id, auto_tools=True, onedit=selected())
@@ -271,34 +273,53 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert adapter.trace[-2][0] == draft[0]
             assert adapter.trace[-1][0] == final[0]
             manual, layout = adapter.inputs[-2:]
-            assert manual[-1]["content"][-2]["text"] == settings["report"]
+            assert manual[-1]["content"][-2]["text"] == REPORT_DRAFT
             for packet in (author, manual, editor, layout):
                 assert DRAFT_ROLE not in str(packet)
             for packet in (editor, layout):
-                assert packet[-1]["content"] == "\n".join(settings[k] for k in ("finish", "format_policy-report", "page"))
-            for name in ("select", "purpose_policy-report", "purpose_press-release"):
-                assert settings[name] in first[1]["writing_method"]["description"]
-            assert settings["remaining"] in draft[1]["writing_method"]["description"]
+                assert packet[-1]["content"] == "\n".join((FINISH, POLICY_SHAPE, PAGE))
+            assert settings["select"] in first[1]["writing_method"]["description"]
+            assert keys["보고서"] in first[1]["writing_method"]["parameters"]["properties"]["method"]["enum"]
             assert settings["request"] in first[1]["request_tools"]["description"]
-            assert settings["finish"] not in str(author)
+            assert FINISH not in str(author)
             if custom:
-                assert REPORT_SHAPE not in str(layout)
-                assert settings["draft_press-release"] not in str(author)
+                assert PRESS_CONTENT not in str(author)
                 press = _thread(client, f"/work/{spec.id}/api")
                 start = len(adapter.inputs)
-                adapter.replies = [action("writing_method", "press", method="press-release"),
+                adapter.replies = [action("writing_method", "press", method=keys["보도자료"]),
                                    "## 보도자료\n\n행사를 열었다."]
                 send(client, press, "보도자료를 작성해줘", **opts)
-                _, press_author = adapter.inputs[start:]
-                guide = settings["draft_press-release"] + "\n" + settings["format_press-release"]
-                press_result = next(i for i in press_author if i.get("type") == "function_call_output")
-                assert json.loads(press_result["output"])["guidance"] == guide
-                assert settings["report"] not in str(press_author)
-                assert settings["finish"] not in str(press_author)
+                assert len(adapter.inputs) == start + 2
+                output = next(i["output"] for i in adapter.inputs[-1] if i.get("type") == "function_call_output")
+                guide = json.loads(output)["guidance"]
+                assert PRESS_CONTENT in guide and REPORT_DRAFT not in guide and FINISH not in guide
+            else:
+                spoken = next(i for i in items if i["title"] == "말씀자료")
+                key = spoken["key"]
+                prompt = "개관식에서 낭독할 90초 축사를 작성해 줘."
+                answer = "여러분, 도서관 개관을 축하합니다."
+                start = len(adapter.inputs)
+                adapter.replies = [action("writing_method", "spoken", method=key), answer, answer]
+                auto = _thread(client, f"/work/{spec.id}/api")
+                send(client, auto, prompt, **opts)
+                direct = _thread(client, f"/work/{spec.id}/api")
+                send(client, direct, prompt, model=spec.id, auto_tools=True, onedit=dict(
+                    mode="compose", writing=dict(key=key, sha256=spoken["sha256"])))
+                select, automatic, manual = adapter.inputs[start:]
+                assert "낭독 분량 안내" not in str(select)
+                output = next(i["output"] for i in automatic if i.get("type") == "function_call_output")
+                guide = json.loads(output)["guidance"]
+                assert guide == manual[-1]["content"][-2]["text"]
+                assert guide.count("375~412자") == 1
+                for thread in (auto, direct):
+                    turn = client.get(thread).json()["turns"][-1]
+                    assert turn["answer"] == answer and not turn.get("initialDraft")
+                    proof = turn["receipts"][-1]["writingSkill"]
+                    assert proof["singlePass"] and proof["speechTarget"] == 90 and proof["speechTime"]
             adapter.replies = ["확인", "제한됨"]
             send(client, path, "공식 발표", web_first=True, **opts)
             assert "search_web" in adapter.trace[-1][1]
-            assert settings["report"] not in str(adapter.inputs[-1])
+            assert REPORT_DRAFT not in str(adapter.inputs[-1])
             send(client, path, "이 질문만", web_first=True, current_only=True, **opts)
             assert not {"search", "search_web", "request_tools"} & adapter.trace[-1][1].keys()
         monkeypatch.delenv("GALPI_WEB_SEARCH_URL")
@@ -325,9 +346,6 @@ def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
     spec = SOLAR if model == "solar" else Model(
         model, "Inkling", "OpenRouter", adapter.key, scoped_writing=True, accounts=frozenset({EMAIL}))
     sent = []
-    replies = iter([action("writing_method", "pick", method="policy-report"),
-                    "자동 선택 초안", "## 보고서\n\n○ 개선 방안", "직접 지정 초안", "## 보고서\n\n○ 개선 방안"])
-
     async def capture(messages, tools, final, cap, **kwargs):
         sent.append(messages)
         reply = next(replies)
@@ -341,6 +359,10 @@ def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
     with TestClient(app, base_url=HOST, headers={"Origin": HOST}) as client:
         client.invite = site.invite
         register(client, EMAIL)
+        items = client.post(f"/work/{model}/api/onedit/personal-list", json={}).json()["items"]
+        keys = {i["title"]: i["key"] for i in items}
+        replies = iter([action("writing_method", "pick", method=keys["보고서"]),
+                        "자동 선택 초안", "## 보고서\n\n○ 개선 방안", "직접 지정 초안", "## 보고서\n\n○ 개선 방안"])
         upload = client.post(f"/work/{model}/api/files", headers={"X-Filename": "brief.txt"},
                              content="도서관 운영일은 화요일과 목요일이다.".encode())
         upload.raise_for_status()

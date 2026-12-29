@@ -536,3 +536,47 @@ def test_literal_replacement_is_one_exact_user_directed_change():
     ]:
         with pytest.raises(HTTPException):
             literal_replacement(request, original, offset)
+
+
+def test_reading_copy_requires_spoken_turn_and_approved_bytes(api):
+    from io import BytesIO
+    from zipfile import ZipFile
+    from lxml import etree
+    from galpi.writing import catalog
+
+    method = next(i for i in catalog() if i.get("style") == "spoken")
+    body = "주민 여러분, 반갑습니다.\n\n오늘 A & B의 **새 길**을 소개합니다.[S1]"
+    api.model.replies = [body, body]
+    ordinary = send(api,api.chat,"그대로 써 줘.")
+    turn = send(api,api.chat,"말씀자료 작성",onedit=dict(mode="compose",
+                writing=dict(key=method["key"], sha256=method["sha256"])))
+    sid,gate = start(api)
+    args = dict(kind="open",binding=LOCAL,sessionId=sid)
+    request = dict(args,reading=True,turn=turn,title="개회사",hash=digest(body.encode()))
+    assert post(api,"plan",**dict(request, turn=ordinary)).status_code==422
+    assert post(api,"plan",**dict(request, hash="0"*64)).status_code==409
+    opened = post(api,"plan",**request)
+    assert opened.is_success, opened.text
+    plan = opened.json()
+    file, op, expiry = plan["file"], plan["operationId"], plan["expiresAt"]
+    assert not plan.get("versionBase") and plan["reading"] and file["fileName"]=="개회사.hwpx"
+    assert post(api,"reading-open",sessionId=sid,operationId="wrong").status_code==409
+    raw = post(api,"reading-open",sessionId=sid,operationId=op).content
+    assert digest(raw)==file["sha256"]
+    with ZipFile(BytesIO(raw)) as z:
+        header = etree.fromstring(z.read("Contents/header.xml"))
+        section = etree.fromstring(z.read("Contents/section0.xml"))
+        assert [t.text for t in section.iter("{*}t")] == ["주민 여러분, 반갑습니다.", "오늘 A & B의 새 길을 소개합니다."]
+        for run in section.iter("{*}run"):
+            ref = run.get("charPrIDRef")
+            assert header.find(f".//{{*}}charPr[@id='{ref}']").get("height")=="1800"
+    preview=fingerprint(["onedit-host",2,"1.0","checked-open-v1",sid,op,LOCAL,file,expiry])
+    review=post(api,"review",**args,operationId=op,preview=dict(previewDigest=preview,expiresAt=expiry)).json()
+    approval=post(api,"approve",**review,binding=LOCAL,sessionId=sid,confirmed=True).json()
+    auth=dict(binding=LOCAL,destination=plan["destination"],operation=dict(id=op,kind="openDocument",phase="authorize-write"))
+    assert not gate("openDocument",**auth,open=dict(file=dict(file,sha256="0"*64),approval=approval))
+    for _ in range(2):
+        assert gate("openDocument",**auth,open=dict(file=file,approval=approval))
+    b=dict(plan["destination"],documentInstanceId="current",mutationRevision=1)
+    assert gate("getState",binding=b)
+    assert post(api,"reading-open",sessionId=sid,operationId=op).status_code==409

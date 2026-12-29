@@ -27,7 +27,7 @@ from .packing import refill, select_passages
 from .reading import Reading
 from .sources import Library
 from .writing.lookup import Lookup, check_selection
-from .writing import stages, catalog
+from .writing import stages, catalog, speech
 from .writing.editor import edit_draft
 from .writing.profiles import REPORT, REVISION, draft_key, author_guide
 
@@ -563,9 +563,12 @@ class Run(engine.Run):
             if self.limit.mode == "files" and not getattr(self.store, "branch_files", ()):
                 raise PermissionError("conflicting_source_scope")
             doc = getattr(self.params, "onedit", None)
+            writing = (doc or {}).get("writing") or {}
+            # Admission marks only the checked, attachment-free public edition.
+            outside_scope = (writing and writing.get("kind") not in ("builtin", "studio")
+                             and not (writing.get("kind") == "personal" and writing.get("restrictedStarter") is True))
             if (self.params.web or (doc and doc.get("mode") not in ("file", "compose"))
-                    or (self.limit.mode != "conversation" and (self.params.target or
-                        (doc and doc.get("writing") and doc["writing"].get("kind") not in ("builtin", "studio"))))):
+                    or (self.limit.mode != "conversation" and (self.params.target or outside_scope))):
                 raise PermissionError("conflicting_source_scope")
         frames = super().view()
         if self.access.collection_enabled and self.access.collection_choices is not None:
@@ -595,16 +598,35 @@ class Run(engine.Run):
         if context:
             # One turn only, before the existing budget fit. Never replay selection handles.
             from .onedit.context import document_frame
+            plans = {}
             if context.get("writing", {}).get("kind") == "personal" and "guide" not in context:
                 from .writing.personal import manual
-                context["guide"], proof = manual(self.evidence, context["writing"], self.row["question"])
+                context["guide"], proof = manual(self.evidence, context["writing"], self.row["question"], plans=plans)
                 context["writing"].update(proof)
-                if proof.get("style") == "press" and stages.local_edit(self.row["question"]):
-                    context["writing"]["delivery"] = "revision"
+                if plans:
+                    context["_skillPlan"] = plans[proof["key"]]
             if "_trial" in context:
                 from .writing.personal import trial
                 context["guide"], context["_review"] = trial(
-                    self.evidence, context["_trial"], context["_check_selection"], self.row["question"])
+                    self.evidence, context["_trial"], context["_check_selection"], self.row["question"], context.get("_skillPlan"))
+            if plan := context.get("_skillPlan"):
+                proof = context["writing"]
+                if stages.local_edit(self.row["question"]):
+                    context["guide"] = self.config.get("revision_guide", REVISION)
+                    proof.update(delivery="revision", singlePass=True)
+                else:
+                    self.document_plan = plan
+                    plan.record(proof)
+                    proof["delivery"] = "document"
+                    if not plan.single_pass and proof.get("style") == "public-report":
+                        from .onedit.context import REPORT_STYLE
+                        context["style"] = REPORT_STYLE
+                proof["deliveredSha256"] = digest(context["guide"].encode())
+            elif context.get("writing", {}).get("style") == "press" and stages.local_edit(self.row["question"]):
+                context["writing"]["delivery"] = "revision"
+            if context.get("writing", {}).get("style") == "spoken" and "guide" in context:
+                context["guide"] = speech.apply(context["guide"], context["writing"],
+                                                self.row["question"], frames[-1].records)
             if context.get("writing", {}).get("studio") != "control":
                 frames[-1] = document_frame(frames[-1], context, config=self.config, lookup=bool(self.writing and self.writing.methods))
         if self.writing and self.writing.methods:
@@ -1017,6 +1039,8 @@ class Run(engine.Run):
                         receipt[field] = dict(receipt[field], initialExcerpts=self.weekly_excerpts)
         if self.status == "completed" and self.receipts and self.writing:
             self.writing.record(self.receipts, self.answer)
+        if self.status == "completed" and self.receipts:
+            speech.record(self.receipts, self.answer)
         if self.form:
             from .onedit.form_skill import finalize
             if self.status == "completed":

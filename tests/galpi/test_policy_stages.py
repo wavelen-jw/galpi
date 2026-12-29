@@ -298,6 +298,13 @@ def test_private_draft_and_final_are_distinct(luna, key, automatic):
         options = {"writing_mode": "auto"}
     observed = events(luna, question, files=[source], **options)
     turn = last(luna)
+    if key in ("press-release", "speaking-notes"):
+        assert len(luna.model.inputs) == 1 + automatic
+        assert turn["answer"] == draft and not turn.get("initialDraft")
+        assert turn["receipts"][-1]["writingSkill"]["singlePass"]
+        assert "## 출력 서식" in str(luna.model.inputs[-1])
+        assert DRAFT_ONLY not in str(luna.model.inputs[-1])
+        return
     assert len(luna.model.inputs) == 2 + automatic
     author, finish = luna.model.inputs[-2:]
     assert next(i for i in reversed(author) if i.get("role") == "user")["content"][-1]["text"] == question
@@ -550,9 +557,8 @@ def test_method_and_style_are_delivered_in_the_configured_stage(key):
     assert steps.content.count(item["method"]) == 1
     assert item["principles"] not in steps.content
     assert steps.method == item["principles"] and item["method"] not in steps.method
-    assert proof["singlePass"] is (key == "press-release")
-    delivered = steps.content + "\n" + item["principles"] if key == "press-release" else steps.content
-    assert proof["deliveredSha256"] == digest(delivered.encode())
+    assert proof["singlePass"] is bool(item.get("singlePass"))
+    assert proof["deliveredSha256"] == digest(steps.writing.encode())
     assert proof["formatSha256"] == digest(steps.method.encode())
 
 
@@ -633,16 +639,15 @@ def test_luna_report_draft_keeps_skill_pin_and_records_actual_delivery(key):
     guide, proof = writing.builtin(item, "manual")
     luna = plan(item, guide, system_draft=True)
     default = plan(item, guide)
-    assert default.content == author_guide(item) + ("" if key == "press-release" else "\n" + DRAFT_ROLE)
+    assert default.content == author_guide(item) + ("" if item.get("singlePass") else "\n"+DRAFT_ROLE)
     assert luna.content == (REPORT_DRAFT if key == "policy-report" else author_guide(item))
     assert luna.method == default.method == item["principles"]
     luna.record(proof)
     assert proof["sha256"] == digest(guide.encode())
-    delivered = luna.content + "\n" + item["principles"] if key == "press-release" else luna.content
-    assert proof["deliveredSha256"] == digest(delivered.encode())
+    assert proof["deliveredSha256"] == digest(luna.writing.encode())
 
 
-def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
+def test_retired_admin_fields_migrate_into_distinct_editions():
     from galpi.instruction_settings import registry
     from galpi.writing.profiles import draft_key
     from galpi.writing.stages import plan
@@ -654,19 +659,16 @@ def test_admin_skill_fields_match_catalog_and_preserve_separate_layouts():
             assert groups["draft"]["weekly"][1] == writing._weekly_guide(item)
             assert "format_" + key not in groups["layout"]
             continue
-        assert ("purpose_" + key in groups["first"]) == (key in writing.PROFILES)
+        assert "purpose_" + key not in groups["first"]
         draft, layout = draft_key(key), "format_" + key
         guide, proof = writing.builtin(item, "manual")
         original = plan(item, guide, system_draft=True)
-        assert original.content == groups["draft"][draft][1]
-        stage = "draft" if key == "press-release" else "layout"
-        assert original.method == groups[stage][layout][1]
-        assert layout not in groups["layout" if stage == "draft" else "draft"]
+        assert draft not in groups["draft"]
+        assert layout not in groups["draft"] and layout not in groups["layout"]
         config = {draft: "원고 " + key, layout: "서식 " + key, "page": "한 쪽", "finish": "완성"}
         updated = plan(item, guide, system_draft=True, config=config)
         updated.record(proof)
-        delivered = config[draft] + "\n" + config[layout] if key == "press-release" else config[draft]
-        assert proof["deliveredSha256"] == digest(delivered.encode())
+        assert proof["deliveredSha256"] == digest((config[draft]+"\n"+config[layout] if item.get("singlePass") else config[draft]).encode())
         assert proof["formatSha256"] == digest(config[layout].encode())
         assert updated.compression == ("한 쪽" if original.method in (REPORT_SHAPE, writing.POLICY_SHAPE) else "")
         assert updated.finish == "완성"

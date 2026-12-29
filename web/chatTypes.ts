@@ -54,6 +54,7 @@ type MethodReceipt = {
   connectionUse?:{used:boolean;name?:string;version?:string};
   materials?:{name:string;role:"example"|"knowledge"|"template";location:string;excerpt:string}[];
   deliveredSha256?:string;
+  speechTarget?:number; speechTime?:{normal:number; slow:number};
   kind:"builtin" | "studio" | "draft" | "reference" | "personal"; key?:string; title?:string; sha256?:string;
   studio?:"create"|"control"|"test"; reference?:string;
   selection?:"manual"|"auto"; style?:string; styleTitle?:string; version?:number;

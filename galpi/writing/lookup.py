@@ -8,7 +8,7 @@ from galpi.backend.runtime import limits, schema
 from galpi.backend.store import digest, dump
 
 from . import builtin, catalog, preferences, personal, semantic, PROFILES
-from . import stages
+from . import stages, speech
 from .profiles import (EDIT_BASIS, EDIT_SCOPE, PURPOSES, SELECT, REVISION, SHORTEN,
                        REMAINING, TARGET_PRIORITY, policy_followup)
 
@@ -21,6 +21,8 @@ _REPORT_V19 = "944cf8a44f0698ba5c5e2825f6eca29b8b39ed6e5d49671eb567cf994cc5fac9"
 _PREVIOUS_STYLES = {
     "policy-report": (_REPORT_V19, "1f74213a42786911df033b5367a8e2d817d0dbf5eef95a76727adf8a894fc2c3",
                       "5420844e7d5fe833a95279e5f45dda5ac1ed2e702c8935832180bdc02969ab5a"),
+    "press-release": ("d2d3d5fa79e1a8f60dcdc22d23a47d47e1cf7e4df5809921f4a012a4461bb060",),
+    "speaking-notes": ("ea698dd78a9e53eea92b32c2a3431513570a902cbad878a0ab88cc1a588238ef",),
 }
 
 
@@ -31,7 +33,31 @@ def _known_guide(methods, key, pin):
 
 
 def _pin(item):
-    return {k: item[k] for k in ("key", "sha256")}
+    pin = {k: item[k] for k in ("key", "sha256")}
+    if item.get("restrictedStarter"):
+        pin["restrictedStarter"] = True
+    return pin
+
+
+def _restricted_pins(db):
+    """Only the migrated public guides, never the signup list or the member's library."""
+    from . import starters
+    mapping = starters._value(db, starters.MIGRATION)
+    if not mapping:
+        return {}
+    public = dict(db.execute("""SELECT source,version FROM galpi_market
+        WHERE kind='skill' AND owner=? AND status='public' AND scope='all' AND cardinality(assets)=0""",
+        (starters.PUBLISHER,)))
+    return {r["key"]: r["sha256"] for name, r in mapping.items()
+            if name in PROFILES and public.get(r["key"]) == r["sha256"]}
+
+
+def restricted_starter(db, item, *, pins=None):
+    """Call after personal.check. A copy, attachment or connector needs a wider scope."""
+    if pins is None:
+        pins = _restricted_pins(db)
+    return (item["added"] and not item["attached"] and not item.get("connection")
+            and pins.get(item["key"]) == item["sha256"])
 
 
 def check_selection(db, owner, item, selection):
@@ -77,6 +103,8 @@ def previous_method(store, row, target, methods):
     if not target:
         return None
     with store.db() as db:
+        from .starters import _value, MIGRATION
+        migrated = _value(db, MIGRATION) if str(row["owner"]).startswith("@account-") else {}
         rows = store.admitted(db, row["owner"], row["parent"], row["epoch"],
                               row["provider"], row["workspace"])
     visible = {r["id"]: r for r in rows if r["access"] in ("raw", "shared")}
@@ -101,6 +129,13 @@ def previous_method(store, row, target, methods):
             return key, prior["answer"], prior["question"], target
         if prior["access"] != "raw":
             continue
+        legacy = key if used.get("kind") == "builtin" else "policy-report"
+        pin = used.get("sha256") if used.get("kind") == "builtin" else receipt.get("reportMethodSha256")
+        if isinstance(legacy, str) and (record := migrated.get(legacy)) and used.get("delivery") not in ("revision", "multiple"):
+            new = record["key"]
+            if (pin in (record["old"], *_PREVIOUS_STYLES.get(legacy, ()))
+                    and methods.get(new, {}).get("sha256") == record["sha256"]):
+                return new, prior["answer"], prior["question"], target
         if (used.get("kind") == "builtin" and used.get("delivery") not in ("revision", "multiple")
                 and _known_guide(methods, key, used.get("sha256"))):
             return key, prior["answer"], "", None
@@ -135,6 +170,8 @@ class Lookup:
         self.system_draft = False
         self.config = {}
         self.local_edit = False
+        self.current_records = ()
+        self.query = ""
         self.preference_owner = None
         self.methods = {}
         self.failed = False
@@ -142,6 +179,7 @@ class Lookup:
         self.delivered = {}
         self.reserve = 0
         self.target = None
+        self.previous = None
         self.pool = {}
         self.query_vector = None
         self.personal_source = None
@@ -156,16 +194,30 @@ class Lookup:
         self.store, self.owner = store, owner
         self.query = row["question"] if row else ""
         try:
-            self.methods = {m["key"]: m for m in catalog() if m["key"] in PROFILES}
+            if not str(preference_owner or owner).startswith("@account-") and not getattr(store, "common", False):
+                self.methods = {m["key"]: m for m in catalog() if m["key"] in PROFILES}
         except HTTPException:
             # A missing library must not take ordinary chat or evidence lookup down.
             self.failed = True
             return None
         self.preference_owner = preference_owner or owner
+        restricted = owner is None and str(self.preference_owner).startswith("@account-")
         if self.preference_owner is not None:
             with store.db() as db:
                 for key in preferences.modes(db, self.preference_owner, self.methods):
                     self.methods.pop(key)
+                if restricted:
+                    # Source-restricted views do not admit account discovery or semantic
+                    # ranking. Read only the three possible public editions by exact pin.
+                    self.owner = self.preference_owner
+                    pins = _restricted_pins(db)
+                    for key, pin in pins.items():
+                        try:
+                            item = personal.check(db, self.owner, dict(key=key, sha256=pin), "auto")
+                        except HTTPException:
+                            continue
+                        if restricted_starter(db, item, pins=pins):
+                            self.methods[key] = dict(item, restrictedStarter=True)
                 for item in personal.candidates(db, owner) if owner is not None else ():
                     if connection := item.get("connection"):
                         from ..connectors import matches_source
@@ -177,6 +229,8 @@ class Lookup:
             previous_method(store, row, source, self.methods) or (None, "", "", None))
         self.previous = previous
         self.original, self.origin, self.source = original, origin, source
+        if restricted:
+            return self._menu()
         if self.methods.keys() - PROFILES.keys():
             self.pool = self.methods
         self.methods = shortlist(self.methods, self.query, previous)
@@ -203,9 +257,10 @@ class Lookup:
             limits(dump(builtin(m, "auto")[0])) if k in PROFILES else m["reserve"]
             for k, m in self.methods.items())
         props = {"method": {"type": "string", "enum": list(self.methods)}}
-        if previous == "policy-report":
+        if isinstance(previous, str) and (previous == "policy-report" or self.methods.get(previous, {}).get("documentStyle") == "public-report"):
             self.report_source = source
-            self.edit_guide = self.config.get("followup", policy_followup(method_only=self.concise))
+            followup = policy_followup(method_only=self.concise, key=previous)
+            self.edit_guide = self.config.get("followup", followup) if previous in PROFILES else followup
             first, _, body = original.strip().partition("\n")
             first = first.strip()
             if first.startswith("## "):
@@ -263,6 +318,9 @@ class Lookup:
                 check_selection(db, self.owner, item, "auto")
 
     def annotate(self, frames, *, document=False):
+        self.current_records = frames[-1].records
+        if not self.query and any(m.get("restrictedStarter") for m in self.methods.values()):
+            self.query = frames[-1].question
         # Untrusted names and descriptions belong in user data, never tool schemas.
         candidates = [{field: item[field] for field in ("key", "title", "description")}
                       for key, item in self.methods.items() if key not in PROFILES]
@@ -304,6 +362,8 @@ class Lookup:
                 if not self.concise:
                     duplicate["scope"] = scope
                 return duplicate
+        previous = [self.plans[p["key"]] for p in (*self.delivered.values(), *self.returned.values())
+                    if p.get("delivery") == "document" and p["key"] != key]
         if key not in PROFILES:
             try:
                 # In a method-only menu, an explicit target or a linked local edit
@@ -317,7 +377,7 @@ class Lookup:
                 included = set()
                 with self.store.db() as db:
                     guide, proof = personal.bind(db, self.owner, pin, self.query, "auto",
-                                                 original=original, matches=matches, included=included)
+                                                 original=original, matches=matches, included=included, plans=self.plans)
             except HTTPException:
                 return {"error": "writing_method_unavailable"}
             value: dict[str, object] = dict(writing_method=key, guidance=guide)
@@ -337,11 +397,27 @@ class Lookup:
                 value["scope"] = scope
             if proof.get("style") == "press" and (self.revising or scope in ("revision", "multiple")):
                 proof = dict(proof, delivery="revision" if self.revising else scope)
-            if self.revising:
+            if key in self.plans:
+                plan = self.plans[key]
+                if self.revising or scope=="revision" or self.local_edit:
+                    guide = self.config.get("revision_guide", REVISION)
+                    proof.update(delivery="revision", singlePass=True)
+                elif scope == "multiple" or previous:
+                    if not plan.single_pass:
+                        guide += "\n" + plan.method
+                    for prior in previous:
+                        guide += "\n다른 문서의 작성법\n" + prior.content + "\n" + prior.method
+                    proof.update(delivery="multiple", singlePass=True)
+                else:
+                    plan.record(proof)
+                    proof["delivery"] = "document"
+                proof["deliveredSha256"] = digest(guide.encode())
+            elif self.revising:
                 value["edit_scope"] = "사용자가 지정한 부분만 바꾸고, 나머지 문구와 공백, 줄바꿈은 그대로 유지합니다."
             else:
                 value["output_scope"] = ("이번 요청을 우선하고 스킬의 서식과 분량을 지킵니다. 문장 수와 줄 수는 "
                                          "답변 전체에 적용합니다. 요청하지 않은 인사·설명·예시를 덧붙이지 마세요.")
+            value["guidance"] = speech.apply(guide, proof, self.query, self.current_records)
             self.returned[dump(value)] = proof
             return value
         try:
@@ -355,11 +431,9 @@ class Lookup:
             scope = "revision"
         # Two distinct document methods in one request cannot share a final
         # layout. Restore the first convention on the combined authoring call.
-        previous = [self.plans[p["key"]] for p in (*self.delivered.values(), *self.returned.values())
-                    if p.get("delivery") == "document" and p["key"] != key]
         if previous and scope in ("document", "multiple"):
             scope = "multiple"
-            if self.system_draft:
+            if self.system_draft or any(p["key"] not in PROFILES for p in (*self.delivered.values(), *self.returned.values())):
                 combined = stages.plan(current, guide, system_draft=True, config=self.config)
                 guide = "\n다른 문서의 작성법\n".join(p.content + "\n" + p.method for p in [combined, *previous])
             else:
@@ -375,6 +449,7 @@ class Lookup:
         if scope == "revision":
             guide = self.config.get("revision_guide", REVISION)
             proof["deliveredSha256"] = digest(guide.encode())
+        guide = speech.apply(guide, proof, self.query, self.current_records)
         value = dict(writing_method=key, version=proof["version"], style=proof["style"],
                      not_a_source=True, guidance=guide)
         if scope is not None and not self.concise:
@@ -430,8 +505,8 @@ class Lookup:
     def record(self, receipts, answer):
         # A full copy after a local edit keeps the source's presentation, not
         # a fictitious skill call. Never apply it to a snippet or other method.
-        revision = (self.delivered.keys() == {"policy-report"}
-                    and self.delivered["policy-report"].get("delivery") == "revision")
+        revision = (self.delivered.keys() == {self.previous}
+                    and self.delivered[self.previous].get("delivery") == "revision")
         # A title-only edit retains the same document even though its title changed.
         title, _, body = answer.strip().partition("\n")
         if (self.report_title and not self.failed and (not self.delivered or revision)
@@ -439,7 +514,9 @@ class Lookup:
                 and (title.strip() == self.report_title or body.strip() == self.report_body)
                 and "\n### " in answer and "\n○ " in answer):
             from ..onedit.context import REPORT_STYLE
-            receipts[-1].update(presentation=REPORT_STYLE, reportMethodSha256=self.methods["policy-report"]["sha256"])
+            receipts[-1]["presentation"] = REPORT_STYLE
+            if self.previous == "policy-report":
+                receipts[-1]["reportMethodSha256"] = self.methods[self.previous]["sha256"]
 
         # Keep the original lookup context across local edits, without
         # recording a delivery or replaying a previous provider's tool output.

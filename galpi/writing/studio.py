@@ -33,7 +33,7 @@ class Linked(personal.Payload):
 
 class Trial(personal.Payload):
     studio: Literal["test"]
-    documentStyle: Literal["press"] | None = None
+    documentStyle: Literal["press", "public-report", "spoken"] | None = None
     prompt: str = Field(min_length=1, max_length=4000)
     attachments: list[Linked] = Field(default_factory=list, max_length=personal.MAX_MATERIALS)
     existing: personal.Pin | None = None
@@ -132,10 +132,12 @@ def _turns(db, owner, selected, view, destination, workspace):
 
 def _materials(db, owner, request, store, destination, workspace):
     records = _turns(db, owner, request.turns, store, destination, workspace)
+    from .starters import resolve
     methods = None
     for n, skill in enumerate(request.skills, 1):
-        if skill.key.startswith("personal-"):
-            item = personal.check(db, owner, skill.model_dump(), "manual")
+        spec = resolve(db, skill.model_dump())
+        if spec["key"].startswith("personal-") or str(owner).startswith("@account-"):
+            item = personal.check(db, owner, spec, "manual")
             prompt = personal._content(db, item)["prompt"]
         else:
             if methods is None:
@@ -158,12 +160,16 @@ def bind(db, owner, spec, params, store, destination, workspace):
     except ValidationError:
         raise bad from None
     receipt: dict[str, object] = dict(kind="studio", studio=request.studio)
-    context = dict(mode="compose", guide="", writing=receipt)
+    context: dict[str, object] = dict(mode="compose", guide="", writing=receipt)
     if isinstance(request, Control):
         return context
     if isinstance(request, Trial):
-        if request.documentStyle == "press":
-            receipt.update(style="press", singlePass=True)
+        from .stages import from_prompt
+        plan = from_prompt(request.prompt, request.documentStyle)
+        if request.documentStyle:
+            receipt.update(style=request.documentStyle, singlePass=request.documentStyle in ("press", "spoken"))
+        if plan:
+            context["_skillPlan"] = plan
         if request.connection:
             from ..connectors import skill_use
             receipt["connectionUse"] = skill_use(store, request.connection.model_dump())
@@ -174,7 +180,7 @@ def bind(db, owner, spec, params, store, destination, workspace):
             raise bad
         if not request.existing and not request.attachments:
             personal.guide_cost(request.prompt, False)
-            return dict(context, guide=personal._base(request.prompt))
+            return dict(context, guide=plan.writing if plan else personal._base(request.prompt))
         if not getattr(store, "common", False) or getattr(store, "thread_only", False):
             raise HTTPException(403, "editor_skill_access")
 

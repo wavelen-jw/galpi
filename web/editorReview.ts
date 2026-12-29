@@ -12,7 +12,7 @@ type Recovery=Pick<DeskItem,"version"|"slot"|"source"|"turn"|"touched"|"original
   edition?:number|null;
   location:{place:string|null;scope:string|null};
 };
-export type OpenPlan = Plan & { versionBase?:boolean; sourceEdition?:number; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string; mapping?:{filled:string[];pending:string[];mapped?:boolean;resized?:number} };
+export type OpenPlan = Plan & { reading?:boolean; versionBase?:boolean; sourceEdition?:number; recovered?:Recovery; file: OpenMetadata; expiresAt: number; template?:string; mapping?:{filled:string[];pending:string[];retained?:string[];mapped?:boolean;resized?:number} };
 export type Grant = { plugin?:string; operationId: string; reviewId: string; digest: string; expiresAt: number };
 export type Check = { grant: Grant; binding: Binding } & (
   | { kind: "create"; plan: Plan; prepared: Prepared; turn: string; hasTitle: boolean; literalRules:number; quoteParagraphs:number; basic?:"table"|"rows"; report?:Report; press?:Press; fitUnavailable?:boolean; defaultAlignment?:boolean }

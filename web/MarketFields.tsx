@@ -3,7 +3,7 @@ import type {HostAccess} from "./onedit";
 import "./skillMarket.css";
 
 export type MarketFields = {
-  documentStyle?:"press";
+  documentStyle?:"press"|"public-report"|"spoken";
   tags?:string[];
   outputType?:string;
   connection?:{id:string;purpose:string;required:boolean};

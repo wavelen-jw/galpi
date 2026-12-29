@@ -54,6 +54,10 @@ def link_footer(root, mapped, header):
     # Never make a large part of a document indivisible.
     if height > available // 4:
         return
+    return set_link(first, last, header, True)
+
+
+def set_link(first, last, header, enabled):
     # Only the first anchor gets the native flag. Its paragraph properties
     # can also be shared by unrelated paragraphs elsewhere in the document.
     doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
@@ -71,15 +75,26 @@ def link_footer(root, mapped, header):
         setting = style.find("{*}breakSetting")
         if setting is None or setting.get("pageBreakBefore") == "1":
             return
-    if prop.find("{*}breakSetting").get("keepWithNext") == "1":
+    if (prop.find("{*}breakSetting").get("keepWithNext") == "1") == enabled:
         return
     new_id = max(map(_number, props), default=0) + 1
     if new_id >= 65535:
         return
     linked = deepcopy(prop)
     linked.set("id", str(new_id))
-    linked.find("{*}breakSetting").set("keepWithNext", "1")
+    linked.find("{*}breakSetting").set("keepWithNext", "1" if enabled else "0")
     styles.append(linked)
     styles.set("itemCnt", str(len(props)+1))
     first.set("paraPrIDRef", str(new_id))
     return etree.tostring(doc, encoding="UTF-8", xml_declaration=True)
+
+def apply_links(root, mapped, header, links, single):
+    paragraphs = root.findall("{*}p")
+    revised = None
+    if single and len(paragraphs) >= 2 and paragraphs[-2] not in links:
+        revised = link_footer(root, mapped, header)
+    for first, last in zip(paragraphs, paragraphs[1:]):
+        if first not in links or first.getnext() is not last or last.get("columnBreak") == "1" or last.get("pageBreak") == "1":
+            continue
+        revised = set_link(first, last, revised or header, links[first]=="link") or revised
+    return revised

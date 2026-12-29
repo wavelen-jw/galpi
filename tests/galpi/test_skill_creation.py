@@ -61,7 +61,7 @@ def test_create_preserves_only_explicit_sources_and_roles(browsers, site):
     for i, role in enumerate(["모범 사례", "지식 자료", "출력 서식"], 1):
         assert f"D{i} · 첨부 {i}번 · {role}" in guide
     assert turn["receipts"][-1]["writingSkill"] == dict(kind="studio", studio="create")
-    assert len(act(c, "list").json()["items"]) == 1
+    assert sum(x["owned"] for x in act(c, "list").json()["items"]) == 1
     c.put(LUNA + "/files/" + reference + "/permission", json={"enabled": False}).raise_for_status()
     assert c.post(RUN, json=payload).status_code == 403
 
@@ -98,7 +98,7 @@ def test_repeated_generation_starts_fresh_and_save_is_explicit(browsers, site, m
     for turn in (first, second):
         receipt = turn["receipts"][-1]
         assert receipt["currentOnly"] and receipt["writingSkill"] == dict(kind="studio", studio="create")
-    assert not act(c, "list").json()["items"]
+    assert not any(x["owned"] for x in act(c, "list").json()["items"])
     for items, menu in zip(provider.inputs[-2:], menus[-2:], strict=True):
         assert len(items) == 1 and not menu
         assert DRAFT_FORMAT in items[0]["content"][-2]["text"]

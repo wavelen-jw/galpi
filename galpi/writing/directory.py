@@ -1,4 +1,5 @@
 """Shared user-facing metadata. Never feed the display copy into model instructions."""
+from ..backend.store import digest
 from . import catalog, preferences
 
 _USAGE = {
@@ -19,7 +20,7 @@ _USAGE = {
     ),
     "speaking-notes": (
         "보고서·문서작성",
-        "발언자와 청중, 발언 시간에 맞춰 인사말과 축사, 현장 발언 요지를 작성합니다.",
+        "행사계획이나 정책보고서를 바탕으로 청중 앞에서 바로 읽을 인사말·축사·모두말씀을 작성합니다.",
         "주민 간담회에서 구청장이 전할 2분 분량의 인사말을 써 줘. 주민 제안에 대한 감사로 시작해 줘.",
     ),
 }
@@ -28,13 +29,22 @@ _SEARCH = {
     "policy-report": ("현황 정리·분석·기획", ["기획보고서", "행사계획", "업무계획", "결과보고"]),
     "weekly-compilation": ("여러 HWPX 합치기", ["주간업무보고 취합"]),
     "press-release": ("독자가 체감할 변화", ["언론 배포"]),
-    "speaking-notes": ("행사 발언과 인사말", ["인사말", "축사"]),
+    "speaking-notes": ("행사 발언과 인사말", ["인사말", "축사", "모두말씀", "낭독문", "개회사", "발언문"]),
 }
 
 
-def entries():
+def published_key(key):
+    return "personal-" + digest(("migration:" + key).encode())[:16]
+
+
+# Legacy shortcuts and labels belong only to the picker and market search.
+SEARCH_NAMES = {published_key(key): (key, short) for key, (short, _) in _SEARCH.items()
+                if key != "weekly-compilation"}
+
+
+def entries(*, operations_only=False):
     """Project reviewed editions without changing their IDs, guides or hashes."""
-    for item in catalog():
+    for item in catalog(operations_only=operations_only):
         key = item["key"]
         if not item.get("styleTitle") and item.get("operation") != "compile-hwpx":
             continue
@@ -46,6 +56,9 @@ def entries():
 
 
 def registered(db, owner, *, include_removed=False):
+    if owner.startswith("@account-"):
+        yield from entries(operations_only=True)
+        return
     items = list(entries())
     modes = preferences.modes(db, owner, [i["key"] for i in items if not i.get("operation")])
     for item in items:

@@ -65,7 +65,7 @@ export type StaleDraft=Pick<DeskItem,"slot"|"source"|"version"> & {expired:boole
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { layoutMap?:import("./layoutProposal").LayoutMap; bindings?:Record<string,import("./layoutProposal").LayoutMap>; id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
-export type Source = { readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
+export type Source = { reading?:boolean; readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:import("./chatTypes").Ref[]; receipts?:import("./chatTypes").Turn["receipts"]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
 export type WritingSpec = {key:string; sha256:string} | {reference:string};
 export type ModelSelection =
@@ -640,6 +640,15 @@ export class Editor {
   }
   async prepare(choice: Choice, savedCopy?:Saved, plugin?:string) {
     this.staleDraft=undefined;
+    if ("answer" in choice && !plugin && !choice.press && !choice.report && !savedCopy) {
+      const methods = choice.receipts?.flatMap(r=>r.writingSkill?[r.writingSkill]:[]) ?? [];
+      if (methods.length===1 && methods[0].style==="spoken" &&
+          methods[0].delivery!=="revision" && methods[0].delivery!=="multiple" &&
+          !choice.receipts?.some(r=>r.writingUnavailable||r.writingSkills?.length)) {
+        choice={reading:true,id:choice.id,name:choice.fileTitle||"말씀자료",
+          from:{id:choice.id,answer:choice.answer},openDirect:choice.openDirect};
+      }
+    }
     try { await this.prepareDocument(choice,savedCopy,plugin); }
     catch(error){
       if("resume" in choice && choice.resume?.version)this.rejectStale(choice.resume,error);
@@ -836,17 +845,17 @@ export class Editor {
         return;
       }
     } else {
-      const template=choice.template, from=template && choice.from;
+      const template=choice.template, reading=choice.reading, from=(template||reading) ? choice.from : undefined;
       const fill=!!from && (template?.method==="document" || template?.method==="document-grid");
       const resume=choice.resume;
       const plan = await this.call<OpenPlan>("plan", { binding, kind: "open",
-        ...(resume?.version ? {resume:{slot:resume.slot, version:resume.version}} : {source:choice.id}),
+        ...(reading ? {reading:true,title:choice.name} : resume?.version ? {resume:{slot:resume.slot, version:resume.version}} : {source:choice.id}),
         ...(choice.readonly ? {readonly:true} : {}),
         ...(template ? {template:template.handle, workspace:template.workspace} : {}),
         ...(fill ? {fill:true,layoutMap:template.layoutMap} : {}),
         ...(from ? {turn:from.id, hash:await hash(new TextEncoder().encode(from.answer).buffer)} : {}),
       });
-      if (plan.template!==template?.handle || !!plan.mapping!==fill) throw Error("editor_template_gone");
+      if (!!plan.reading!==!!reading || plan.template!==template?.handle || !!plan.mapping!==fill) throw Error("editor_template_gone");
       if (savedCopy && (!plan.versionBase || plan.destination.hostVersion!==savedCopy.hostVersion ||
           plan.file.sha256!==savedCopy.sha256 || plan.name!==savedCopy.name))
         throw Error("STALE_DOCUMENT");
@@ -866,8 +875,8 @@ export class Editor {
         throw Error("검증된 파일 열기가 지원되지 않습니다. 기존 문서는 유지됩니다.");
       const url = this.auth.apiRoot + "/files/" + encodeURIComponent(choice.id) + "/download";
       const bytes = await (
-        await checkResponse(plan.recovered || fill ?
-          await fetch(this.auth.apiRoot+(fill?"/onedit/template-open":"/onedit/checkpoint-open"),{method:"POST",redirect:"error",cache:"no-store",
+        await checkResponse(plan.recovered || fill || reading ?
+          await fetch(this.auth.apiRoot+(reading?"/onedit/reading-open":fill?"/onedit/template-open":"/onedit/checkpoint-open"),{method:"POST",redirect:"error",cache:"no-store",
             headers:{...this.auth.headers,"Content-Type":"application/json"},
             body:JSON.stringify({sessionId:this.session.sessionId,operationId:plan.operationId})}) :
           await fetch(url, { headers: this.auth.headers, cache: "no-store", redirect: "error" }))
@@ -1325,9 +1334,9 @@ export class Editor {
       this.createdPages = item.kind==="create" && (item.turn || item.grant.plugin) ? item.prepared.layout.pageCount : undefined;
       this.templateCopy = item.kind==="open" && !!item.plan.template;
       this.sourceHash=item.kind==="open" && item.plan.versionBase ? item.plan.file.sha256 : undefined;
-      this.source = item.kind === "open" && !this.templateCopy ?
+      this.source = item.kind === "open" && !item.plan.reading && !this.templateCopy ?
         (item.plan.recovered ? item.plan.recovered.source ?? undefined : item.plan.destination.hostVersion) : undefined;
-      this.openedFile = item.kind==="open" && !this.templateCopy && !item.plan.recovered ?
+      this.openedFile = item.kind==="open" && !item.plan.reading && !this.templateCopy && !item.plan.recovered ?
         {name:item.plan.file.fileName ?? this.name,version:item.plan.sourceEdition} : undefined;
       if (item.kind==="open" && item.plan.file.scope==="readonly") {
         if (!newest.readonly) throw Error("제출본을 읽기 전용으로 열지 못했습니다.");

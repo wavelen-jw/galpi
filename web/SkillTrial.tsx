@@ -1,3 +1,4 @@
+import {SpeechTime} from "./SpeechTime";
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import type {Doc, Turn} from "./chatTypes";
@@ -29,7 +30,7 @@ type Props = {
   selectedSource?:ConnectorPick; selectSource:(pick?:ConnectorPick)=>void;
   fields:Fields & Pick<MarketFields,"documentStyle">; turns:SelectedTurn[]; files:MaterialFiles; trial:Trial; update:(value:Trial)=>void;
   linked:Attachment[]; original?:Skill; materialsBlocked:boolean;
-  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;documentStyle?:"press";connection?:MarketFields["connection"];
+  run:(text:string, files:string[], spec:{studio:"control"}|{studio:"test";prompt:string;documentStyle?:MarketFields["documentStyle"];connection?:MarketFields["connection"];
     existing?:{key:string;sha256:string};attachments?:{source:string;role:Attachment["role"]}[]}, connector?:string)=>Promise<TrialAnswer>;
   open:(answer:TrialAnswer)=>void; locked:boolean; cancel:()=>void; busy:boolean;
 };
@@ -49,6 +50,7 @@ function TrialOutput({auth,answer, title, open, disabled, result}:{
       </button>
     </div>
     {result.connection && <StudioCitation key={turn.id} auth={auth} turn={turn}/>}
+    <SpeechTime turn={turn}/>
     <Body text={body}/>
     {materials && (materials.length?<details className="trial-materials">
       <summary>스킬 자료 · {materials.length}개 구간</summary>

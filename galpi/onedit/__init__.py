@@ -44,20 +44,25 @@ class Bridge(Policy):
             return data
         if data.get("mode") == "compose":
             exact(data, "mode writing")
-            spec = data["writing"]
+            from ..writing import starters
+            spec = starters.resolve(db, data["writing"])
             from ..backend.request_models import conversation_only, restricted_input
             if isinstance(spec, dict) and "studio" in spec:
                 from ..writing import studio
                 return studio.bind(db, owner, spec, params, turn_store or self.store, destination, workspace)
             if (isinstance(spec, dict) and set(spec) == {"key", "sha256"}
                     and all(type(v) is str for v in spec.values()) and spec["key"].startswith("personal-")):
-                if (getattr(turn_store, "thread_only", False) or restricted_input(params)
-                        or conversation_only(params)):
-                    raise HTTPException(400, "conflicting_source_scope")
+                restricted = (getattr(turn_store, "thread_only", False) or restricted_input(params)
+                              or conversation_only(params))
                 # Only pin access here. Reading a long attachment or waiting
                 # for local embeddings must not block the admission write lock.
                 item = personal_skills.check(db, owner, spec, "manual")
                 personal_receipt: dict[str, object] = dict(kind="personal", selection="manual", title=item["title"], **spec)
+                if restricted:
+                    from ..writing.lookup import restricted_starter
+                    if not restricted_starter(db, item):
+                        raise HTTPException(400, "conflicting_source_scope")
+                    personal_receipt["restrictedStarter"] = True
                 if connection := item.get("connection"):
                     from ..connectors import skill_use
                     personal_receipt["connectionUse"] = skill_use(turn_store, connection)
@@ -180,6 +185,9 @@ class Bridge(Policy):
             return checkpoints.attach(db,s,d)
         if name=='checkpoint-place':
             return checkpoints.change_scope(db,s,d)
+        if name == 'reading-open':
+            from .reading import download
+            return download(self.store, db, s, d)
         if name == 'template-open':
             from .template_fill import download
             return download(self.store, db, s, d)

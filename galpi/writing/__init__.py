@@ -6,7 +6,9 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from galpi.backend.store import digest
-from .profiles import PRESS_CONTENT, PROFILES, POLICY_SHAPE, REPORT_SHAPE, SHARED, SOURCE_RULES, STYLES, author_guide
+from .profiles import PROFILES, REPORT_SHAPE, STYLES, author_guide
+from .profiles import POLICY_SHAPE as POLICY_SHAPE, PRESS_CONTENT as PRESS_CONTENT
+from .profiles import SHARED as SHARED, SOURCE_RULES as SOURCE_RULES
 from .profiles import REPORT as REPORT
 
 
@@ -18,7 +20,7 @@ def _weekly_guide(item):
     return REPORT_SHAPE + "\n" + cover.strip()
 
 
-def catalog():
+def catalog(*, operations_only=False):
     """Read only reviewed packages. Never resolve a path supplied by a client."""
     try:
         result = []
@@ -26,6 +28,8 @@ def catalog():
         if manifest.is_symlink():
             raise ValueError
         for key, expected in json.loads(manifest.read_text("utf8")).items():
+            if operations_only and key != "weekly-compilation":
+                continue
             if not re.fullmatch(r"[a-z][a-z0-9-]{0,63}", key):
                 raise ValueError
             folder = ROOT / key
@@ -50,18 +54,20 @@ def catalog():
                 item.update(operation="compile-hwpx", version=6, methodSha256=expected,
                             sha256=digest((expected + "\0" + guide).encode()))
             elif key in PROFILES:
-                style = PROFILES[key]
-                label, principles = STYLES[style]
-                item.update(style=style, styleTitle=label, principles=principles, shared=SHARED,
-                            methodSha256=expected, version=11 if style == "public-report" else 6)
-                if key == "policy-report":
-                    item.update(version=22, shared=SOURCE_RULES, principles=POLICY_SHAPE)
-                if key == "press-release":
-                    item.update(version=7, shared=PRESS_CONTENT, singlePass=True)
-                    item["starterPrompt"] = _guide(item)
+                from .definition import PACKAGES
+                from .stages import plan
+                meta, parts = PACKAGES[key]
+                style = meta["style"]
+                item.update(style=style, styleTitle=STYLES[style][0], inputs=parts["필요한 자료"],
+                            method="## 작성 방법\n\n"+parts["작성 방법"], shared=parts["기본 원칙"],
+                            principles="## 출력 서식\n\n"+parts["출력 서식"] if meta["steps"]=="1" else parts["출력 서식"],
+                            methodSha256=expected, version=int(meta["version"]), singlePass=meta["steps"]=="1")
+                if style == "public-report" or item["singlePass"]:
+                    item["starterPrompt"] = plan(item, "", system_draft=True).serialize()
+                    item["starterDescription"] = meta["purpose"]
                 item["sha256"] = digest(_guide(item).encode())
             result.append(item)
-        if not PROFILES.keys() <= {item["key"] for item in result}:
+        if not operations_only and not PROFILES.keys() <= {item["key"] for item in result}:
             raise ValueError
         return result
     except (OSError, KeyError, ValueError, IndexError, TypeError, AttributeError):
@@ -133,7 +139,7 @@ def bind(db, owner, files, spec, *, selected=False):
     if type(spec) is not dict or not all(type(v) is str for v in spec.values()):
         raise bad
     if set(spec) == {"key", "sha256"}:
-        for item in catalog():
+        for item in catalog(operations_only=str(owner).startswith("@account-")):
             if item["key"] == spec["key"] and item["sha256"] == spec["sha256"]:
                 if item.get("operation") == "compile-hwpx":
                     if selected or len(files)<2:

@@ -94,12 +94,12 @@ def test_exact_static_package_warning_preview_and_block_invalidate_review(four):
     blocked = market(admin, "block", edition, ops=True, reason="확인 중")
     assert admin.get(ticket["src"], headers=FRAME).status_code == 403
     market(admin, "unblock", edition, ops=True, reason="옛 화면", status=409)
-    market(admin, "inspect", blocked["items"][0], ops=True, status=403)
-    market(admin, "approve", blocked["items"][0], ops=True, status=409)
+    market(admin, "inspect", next(t for t in blocked["items"] if t["id"] == source), ops=True, status=403)
+    market(admin, "approve", next(t for t in blocked["items"] if t["id"] == source), ops=True, status=409)
     reset = market(admin, "unblock", blocked["editions"][0], reason="재검토 완료", ops=True)
     assert admin.get(ticket["src"], headers=FRAME).status_code == 403
-    market(admin, "approve", reset["items"][0], ops=True, reviewToken=checked["reviewToken"], status=409)
-    market(admin, "approve", reset["items"][0], ops=True, reason="공개 가능")
+    market(admin, "approve", next(t for t in reset["items"] if t["id"] == source), ops=True, reviewToken=checked["reviewToken"], status=409)
+    market(admin, "approve", next(t for t in reset["items"] if t["id"] == source), ops=True, reason="공개 가능")
     assert find(b, source)["version"] == "1"
     assert "확인 중" not in str(market(b))
     events = market(admin, ops=True)["history"]

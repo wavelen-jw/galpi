@@ -134,3 +134,10 @@ dialog article {min-height:100%}
 dialog .close {position:absolute;right:20px;top:15px;background:var(--paper);font-size:13px}
 dialog .expand {display:none}
 body:has(dialog[open]) {overflow:hidden}
+
+.signup-skills {max-width:710px;margin:6vh auto;padding:22px}
+.signup-skills h1 {margin:24px 0 12px}
+.signup-skills p {margin-bottom:10px}
+.signup-skills label {display:block;background:var(--paper);padding:16px;border-bottom:1px solid var(--border)}
+.signup-skills input {accent-color:var(--accent);margin-right:12px}
+.signup-skills button {margin-top:24px;background:var(--accent);color:white;padding:12px 24px;border-radius:10px}

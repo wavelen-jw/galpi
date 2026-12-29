@@ -1,0 +1,175 @@
+"""Import the last bundled editions once. New registrations use public market pins only."""
+import json
+
+from ..tool_market_store import PUBLISHER
+from ..backend.store import digest, dump, now
+from . import directory, market_editions, personal, preferences, stages
+
+SELECTION = "galpi.signup.skills.v1"
+MIGRATION = "galpi.skills.import.v1"
+SEEN = "galpi.signup.skills.applied."
+
+
+def _value(db, key):
+    row = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def _claim(db, key):
+    return db.execute("INSERT INTO settings(name,value) VALUES(?,'{}') ON CONFLICT DO NOTHING RETURNING name",
+                      (key,)).fetchone()
+
+
+def _edition(item, config):
+    key = directory.published_key(item["key"])
+    prompt = stages.plan(item, "", system_draft=True, config=config).serialize().strip()
+    meta = dict(documentStyle=item["style"], tags=item["aliases"], outputType=item["title"])
+    description = config.get("purpose_" + item["key"], item["description"])
+    pin = digest(dump([key, item["title"], description, prompt, meta]).encode())
+    return key, prompt, meta, description, pin
+
+
+# Only the unmodified public editions of speaking notes. Do not overwrite
+# edited guides, withdrawn publications, private copies or different pins.
+_SPOKEN_V6 = "c673e8696730eac1aa5f246c25f72c6472fa8fa3eee725561f942a8b9fe7cd32"
+_SPOKEN_V7 = "e78c9a645e5ea9eb0f0621ea5b46aba9f85c0679381a35391ae36ad03f93900f"
+_SPOKEN_V8 = "a9ab55aeefbab803c6cfbedf4c834e424d931377ff3b3e43327c5b45f9ca5e68"
+_SPOKEN_V9 = "dcb49019b7ae096ec46564f2bd4c7317809f0b95fa5844b20a4d93e99bc2fafd"
+_SPOKEN_V10 = "fa4fa027ea05e4c5c7ec4b37e7715b35a20283ed2fbfc270ff409565b61c5036"
+_SPOKEN_V11 = "1da17d4b9bd52d28b697c0dda084557900284b891b69f0e97b8245908e403b78"
+_SPOKEN_UPGRADE = "galpi.skills.spoken.v11.final"
+
+
+def _upgrade_spoken(db):
+    mapping = _value(db, MIGRATION)
+    prev = mapping.get("speaking-notes", {})
+    old = prev.get("sha256")
+    if old not in (_SPOKEN_V6, _SPOKEN_V7, _SPOKEN_V8, _SPOKEN_V9, _SPOKEN_V10, _SPOKEN_V11):
+        return
+    item = next(i for i in directory.entries() if i["key"] == "speaking-notes")
+    key, prompt, meta, description, pin = _edition(item, {})
+    if key != prev["key"] or not db.execute("""SELECT 1 FROM galpi_market m
+        JOIN galpi_writing_skills w ON w.id=m.source AND w.pin=m.version
+        WHERE m.kind='skill' AND m.source=? AND m.version=? AND m.owner=? AND w.owner=?
+        AND m.status='public' AND m.scope='all' AND cardinality(m.assets)=0 AND m.skill_review IS NULL
+        FOR UPDATE OF m,w""", (key, old, PUBLISHER, "@account-"+PUBLISHER)).fetchone():
+        return
+    db.execute("""UPDATE galpi_writing_skills SET description=?,prompt=?,pin=?,cost=?,updated=? WHERE id=?""",
+               (description, prompt, pin, personal.guide_cost(prompt, False), now(), key))
+    db.execute("UPDATE settings SET value=? WHERE name=?", (dump(meta), "galpi.skill.market."+key))
+    market_editions.capture(db, PUBLISHER, key, pin, [])
+    db.execute("""UPDATE galpi_market SET version=?,tags=?,revision=revision+1
+        WHERE kind='skill' AND source=?""", (pin, item["aliases"], key))
+    db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=? AND pin=?", (pin, key, old))
+    prev["sha256"] = pin
+    db.execute("UPDATE settings SET value=? WHERE name=?", (dump(mapping), MIGRATION))
+    picks = _value(db, SELECTION)
+    if picks.get(key) == old:
+        db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
+                   (dump({**picks, key: pin}), SELECTION, dump(picks)))
+    market_editions.prune(db, key)
+
+
+def _publish(db):
+    config = _value(db, "galpi.instructions.v1").get("overrides", {})
+    db.execute("""INSERT INTO galpi_accounts(email,workspace,display_name,verifier,created,signup_browser,first_login)
+        VALUES('!galpi-publisher',?,'갈피','!',?,'',NULL)""", (PUBLISHER, now()))
+    mapping = {}
+    for item in directory.entries():
+        if item.get("operation"):
+            continue
+        old = item["key"]
+        key, prompt, meta, description, pin = _edition(item, config)
+        db.execute("""INSERT INTO galpi_writing_skills(id,owner,title,description,prompt,audience,team,pin,cost,updated)
+            VALUES(?,?,?,?,?,'private','',?,?,?)""", (key, "@account-"+PUBLISHER, item["title"], description,
+            prompt, pin, personal.guide_cost(prompt, False), now()))
+        db.execute("INSERT INTO settings(name,value) VALUES(?,?)", ("galpi.skill.market."+key, dump(meta)))
+        market_editions.capture(db, PUBLISHER, key, pin, [])
+        db.execute("""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,example,created)
+            VALUES('skill',?,?,?,1,'public','all','',?,?,?,?)""",
+            (key, PUBLISHER, pin, item["field"], item["aliases"], item["example"], now()))
+        mapping[old] = dict(key=key, sha256=pin, old=item["sha256"])
+    db.execute("UPDATE settings SET value=? WHERE name=?", (dump(mapping), MIGRATION))
+    db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
+               (SELECTION, dump({v['key']: v['sha256'] for v in mapping.values()})))
+    return mapping
+
+
+def eligible(db):
+    # Never grant attachments, connectors or scoped shares at signup.
+    return {r[0]: (r[1], r[2], r[3]) for r in db.execute("""
+        SELECT m.source,m.version,s.title,a.display_name FROM galpi_market m
+        JOIN galpi_market_skills s ON (s.skill,s.version,s.owner)=(m.source,m.version,m.owner)
+        JOIN galpi_accounts a ON a.workspace=m.owner
+        JOIN galpi_writing_skills w ON w.id=m.source AND w.owner='@account-'||a.workspace
+        WHERE m.kind='skill' AND m.status='public' AND m.scope='all' AND cardinality(m.assets)=0
+        AND (a.first_login IS NOT NULL OR a.workspace=?) AND NOT EXISTS (
+          SELECT 1 FROM settings WHERE name='work.suspended.'||m.owner AND value='1')
+        AND coalesce(s.meta::jsonb->>'connection','')='' ORDER BY s.title,m.source""", (PUBLISHER,))}
+
+
+def ensure(db, home):
+    if not market_editions.ready(db) or db.execute(
+            "SELECT 1 FROM settings WHERE name IN (?,?) HAVING count(*)=2", (SEEN+home, _SPOKEN_UPGRADE)).fetchone():
+        return
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    if _claim(db, MIGRATION):
+        mapping = _publish(db)
+        # Existing members inherit their own previous choices, never a later signup policy.
+        for old, spec in mapping.items():
+            key, pin = spec["key"], spec["sha256"]
+            db.execute("""INSERT INTO galpi_skill_additions(owner,skill,pin)
+                SELECT id,?,? FROM users WHERE id LIKE '@account-%' AND NOT EXISTS
+                (SELECT 1 FROM settings WHERE name=?||id) ON CONFLICT DO NOTHING""",
+                (key, pin, preferences.REMOVED+old+"."))
+            for flag in (preferences.PREFIX, preferences.REMOVED):
+                db.execute("""INSERT INTO settings(name,value) SELECT ?||id,'1' FROM users
+                    WHERE id LIKE '@account-%' AND EXISTS(SELECT 1 FROM settings WHERE name=?||id)
+                    ON CONFLICT DO NOTHING""", (flag+key+".", flag+old+"."))
+            db.execute("""INSERT INTO galpi_market_pins(account,kind,source)
+                SELECT account,kind,? FROM galpi_market_pins WHERE kind='skill' AND source=?
+                ON CONFLICT DO NOTHING""", (key, old))
+            db.execute("DELETE FROM galpi_market_pins WHERE kind='skill' AND source=?", (old,))
+        db.execute("""INSERT INTO settings(name,value) SELECT ?||id,'1' FROM users
+            WHERE id LIKE '@account-%' ON CONFLICT DO NOTHING""", (SEEN,))
+    if _claim(db, _SPOKEN_UPGRADE):
+        _upgrade_spoken(db)
+    if _claim(db, SEEN+home):
+        picks = _value(db, SELECTION)
+        for key, (pin, _, _) in eligible(db).items():
+            if picks.get(key) == pin:
+                preferences.register(db, home, key, True, shared_pin=pin)
+
+
+def resolve(db, spec):
+    """Bridge old pins only. Ordinary edition and permission checks still follow."""
+    if not isinstance(spec, dict) or set(spec) != {"key", "sha256"} or not isinstance(spec["key"], str):
+        return spec
+    if spec["key"].startswith("personal-"):
+        return spec
+    record = _value(db, MIGRATION).get(spec["key"])
+    if record and record["old"] == spec["sha256"]:
+        return dict(key=record["key"], sha256=record["sha256"])
+    return spec
+
+
+def selection(store, revision=None, selected=()):
+    """A change of publication or selection invalidates an open administrator form."""
+    from fastapi import HTTPException
+    with store.db() as db:
+        db.execute("BEGIN IMMEDIATE" if revision is not None else "BEGIN")
+        if not market_editions.ready(db):
+            raise HTTPException(503)
+        picks = _value(db, SELECTION)
+        options = eligible(db)
+        token = digest(dump([picks, options]).encode())
+        if revision is not None:
+            if revision != token or not set(selected) <= options.keys():
+                raise HTTPException(409, "skill_selection_changed")
+            replacement = {key: options[key][0] for key in selected}
+            changed = db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
+                                 (dump(replacement), SELECTION, dump(picks)))
+            if changed.rowcount != 1:
+                raise HTTPException(409, "skill_selection_changed")
+        return token, picks, options

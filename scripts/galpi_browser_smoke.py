@@ -15,6 +15,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
 from galpi.website import create_site
+from galpi.writing.directory import published_key
 from galpi.writing.profiles import POLICY_SHAPE
 from galpi.models import LUNA, SOLAR, Model
 from galpi.backend import runs
@@ -274,7 +275,7 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
             expect(report_option).to_be_visible()
         report_option.click()
     else:
-        solar.replies.insert(0, action("writing_method", "fixture-method", method="policy-report"))
+        solar.replies.insert(0, action("writing_method", "fixture-method", method=published_key("policy-report")))
     count_before = p.locator(".doc-card").count()
     msg.fill("독서 모임 기획보고서를 작성해 줘.")
     btn(p, "전송").click()
@@ -306,7 +307,7 @@ def check_recoverable_manuscript(p, solar, editor, sends):
     combo.select_option("solar")
     case = "통행로 개방 기획보고서 작성"
     answer = "통행로는 점검 후 다시 엽니다."
-    solar.replies = [action("writing_method", "format-test", method="policy-report"),
+    solar.replies = [action("writing_method", "format-test", method=published_key("policy-report")),
                      answer]
     editor.replies = ["확인했습니다."]
     msg.fill(case)
@@ -343,7 +344,7 @@ def check_press_release(p, luna, editor):
     combo.select_option("luna")
     press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
     start, edits = len(luna.inputs), len(editor.inputs)
-    luna.replies = [action("writing_method", "press-opening", method="press-release"), press]
+    luna.replies = [action("writing_method", "press-opening", method=published_key("press-release")), press]
     editor.replies = []
     count_before = p.locator(".doc-card").count()
     msg.fill("도서관 프로그램 확대 보도자료 작성")
@@ -911,7 +912,7 @@ def check_tool_flow(p):
     search = picker.get_by_role("searchbox", name="스킬 검색")
     search.fill("현황 정리·분석·기획")
     category = picker.get_by_label("스킬 분류")
-    category.select_option(label="기본 제공")
+    category.select_option(label="추가한 공유 스킬")
     expect(btn(picker, "보고서")).to_be_visible()
     expect(picker.get_by_role("group", name="스킬 탐색")).to_have_count(0)
     btn(picker, "보고서").click()
@@ -928,7 +929,7 @@ def check_tool_flow(p):
     expect(market).to_have_count(0)
     expect(browse).to_be_focused()
     expect(search).to_have_value("현황 정리·분석·기획")
-    expect(category).to_have_value("기본 제공")
+    expect(category).to_have_value("추가한 공유 스킬")
 
     browse.click()
     btn(market, "보고서").click()
@@ -958,6 +959,11 @@ def check_tool_flow(p):
     btn(p, "자동으로 전환").click()
     btn(p, "작성 스킬").click()
     search.fill("행사계획")
+    # Speaking notes also mention event plans. Removing the report should
+    # hide only that skill, not an independent match in another description.
+    expect(btn(picker, "말씀자료")).to_be_visible()
+    expect(btn(picker, "보고서")).to_have_count(0)
+    search.fill("현황 정리·분석·기획")
     expect(picker.locator(".skill-empty")).to_be_visible()
     btn(picker, "닫기").click()
     expect(picker).to_have_count(0)
@@ -1034,14 +1040,14 @@ def check_composer_return(p, luna, solar, editor):
     create=btn(p,"스킬 만들기")
     search.fill("기획보고서")
     category=p.get_by_label("스킬 분류")
-    category.select_option(label="기본 제공")
+    category.select_option(label="추가한 공유 스킬")
     for mode in ["escape","close"]:
         create.click()
         expect(search).to_have_count(0)
         if mode=="escape":p.keyboard.press("Escape")
         else:btn(p.locator(".skill-studio"),"닫기").click()
         expect(search).to_have_value("기획보고서")
-        expect(category).to_have_value("기본 제공")
+        expect(category).to_have_value("추가한 공유 스킬")
         expect(create).to_be_focused()
         expect(p.locator(".skill-row")).to_have_count(1)
     p.locator(".skill-row").first.click()
@@ -1143,7 +1149,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(page, "스킬 만들기").click()
     studio.get_by_label("초안 모델").select_option("solar")
     studio.get_by_label("시험 모델").select_option("solar")
-    studio.get_by_label("기존 스킬 추가").select_option("policy-report")
+    studio.get_by_label("기존 스킬 추가").select_option(published_key("policy-report"))
     expect(studio.get_by_role("button", name="보고서 제외")).to_be_visible()
     principle = "신청 기한과 담당자 연락처를 확인한 뒤 표로 작성해 줘."
     studio.get_by_label("만들 스킬 설명").fill("모임을 인계할 때 필요한 절차를 정리해 줘. " + principle)
@@ -1186,7 +1192,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(rule).to_have_value("날짜와 신청 방법을 씁니다.")
     spec = sent.value.post_data_json["onedit"]["writing"]
     assert spec["studio"] == "create" and spec["roles"] == ["template","knowledge"]
-    assert spec["skills"][0]["key"] == "policy-report"
+    assert spec["skills"][0]["key"] == published_key("policy-report")
     assert [t["role"] for t in spec["turns"]] == ["request","revision","revision","final"]
     assert all(set(t)=={"chat","id","role"} for t in spec["turns"])
     generation = str(solar.inputs[-1])
@@ -1624,7 +1630,7 @@ def check_press_fields(p, luna, editor):
     answer=f"**{title}**\n\n- {sub}\n\n{body}"
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
     start, edits = len(luna.inputs), len(editor.inputs)
-    luna.replies = [action("writing_method", "press-opening", method="press-release"), answer]
+    luna.replies = [action("writing_method", "press-opening", method=published_key("press-release")), answer]
     editor.replies = []
     p.get_by_label("메시지",exact=True).fill("공무원 실습교육 보도자료 작성")
     btn(p,"전송").click()

@@ -1,7 +1,6 @@
 """Exercise real signed-in routes, with synthetic documents and local model doubles."""
 import pytest
 
-from galpi import writing
 from tests.core.test_app import send
 from tests.galpi.test_accounts import EMAIL, SECOND, LUNA, browsers, register
 from tests.galpi.test_connector_admin import FIRST, operator
@@ -65,39 +64,33 @@ def publish(c, item, **kw):
     return market(c, "publish", item, **{**args, **kw})
 
 
-def test_builtin_market_copy_is_separate_from_instructions_and_pins(four):
-    catalog = {s["key"]: s for s in writing.catalog()}
-    cards = {s["id"]: s for s in market(four[0])["items"] if s["kind"] == "skill" and s.get("builtin")}
-    for key, card in cards.items():
-        method = catalog[key]
-        assert card["version"] == method["sha256"]
-        assert card["description"] and card["description"] != method["description"]
-        assert card["example"] and card["example"] != method["inputs"]
-        assert "document" not in card["description"] + card["example"]
-    assert {key: card["field"] for key, card in cards.items()} == {
-        "policy-report": "보고서·문서작성", "press-release": "보고서·문서작성",
-        "speaking-notes": "보고서·문서작성", "weekly-compilation": "업무 자동화",
-    }
-    from galpi.writing.directory import entries
-    quick = {item["key"]: item for item in entries()}
-    assert quick.keys() == cards.keys()
-    for key, card in cards.items():
-        assert card["name"] == quick[key]["title"]
-        assert card["version"] == quick[key]["sha256"]
-        assert card["tags"] == quick[key]["aliases"]
-        for attr in ("field", "description", "example"):
-            assert card[attr] == quick[key][attr]
-    assert "행사계획" in cards["policy-report"]["tags"]
-    assert cards["weekly-compilation"]["name"] == "파일 합치기"
-    matches = market(four[0], view={"type": "skill", "term": quick["policy-report"]["short"]})
-    assert [it["id"] for it in matches["items"]] == ["policy-report"]
-    combine = cards["weekly-compilation"]
-    assert combine["operation"] == "compile-hwpx"
-    market(four[0], "skillRegistration", combine, enabled=False, status=400)
-    market(four[0], "skillAutomatic", combine, enabled=True, status=400)
-    report = cards["policy-report"]
-    assert "추진일정" in report["description"]
-    assert "민원 상담" in report["example"] and "작성해 줘" in report["example"]
+def publications(c):
+    return {s["name"]: s for s in market(c)["items"] if s["kind"] == "skill"}
+
+
+def test_ordinary_market_editions_keep_reviewed_guides(four):
+    from galpi.writing import directory, stages
+    c = four[0]
+    cards = publications(c)
+    for item in directory.entries():
+        card = cards[item["title"]]
+        if item.get("operation"):
+            assert card["operation"] == "compile-hwpx"
+            market(c, "skillRegistration", card, enabled=False, status=400)
+            market(c, "skillAutomatic", card, enabled=True, status=400)
+            continue
+        assert not card.get("builtin") and card["installed"] and card["automatic"]
+        assert card["id"].startswith("personal-") and card["version"] != item["sha256"]
+        for attr in ("description", "example", "field"):
+            assert card[attr] == item[attr]
+        assert card["tags"] == item["aliases"]
+        skill = act(c, "get", key=card["id"]).json()
+        assert skill["viaMarket"] and skill["added"]
+        original = stages.plan(item, "", system_draft=True)
+        assert stages.from_prompt(skill["prompt"],skill["documentStyle"]) == original
+        copy = act(c, "copy", **pin(skill)).json()
+        assert copy["prompt"] == skill["prompt"] and copy["documentStyle"] == skill["documentStyle"]
+    assert "행사계획" in cards["보고서"]["tags"]
 
 
 def test_asset_grants_independent_of_direct_and_owner(four, site):
@@ -125,7 +118,7 @@ def test_asset_grants_independent_of_direct_and_owner(four, site):
         assert all(s not in str(card) for s in (excluded, EMAIL, "private.txt", SKILL["prompt"], *files))
         detail = act(user, "get", key=source).json()
         assert [x["name"] for x in detail["attachments"]] == [target]
-    assert not act(b, "list").json()["items"]
+    assert not any(x["key"] == source for x in act(b, "list").json()["items"])
     assert act(b, "add", **pin(skill), added=True).is_success
     assert find(b, source)["installed"]
     chat = LUNA + "/chats/" + b.post(LUNA + "/chats").json()["id"]
@@ -547,39 +540,42 @@ def test_account_skill_modes(four, site):
     from fastapi import HTTPException
 
     a, b = four[:2]
-    report = find(a, "policy-report")
+    from galpi.writing import personal
+    cards = publications(a)
+    report = cards["보고서"]
+    key = report["id"]
     owner = member(a)
     spec = dict(key=report["id"], sha256=report["version"])
     old = Lookup()
-    old.offer(a.web, None, None, owner=owner)
-    assert "policy-report" in old.methods
+    old.offer(a.web, {"question":"보고서", "parent":None}, None, owner=owner)
+    assert key in old.methods
     menus = capture(site.models[0])
     market(a, "skillAutomatic", report, enabled=False)
-    assert not find(a, "policy-report")["automatic"]
-    assert find(b, "policy-report")["automatic"]
-    assert old.read({"method": "policy-report"}).get("error")
+    assert not find(a, key)["automatic"]
+    assert find(b, key)["automatic"]
+    assert old.read({"method": key}).get("error")
     for client in (a, b):
         say(client, _thread(client), "luna", "기획보고서 작성", writing_mode="auto")
-        assert ("policy-report" in menus[-1]["parameters"]["properties"]["method"]["enum"]) == (client is b)
+        assert bool(menus[-1] and key in menus[-1]["parameters"]["properties"]["method"]["enum"]) == (client is b)
     with a.web.db() as db:
         with pytest.raises(PermissionError):
             old.guard(db)
-        assert writing.bind(db, owner, [], spec)[1]["key"] == report["id"]
-    for k in ("policy-report", "speaking-notes", "press-release"):
+        assert personal.check(db, owner, spec, "manual")["key"] == report["id"]
+    for k in (key, cards["말씀자료"]["id"], cards["보도자료"]["id"]):
         market(a, "skillRegistration", find(a, k), enabled=False)
     assert Lookup().offer(a.web, None, None, owner=owner) is None
     assert Lookup().offer(a.web, None, None, preference_owner=owner) is None
-    assert not find(a, "policy-report")["installed"]
+    assert not find(a, key)["installed"]
     say(a, _thread(a), "luna", "보고서", writing_mode="auto")
     assert menus[-1] is None
     market(a, "skillAutomatic", report, enabled=True, status=409)
     assert all(i["id"] != report["id"] for i in market(a, view={"tab": "내 도구"})["items"])
     with a.web.db() as db, pytest.raises(HTTPException):
-        writing.bind(db, owner, [], spec)
+        personal.check(db, owner, spec, "manual")
     market(a, "skillRegistration", report, enabled=True)
-    assert not find(a, "policy-report")["automatic"]
+    assert not find(a, key)["automatic"]
     market(a, "skillAutomatic", report, enabled=True)
-    assert find(a, "policy-report")["automatic"]
+    assert find(a, key)["automatic"]
     market(a, "skillRegistration", find(a, "weekly-compilation"), enabled=True, status=400)
     market(a, "skillRegistration", dict(report, version="old"), enabled=True, status=409)
     own = act(a, "save", **SKILL).json()
@@ -597,7 +593,7 @@ def test_agent_membership_is_personal_and_independent_of_skill_modes(four, monke
     agent, = market(a, view=view)["items"]
     assert agent["id"] == "collection" and agent["installed"] and agent["builtin"]
     market(a, "agentRegistration", agent, status=400, enabled="false")
-    market(a, "agentRegistration", find(a, "policy-report"), status=400, enabled=False)
+    market(a, "agentRegistration", publications(a)["보고서"], status=400, enabled=False)
     market(a, "pin", agent, pinned=True)
     market(a, "agentRegistration", agent, enabled=False)
     assert market(a, view=view)["total"] == 0
@@ -611,3 +607,115 @@ def test_agent_membership_is_personal_and_independent_of_skill_modes(four, monke
     assert find(a, "collection") == removed
     market(a, "agentRegistration", removed, enabled=True)
     assert find(a, "collection") == agent
+
+
+def test_signup_selection_is_admin_only_pinned_and_not_reapplied(four, browsers):
+    import re
+    from galpi.instruction_settings import URL
+    from galpi.writing import starters
+
+    a, b, _, admin = four
+    admin.web.ops.enabled = True
+    url = URL + "?starters=1"
+    assert a.get(url).status_code == 403
+    page = admin.get(url)
+    assert page.status_code == 200 and page.text.count(" checked") == 3
+    rev = re.search('name="revision" value="([^"]+)"', page.text)[1]
+    key = publications(admin)["말씀자료"]["id"]
+    assert admin.post(url, data=dict(revision=rev, pick="nonexistent")).status_code == 409
+    assert admin.post(url, data=dict(revision=rev, pick=key)).is_success
+    assert admin.post(url, data=dict(revision=rev)).status_code == 409
+    c = browsers()
+    register(c, "signup@example.org")
+    assert [v["key"] for v in act(c, "list").json()["items"]] == [key]
+    assert len(act(b, "list").json()["items"]) == 3
+    market(c, "skillRegistration", find(c, key), enabled=False)
+    with c.web.db() as db:
+        starters.ensure(db, "@account-"+account(c))
+    assert not act(c, "list").json()["items"]
+    market(admin, "stop", find(admin, key, ops=True), ops=True)
+    d = browsers()
+    register(d, "later@example.org")
+    assert not act(d, "list").json()["items"]
+
+
+def test_legacy_import_preserves_removal_manual_mode_and_approved_text(four):
+    from galpi.writing import preferences, starters
+    from galpi.backend.store import dump
+    from tests.galpi.test_personal_skills import member
+    from galpi.instruction_settings import KEY
+    a, b = four[:2]
+    with a.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM galpi_accounts WHERE workspace=?", (starters.PUBLISHER,))
+        db.execute("DELETE FROM galpi_skill_additions")
+        db.execute("DELETE FROM galpi_writing_skills")
+        db.execute("DELETE FROM settings WHERE name IN (?,?) OR name LIKE 'galpi.signup.skills.applied.%' OR name LIKE 'galpi.skill.market.%'",
+                   (starters.SELECTION, starters.MIGRATION))
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (KEY,dump(dict(revision="legacy",overrides={"report":"이전 지침", "purpose_policy-report":"이전 선택 설명"}))))
+        preferences.automatic(db, member(a), "policy-report", False)
+        preferences.register(db, member(a), "press-release", False)
+        db.execute("INSERT INTO galpi_market_pins VALUES(?,'skill','policy-report')", (account(a),))
+        starters.ensure(db, member(b))
+        starters.ensure(db, member(a))
+    cards = publications(a)
+    assert not cards["보도자료"]["installed"] and publications(b)["보도자료"]["installed"]
+    assert cards["보고서"]["pinned"] and not cards["보고서"]["automatic"]
+    assert publications(b)["보고서"]["automatic"]
+    imported = act(a, "get", key=cards["보고서"]["id"]).json()
+    assert "이전 지침" in imported["prompt"] and imported["description"] == "이전 선택 설명"
+
+
+def test_older_pins_resolve_without_bypassing_current_registration(four):
+    from fastapi import HTTPException
+    from galpi.writing import directory, starters, personal
+    from tests.galpi.test_personal_skills import member
+    a = four[0]
+    item = next(v for v in directory.entries() if v["title"]=="보고서")
+    report = publications(a)["보고서"]
+    with a.web.db() as db:
+        spec = starters.resolve(db, pin(item))
+        assert spec == dict(key=report["id"], sha256=report["version"])
+        assert personal.check(db, member(a), spec, "manual")["title"] == "보고서"
+        stale = dict(pin(item), sha256="0"*64)
+        assert starters.resolve(db, stale) == stale
+    market(a, "skillRegistration", report, enabled=False)
+    with a.web.db() as db, pytest.raises(HTTPException):
+        personal.check(db, member(a), starters.resolve(db, pin(item)), "manual")
+
+
+@pytest.mark.parametrize("edition", [6, 7, 8, 9, 10, 11])
+def test_only_installed_unchanged_spoken_follows_service_upgrade(four, edition):
+    from galpi.writing import starters, preferences
+    from galpi.backend.store import dump
+    from tests.galpi.test_personal_skills import member
+    a,b = four[:2]
+    cards = publications(a)
+    key = cards["말씀자료"]["id"]
+    current = cards["말씀자료"]["version"]
+    old = {6: starters._SPOKEN_V6, 7: starters._SPOKEN_V7, 8: starters._SPOKEN_V8, 9: starters._SPOKEN_V9,
+           10: starters._SPOKEN_V10, 11: starters._SPOKEN_V11}[edition]
+    with a.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = starters._value(db, starters.MIGRATION)
+        previous["speaking-notes"]["sha256"] = old
+        db.execute("UPDATE settings SET value=? WHERE name=?", (dump(previous), starters.MIGRATION))
+        db.execute("DELETE FROM settings WHERE name=?", (starters._SPOKEN_UPGRADE,))
+        db.execute("UPDATE settings SET value=? WHERE name=?", (dump({key:old}), starters.SELECTION))
+        db.execute("UPDATE galpi_writing_skills SET pin=?,prompt='old' WHERE id=?", (old,key))
+        db.execute("UPDATE galpi_market SET version=? WHERE source=?", (old,key))
+        db.execute("UPDATE galpi_market_skills SET version=?,prompt='old' WHERE skill=?", (old,key))
+        db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=?", (old,key))
+        preferences.automatic(db,member(a),key,False)
+        preferences.register(db,member(b),key,False,shared_pin=old)
+        starters.ensure(db,member(a))
+        starters.ensure(db,member(b))
+        assert starters._value(db, starters.SELECTION)=={key:current}
+    upgraded = publications(a)
+    assert upgraded["말씀자료"]["version"]==current and upgraded["말씀자료"]["installed"]
+    assert not upgraded["말씀자료"]["automatic"] and not publications(b)["말씀자료"]["installed"]
+    prompt = act(a, "get", key=key).json()["prompt"]
+    assert "내부 행정 정보는 청중에게 직접 필요한 경우에만" in prompt
+    assert "배정된 시간에 맞춰" in prompt and "확인된 성과와 기대효과를 구분" in prompt
+    assert "작성자 설명" in prompt and "청중이 기억할 핵심 메시지" not in prompt
+    assert all(upgraded[t]["version"]==cards[t]["version"] for t in ("보도자료","보고서"))

@@ -130,12 +130,12 @@ def compatible_image(name, data, resized):
     return data
 
 
-def render(raw, answer, *, labels=False, slots=None):
+def render(raw, answer, *, labels=False, slots=None, properties=None):
     from . import layout_map
     remaining = [250000]
     resized = []
     values = fields(answer)
-    used, pending = {}, set()
+    used, pending, retained = {}, set(), set()
     result = BytesIO()
     total = 0
     try:
@@ -144,7 +144,7 @@ def render(raw, answer, *, labels=False, slots=None):
             header = "Contents/header.xml"
             linked = None
             single = slots and header in src.namelist() and "Contents/section1.xml" not in src.namelist()
-            if single:
+            if single or properties:
                 # Process the section before writing its shared style definitions.
                 entries.sort(key=lambda entry: entry.filename == header)
             for info in entries:
@@ -168,10 +168,11 @@ def render(raw, answer, *, labels=False, slots=None):
                     root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
                     if slots:
-                        mapped = layout_map.apply(root, int(match[1]), slots, values, used, pending, remaining)
-                        if single:
-                            from .footer_group import link_footer
-                            linked = link_footer(root, mapped, src.read(header))
+                        links = {}
+                        mapped = layout_map.apply(root, int(match[1]), slots, values, used, pending, remaining, properties, links, retained)
+                        if (single or links) and header in src.namelist():
+                            from .footer_group import apply_links
+                            linked = apply_links(root, mapped, linked or src.read(header), links, single) or linked
                     elif labels:
                         _label_slots(root, values)
                     for t in ([] if slots else list(root.iter("{*}t"))):
@@ -222,6 +223,8 @@ def render(raw, answer, *, labels=False, slots=None):
     check(used, "editor_template_slots", 422)
     check(result.tell() <= LIMIT, "editor_size", 413)
     summary: dict[str, object] = dict(filled=list(used), pending=sorted(pending))
+    if retained:
+        summary["retained"] = sorted(retained)
     if slots:
         summary.update(mapped=True, resized=len(resized))
     return result.getvalue(), summary
@@ -235,7 +238,7 @@ def build(store, db, session, plan):
     raw = (store.file_dir / source["hash"]).read_bytes()
     text = review.answer(store, db, session, plan["turn"])
     check(digest(raw) == source["hash"] and digest(text.encode()) == plan["hash"], "editor_changed", 409)
-    return render(raw, text, labels=method == "document-grid", slots=plan.get("slots"))
+    return render(raw, text, labels=method == "document-grid", slots=plan.get("slots"), properties=plan.get("properties"))
 
 
 def download(store, db, session, data):
