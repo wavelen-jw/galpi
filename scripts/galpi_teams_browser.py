@@ -222,9 +222,25 @@ process.exit(0);""")
             _workspace_ready(proc, b"resumed\n")
 
         site.restart = restart
+        application = wrap(site) if wrap else site
+        if "--https-only" in sys.argv or "--stalled-ws" in sys.argv:
+            # Simulate a gateway that passes HTTPS but cannot upgrade WebSocket.
+            # Never intercept the authenticated Galpi-to-Onedit connection.
+            downstream = application
+
+            async def gateway(scope, receive, send):
+                if scope["type"] == "websocket":
+                    print("gateway: no WebSocket upgrade")
+                    if "--stalled-ws" in sys.argv:
+                        await asyncio.sleep(4)
+                    return await send({"type": "websocket.close", "code": 1008})
+                return await downstream(scope, receive, send)
+
+            application = gateway
+
         server = uvicorn.Server(
             uvicorn.Config(
-                wrap(site) if wrap else site,
+                application,
                 host="127.0.0.1",
                 port=port,
                 access_log=False,
@@ -1898,8 +1914,14 @@ def run(kit, host, code, site, browser):
                 site.team_link.post=lost_start
                 personal=b.locator('iframe[title="온편집"]').element_handle().content_frame()
                 b.route("**/link/open",lambda route: route.abort())
-                btn(b,"공동편집").click()
+                with b.expect_response("**/panel/join") as failed_join:
+                    btn(b,"공동편집").click()
                 expect(b.locator(".workspace-feedback")).to_contain_text("개인 문서를 유지",timeout=30000)
+                if "--ops" in sys.argv:
+                    trace = failed_join.value.headers["x-galpi-trace"]
+                    assert len(trace) == 24
+                    for area in (".workspace-feedback", ".editor-alert"):
+                        expect(b.locator(area)).to_contain_text("공동편집 작업번호 " + trace)
                 assert not personal.is_detached()
                 expect(b.locator(".shared-pane")).to_have_count(0)
                 b.unroute("**/link/open")
@@ -2153,6 +2175,41 @@ def run(kit, host, code, site, browser):
             page.screenshot(path=OUT / "personal-error.png")
             print(page.locator("body").inner_text()[-440:])
             raise
+    if "--saved-live" in sys.argv:
+        from galpi_panel_browser import enter, title, find
+
+        a = user("a")
+        seed_team(a)
+        a.locator(".team-open").filter(has_text="행정혁신팀").click()
+        a.get_by_label("팀 파일 선택").set_input_files(str(kit / "공동작성.hwpx"))
+        a.get_by_text("공동작성.hwpx", exact=True).click()
+        frame = enter(a)
+        title(a, frame)
+        a.keyboard.type("Together42", delay=35)
+        find(a, frame, "Together42")
+        btn(a, "버전 저장").click()
+        expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨", timeout=18000)
+        a.screenshot(path=OUT / "saved-live.png")
+        btn(a, "문서 닫기").click()
+        frame = enter(a)
+        find(a, frame, "Together42")
+        a.screenshot(path=OUT / "reopened.png")
+        if "--ops" in sys.argv:
+            transport = "https" if {"--https-only", "--stalled-ws"}.intersection(sys.argv) else "ws"
+            for _ in range(20):
+                records = site.ops.report()["latest"]
+                joins = [r[1] for r in records if r[2] == "teams.join.POST"]
+                if sum(r[2] == "browser.live.startup" for r in records) == 2:
+                    break
+                a.wait_for_timeout(200)
+            assert len(set(joins)) == len(joins) == 2
+            for trace in joins:
+                events = [r[2] for r in records if r[1] == trace and r[3] == 200]
+                for event in ("live.redeem", f"live.{transport}.ready", "browser.live.startup"):
+                    assert events.count(event) == 1, (event, events)
+            print("PASS both entry traces, one redemption and transport each", transport)
+        print("PASS shared inbox v1, synchronized edit, v2 save and re-entry")
+        return
     a, b, c = user("a"), user("b"), user("c")
     seed_team(a)
     a.locator(".team-open").filter(has_text="행정혁신팀").click()

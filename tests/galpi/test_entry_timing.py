@@ -58,6 +58,27 @@ def test_startup_only_accepts_bounded_timings(browsers):
     assert "PRIVATE" not in str(list(ops.q.queue))
 
 
+def test_entry_failure_distinguishes_sdk_rejection_from_longest_phase():
+    sample = dict(entryRole=1, durationMs=4500, frameMs=3600, bridgeMs=100,
+                  outcome=1, failedStage=5, sdkError=2, message="PRIVATE")
+    status, _, values = entry_timing.parse(sample)
+    assert status == 422
+    assert entry_timing.STAGES[values["longest"] - 1] == "편집기 준비"
+    assert entry_timing.STAGES[values["failedStage"] - 1] == "편집기 연결"
+    assert entry_timing.SDK_ERRORS[values["sdkError"]] == "SESSION_CLOSED"
+    assert entry_timing.outcome_label(status, values) == "실패 · 편집기 연결 (SESSION_CLOSED)"
+    assert entry_timing.outcome_label(status, {"longest": 3}) == "실패"
+    assert "PRIVATE" not in str(values)
+    assert values.keys() <= entry_timing.FIELDS
+    for invalid in (
+        dict(outcome=0), dict(failedStage=3), dict(failedStage=8), dict(failedStage=True),
+        dict(sdkError=-1), dict(sdkError=len(entry_timing.SDK_ERRORS)),
+        dict(sdkError=True), dict(sdkError="PRIVATE"),
+    ):
+        with pytest.raises(ValueError):
+            entry_timing.parse({**sample, **invalid})
+
+
 def test_guest_receipt_expiry_and_eviction(monkeypatch):
     now = 1
     monkeypatch.setattr(entry_timing.time, "monotonic", lambda: now)

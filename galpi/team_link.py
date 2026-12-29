@@ -23,7 +23,8 @@ from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .backend.store import digest, now
-from .ops_log import emit
+from .ops_log import current, emit
+from . import live_poll
 from .team_access import document, end_authority, member, original, panel_member, require, source_row
 from .web_access import identify
 from .web_assets import editor_response, packed_editor_code, packed_engine
@@ -156,6 +157,8 @@ class Link:
         self.token = token
         self.nodes = {}
         self.primary = self.add_node(port, token)
+        self.channels: dict[str, live_poll.PollSocket] = {}
+        self.entry_traces: dict[str, tuple[float, str]] = {}
         self.inventory = {}
         self.static: dict[str, bytes] = {}
         self.packed_code: dict[str, tuple[bytes, bytes]] = {}
@@ -566,6 +569,25 @@ class Link:
             return await self.admit(req)
         raise HTTPException(404)
 
+    def remember_entry(self, sid):
+        # Short-lived diagnostic correlation only. Never log an editor session,
+        # room, document, browser cookie or ticket.
+        context = current.get()
+        if context and context[0].enabled:
+            while self.entry_traces:
+                oldest = next(iter(self.entry_traces))
+                if len(self.entry_traces) < 4096 and self.entry_traces[oldest][0] > monotonic():
+                    break
+                del self.entry_traces[oldest]
+            self.entry_traces[digest(sid.encode())] = (monotonic() + 180, context[1])
+
+    def entry_trace(self, sid):
+        if isinstance(sid, str):
+            expiry, trace = self.entry_traces.get(digest(sid.encode()), (0, ""))
+            if expiry > monotonic():
+                return trace
+        return ""
+
     async def relay(self, ws):
         match = ROUTE.fullmatch(ws.url.path)
         if not match:
@@ -585,7 +607,11 @@ class Link:
         grant = guest or self.access(ws, room)
         if not grant["credential"]:
             require(self.parallel_redeem and guest is None, 403)
+        polling = isinstance(ws, live_poll.PollSocket)
+        ws.entry_trace = self.entry_trace(grant["sid"])
+        ws.stage = "accept"
         await ws.accept()
+        ws.stage = "ticket"
         first = await asyncio.wait_for(ws.receive_json(), 15)
         require(isinstance(first, dict) and first.get("type") == "enter", 403)
         if guest and isinstance(first.get("ticket"), str) and digest(first["ticket"].encode()) != guest["credential"]:
@@ -624,9 +650,14 @@ class Link:
             )
             return current
 
+        ws.entry_trace = self.entry_trace(grant["sid"])
+        ws.stage = "upstream"
         async with self.socket(grant["room"]) as upstream:
             await check()
             await upstream.send(json.dumps(first))
+            ws.stage = "snapshot"
+            if polling:
+                ws.admitted(check, "__Host-galpi-guest-" + room if grant is guest else COOKIE)
 
             async def push():
                 while True:
@@ -651,12 +682,19 @@ class Link:
                         await ws.send_bytes(frame)
                     else:
                         await ws.send_text(frame)
+                    if ws.stage == "snapshot":
+                        ws.stage = "connected"
+                        if self.store.ops.enabled:
+                            self.store.ops.record("live.https.ready" if polling else "live.ws.ready",
+                                                  trace=ws.entry_trace)
 
             async def watch():
                 refresh = getattr(self, "refresh_session", None)
                 retry_at = 0
                 while True:
                     await asyncio.sleep(1)
+                    if polling and monotonic() >= ws.deadline:
+                        return
                     current = await check()
                     # Keep renewing only a connected participant. Independent of
                     # browser timers, including throttled or background tabs.
@@ -684,38 +722,46 @@ class Link:
                     t.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def handle(self, scope, receive, send):
-        if scope["type"] == "websocket":
-            ws = WebSocket(scope, receive, send)
-            code = 1011
-            try:
-                await self.relay(ws)
-            except HTTPException:
-                code = 4003
-            except self.socket_error as exc:
-                upstream = getattr(getattr(exc, "rcvd", None), "code", None)
-                if upstream in (1008, 4003):
-                    code = upstream
-            except (
-                WebSocketDisconnect,
-                OSError,
-                TimeoutError,
-                ValueError,
-                RuntimeError,
-            ):
-                pass
+    async def serve_socket(self, ws):
+        code = 1011
+        ws.stage, ws.entry_trace = "access", ""
+        try:
+            await self.relay(ws)
+        except HTTPException:
+            code = 4003
+        except self.socket_error as exc:
+            upstream = getattr(getattr(exc, "rcvd", None), "code", None)
+            if upstream in (1008, 4003):
+                code = upstream
+        except (WebSocketDisconnect, OSError, TimeoutError, ValueError, RuntimeError):
+            pass
+        finally:
+            if ws.stage != "connected" and self.store.ops.enabled:
+                transport = "https" if isinstance(ws, live_poll.PollSocket) else "ws"
+                self.store.ops.record(f"live.{transport}.{ws.stage}", trace=ws.entry_trace,
+                                      status=403 if code in (1008, 4003) else 499)
             try:
                 await ws.close(code=code)
             except (RuntimeError, OSError, WebSocketDisconnect):
                 pass
-            return
+
+    async def handle(self, scope, receive, send):
+        if scope["type"] == "websocket":
+            return await self.serve_socket(WebSocket(scope, receive, send))
         try:
-            res = await self.http(Request(scope, receive))
+            req = Request(scope, receive)
+            if ROUTE.fullmatch(req.url.path) and self.extended:
+                res = await live_poll.transport(self, req)
+            else:
+                res = await self.http(req)
         except HTTPException as e:
             res = Response("DENIED", status_code=e.status_code)
         except (httpx.HTTPError, OSError, ValueError):
             res = Response("OFFLINE", status_code=503)
         path = scope["path"]
+        if self.store.ops.enabled and path.endswith("/shared/redeem"):
+            self.store.ops.record("live.redeem", trace=scope.get("galpi.redeem_trace", ""),
+                                  status=res.status_code)
         cache = "no-store"
         if path.startswith("/ai/live/assets/"):
             cache = res.headers.get("Cache-Control", cache)

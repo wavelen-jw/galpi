@@ -12,13 +12,18 @@ export function connectionError(error:unknown){
     case "SOURCE_MISMATCH":return "문서 원본이 일치하지 않습니다. 최신본을 확인해 주세요.";
     case "UNSUPPORTED_UNSAFE_FILE":return "이 문서는 공동편집으로 열 수 없습니다. 작성자에게 원본 확인을 요청하세요.";
     case "PERMISSION_DENIED":return "공동편집 참여 권한을 확인해 주세요.";
-    default:return "공동 문서에 연결할 수 없습니다.";
+    default:return "공동 문서에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.";
   }
 }
 
 // Track one intentional entry. A preloaded frame can finish before the click.
 // Admission and blank frame readiness overlap and must never be added together.
 type Phase="ticketMs"|"bridgeMs"|"syncMs"|"displayMs";
+// Stable numbers shared with galpi.entry_timing. Admission and frame preparation
+// overlap, so the longest observed duration need not identify the failed stage.
+const stages={admissionMs:2,frameMs:3,ticketMs:4,bridgeMs:5,syncMs:6,displayMs:7};
+const sdkErrors:readonly unknown[]=["BUSY","SESSION_CLOSED","SOURCE_MISMATCH","UNSUPPORTED_UNSAFE_FILE",
+  "PERMISSION_DENIED","TIMEOUT","ORIGIN_NOT_ALLOWED","INVALID_REQUEST","UNSUPPORTED_CAPABILITY"];
 type Sample=Record<string,number>;
 export class LiveTiming {
   private panel?:number;
@@ -33,6 +38,7 @@ export class LiveTiming {
 
   constructor(private click:number,private send:(values:Sample)=>void){}
 
+  get started(){return this.panel!==undefined;}
   begin(frame:HTMLIFrameElement,guest=false){
     if(this.sent)return;
     this.frame=frame;
@@ -67,7 +73,12 @@ export class LiveTiming {
     window.clearTimeout(this.timer);
     this.frame=undefined;
   }
-  finish(outcome:"success"|"error"|"timeout"){
+  sdkFailure(error:unknown){
+    const code=(error as {code?:unknown}|null)?.code;
+    this.values.sdkError=sdkErrors.indexOf(code)+1;
+    this.finish(connectionTimedOut(error)?"timeout":"error");
+  }
+  finish(outcome:"success"|"error"|"timeout",stage:keyof typeof stages|undefined=this.phase){
     if(this.sent || this.panel===undefined || !this.frame)return;
     const now=performance.now();
     const total=Math.round(now-this.click);
@@ -77,6 +88,7 @@ export class LiveTiming {
       admissionMs:Math.round((this.admitted??now)-this.panel),
       frameMs:Math.round((this.ready??now)-this.panel)};
     if(this.phase)data[this.phase]=Math.round(now-this.previous);
+    if(outcome!=="success" && stage)data.failedStage=stages[stage];
     this.cancel();
     this.send(data);
   }

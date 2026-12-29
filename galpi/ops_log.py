@@ -431,7 +431,7 @@ def dashboard(result,trace,hours):
             phase = entry_timing.STAGES[stage-1] if stage else "미확인"
             length = data.get(entry_timing.PHASES[stage-1]) if stage else None
             yield cells(when_link(stamp,key), entry_timing.ROLES.get(data.get("entryRole"),"기타"),
-                        {408:"시간 초과",422:"실패"}.get(status,"입장 완료"), seconds(elapsed),
+                        entry_timing.outcome_label(status, data), seconds(elapsed),
                         phase, seconds(length), entry_timing.ENGINES[data.get("engine",0)],
                         seconds(data.get("verifiedMs")), seconds(data.get("compileMs")))
     starts = table(["구분","완료","중앙값","95백분위","6초 이상 완료","시간 초과","실패"],(

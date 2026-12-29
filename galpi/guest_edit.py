@@ -295,6 +295,7 @@ async def entry(panel, req, login=""):
             result["collection"] = collection
         context = current.get()
         if context and context[0].enabled:
+            panel.remember_entry(sid)
             result["entryPermit"] = context[0].guest_reports.issue(context[1])
         return JSONResponse(result)
     except (ValueError, RecursionError, UnicodeError):

@@ -284,6 +284,7 @@ export class SharedEditor {
     this.busy=true;this.error="";this.notice="";this.selectionHint=false;this.redraw();
     try{await fn();}
     catch(e){
+      if(this.connectingHost&&!this.live)this.timing.sdkFailure(e);
       if(!this.live&&this.loaded&&connectionTimedOut(e)){
         this.timing.finish("timeout");
         this.error="공동 문서 연결 시간이 초과됐습니다. 다시 연결해 주세요.";
@@ -312,12 +313,12 @@ export class SharedEditor {
       return grant;
     },error=>{
       const message=detail(error,this.rich);
-      this.startupFailure(message===staleMessage?"공동편집 연결에 실패했습니다.":message);
+      this.startupFailure(message===staleMessage?"공동편집 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.":message,false,"admissionMs");
       return undefined;
     });
   }
-  startupFailure(message:string,timeout=false){
-    this.timing.finish(timeout?"timeout":"error");
+  startupFailure(message:string,timeout=false,stage:"frameMs"|"admissionMs"="frameMs"){
+    this.timing.finish(timeout?"timeout":"error",stage);
     this.admissionRequest=undefined;
     if(!this.closing&&!this.expired&&!this.error){
       this.error=message;
@@ -395,7 +396,7 @@ export class SharedEditor {
     this.connectingHost=false;
     if(this.error&&!this.live){
       this.timing.finish("error");
-      if(this.error===staleMessage)this.error="공동편집 연결에 실패했습니다.";
+      if(this.error===staleMessage)this.error="공동편집 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.";
       this.client?.close();await this.release();this.redraw();
     }
   }

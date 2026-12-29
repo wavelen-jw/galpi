@@ -563,6 +563,7 @@ class Panel(Link):
             )
             from .collection_submit import admission
             collection = admission(db, doc, room["room"]) if role == "editor" else None
+        self.remember_entry(sid)
         return dict(
             **({"collection": collection} if collection else {}),
             previousApply=last,
@@ -900,6 +901,8 @@ class Panel(Link):
         require(len(payload) == length, 400)
         data = json.loads(payload)
         require(isinstance(data, dict), 400)
+        if method == "redeem":
+            req.scope["galpi.redeem_trace"] = self.entry_trace(data.get("sessionId"))
         if method == "redeem" and str(data.get("sessionId", "")).startswith("guest-"):
             from .guest_edit import redeem
             return await redeem(self, room, path, token[7:], data, payload)

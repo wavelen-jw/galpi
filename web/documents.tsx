@@ -168,6 +168,7 @@ export function useDocuments(o: Options) {
     }
   }
   const [otherTab,setOtherTab]=useState<{account:string;doc:SharingTarget;number:number}>();
+  const [handoffFailure,setHandoffFailure]=useState<{sessionId:string;message:string;trace:string}>();
   const openPanel=useAction(async (target:PanelTarget,clickedAt:number=performance.now())=>{
     if(!available||!o.common||starting||opening.current)return;
     if(shared?.target.doc.id===target.doc.id&&!shared.closing && shared.live?.status==="online"){
@@ -192,8 +193,18 @@ export function useDocuments(o: Options) {
         });
       }catch{
         pane.setCandidate(undefined);
+        // The source editor remains mounted. Its own trace belongs to the
+        // private document, not to a failed admission in the second frame.
+        const attempted=next.timing.started;
+        const reason=next.expired?"로그인과 계정을 확인한 뒤 다시 참여해 주세요.":
+          next.error||"저장 상태와 연결을 확인한 뒤 다시 시도해 주세요.";
+        const message="공동편집으로 전환하지 못해 개인 문서를 유지했습니다. "+reason;
+        if(attempted && !e.closed && e.connected && !e.recoveryRequired){
+          e.invalid=message;
+          setHandoffFailure({sessionId:e.session.sessionId,message,trace:next.trace});
+        }
         void next.close();
-        throw Error("공동편집으로 전환하지 못해 개인 문서를 유지했습니다. 저장 상태와 연결을 확인해 주세요.");
+        throw Error(message+(attempted?" 공동편집 작업번호 "+next.trace:""));
       }finally{opening.current=false;}
       return;
     }
@@ -838,6 +849,8 @@ export function useDocuments(o: Options) {
     unapplied, dismissed, dismissEdit:(id:string)=>dismiss(prev=>new Set(prev).add(id)),
     enabled: available,
     editor: e, topic:o.chat?.title, reopenSaved, retryOpen, pluginDocument,
+    handoffTrace:handoffFailure && e?.session.sessionId===handoffFailure.sessionId && e.invalid===handoffFailure.message
+      ? handoffFailure.trace:undefined,
     otherTab:otherTab?.account===owner?otherTab:undefined,
     dismissOther:()=>setOtherTab(undefined),
     readOther:()=>{if(otherTab&&otherTab.account===owner)o.leftTeam(otherTab.doc);setOtherTab(undefined);},
@@ -1475,7 +1488,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           <EditorStatus summary={saveSummary}
             alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.needsSave||e.operation||e.pendingSave)}>
             {newer&&<strong className="new-edition">새 저장본 v{latest.version} · </strong>}
-            {e.saving?<span title={e.saving}>저장 중</span>:warning ? <>{warning} {e.invalid&&e.trace && <small>작업번호 {e.trace}</small>}</> : <>
+            {e.saving?<span title={e.saving}>저장 중</span>:warning ? <>{warning} {e.invalid&&
+              (d.handoffTrace?<small>공동편집 작업번호 {d.handoffTrace}</small>:e.trace&&<small>작업번호 {e.trace}</small>)}</> : <>
               {selected&&e.selection?.hint&&<small>{e.selection.hint} </small>}
               {versionLabel && <span className="stored-version" data-short={e.unchanged?"변경 없음":e.unsaved?"미저장":"v"+stored?.version}>
                 {versionLabel}{(e.draftLabel||(!newer && notice))?" · ":""}</span>}

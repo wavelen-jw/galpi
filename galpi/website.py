@@ -137,6 +137,7 @@ class Site:
         self.packed_assets = precompress(self.static, self.versioned_assets)
         self.home_links = ", ".join(("</work/session?startup=1>; rel=preload; as=fetch; crossorigin",
                                      *entry_hints(self.static, self.packed_assets)))
+        from . import live_poll
         from .team_link import configured
         self.team_link = configured(self)
         if accounts:
@@ -150,7 +151,7 @@ class Site:
                 # Lifespans are nested manually. Use the same encoder for
                 # the history thread as for authenticated foreground requests.
                 with selected():
-                    async with work.router.lifespan_context(work), self.ops.running():
+                    async with work.router.lifespan_context(work), self.ops.running(), live_poll.attached(self.team_link):
                         if self.daily and self.connectors:
                             from . import collection_compile, collection_report
                             async with (self.daily.attached(), self.connectors.monitor(),

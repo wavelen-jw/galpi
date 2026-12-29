@@ -12,9 +12,21 @@ STAGES = ("참여 준비", "방·권한 확인", "편집기 준비", "문서 열
 ROLES = {1: "개설자", 2: "참여 회원", 3: "게스트"}
 ENGINES = ("미확인", "브라우저 요청", "저장소 재사용", "준비 실패")
 ENGINE_TIMES = ("coreStartMs", "verifiedMs", "compileMs", "frameElapsedMs")
-FIELDS = {*PHASES, *ENGINE_TIMES, "entryRole", "engine", "longest", "retry"}
+# Stable indexes in web/liveTiming.ts. Never accept free-form SDK error details.
+SDK_ERRORS = ("unknown", "BUSY", "SESSION_CLOSED", "SOURCE_MISMATCH", "UNSUPPORTED_UNSAFE_FILE",
+              "PERMISSION_DENIED", "TIMEOUT", "ORIGIN_NOT_ALLOWED", "INVALID_REQUEST", "UNSUPPORTED_CAPABILITY")
+FIELDS = {*PHASES, *ENGINE_TIMES, "entryRole", "engine", "longest", "retry", "failedStage", "sdkError"}
 EVENT = "browser.live.startup"
 SLOW_MS = 6000
+
+
+def outcome_label(status, data):
+    result = {408: "시간 초과", 422: "실패"}.get(status, "입장 완료")
+    if stage := data.get("failedStage"):
+        result += " · " + STAGES[stage - 1]
+    if error := data.get("sdkError"):
+        result += " (" + SDK_ERRORS[error] + ")"
+    return result
 
 
 def parse(data, guest=False):
@@ -32,6 +44,15 @@ def parse(data, guest=False):
     if not role:
         raise ValueError()
     values = dict(entryRole=role, engine=integer("engine", 3, 0), retry=integer("retry", 1, 0))
+    if "failedStage" in data:
+        stage = integer("failedStage", len(PHASES))
+        if status == 200 or stage < 2:
+            raise ValueError()
+        values["failedStage"] = stage
+    if "sdkError" in data:
+        if values.get("failedStage") not in (5, 6):
+            raise ValueError()
+        values["sdkError"] = integer("sdkError", len(SDK_ERRORS) - 1)
     for key in PHASES:
         if key in data:
             values[key] = integer(key, duration)
