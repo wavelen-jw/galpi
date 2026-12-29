@@ -65,7 +65,8 @@ class BrowserLoad:
         self.tab.route(host+"/soak", lambda route: route.fulfill(content_type="text/html", body="<title>Load</title>"))
         self.tab.goto(host+"/soak")
         source = subprocess.check_output(["node", "-e",
-            "process.stdout.write(require('esbuild').buildSync({entryPoints:['web/turnStream.ts'],"
+            "const contents=\"export * from './web/turnStream.ts'; export {composerDrafts} from './web/composerDraft.ts'\";"
+            "process.stdout.write(require('esbuild').buildSync({stdin:{contents,resolveDir:process.cwd()},"
             "bundle:true,globalName:'app',write:false}).outputFiles[0].text)"], cwd=ROOT, text=True)
         self.tab.add_script_tag(content=source)
         self.started = monotonic()
@@ -122,5 +123,7 @@ class BrowserLoad:
         with account.app.db() as db:
             for table in ("chats","turns"):
                 assert db.execute(f"SELECT count(*) FROM {table} WHERE owner=?", (self.owner,)).fetchone()[0]==n
-        print("reopened",n,"chats and turns",n,"provider calls",sum(self.counts[:]),flush=True)
-        assert self.counts[1:n+1]==[1]*n and sum(self.counts[:])==n
+            usage = db.execute("SELECT sum(calls) FROM galpi_model_usage WHERE account_id=?",
+                               (self.owner.removeprefix("@account-"),)).fetchone()[0]
+        print("reopened",n,"chats and turns",n,"provider calls",sum(self.counts[:]),"monthly usage",usage,flush=True)
+        assert self.counts[1:n+1]==[1]*n and sum(self.counts[:])==n==usage

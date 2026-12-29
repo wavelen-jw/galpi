@@ -2,6 +2,8 @@
 // application module retries. Count every fetch, including connection errors.
 ({api, sid, workspace, seconds}) => {
   const headers = {"X-Galpi-Workspace":workspace, "X-Soak":"1"};
+  const drafts = app.composerDrafts(workspace);
+  const receipt = app.openingReceipt(drafts);
   const start = performance.now();
   const elapsed = () => performance.now()-start;
   const stats = {read:[],write:[]};
@@ -30,7 +32,8 @@
         } else {
           const text = "load "+(stats.write.length+1);
           const r = await app.postTurn(api+"/chats/new/send", headers,
-            {text, model:"solar", approve:true, files:[]}, {common:true,preview:false,opening:true});
+            {text, model:"solar", approve:true, files:[]}, {common:true,preview:false,opening:true,receipt});
+          if(drafts.read("pending/opening")) throw Error("receipt not retired");
           op.chat = r.headers.get("X-Galpi-Chat");
           op.turn = r.headers.get("X-Galpi-Turn");
           const done = await app.readReply(r.body,{start(){},progress(){},text(){}});
