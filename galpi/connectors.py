@@ -567,6 +567,20 @@ class Registry:
                            else self.vault.headers(item))
             if action == "aggregate":
                 return aggregate.collect(value, transport_for, headers, check), ""
+            if action == "table_codes":
+                # Only an admitted built-in can inspect the public table codebook.
+                # Never use an operator-supplied endpoint, tool name or credentials.
+                from . import connector_kosis_dimensions
+                from .connector_adapter import tool_output
+                endpoint = operations.KOSIS_ENDPOINT
+                if (not item.get("_builtin") or item["template"] != "kosis-data" or item["endpoint"] != endpoint
+                        or item["auth"] != "none" or headers or not check or scope is not None):
+                    raise ValueError("invalid_endpoint")
+                org, table = value
+                connector_kosis._url(org, table)
+                params = dict(orgId=org, tblId=table, type="ITM", pageSize=500)
+                raw = tool_output(endpoint, "kosis_table_info", params, {}, transport_for(endpoint))
+                return [connector_kosis_dimensions.parse(raw, table)], ""
             if "operations" in item:
                 endpoint = item["operations"][action]["endpoint"]
                 return operations.execute(item,action,value,headers,transport_for(endpoint),preview,selected=selected), ""

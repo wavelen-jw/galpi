@@ -6,10 +6,21 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from . import connector_aggregate, connector_auto_inputs as inputs, connector_preferences as preferences
+from . import connector_datagokr, connector_kosis
 from .connectors import Problem, _arguments, _reference, _snapshot, _sources
 from .connector_projection import project
 
 TOOLS = frozenset(("search_public", "read_public", "kosis_values"))
+
+
+def _table(hit):
+    # The adapter constructs a canonical KOSIS link from validated identifiers.
+    # Only extract codes from this turn's accepted search results.
+    codes = parse_qs(urlsplit(hit["url"]).query)
+    org, table = codes["orgId"][0], codes["tblId"][0]
+    if connector_kosis._url(org, table) != hit["url"]:
+        raise ValueError
+    return org, table
 
 
 def admit(db, view, owner, request, chat, workspace, policy):
@@ -46,7 +57,8 @@ class PublicLookup:
         self.hits = {}
         self.pending = None
         self.calls = 0
-        self.private_input = False
+        self.dimensions = {}
+        self.pending_codes = None
 
     def guard(self, db):
         if self.used:
@@ -59,16 +71,17 @@ class PublicLookup:
     def _known_table(self, values, question):
         org, table = values["orgId"], values["tblId"]
         for key, hit in self.hits.values():
-            if key == "kosis-search":
-                codes = parse_qs(urlsplit(hit["url"]).query)
-                if codes.get("orgId") == [org] and codes.get("tblId") == [table]:
-                    return True
+            if key == "kosis-search" and _table(hit) == (org, table):
+                return True
         return {org, table} <= set(re.findall(r"[A-Za-z0-9_-]+", question))
 
     def menu(self, tools, question):
-        readable = any(h.get("locator") for _, h in self.hits.values())
-        tables = any(k == "kosis-search" for k, _ in self.hits.values())
-        codes = tables or (re.search(r"[0-9]{3}", question) and re.search(r"[A-Za-z][A-Za-z0-9_-]+", question))
+        tables = "kosis-data" in self.allowed and any(k == "kosis-search" for k, _ in self.hits.values())
+        readable = tables or any(h.get("locator") for _, h in self.hits.values())
+        tokens = re.findall(r"[A-Za-z0-9_-]+", question)
+        explicit_table = (any(re.fullmatch(r"[0-9]{3,5}", t) for t in tokens) and
+                          any(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]*[0-9_][A-Za-z0-9_-]*", t) for t in tokens))
+        codes = self.dimensions or explicit_table or (tables and any(re.fullmatch(r"[A-Z]{1,3}[0-9]{1,8}", t) for t in tokens))
         visible = [t for t in tools if (readable or t.get("name") != "read_public")
                    and (codes or t.get("name") != "kosis_values")]
         self.offered = TOOLS.intersection(t.get("name") for t in visible)
@@ -80,11 +93,14 @@ class PublicLookup:
             return key, "search", _arguments(self.allowed[key], "search", values), None
         if name == "read_public":
             key, hit = self.hits[args["result"]]
-            values = inputs.read(args, key)
+            values = inputs.read(args, key, table_codes="kosis-data" in self.allowed)
+            if key == "kosis-search":
+                return "kosis-data", "table_codes", _table(hit), None
             if not hit.get("locator") or not self.registry._can_read(self.allowed[key]):
                 raise ValueError
             return key, "read", _arguments(self.allowed[key], "read", values, hit["locator"]), hit
-        values = inputs.statistics(args, private_context=question if self.private_input else None)
+        pair = args["orgId"], args["tblId"]
+        values = inputs.statistics(args, private_context=question, verified=self.dimensions.get(pair))
         if not self._known_table(values, question):
             raise ValueError
         plan = connector_aggregate.plan(self.allowed["kosis-data"], self.registry.network, dict(values=values))
@@ -94,13 +110,14 @@ class PublicLookup:
         if name not in self.offered or self.calls >= 8 or len(self.hits) >= 20:
             raise PermissionError
         self.calls += 1
-        if not self.hits:
-            self.private_input |= access.private_input
         question = access.row["question"]
         try:
             key, action, value, selected = self._plan(name, args, question)
         except (Problem, KeyError, TypeError, ValueError):
-            return {"error": "invalid_public_lookup"}
+            hint = {"search_public": "이번 질문에 그대로 들어 있는 짧은 핵심 명사 하나만 검색한다. 수식어나 새 단어를 넣지 않는다.",
+                    "read_public": "이번 검색에서 can_read가 참인 결과 번호를 사용한다.",
+                    "kosis_values": "먼저 read_public으로 해당 통계표의 항목·분류 코드를 확인한다."}
+            return {"error": "invalid_public_lookup", "hint": hint[name]}
         item = self.allowed[key]
         stopped = threading.Event()
         self.used.add(key)
@@ -126,8 +143,22 @@ class PublicLookup:
             return {"error": "public_lookup_unavailable"}
         finally:
             stopped.set()
-        if error:
-            return {"error": "public_lookup_unavailable"}
+        if error or not hits:
+            return {"error": "public_lookup_unavailable" if error else "no_public_results",
+                    "hint": "결과를 확인할 수 없다. 확인되지 않은 수치·자료명·링크를 추정하지 않는다."}
+        if action == "table_codes":
+            from .connector_kosis_dimensions import select
+            if not isinstance(value, tuple):
+                return {"error": "public_lookup_unavailable"}
+            fields = select(hits[0], question)
+            if not fields:
+                return {"error": "no_public_results"}
+            output = dict(orgId=value[0], tblId=value[1], codes=fields,
+                          hint="공개 코드 목록의 일부다. 필요한 항목·분류를 골라 kosis_values로 수치를 확인한다.")
+            self.pending_codes = value, output
+            return output
+        if key == "public-data" and action == "search":
+            hits = connector_datagokr.automatic_hits(hits)
         # Only expose the citation fields. Keep locators, credentials and raw
         # statistical rows outside the model conversation.
         results, staged = [], []
@@ -137,8 +168,14 @@ class PublicLookup:
             if "statistics" in record:
                 record["body"] = project(record, question)
             ref = "S" + str(len(access.evidence.refs) + len(results) + 1)
-            result = dict(_reference(record), ref=ref, source_name=item["name"],
+            result: dict = dict(_reference(record), ref=ref, source_name=item["name"],
                           can_read=bool(action == "search" and hit.get("locator") and self.registry._can_read(item)))
+            if key == "public-data":
+                result["scope"] = "공공데이터 목록·이용 안내. 설명에 없는 열 이름·수록 내용·다운로드 방식은 확인할 수 없음."
+            if key == "kosis-search":
+                result["scope"] = "통계표 안내만 제공. 개별 통계 수치의 근거로 사용할 수 없음."
+                if "kosis-data" in self.allowed:
+                    result.update(can_read=True, read_for="통계표의 항목·분류 코드. 수치는 코드 확인 후 kosis_values로 조회.")
             body = record["body"]
             if isinstance(body, str) and len(body) > 12000:
                 result.update(body=body[:12000], truncated=True)
@@ -152,6 +189,12 @@ class PublicLookup:
     def accept(self, access, result):
         # The engine may replace oversized output with an error. Issue neither
         # a citation nor a readable reference for results the model never saw.
+        if self.pending_codes is not None:
+            pair, expected = self.pending_codes
+            self.pending_codes = None
+            if result == expected:
+                self.dimensions[pair] = expected["codes"]
+            return
         if self.pending is None:
             return
         expected, staged = self.pending

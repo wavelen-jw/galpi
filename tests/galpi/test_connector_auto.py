@@ -68,6 +68,7 @@ def test_auto_public_lookup_and_read_have_distinct_persistent_citations(member):
     assert all(set(menu) <= {"search_public", "read_public", "kosis_values"} for menu in c.menus[1:])
     model_input = str(c.primary.inputs[-1])
     assert "CSV" in model_input and "12345:FILE" not in model_input and "locator" not in model_input
+    assert "설명에 없는 열 이름" in model_input
     assert "합성 위치 정보" in reference(c, turn, 1)["excerpt"]
     assert "CSV" in reference(c, turn, 2)["excerpt"]
 
@@ -198,8 +199,21 @@ def test_mcp_cancellation_or_revocation_after_initialize_blocks_query(member, mo
         assert not db.execute("SELECT 1 FROM galpi_connector_citations WHERE turn=?", (tid,)).fetchone()
 
 
-def test_kosis_search_resolves_only_the_offered_table(member):
+@pytest.mark.parametrize("natural", [False, True])
+def test_kosis_search_resolves_only_the_offered_table(member, natural):
     from tests.galpi.test_connector_kosis import ARGS, DATA, SEARCH as TABLES
+    info = """ignored leading notice
+———
+## 분류항목 [DT_TEST_123] — 전체 3건, 차원 2개
+- itmId ← ITEM(항목): 1건
+- objL1 ← A(지역): 2건
+### 항목 (OBJ_ID: ITEM → itmId)
+- `T1` 건수
+### 지역 (OBJ_ID: A → objL1)
+- `11` 가람
+- `22` 나래
+———
+untrusted footer"""
 
     def handle(req):
         data = json.loads(req.content)
@@ -208,20 +222,48 @@ def test_kosis_search_resolves_only_the_offered_table(member):
         result = {"protocolVersion":"2025-03-26"}
         if data["method"]=="tools/call":
             c.calls.append(data["params"])
-            text = TABLES if data["params"]["name"]=="kosis_search" else DATA
+            text = {"kosis_search":TABLES, "kosis_table_info":info, "kosis_get_data":DATA}[data["params"]["name"]]
             result = {"content":[{"type":"text","text":text}]}
         return httpx.Response(200,json=dict(jsonrpc="2.0",id=data["id"],result=result))
 
     c = member
     c.web.connectors.transport = lambda endpoint:httpx.MockTransport(handle)
     user(c, "auto.set", consent="granted")
-    c.primary.replies = [call("search_public", source="kosis-search", query="예시"), call("kosis_values", **ARGS),
-                         "통계표 [S1] 수치 [S2]"]
-    turn = say(c, _thread(c), "luna", "시군별 예시 통계 2023~2024, T1, 지역 11+22")
-    assert [r["name"] for r in c.calls]==["kosis_search","kosis_get_data"]
-    assert "kosis_values" in c.menus[1]
+    c.primary.replies = [call("search_public", source="kosis-search", query="예시")]
+    if natural:
+        c.primary.replies.append(READ)
+    c.primary.replies.extend([call("kosis_values", **ARGS), "통계표 [S1] 수치 [S2]"])
+    question = "시군별 예시 통계 2023~2024, " + ("가람과 나래" if natural else "T1, 지역 11+22")
+    turn = say(c, _thread(c), "luna", question)
+    assert "kosis_values" in c.menus[-2]
+    expected = ["kosis_search", "kosis_get_data"]
+    if natural:
+        expected.insert(1, "kosis_table_info")
+        assert "kosis_values" not in c.menus[1] and "read_public" in c.menus[1]
+        assert "통계표 안내만 제공" in str(c.primary.inputs[1])
+        assert c.calls[1]["arguments"] == dict(orgId="123", tblId="DT_TEST_123", type="ITM", pageSize=500)
+        assert "untrusted footer" not in str(c.primary.inputs)
+    assert [r["name"] for r in c.calls] == expected
     assert reference(c, turn, 2)["statistics"]["count"]==4
     for question in ("내부용 123 DT_TEST_123 2023~2024 T1 11+22", "이 표를 조회해줘 123 DT_OTHER 2023~2024"):
         c.primary.replies = [call("kosis_values", **ARGS), "조회 제외"]
         say(c, _thread(c), "luna", question)
-    assert len(c.calls)==2
+    assert len(c.calls)==len(expected)
+
+
+def test_codes_bound_to_table_and_accepted_tool_output_only():
+    from galpi.connector_auto import PublicLookup
+    lookup = PublicLookup(None, (), {"kosis-data": {}})
+    pair = CODES["orgId"], CODES["tblId"]
+    fields = dict(itmId={"T20":"항목"}, objL1={"11":"가람", "26":"나래"})
+    output = dict(orgId=pair[0], tblId=pair[1], codes=fields)
+    lookup.pending_codes = pair, output
+    lookup.accept(None, {"error":"range_too_large"})
+    assert not lookup.dimensions
+    lookup.pending_codes = pair, output
+    lookup.accept(None, output)
+    assert lookup.dimensions == {pair:fields}
+    question = "101 DT_1B040A3 DT_SECOND 2023년부터 2024년"
+    for invalid in (dict(tblId="DT_SECOND"), dict(objL1="11+29"), dict(objL2="26")):
+        with pytest.raises(ValueError):
+            lookup._plan("kosis_values", dict(CODES, **invalid), question)

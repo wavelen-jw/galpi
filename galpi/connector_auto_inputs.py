@@ -7,11 +7,11 @@ from .connector_discovery import SECRET
 from .plugin_privacy import CONTACT
 
 _SEARCH = {
-    "law": "법령명으로 시행본 찾기",
+    "law": "법령명만 검색하고 조문 번호는 read_public에서 지정",
     "law-cases": "판례",
     "law-interpretations": "법제처 해석례",
-    "public-data": "공공데이터 목록·이용 안내만 제공",
-    "kosis-search": "국가통계 통계표·코드 찾기",
+    "public-data": "파일·API·표준데이터 목록 및 이용 안내. 지역·범위 수식어를 뺀 핵심 명사로 검색",
+    "kosis-search": "국가통계 표 찾기. 지역·시점 없이 지표명만 검색",
 }
 _READ = set(_SEARCH) - {"kosis-search"}
 _DIMENSIONS = ("itmId", "objL1", "objL2", "objL3", "objL4")
@@ -29,25 +29,29 @@ def offer(templates: set[str]) -> list[dict]:
     """Expose only the operations already authorized for this member and turn."""
     tools = []
     sources = [key for key in _SEARCH if key in templates]
+    tables = {"kosis-search", "kosis-data"} <= templates
     text = {"type": "string"}
     if sources:
         tools.append(schema(
             "search_public",
             "공식 자료가 필요할 때 검색. " + ", ".join(f"{k} {_SEARCH[k]}" for k in sources) +
-            ". 이번 질문에서 연속된 공개 주제어만 2~40자로 발췌. 질문 전문·첨부·이전 대화·개인정보·내부 내용은 보내지 않는다. "
-            "조회 후에는 공개 자료원만 쓸 수 있다. 결과는 근거로만 사용하고 원문 확인 후 [S#]로 인용한다.",
+            ". query는 이번 질문에 연속해서 나오는 짧은 공개 주제어 하나(2~40자). 단어를 조합하거나 덧붙이지 않는다. "
+            "질문 전문·첨부·이전 대화·개인정보·내부 내용은 보내지 않는다. 조회 후에는 공개 자료원만 쓸 수 있다. "
+            + ("통계 수치는 표를 찾은 뒤 read_public으로 항목·지역 코드를 확인하고 kosis_values로 조회한다. " if tables else "")
+            + "근거가 부족하면 한층 짧은 주제어로 찾는다. 결과에 있는 자료·수치·링크만 [S#]로 인용한다.",
             {"source": dict(text, enum=sources), "query": text}))
-    if _READ.intersection(templates):
+    if _READ.intersection(templates) or tables:
+        detail = "원문, 이용 안내 또는 통계표의 항목·분류 코드" if tables else "원문 또는 이용 안내"
         tools.append(schema(
             "read_public",
-            "이번 search_public 결과의 참조(예 S1)로 원문 또는 이용 안내를 확인한다. "
+            f"이번 search_public 결과의 참조(예 S1)로 {detail}를 확인한다. "
             "law는 article에 조문 번호(예 제3조의2, 기본 제1조), 그 외에는 null.",
             {"result": text, "article": {"type": ["string", "null"]}}))
     if "kosis-data" in templates:
         tools.append(schema(
             "kosis_values",
             "국가통계 수치 조회. 이번 검색 결과 또는 질문에서 확인한 기관·통계표 코드만 사용한다. "
-            "이전 대화·첨부의 코드는 전송하지 않는다. 항목·분류 코드는 여러 개면 +로 연결하고 미지정은 null. "
+            "read_public에서 확인했거나 이번 질문에 명시된 코드만 쓴다. 항목과 지역 등 필요한 분류를 지정하고 여러 개면 +로 연결한다. 나머지는 null. "
             "주기는 Y 연, S 반기, Q 분기, M 월, D 일. 시점은 YYYY, YYYYNN 또는 YYYYMMDD. "
             "시점·단위와 [S#]를 표시한다.",
             {"orgId": text, "tblId": text, **{k: {"type": ["string", "null"]} for k in _DIMENSIONS},
@@ -82,16 +86,17 @@ def search(args: dict, question: str) -> tuple[str, dict]:
             source == "law" and keyword.endswith(("법", "법률", "령", "규칙", "조례", "규정"))):
         raise ValueError
     if source == "public-data":
-        return source, dict(query=query, limit=3)
+        return source, dict(query=query, limit=20)
     if source == "kosis-search":
         return source, dict(keyword=query, count=3)
     return source, dict(query=query, display=3)
 
 
-def read(args: dict, template: str) -> dict:
+def read(args: dict, template: str, *, table_codes=False) -> dict:
     # The caller resolves this reference to a server-held locator in the same turn.
     if (not isinstance(args, dict) or args.keys() - {"result", "article"} or not isinstance(template, str)
-            or template not in _READ or not isinstance(args.get("result"), str)
+            or (template not in _READ and not (table_codes and template == "kosis-search"))
+            or not isinstance(args.get("result"), str)
             or not re.fullmatch(r"S[1-9][0-9]{0,5}", args["result"])):
         raise ValueError
     article = args.get("article")
@@ -106,7 +111,7 @@ def read(args: dict, template: str) -> dict:
     return {"articleNumber": article}
 
 
-def statistics(args: dict, *, private_context: str | None = None) -> dict:
+def statistics(args: dict, *, private_context: str | None = None, verified=None) -> dict:
     if (not isinstance(args, dict) or not _REQUIRED <= args.keys()
             or args.keys() - _REQUIRED - set(_DIMENSIONS)):
         raise ValueError
@@ -126,7 +131,7 @@ def statistics(args: dict, *, private_context: str | None = None) -> dict:
         if key in data:
             codes = data[key].split("+")
             if (len(codes) > 8 or not all(_CODE.fullmatch(c) for c in codes)
-                    or private_context is not None and not set(codes) <= explicit
+                    or private_context is not None and not set(codes) <= explicit.union((verified or {}).get(key, {}))
                     or CONTACT.search("".join(codes))):
                 raise ValueError
             size *= len(codes)

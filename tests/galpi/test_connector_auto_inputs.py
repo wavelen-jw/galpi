@@ -12,11 +12,24 @@ def test_offers_strict_tools_only_for_available_operations():
     lookup, detail, values = inputs.offer({"law", "public-data", "kosis-data", "retired"})
     assert [tool["name"] for tool in (lookup, detail, values)] == ["search_public", "read_public", "kosis_values"]
     assert lookup["parameters"]["properties"]["source"]["enum"] == ["law", "public-data"]
+    assert "통계표" not in detail["description"]
     assert inputs.offer({"kosis-data"}) == [values]
     for tool in lookup, detail, values:
         params = tool["parameters"]
         assert tool["strict"] and not params["additionalProperties"]
         assert params["required"] == list(params["properties"])
+
+
+def test_kosis_code_lookup_requires_both_enabled_operations():
+    sources = {"kosis-search", "kosis-data"}
+    search, read, values = inputs.offer(sources)
+    assert [t["name"] for t in (search, read, values)] == ["search_public", "read_public", "kosis_values"]
+    assert "통계표" in read["description"]
+    for key in sources:
+        assert "read_public" not in [t["name"] for t in inputs.offer({key})]
+    assert inputs.read(dict(result="S1"), "kosis-search", table_codes=True) == {}
+    with pytest.raises(ValueError):
+        inputs.read(dict(result="S1", article="제1조"), "kosis-search", table_codes=True)
 
 
 def test_search_conditions_use_the_current_user_keyword_and_server_limits():
@@ -26,7 +39,7 @@ def test_search_conditions_use_the_current_user_keyword_and_server_limits():
         op = connector_openlaw.templates()[key]["operations"]["search"]
         assert connector_operations.values(op, args)["query"] == "개인정보 보호법"
     assert inputs.search(dict(source="public-data", query="공영주차장"), "공영 주차장 현황을 알려줘") == (
-        "public-data", dict(query="공영주차장", limit=3))
+        "public-data", dict(query="공영주차장", limit=20))
     assert inputs.search(dict(source="kosis-search", query="주민등록인구"), "주민등록인구 통계표") == (
         "kosis-search", dict(keyword="주민등록인구", count=3))
 

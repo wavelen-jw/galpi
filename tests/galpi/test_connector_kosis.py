@@ -64,6 +64,23 @@ def test_mixed_fixed_and_varying_fields():
     assert [(r["indicator"], r["value"]) for r in items] == [("등록", "1"), ("신청", "2")]
 
 
+def test_labelled_units_require_an_exact_indicator_match():
+    text = DATA.replace("단위**: 건", "단위**: (신고건수) 건 (건수) 주민 1천 명당 건")
+    items = normalize("kosis-data", text, ARGS, aggregate=True)["items"]
+    assert len(items) == 4 and all(r["unit"] == "주민 1천 명당 건" for r in items)
+    assert "신고건수" not in items[0]["body"]
+    assert "(신고건수) 건 (건수) 주민 1천 명당 건" in normalize("kosis-data", text, ARGS)["items"][0]["body"]
+
+
+@pytest.mark.parametrize("units", [
+    "(신고건수) 건", "(건수) 건 (건수) 천건", "(건수) 건 (기타) 미상", "(건수) -",
+    "(건수) 미확인", "(건수) 건, (기타) %", "(건수) 건 (기타 명", "(건수) 건 https://example.org",
+])
+def test_ambiguous_or_untrusted_unit_list_is_not_aggregated(units):
+    with pytest.raises(ValueError, match="statistics_format"):
+        normalize("kosis-data", DATA.replace("단위**: 건", "단위**: " + units), ARGS, aggregate=True)
+
+
 def test_single_observation_without_unit_is_visible_but_never_aggregated():
     text = """## 예시 [DT_TEST_123] (1건)
 - **분류1**: 가람

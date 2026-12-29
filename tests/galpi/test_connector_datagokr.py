@@ -30,6 +30,32 @@ def card(href):
         <li><strong>조회수</strong>unwanted</li></ul></div></div>"""
 
 
+def test_automatic_hits_cover_all_sections_without_changing_manual_order():
+    source = item()
+    paths = [f"/data/{number}/{kind}.do" for number, kind in enumerate(
+        ["fileData"] * 5 + ["openapi"] * 5 + ["standard"] * 2, 1)]
+    html = FORM + "".join(card(path) for path in paths)
+    args = ops.values(source["operations"]["search"], {"query": QUERY, "limit": 20})
+    hits = ops.execute(source, "search", args, {}, httpx.MockTransport(lambda _: httpx.Response(200, text=html)), None)
+    chosen = portal.automatic_hits(hits)
+    assert [hit["locator"] for hit in chosen] == ["1:FILE", "6:API", "11:STD"]
+    assert [hit["url"] for hit in hits] == [BASE + path for path in paths]
+    assert chosen == [hits[0], hits[5], hits[10]]
+
+
+@pytest.mark.parametrize("locators, expected", [
+    ([], []),
+    (["1:STD"], ["1:STD"]),
+    (["1:API", "2:API", "3:API", "4:API"], ["1:API", "2:API", "3:API"]),
+    (["1:FILE", "2:FILE", "3:FILE", "4:STD"], ["1:FILE", "4:STD", "2:FILE"]),
+    (["1:API", "2:API", "3:FILE", "4:STD"], ["1:API", "3:FILE", "4:STD"]),
+    ([None, "1:UNKNOWN", "https://unwanted.invalid/2:API", "4:STD"], ["4:STD"]),
+])
+def test_automatic_hits_fill_three_slots_from_valid_portal_results(locators, expected):
+    hits = [dict(locator=locator) for locator in locators]
+    assert [hit["locator"] for hit in portal.automatic_hits(hits)] == expected
+
+
 @pytest.mark.parametrize("resource,kind", [("fileData","FILE"), ("openapi","API"), ("standard","STD")])
 def test_official_catalog_records_have_bound_detail_and_no_download(resource, kind):
     source = item()

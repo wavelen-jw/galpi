@@ -16,6 +16,24 @@ DETAIL_ENDPOINT = _BASE + "/catalog/{officialId}/{resource}"
 _TYPES = {"FILE": ("fileData", "파일데이터"), "API": ("openapi", "OpenAPI"), "STD": ("standard", "표준데이터")}
 _CODES = {path: code for code, (path, _) in _TYPES.items()}
 _LINK = re.compile(r"/data/([0-9]{1,20})/(fileData|openapi|standard)\.do")
+_LOCATOR = re.compile(r"([0-9]{1,20}):(FILE|API|STD)")
+
+
+def automatic_hits(hits):
+    """Keep the first result per portal section, then fill in original order."""
+    # Portal cards are grouped by type. Truncating the raw list first can
+    # eliminate the entire API and standard dataset sections.
+    first, rest = {}, []
+    for hit in hits:
+        locator = hit.get("locator")
+        if not isinstance(locator, str) or not (match := _LOCATOR.fullmatch(locator)):
+            continue
+        kind = match[2]
+        if kind in first:
+            rest.append(hit)
+        else:
+            first[kind] = hit
+    return [*first.values(), *rest][:3]
 
 
 def template():
@@ -174,7 +192,7 @@ def response(op, args, headers, transport):
     if op.get("profile") != "datagokr-detail" or op.get("endpoint") != DETAIL_ENDPOINT:
         raise ValueError("invalid_endpoint")
     locator = args.get("officialId")
-    if not isinstance(locator, str) or not (match := re.fullmatch(r"([0-9]{1,20}):(FILE|API|STD)", locator)):
+    if not isinstance(locator, str) or not (match := _LOCATOR.fullmatch(locator)):
         raise ValueError("invalid_locator")
     number, kind = match.groups()
     address = operation_url(DETAIL_ENDPOINT, dict(officialId=number, resource=_TYPES[kind][0] + ".json"), transport)

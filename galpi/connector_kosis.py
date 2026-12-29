@@ -132,6 +132,23 @@ def _rows(block):
         yield {**common, **dict(zip(columns, cells))}
 
 
+def _unit(text, indicator):
+    # Some tables supply a list of (indicator) unit pairs. Never infer the
+    # applicable unit from its position or use a substring of the indicator.
+    if re.fullmatch(r"[\w%‰㎡㎢℃₩$./·-]{1,40}", text) and text not in {"-", "미상", "미확인"}:
+        return text
+    units = {}
+    for pair in re.split(r" (?=\()", text):
+        match = re.fullmatch(r"\(([\w ·/-]{1,80})\) ([\w%‰㎡㎢℃₩$./· -]{1,40})", pair)
+        if (not match or match[1] in units or match[1] != match[1].strip()
+                or match[2] != match[2].strip() or match[2] in {"-", "미상", "미확인"}):
+            raise ValueError("statistics_format")
+        units[match[1]] = match[2]
+    if indicator not in units:
+        raise ValueError("statistics_format")
+    return units[indicator]
+
+
 def _observations(text, args, aggregate):
     match = re.search(r"^## (.{1,300}) \[([\w-]+)\] \(([0-9,]{1,12})건\)$", text, re.M)
     if not match or match[2] != args["tblId"]:
@@ -166,8 +183,7 @@ def _observations(text, args, aggregate):
         if aggregate or value not in {"-", "...", "…", "X", "x", "*", "–", "−", "—"}:
             _number(value)
         if aggregate:
-            if not re.fullmatch(r"[\w%‰㎡㎢℃₩$./·-]{1,40}", unit) or unit in {"-", "미상", "미확인"}:
-                raise ValueError("statistics_format")
+            unit = _unit(unit, indicator)
             for label in explicit:
                 if not row.get(label):
                     raise ValueError("statistics_incomplete")
