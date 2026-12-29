@@ -8,8 +8,10 @@ import json
 import logging
 import os
 from pathlib import Path
+from queue import Empty, Queue
 import re
 
+from .backend.postgres import StorageUnavailable
 from .pg_primary import MARKER, USAGE_FILE
 
 KST = timezone(timedelta(hours=9))
@@ -170,8 +172,58 @@ class ModelUsage:
         self.store = store
         self.settings = Settings(institution)
         self.profiles = store.model_profiles
+        # Only precomputed counters for calls that never got a connection.
+        # Bound memory independently of outage duration and request volume.
+        self._pending = Queue(maxsize=256)
         with store.db() as db:
             db.require_tables("galpi_model_usage")
+
+    def _failed(self):
+        logging.getLogger(__name__).error("model_usage_write_failed")
+        self.store.ops.record("model.usage.write", status=503)
+
+    def _write(self, rows=None):
+        # Leave pending rows in the queue until checkout succeeds. Once a
+        # statement may have run, never retry an additive upsert or commit.
+        entered = taken = False
+        try:
+            with self.store.db() as db:
+                entered = True
+                if rows is None:
+                    try:
+                        rows = self._pending.get_nowait()
+                    except Empty:
+                        return False
+                    taken = True
+                with db.pg.cursor() as cur:
+                    cur.executemany(UPSERT, rows)
+        except StorageUnavailable:
+            if entered:
+                raise
+            if rows is not None:
+                self._pending.put_nowait(rows)
+                self.store.ops.record("model.usage.deferred", status=503)
+            return False
+        finally:
+            if taken:
+                self._pending.task_done()
+        return True
+
+    def flush_pending(self):
+        # Limit recovery load on a newly promoted writer.
+        for _ in range(8):
+            try:
+                if self._pending.empty() or not self._write():
+                    return
+            except Exception:
+                self._failed()
+                return
+
+    async def recover(self):
+        while True:
+            await asyncio.sleep(2)
+            if not self._pending.empty():
+                await asyncio.to_thread(self.flush_pending)
 
     def record(self, owner, provider, *calls, stamp=None):
         try:
@@ -183,12 +235,9 @@ class ModelUsage:
             rows = [self.settings.row(month, account[2], model, call) for call in calls]
             # Only the aggregate rows need locking. Do not take the
             # application-wide lock for multi-table chat edits.
-            with self.store.db() as db, db.pg.cursor() as cur:
-                cur.executemany(UPSERT, rows)
+            self._write(rows)
         except Exception:
-            # Never retry an ambiguous commit or a provider call.
-            logging.getLogger(__name__).error("model_usage_write_failed")
-            self.store.ops.record("model.usage.write", status=503)
+            self._failed()
 
     def report(self, params, *, download=False):
         current = _month()

@@ -7,6 +7,7 @@ from .embeddings import contract
 from .extraction import MAX_BLOCKS, MAX_CHARS, novel_lines
 from .materials import embedding_input, insert_blocks
 from .ocr import ScanBudget
+from .postgres import StorageUnavailable
 from .store import digest, dump
 
 KEY = "ocr.pdf.v1."
@@ -134,12 +135,24 @@ def step(store):
 
 
 async def run(store):
+    paused = False
     while True:
         try:
             more = await asyncio.to_thread(step,store)
+        except StorageUnavailable:
+            # Repeated driver traces include connection details. Record the
+            # outage once and keep the usual cadence for the next claim.
+            if not paused:
+                logging.getLogger(__name__).warning("PDF scan worker paused, storage unavailable")
+            paused = True
+            more = False
         except Exception:
             logging.getLogger(__name__).exception("PDF scan worker paused")
             more = False
+        else:
+            if paused:
+                logging.getLogger(__name__).info("PDF scan worker resumed")
+            paused = False
         await asyncio.sleep(0.2 if more else 4)
 
 

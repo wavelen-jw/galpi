@@ -1,5 +1,6 @@
 """Hosted usage. Only synthetic accounts, models and the disposable PG cluster."""
 import asyncio
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from decimal import Decimal
@@ -249,6 +250,66 @@ def test_statistics_failure_does_not_resend_or_discard_an_answer(browsers, site,
     assert len(site.models[0].inputs) == 1
     assert c.get(DATA).status_code == 503
     assert any(row[2] == "model.usage.write" and row[3] == 503 for row in c.web.ops.q.queue)
+
+
+def test_checkout_outage_defers_only_unattempted_usage(browsers, site, monkeypatch):
+    from galpi.backend.postgres import StorageUnavailable
+
+    c = browsers()
+    uid = admin(c, monkeypatch)
+    meter = usage.ModelUsage(c.web.usage.store)
+    owner = "@account-"+uid
+    month = "2024-12"
+    stamp = datetime(2024, 12, 31, 23, tzinfo=usage.KST).timestamp()
+    original = meter.store.db
+
+    @contextmanager
+    def disconnected():
+        raise StorageUnavailable("postgres_unavailable")
+        yield
+
+    @contextmanager
+    def ambiguous():
+        with original() as db:
+            yield db
+        raise StorageUnavailable("postgres_unavailable")
+
+    def total():
+        return c.get(DATA, params={"month":month}).json()["total"]["calls"]
+
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", disconnected)
+        meter.record(owner, site.models[0], LUNA_USAGE, None, stamp=stamp)
+        meter.flush_pending()
+    assert total() == 0
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: meter.flush_pending(), range(8)))
+    assert total() == 2
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", ambiguous)
+        meter.record(owner, site.models[0], LUNA_USAGE, stamp=stamp)
+    meter.flush_pending()
+    assert total() == 3
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", disconnected)
+        meter.record(owner, site.models[0], LUNA_USAGE, stamp=stamp)
+        m.setattr(meter.store, "db", ambiguous)
+        meter.flush_pending()
+    meter.flush_pending()
+    assert total() == 4
+    assert not site.models[0].inputs
+
+    # A full buffer is observable and does not replace an earlier batch.
+    from queue import Queue
+    meter._pending = Queue(maxsize=1)
+    with monkeypatch.context() as m:
+        m.setattr(meter.store, "db", disconnected)
+        meter.record(owner, site.models[0], LUNA_USAGE, stamp=stamp)
+        failures = sum(row[2:4] == ("model.usage.write", 503) for row in c.web.ops.q.queue)
+        meter.record(owner, site.models[0], None, None, stamp=stamp)
+    meter.flush_pending()
+    assert total() == 5
+    assert sum(row[2:4] == ("model.usage.write", 503) for row in c.web.ops.q.queue) == failures+1
 
 
 def test_disabled_operations_collect_nothing(browsers, site, monkeypatch):

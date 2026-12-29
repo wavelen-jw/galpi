@@ -89,12 +89,16 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         runs.heartbeat(store, worker)
         maintenance = asyncio.create_task(expire())
         watcher = asyncio.create_task(monitor())
+        meter = getattr(store, "model_usage", None)
+        usage_recovery = asyncio.create_task(meter.recover()) if meter is not None else None
         from . import scan_jobs
         scans = asyncio.create_task(scan_jobs.run(store)) if hasattr(app.state,"work") else None
         try:
             yield
         finally:
             tasks = [maintenance, watcher] + [job for _, job in active.values()]
+            if usage_recovery:
+                tasks.append(usage_recovery)
             if scans:
                 tasks.append(scans)
             for job in tasks:

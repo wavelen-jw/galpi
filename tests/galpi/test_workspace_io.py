@@ -1,4 +1,5 @@
 """Database results, owner separation, OCR locations and atomic batch boundaries."""
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -82,6 +83,32 @@ def test_novel_lines_retain_coordinates_and_ocr_duplicates():
     text = "\n가 나\n세 번째\n세 번째\n가나다라 마바사아\n가나다\n"
     assert list(novel_lines(text, "가나\n 다 라마\n바사아")) == [
         (3, "세 번째"), (4, "세 번째"), (6, "가나다")]
+
+
+def test_scan_worker_reports_each_database_outage_once(monkeypatch, caplog):
+    from galpi.backend.postgres import StorageUnavailable
+
+    outcomes = iter([False, False, True, False, True])
+    pauses = []
+
+    async def step(*_):
+        available = next(outcomes, None)
+        if available is None:
+            raise asyncio.CancelledError
+        if not available:
+            raise StorageUnavailable("private_driver_details")
+        return False
+
+    async def pause(seconds):
+        pauses.append(seconds)
+
+    monkeypatch.setattr(scan_jobs, "asyncio", SimpleNamespace(to_thread=step, sleep=pause))
+    with caplog.at_level("INFO", logger=scan_jobs.__name__), pytest.raises(asyncio.CancelledError):
+        asyncio.run(scan_jobs.run(object()))
+    assert pauses == [4]*5
+    assert caplog.text.count("PDF scan worker paused") == 2
+    assert caplog.text.count("PDF scan worker resumed") == 2
+    assert "private_driver_details" not in caplog.text
 
 
 def test_failed_ocr_page_does_not_schedule_embeddings(store, monkeypatch):
