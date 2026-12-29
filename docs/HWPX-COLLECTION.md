@@ -8,6 +8,17 @@
 
 이미 요청 메일을 보냈다면 **보낸 메일에서 회신 모으기**를 누르세요. 네이버웍스에 처음 연결하면 로그인 후 보낸 메일 목록이 열립니다. 요청 메일에 사용 가능한 HWPX가 하나면 자동으로 선택됩니다. 서식이 여러 개이거나 첨부가 없거나 만료됐다면 파일명 옆의 출처를 확인하고 원본을 직접 고르세요. 대상 기관 수가 예상보다 적으면 **대상 기관 → 중복 수신자만 보기**에서 같은 기관명으로 묶인 주소를 확인하고 이름을 고칩니다. 같은 기관에 여러 담당자가 있으면 기관명을 그대로 두면 됩니다. **취합 시작** 후 기존 회신부터 불러옵니다. 첫 조회가 끝나기 전에는 **회신 확인 중** 또는 **회신 미확인**으로 표시됩니다.
 
+## 주간업무보고
+
+**자료 취합 → 주간업무보고** 또는 **업무도구 → 에이전트 → 주간업무보고 열기**에서 시작합니다.
+
+1. 새 HWPX를 고르거나 이전 취합의 명단·서식을 사용합니다. 이미 회신을 받는 업무라면 **이미 시작한 취합을 첫 회차로 연결**에서 이번 주 이후의 진행 중인 취합을 고릅니다. 기존 링크, 작성본, 제출 이력을 그대로 사용합니다. 지난 회차를 참고해 새로 만들려면 **이전 취합의 명단·서식 사용**을 선택하세요.
+2. 부서 순서와 제출 날짜·시각을 확인합니다. 첫 회차는 즉시 연결되며 제출일이 속한 주의 월요일부터 일요일까지가 보고 주입니다. 이후 매주 월요일에 원본 HWPX와 명단으로 새 취합을 준비합니다. 시각은 한국 시간입니다. 서식에 직접 적어 둔 날짜와 예시는 원본 그대로 남습니다.
+3. **이번 주**를 열어 부서별 새 링크를 전달하거나 주소와 요청 내용을 검토한 뒤 발송합니다. 매주 발송, AI 전문 전송 동의, 확정과 마감은 해당 취합에서 직접 처리합니다. 이전 링크는 이전 회차에만 연결됩니다. 요청 번호가 다른 회신은 제외하고, 해당 주에 보낸 회신인지 불명확한 자료는 후보에서 확인합니다.
+4. **다음 회차 조정**에서 다음 한 주의 날짜·시각만 바꾸거나 매주 적용할 요일·시각 및 기준 취합을 선택합니다. 제출일이 휴일이면 같은 주의 다른 근무일을 제안합니다. 검토 후 **이번만 적용**을 눌러야 변경됩니다. **한 주 건너뛰기**와 **반복 중지**는 이미 만든 회차에 영향을 주지 않습니다. 중지 후 재개하면 다음 주 이후부터 다시 준비합니다.
+
+회원 웹 서버가 실행되고 공동편집이 연결돼 있으면 창을 닫아도 1분마다 준비할 회차를 확인합니다. 서비스 재시작 때 기한이 지난 미생성 회차는 목록에 사유를 표시하고, 기한이 남은 주만 준비합니다. 링크 생성이 중단되면 누락된 부서만 재시도합니다. 일정이 변경되지 않은 기존 취합에는 반복이 자동으로 설정되지 않습니다.
+
 ## 명단 한 번에 가져오기
 
 - 반복 조사라면 **자료 취합 → 이전 취합의 명단·서식으로 새로 시작**에서 내가 관리하는 업무를 고릅니다. 명단만 가져오거나 당시의 원본 HWPX까지 복사할 수 있습니다. 새 회차의 제목과 기한을 확인하세요. 이전 작성본·링크·제출 이력·메일 연결과 AI 동의는 복사하지 않습니다.
@@ -213,7 +224,7 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 17차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql)을 순서대로 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
+신규 초기화에는 20차까지의 테이블이 모두 포함됩니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql)을 순서대로 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
@@ -232,7 +243,9 @@ PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi
 # 13차 이후 기관별 발송 상태 기록
 PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_dispatch_upgrade.sql || exit 1
 # 17차 마감 기록
-PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_close_upgrade.sql
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_close_upgrade.sql || exit 1
+# 20차 주간 일정과 주별 취합 연결
+PGOPTIONS="-c search_path=$PGSCHEMA" psql -X -v ON_ERROR_STOP=1 -f scripts/galpi_collection_weekly_upgrade.sql
 ```
 
 웹 실행 계정이 별도라면 [회원 데이터베이스 준비](INSTALL.md#회원-데이터베이스-준비)에 따라 새 테이블과 시퀀스에도 기존과 같은 권한을 부여합니다. 온편집 서버의 별도 변경은 필요하지 않습니다.
@@ -252,6 +265,13 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 ```
 
 브라우저 검사는 실제 표 안에 입력하고 동기화 지연, 오래된 요청, 연속 클릭, 응답 유실, 재접속, 기관별 격리, 링크 재발급, 3곳과 47곳 일괄 생성을 확인합니다. `$GALPI_QA_OUT`에 화면과 `collection.json`, 원본과 실제 다운로드한 두 제출본을 남깁니다. 제출본의 표 구조와 내용, 저장본과 다운로드의 SHA-256도 대조합니다. 47곳 검사는 생성·재진입·복사 시나리오이며 동시 편집 부하 시험은 별도로 필요합니다.
+
+주간업무보고는 같은 빌드에서 아래 명령으로 확인합니다. 시험 달력으로 3주를 이동하고 둘째 주와 셋째 주 사이에 회원 웹 서버를 재시작합니다. 시험 중에만 점검 주기를 1초로 줄입니다. 로컬 HTTPS 모의 네이버웍스와 두 과의 합성 자료만 사용합니다. `weekly.json`과 회차별 화면을 남깁니다.
+
+```bash
+PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
+  scripts/galpi_teams_browser.py "$KIT" --open --collection-weekly
+```
 
 대화에서 시작하는 경로는 같은 격리 환경에서 아래 명령으로 확인합니다. 로컬 HTTPS 시험 메일함에 합성 요청과 기존 회신을 넣습니다. **취합 시작** 전에는 업무가 생기지 않고 시작 후에는 채팅에서 기존 업무와 한 쪽 집계본을 다시 여는지 확인합니다.
 

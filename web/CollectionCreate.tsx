@@ -11,6 +11,7 @@ import {MailPicker,Recipients,agency,attachmentName,failure,mappings,staleSelect
 import {MailStart,type Mailbox,type Provider} from "./WorksMail";
 import {RosterPicker,type PriorForm,type Source} from "./CollectionRoster";
 import {Directory} from "./CollectionDirectory";
+import {firstThursday,WeeklyTime} from "./WeeklyReports";
 import "./CollectionCreate.css";
 
 export function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
@@ -51,8 +52,8 @@ function LibraryPicker({read,spaces,choose,close}:Pick<Props,"read"|"spaces"|"cl
   </Modal>;
 }
 
-export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer,draft,discard,reuse}:Props & {
-  mailbox:Mailbox;initialProvider?:Provider;reuse?:boolean;discard:()=>void;draft:ReturnType<typeof collectionDrafts>;
+export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer,draft,discard,reuse}:Props & {
+  weeklyToday?:string;mailbox:Mailbox;initialProvider?:Provider;reuse?:boolean;discard:()=>void;draft:ReturnType<typeof collectionDrafts>;
   home:()=>void;done:(result:Board,openAi:boolean)=>void;busy:boolean;lock:(pending:boolean)=>void;
 }){
   const picker=useRef<HTMLInputElement>(null);
@@ -97,7 +98,8 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   // Suggestions track the selected letter and file. A manual edit wins when
   // switching between a file and an email, including changing the attachment.
   const title=editedTitle??(mail?.title||previous?.title||(selected??source)?.name.replace(/\.hwpx$/i,"")||"");
-  const deadline=editedDeadline??mail?.deadline??"";
+  const [clock,setClock]=useState(saved?.clock??"16:00");
+  const deadline=editedDeadline??mail?.deadline??(weeklyToday?firstThursday(weeklyToday):"");
   const excluded=new Set(plan?.excluded?.map(agency));
   const matched=mail?.recipients.filter(r=>excluded.has(agency(r.name)))??[];
   const listed=editedRecipients??mail?.recipients.map(r=>excluded.has(agency(r.name))?{...r,name:""}:r)??[];
@@ -112,10 +114,11 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   const [storageFailed,setStorageFailed]=useState(false);
   useEffect(()=>{
     if(plan||reuse)return;
-    const stored=draft.save(dirty?{choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,reselect,requestId:requestId.current}:undefined);
-    setStorageFailed(dirty && !stored && !mail && !initialProvider);
-  },[plan,reuse,draft,dirty,choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,reselect,initialProvider]);
-  const [today,updateDay]=useState(()=>koreanToday());
+    const stored=draft.save(dirty?{choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,clock,reselect,requestId:requestId.current}:undefined);
+    setStorageFailed(!weeklyToday && dirty && !stored && !mail && !initialProvider);
+  },[weeklyToday,plan,reuse,draft,dirty,choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,clock,reselect,initialProvider]);
+  const [localDay,updateDay]=useState(()=>koreanToday());
+  const today=weeklyToday||localDay;
   useEffect(()=>{
     const refresh=()=>updateDay(koreanToday());
     const timer=setInterval(refresh,30000);
@@ -139,7 +142,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
     resume(mailbox.works?.generation);return mailbox.connect();
   }}:mailbox;
   const stale=staleSelection(mailbox,mail);
-  const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",!names.length&&"대상 기관"].filter(Boolean);
+  const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",weeklyToday&&!clock&&"제출 시각",!names.length&&"대상 기관"].filter(Boolean);
   const ready=!stale&&!past&&!missing.length;
   const hint=missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
     missing[0]==="대상 기관"?"대상 기관을 선택하거나 붙여 넣으세요.":
@@ -177,14 +180,15 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
   }
   async function submit(){
     if(!ready||busy)return;
-    if(deadline<koreanToday()){updateDay(koreanToday());return;}
+    if(!weeklyToday&&deadline<koreanToday()){updateDay(koreanToday());return;}
     if(Array.from(title.trim()).length>200){fail("취합명을 200자 이내로 입력해 주세요.");return;}
     lock(true);fail("");
     const form=new FormData();
     form.set("requestId",plan?.requestId||(requestId.current ||= crypto.randomUUID()));
-    if(!plan&&!reuse)draft.save({choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,requestId:requestId.current});
+    if(!plan&&!reuse)draft.save({choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,clock,requestId:requestId.current});
     form.set("title",title.trim());
     form.set("deadline",deadline);
+    if(weeklyToday)form.set("weekly",JSON.stringify({time:clock}));
     form.set("names",JSON.stringify(names));
     if(Object.keys(addressBook).length)form.set("contacts",JSON.stringify(addressBook));
     if(mail)form.set("mail",JSON.stringify({id:mail.id,recipients}));
@@ -242,7 +246,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
           <MailStart mailbox={startMailbox} busy={busy} label={mail?"요청 메일 변경":"요청 메일 선택"} pick={browse}/>
         </div>
         <fieldset disabled={busy} onChange={()=>{requestId.current="";}}>
-          {storageFailed?<small role="alert">기기에 임시 저장하지 못했습니다. 새로고침하면 작성 내용이 사라집니다.</small>:dirty&&<small className="collection-saving">{mail||initialProvider?"목록에 다녀와도 유지됩니다. 새로고침하면 메일 요청은 초기화됩니다.":manual instanceof File?"임시 저장됨 · 새로고침 후 기기 파일은 다시 선택하세요.":"이 탭에 임시 저장됨"}</small>}
+          {storageFailed?<small role="alert">기기에 임시 저장하지 못했습니다. 새로고침하면 작성 내용이 사라집니다.</small>:dirty&&<small className="collection-saving">{weeklyToday?"이번 창의 목록에서 돌아오면 이어서 작성할 수 있습니다.":mail||initialProvider?"목록에 다녀와도 유지됩니다. 새로고침하면 메일 요청은 초기화됩니다.":manual instanceof File?"임시 저장됨 · 새로고침 후 기기 파일은 다시 선택하세요.":"이 탭에 임시 저장됨"}</small>}
           {reselect&&<small role="status">기기에서 ‘{reselect}’ 파일을 다시 선택하세요.</small>}
           {choice.startsWith("chat:")&&!source&&<small role="status">이전 대화의 첨부가 없습니다. 원본을 다시 선택하세요.</small>}
           {withoutMail&&<div className="collection-plan-note" role="status">
@@ -256,7 +260,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
             {stale?<small role="alert">{stale}</small>:<small>취합을 시작하면 지금까지 온 회신과 이후 회신을 자동으로 확인합니다.</small>}
           </div>}
           {first?<div className="collection-intro">
-            <h3>기관에 보낼 한글 서식을 골라 주세요</h3>
+            <h3>{weeklyToday?"매주 사용할 주간업무보고 서식을 골라 주세요":"기관에 보낼 한글 서식을 골라 주세요"}</h3>
             <p>HWPX 원본은 그대로 두고 기관마다 작성할 사본을 만듭니다.</p>
           </div>:<strong className="source-heading">원본 HWPX</strong>}
           <details><summary>서식 작성 시 유의사항</summary><small>실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요. 서식의 숫자도 그대로 제출하면 집계됩니다. 예시는 행 첫 칸에 ‘예시’ 또는 숫자 앞에 ‘예:’를 표시하세요.</small></details>
@@ -292,6 +296,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
                 holiday&&<small role="status" id="due-hint">{holiday}입니다. 제출 일정을 확인하세요.</small>}
             </div>
           </div>
+          {weeklyToday&&<WeeklyTime deadline={deadline} time={clock} edit={setClock}/>}
           {plan?.deadline&&mail?.deadline&&plan.deadline!==mail.deadline&&deadline===plan.deadline&&
             <div className="collection-plan-note">대화와 메일의 기한이 달라 대화의 날짜를 적용했습니다.
               <button type="button" className="collection-more" onClick={()=>due(mail.deadline)}>메일 기한 {mail.deadline} 적용</button>
@@ -345,7 +350,7 @@ export function Create({client,spaces,read,home,done,busy,lock,mailbox,initialPr
           <small>링크를 아는 사람은 누구나 제출할 수 있습니다. 기관 상세에서 암호 설정·중지가 가능합니다.</small>
           {error?<div role="alert">{error}</div>:<small>{hint}</small>}
         </div>
-        <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":withoutMail?"메일 없이 시작":"취합 시작"}</button>
+        <button className="primary" disabled={!ready||busy}>{busy?names.length+"곳의 작성본과 링크를 만드는 중…":weeklyToday?"주간보고 시작":withoutMail?"메일 없이 시작":"취합 시작"}</button>
       </div>}
     </form>
     {mailPicker&&<MailPicker key={mailPicker==="works"?mailbox.works?.generation:mailPicker} client={client} provider={mailPicker} mailbox={mailbox}

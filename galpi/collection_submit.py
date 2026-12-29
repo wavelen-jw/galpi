@@ -52,6 +52,7 @@ def status(db, target):
 
 
 def admission(db, doc, room) -> dict | None:
+    from .collection_weekly import due_label
     row = db.execute(
         """SELECT t.id,t.name,c.title,c.deadline,c.id AS job FROM hwpx_targets t
            JOIN hwpx_collections c ON c.id=t.collection WHERE t.doc=?""",
@@ -60,7 +61,7 @@ def admission(db, doc, room) -> dict | None:
     if row:
         return dict(
             closed=bool(collection_close.receipt(db, row["job"])),
-            title=row["title"], name=row["name"], deadline=row["deadline"], room=room, **status(db, row["id"])
+            title=row["title"], name=row["name"], deadline=due_label(db, row["job"], row["deadline"]), room=room, **status(db, row["id"])
         )
 
 

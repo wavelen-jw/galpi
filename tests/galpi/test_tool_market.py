@@ -591,11 +591,18 @@ def test_account_skill_modes(four, site):
     assert not find(a, own["key"])["automatic"]
 
 
-def test_agent_membership_is_personal_and_independent_of_skill_modes(four, monkeypatch):
+@pytest.mark.parametrize("key,term,other", [
+    ("collection", "자료취합 에이전트", "weekly-report"),
+    ("weekly-report", "주간 업무보고 에이전트", "collection"),
+])
+def test_agent_membership_is_personal_and_independent_of_skill_modes(four, monkeypatch, key, term, other):
     a, b, _, _ = four
-    view = dict(type="agent", term="자료취합 에이전트", tab="내 도구")
+    view = dict(type="agent", term=term, tab="내 도구")
     agent, = market(a, view=view)["items"]
-    assert agent["id"] == "collection" and agent["installed"] and agent["builtin"]
+    assert agent["id"] == key and agent["installed"] and agent["builtin"]
+    sibling = find(a, other)
+    combine = find(a, "weekly-compilation")
+    assert sibling["installed"] and combine["operation"] == "compile-hwpx"
     market(a, "agentRegistration", agent, status=400, enabled="false")
     market(a, "agentRegistration", find(a, "policy-report"), status=400, enabled=False)
     market(a, "pin", agent, pinned=True)
@@ -608,6 +615,7 @@ def test_agent_membership_is_personal_and_independent_of_skill_modes(four, monke
     market(a, "pin", removed, pinned=True, status=409)
     market(a, "publish", removed, status=403)
     monkeypatch.setenv("GALPI_TOOL_BUNDLES", "1")
-    assert find(a, "collection") == removed
+    assert find(a, key) == removed
+    assert find(a, other) == sibling and find(a, "weekly-compilation") == combine
     market(a, "agentRegistration", removed, enabled=True)
-    assert find(a, "collection") == agent
+    assert find(a, key) == agent

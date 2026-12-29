@@ -117,11 +117,19 @@ def receive(store, user, job, item, name, data, origin, *, guard=None):
                WHERE t.collection=? AND t.id=?""",
             (job, item["target"]),
         ).fetchone()
-        prior = same(db, item["target"], sha) if target else None
+        # A request can become weekly while the mailbox scan is in progress.
+        # Check at registration, before even attributing an identical file to this round.
+        uncertain_week = not item["threaded"] and db.execute(
+            "SELECT 1 FROM weekly_rounds WHERE job=?", (job,)
+        ).fetchone()
+        prior = same(db, item["target"], sha) if target and not uncertain_week else None
         # Multiple message identifiers can attest to the same immutable file.
         if prior:
             raise Duplicate(prior)
-        reason = decision(db, item, target, item["stamp"], issues=issues) if target else item["reason"]
+        if uncertain_week:
+            reason = item["reason"] or "주간 요청과의 회신 관계가 불분명합니다. 해당 주의 자료인지 확인하세요."
+        else:
+            reason = decision(db, item, target, item["stamp"], issues=issues) if target else item["reason"]
         submission = None
         if not reason:
             submission = register(

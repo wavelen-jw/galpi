@@ -176,6 +176,32 @@ def test_restart_and_uid_reuse_do_not_skip_or_double_count(manager, inbox):
     assert manager.post(path + "/check").json()["mail"]["error"]
 
 
+def test_imap_weekly_attachment_needs_the_right_round(manager, inbox, monkeypatch):
+    from galpi import collection, collection_weekly
+
+    monkeypatch.setattr(collection_weekly, "today", collection.today)
+    lab, _, path, _ = inbox
+    job = path.split("/")[-1]
+    weekly = JOBS.removesuffix("/collections") + "/weekly"
+    assert manager.post(weekly, json=dict(job=job, time="16:00")).is_success
+    # Even a reply chained to the original request cannot override a different number.
+    lab.append("inbox", reply("foreign", table(2, "다음 주"), subject=SUBJECT + " [취합-abcdef0123456789]"))
+    unlinked = reply("ambiguous", table(2, "주차 미상"))
+    del unlinked["In-Reply-To"]
+    lab.append("inbox", unlinked)
+    board = manager.post(path + "/check").json()
+    assert not board["applied"] and board["mail"]["ignored"] == 1
+    candidate, = board["candidates"]
+    assert "해당 주" in candidate["reason"]
+
+    original = table(2, "교육 20명")
+    lab.append("inbox", reply("first", original, hours=4))
+    current = manager.post(path + "/check").json()
+    assert current["applied"] == 1
+    source = next(h["source"] for h in current["targets"][0]["history"] if h["state"] == "applied")
+    assert manager.get(path + "/files/" + source + "/download").content == original
+
+
 @pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="requires disposable PostgreSQL")
 def test_upgrade_existing_postgres_with_active_phase_one_collection():
     from galpi.pg_primary import SCHEMA_FILE

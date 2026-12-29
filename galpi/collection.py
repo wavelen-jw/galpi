@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
+from . import collection_weekly
 from . import collection_close as closing
 from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
 from . import collection_roster, collection_compile, collection_review, collection_report
@@ -130,7 +131,7 @@ class Existing(Exception):
     """Roll back the duplicate ingest, retaining the first request's identity."""
 
 
-def create(store, user, start, filename, data, spec=None, source=None):
+def create(store, user, start, filename, data, spec=None, source=None, *, weekly=None, on_reserved=None):
     if not data or not valid_empty_hwpx(data):
         raise HTTPException(422, "collection_template")
     job = uid("C")
@@ -143,12 +144,16 @@ def create(store, user, start, filename, data, spec=None, source=None):
         for key, addresses in start.contacts.items():
             require(key in names and all(collection_roster.EMAIL.fullmatch(a) and "\0" not in a for a in addresses), 422)
         fields.append(start.contacts)
+    if weekly:
+        fields.append({"weekly": weekly.time})
     fingerprint = digest(dump(fields + ([spec] if spec else [])).encode())
+    # Internal reservations have a namespace unavailable to form request IDs.
+    request_id = "scheduled:" + start.requestId if on_reserved else start.requestId
 
     def reserve(db, sid, status):
         prior = db.execute(
             "SELECT id,fingerprint FROM hwpx_collections WHERE manager=? AND request_id=?",
-            (user, start.requestId),
+            (user, request_id),
         ).fetchone()
         if prior:
             require(prior["fingerprint"] == fingerprint, 409)
@@ -159,7 +164,7 @@ def create(store, user, start, filename, data, spec=None, source=None):
         db.execute(
             """INSERT INTO hwpx_collections(id,manager,title,deadline,template,request_id,fingerprint)
                VALUES(?,?,?,?,?,?,?)""",
-            (job, user, start.title, deadline, sid, start.requestId, fingerprint),
+            (job, user, start.title, deadline, sid, request_id, fingerprint),
         )
         # The immutable template has its own ID. Preserve the precise selected
         # workspace edition, never infer provenance from names or equal bytes.
@@ -173,6 +178,10 @@ def create(store, user, start, filename, data, spec=None, source=None):
             db.execute("INSERT INTO collection_contacts(job,contacts) VALUES(?,?)", (job, dump(start.contacts)))
         if spec:
             collection_receipts.connect(db,job,spec)
+        if weekly:
+            collection_weekly.register(db, user, job, weekly.time)
+        if on_reserved:
+            on_reserved(db, job)
 
     try:
         ingest(store, "@collection-" + job, filename, data, reserve_version=reserve,
@@ -181,6 +190,11 @@ def create(store, user, start, filename, data, spec=None, source=None):
         job = prior.args[0]
     except ValueError as exc:
         raise HTTPException(422, "collection_template") from exc
+    provision_pending(store, user, job, recurring=bool(weekly or on_reserved))
+    return job
+
+
+def provision_pending(store, user, job, *, recurring):
     with store.db() as db:
         pending = db.execute(
             "SELECT id FROM hwpx_targets WHERE collection=? AND doc IS NULL ORDER BY ordinal", (job,)
@@ -192,7 +206,8 @@ def create(store, user, start, filename, data, spec=None, source=None):
             # A failed target remains unassigned. Never expose link data or
             # discard the links already handed out for successful targets.
             log.warning("Collection target %s not provisioned (%s)", target, type(exc).__name__)
-    return job
+    if recurring:
+        collection_weekly.prepared(store, job)
 
 
 async def changed(panel, row, submitted, watch=False):
@@ -303,6 +318,7 @@ async def dashboard(store, panel, user, job, *, brief=None):
             baseline = next((r for r in report["confirmed"]
                              if report["status"] != "ready" or not report["current"]
                              or r["source"] != report["current"]["source"]), None)
+        weekly = collection_weekly.info(db, job)
         closed=closing.receipt(db,job)
         sent=db.execute("SELECT count(*) FROM collection_dispatch WHERE job=? AND kind='request' AND state='accepted'",(job,)).fetchone()[0]
     by_id = {h["id"]:h for entries in history.values() for h in entries}
@@ -336,6 +352,8 @@ async def dashboard(store, panel, user, job, *, brief=None):
     board = dict(id=job, closed=closed, sent=sent, title=item["title"], deadline=item["deadline"], total=len(rows),
                 applied=sum(bool(r["applied"]) for r in rows), targets=targets,compilation=compilation,report=report,
                 delayed=sum(value is None for value,_ in changes),mail=mail,candidates=candidates)
+    if weekly:
+        board["weekly"] = weekly
     if brief:
         result = chat_brief(board, baseline, checked)
         if brief == "yesterday":
@@ -349,6 +367,7 @@ def install(app, routes, user_auth):
     from . import collection_dispatch, collection_directory
     collection_directory.install(app, routes, user_auth)
     collection_dispatch.install(app, routes, user_auth)
+    collection_weekly.install(app, routes, user_auth)
 
     store = app.state.store
     collection_mail.install(app,routes,user_auth)
@@ -398,8 +417,10 @@ def install(app, routes, user_auth):
         require(getattr(panel(), "panel", None), 503)
         length = request.headers.get("content-length", "")
         require(length.isdecimal() and len(length) < 12 and int(length) <= MAX_UPLOAD + 2**20, 413)
-        async with request.form(max_files=1, max_fields=8) as form:
+        async with request.form(max_files=1, max_fields=9) as form:
             try:
+                weekly = (collection_weekly.Options.model_validate_json(str(form["weekly"]))
+                          if "weekly" in form else None)
                 fields = Start.model_validate({
                     "contacts": json.loads(str(form.get("contacts", "{}"))),
                     "requestId": form.get("requestId"), "title": str(form.get("title", "")).strip(),
@@ -447,7 +468,7 @@ def install(app, routes, user_auth):
                 data = await asyncio.to_thread(teams.original, store, row)
             require(len(data) <= MAX_UPLOAD, 413)
             require(name.lower().endswith(".hwpx"), 422)
-            job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None)
+            job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None, weekly=weekly)
         return await dashboard(store, panel(), user, job)
 
     @routes.get("/teams/collections/{job}")

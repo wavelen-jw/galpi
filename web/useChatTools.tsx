@@ -28,7 +28,7 @@ type Options = {
   upload: (file:File)=>void;
   removedSkill: ()=>void;
   openLibrary: ()=>void;
-  openCollections?: ()=>void;
+  openCollections?: Market["collections"];
 };
 
 // A plugin can follow a new conversation when opening a document. Connector
@@ -148,9 +148,9 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   const dialogs=<>
     {marketOpen&&account&&<ToolMarket account={account} workspace={workspace} model={model} skills={canPickSkill}
       skillQuery={market.skillQuery}
-      collections={openCollections&&!blocked?()=>{
+      collections={openCollections&&!blocked?agent=>{
         if(current()!==scope)return;
-        leaveMarket();openCollections();
+        leaveMarket();openCollections(agent);
       }:undefined}
       entry={demo?.toolBundles?market.entry:undefined} close={()=>setMarket(undefined)} onAction={performTool} start={(question,bundle)=>{
         if(current()!==scope)return;

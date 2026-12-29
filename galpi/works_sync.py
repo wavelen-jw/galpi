@@ -1,7 +1,5 @@
 """Connect structured Mail API messages to the existing HWPX receipt ledger."""
 
-import re
-
 from fastapi import HTTPException
 
 from . import collection_messages as messages, collection_receipts as receipts
@@ -152,13 +150,7 @@ def request_copy(api, request, message, file, data):
 def collect(store, session, user, job, lease, spec, api, request, row):
     number = row["mail_id"]
     msg = api.detail(number, sent=False)
-    markers = re.findall(r"\[(취합-[0-9a-f]{16})\]", msg["title"])
-    if markers and spec.get("dispatch") and set(markers) != {spec["dispatch"]}:
-        return False
-    linked = bool(spec.get("dispatch") and spec["dispatch"] in markers)
-    header = api.header(msg, spec, linked or bool(row["threaded"]))
-    if header and spec.get("dispatch") and not linked and not header["reason"]:
-        header["reason"] = "요청 번호가 없는 회신입니다. 이번 취합 자료인지 확인하세요."
+    header = api.header(msg, spec, bool(row["threaded"]))
     if not header or not msg["files"]:
         return False
     failure = None

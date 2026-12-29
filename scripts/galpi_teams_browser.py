@@ -30,7 +30,8 @@ OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
-WORKS = REPORT or REVIEW or AGENT or "--collection-works" in sys.argv
+WEEKLY = "--collection-weekly" in sys.argv
+WORKS = REPORT or REVIEW or AGENT or WEEKLY or "--collection-works" in sys.argv
 if WORKS:
     from galpi_test_works import WorksLab
 if WORKS or "--collection-mail" in sys.argv:
@@ -221,33 +222,66 @@ process.exit(0);""")
             _workspace_ready(proc, b"resumed\n")
 
         site.restart = restart
-        server = uvicorn.Server(
-            uvicorn.Config(
-                wrap(site) if wrap else site,
-                host="127.0.0.1",
-                port=port,
-                access_log=False,
-                log_level="warning",
-                ssl_keyfile="k.pem",
-                ssl_certfile="c.pem",
-                lifespan="on" if WORKS or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
-                ws="websockets-sansio",
+        if WEEKLY:
+            from galpi import collection_weekly
+            collection_weekly.POLL_SECONDS = 1
+
+        def launch(site):
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    wrap(site) if wrap else site,
+                    host="127.0.0.1",
+                    port=port,
+                    access_log=False,
+                    log_level="warning",
+                    ssl_keyfile="k.pem",
+                    ssl_certfile="c.pem",
+                    lifespan="on" if WORKS or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
+                    ws="websockets-sansio",
+                )
             )
-        )
-        thr = threading.Thread(
-            target=server.run, kwargs={"sockets": [sock]}, daemon=True
-        )
-        thr.start()
-        for _ in range(100):
-            if server.started:
-                break
-            time.sleep(0.04)
-        assert server.started
+            thr = threading.Thread(
+                target=server.run, kwargs={"sockets": [sock.dup()]}, daemon=True
+            )
+            thr.start()
+            for _ in range(100):
+                if server.started:
+                    break
+                time.sleep(0.04)
+            assert server.started
+            return server, thr
+
+        def restart_web(while_offline):
+            nonlocal server, thr
+            server.should_exit = True
+            thr.join(20)
+            assert not thr.is_alive()
+            while_offline()
+            # Follow the initial boot order. Preview configuration belongs
+            # to the guest app only, never to the member store.
+            preview = os.environ.pop("CHATNEXT_PREVIEW_EXAMPLES")
+            try:
+                member_app = private(tmp / "work", one, two)
+            finally:
+                os.environ["CHATNEXT_PREVIEW_EXAMPLES"] = preview
+            reopened = Site.members(
+                api.create_app(tmp / "guest", Recorder()),
+                member_app,
+                ConversationArchive(data, auth),
+            )
+            reopened.works_lab = lab
+            server, thr = launch(reopened)
+            return reopened
+
+        server, thr = launch(site)
+        if WEEKLY:
+            site.restart_web = restart_web
         try:
             yield kit, host, codes["invite"], site
         finally:
             server.should_exit = True
             thr.join(6)
+            sock.close()
     finally:
         failure = sys.exception()
         try:
@@ -348,6 +382,12 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if WEEKLY:
+        from galpi_weekly_browser import verify_weekly
+
+        verify_weekly(browser, host, code, site, OUT)
         return
 
     if AGENT:

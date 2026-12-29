@@ -21,6 +21,15 @@ from .backend.store import digest, now, uid
 from .storage import checksum
 
 TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS weekly_series(
+ id TEXT PRIMARY KEY, manager TEXT NOT NULL, base_job TEXT NOT NULL, title TEXT NOT NULL,
+ weekday INTEGER NOT NULL, clock TEXT NOT NULL, next_week TEXT NOT NULL, once_due TEXT, once_clock TEXT,
+ paused INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1, problem TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS weekly_due ON weekly_series(paused,next_week);
+CREATE INDEX IF NOT EXISTS weekly_owner ON weekly_series(manager);
+CREATE TABLE IF NOT EXISTS weekly_rounds(
+ series TEXT NOT NULL, week TEXT NOT NULL, job TEXT UNIQUE, state TEXT NOT NULL,
+ deadline TEXT NOT NULL, clock TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(series,week));
 CREATE TABLE IF NOT EXISTS collection_closures(job TEXT PRIMARY KEY, closed INTEGER NOT NULL, receipt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_dispatch(
  job TEXT NOT NULL, destination TEXT NOT NULL, kind TEXT NOT NULL, attempt TEXT UNIQUE NOT NULL,

@@ -32,7 +32,7 @@ type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin">&{permissions?:string[]};
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
   entry?:{bundle:string;plugin?:string};
-  skillQuery?:string;collections?:()=>void;
+  skillQuery?:string;collections?:(agent:"collection"|"weekly-report")=>void;
   start:(question:string,bundle:string)=>void;
   onAction:(action:Action,kind:Kind,item?:ToolActionItem)=>void};
 type Origin="list"|"manage"|"notifications";
@@ -188,10 +188,11 @@ function Report({item,busy,submit}:Omit<FormProps,"catalog">){
 }
 
 function Detail({collections,account,item,continued,catalog,open,act,skills,busy,submit,showMember,start}:Omit<FormProps,"catalog"|"item">&{
-  collections?:()=>void;account:string;
+  collections?:Props["collections"];account:string;
   start:(question:string)=>void;showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
 }){
   const {kind}=item;
+  const agent=item.id==="collection"||item.id==="weekly-report"?item.id:undefined;
   const manage=kind!=="bundle"&&(kind==="connector"?catalog.admin:kind==="plugin"||(skills&&!item.builtin));
   const usable=item.available&&(kind!=="skill"||skills);
   const canPublish=item.owned&&!item.builtin&&kind!=="connector";
@@ -216,10 +217,12 @@ function Detail({collections,account,item,continued,catalog,open,act,skills,busy
           onClick={()=>submit({action:"market.agentRegistration",enabled:!item.installed})}>
           {item.installed?"내 도구에서 제거":"내 도구에 등록"}
         </button>
-        {item.installed&&item.id==="collection"&&<button className="primary" disabled={busy||!collections}
-          onClick={collections}>자료 취합 열기</button>}
+        {item.installed&&agent&&<button className="primary" disabled={busy||!collections}
+          onClick={()=>collections?.(agent)}>{item.name} 열기</button>}
       </div>
-      <small>내 도구에서 제거해도 진행 중인 요청과 제출 자료는 왼쪽 자료 취합 메뉴에서 확인할 수 있습니다.</small>
+      <small>{agent==="weekly-report"
+        ?"내 도구에서 제거해도 매주 새 회차가 준비됩니다. 반복을 멈추려면 주간업무보고에서 중지하세요."
+        :"내 도구에서 제거해도 진행 중인 요청과 제출 자료는 왼쪽 자료 취합 메뉴에서 확인할 수 있습니다."}</small>
     </>}
     <ReviewStatus item={item}/>
     {kind==="bundle"&&<>

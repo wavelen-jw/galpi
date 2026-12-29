@@ -279,7 +279,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState(false);
   const collectionDraft=useMemo(()=>({file:collectionDrafts(demo?.workspace),mail:collectionDrafts()}),[demo?.workspace]);
-  const [collections,showCollections]=useState<boolean|CollectionEntry>(false);
+  const [collections,showCollections]=useState<boolean|"weekly"|CollectionEntry>(false);
   const [teamView,setTeamView]=useState<boolean|Doc>(false);
   const [sharedVersion, setSharedVersion] = useState(()=>hosted ? teamLocation() : undefined);
   const [dropping, setDropping] = useState(false);
@@ -1027,7 +1027,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   const tools=useChatTools({
     demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,canPickSkill,blocked,store:draftStore,bundleChat,
-    input,setInput:I,fail:E,work,openCollections,
+    input,setInput:I,fail:E,work,openCollections:directory?agent=>{
+      setMobileOpen(false);showSettings(null);showCollections(agent==="weekly-report"?"weekly":true);
+    }:undefined,
     removedSkill:()=>{work.restoreWriting(undefined);setLostSkill(true);},
     start:(question,bundle)=>void startChat(undefined,undefined,false,{question,bundle}),
     upload:file=>void navigate(()=>uploadBatch([file])),
@@ -2659,7 +2661,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         showCollections(false);
         await work.openWorkspace({id,name:file.name,openDirect:true},undefined,"");
       }:undefined}
-      composer={collections===true?{text:input,files:attachedForms}:collections}
+      weekly={collections==="weekly"} composer={collections===true||collections==="weekly"?{text:input,files:attachedForms}:collections}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}

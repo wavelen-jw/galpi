@@ -145,6 +145,8 @@ def scan(store, user, job):
         )
     error = ""
     spec = json.loads(row["spec"])
+    # A linked sent message can coexist with reminders sent from this board.
+    spec["job_reference"] = messages.reference(job)
     try:
         if spec.get("provider") == "works":
             error = works_sync.reconcile(store, user, job, spec, lease)
