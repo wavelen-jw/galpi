@@ -789,6 +789,31 @@ def model_passage(row, *, legacy_tables=None, preview=None, rich=True):
     return b
 
 
+# The transcript export separates the speaker from the utterance by two
+# spaces. Keep raw passages independently citable, even in sampled windows.
+_CLOCK = r"[0-9]{2,}:[0-5][0-9]:[0-5][0-9](?:[.,][0-9]{3})?"
+_SPEECH = re.compile(rf"^\[{_CLOCK}\s*[-–—]\s*{_CLOCK}\][ \t]+"
+                     r"(?P<speaker>\S(?:[^\t\r\n]{0,78}?\S)?)(?: {2,}|\t+)\S")
+
+
+def _speech_lines(rows):
+    group = previous = None
+    for row in rows:
+        loc = re.fullmatch(r"line ([0-9]+)", row["loc"])
+        if not loc:
+            group = previous = None
+            continue
+        number = int(loc[1])
+        text = row["body"]
+        if match := _SPEECH.match(text):
+            group = {"speaker": match["speaker"], "start_line": number}
+        elif previous is None or number != previous + 1 or text.startswith("["):
+            group = None
+        if group:
+            row["utterance"] = group
+        previous = number
+
+
 def _text_spacing(raw, rows):
     """Whitespace between rendered lines, including blank lines and the final newline."""
     pos, gaps = 0, {}
@@ -845,6 +870,8 @@ def _attachment(store, db, owner, s, original, text_budget, model_view, select):
             from galpi.editions import family, signals
             info.update(signals(family(db, owner, sid, approved=True),sid))
     passages = excerpt(db, sid, 1, count, model_view=model_view)
+    if ext == '.txt':
+        _speech_lines(passages)
     # n and ref resolve to the immutable original location; table spans still matter.
     rows = []
     length = 0
