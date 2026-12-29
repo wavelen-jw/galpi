@@ -22,8 +22,12 @@ class Counted(Recorder):
         seq, = set(re.findall(r"load (\d+)", json.dumps(inputs)))
         with self.counts.get_lock():
             self.counts[int(seq)] += 1
-        async for item in super().stream(inputs, *args):
-            yield item
+        async for event, data in super().stream(inputs, *args):
+            if event == "response":
+                # The ordinal lets the final check catch a dropped report
+                # replaced by a duplicate even when the call count matches.
+                data = dict(data, usage=dict(input_tokens=11+int(seq), output_tokens=3))
+            yield event, data
 
 
 def disrupt(app, flags, index):
@@ -123,7 +127,13 @@ class BrowserLoad:
         with account.app.db() as db:
             for table in ("chats","turns"):
                 assert db.execute(f"SELECT count(*) FROM {table} WHERE owner=?", (self.owner,)).fetchone()[0]==n
-            usage = db.execute("SELECT sum(calls) FROM galpi_model_usage WHERE account_id=?",
-                               (self.owner.removeprefix("@account-"),)).fetchone()[0]
-        print("reopened",n,"chats and turns",n,"provider calls",sum(self.counts[:]),"monthly usage",usage,flush=True)
-        assert self.counts[1:n+1]==[1]*n and sum(self.counts[:])==n==usage
+            usage = db.execute("""SELECT sum(calls),sum(input_tokens),sum(output_tokens),
+                                  sum(total_tokens),sum(missing_usage)
+                                  FROM galpi_model_usage WHERE account_id=?""",
+                               (self.owner.removeprefix("@account-"),)).fetchone()
+            assert not db.execute("SELECT 1 FROM settings WHERE name LIKE 'usage.attempt.%'").fetchone()
+        print("reopened",n,"chats and turns",n,"provider calls",sum(self.counts[:]),
+              "monthly calls/input/output/total/unreported",list(map(int,usage)),flush=True)
+        assert self.counts[1:n+1]==[1]*n and sum(self.counts[:])==n
+        inputs = 11*n + n*(n+1)//2
+        assert tuple(usage) == (n, inputs, 3*n, inputs+3*n, 0)

@@ -62,7 +62,8 @@ class MemberModel(Recorder):
         yield "delta", text
         if self.stage == 1:
             await asyncio.sleep(90)  # interrupt after durable text
-        yield "response", dict(status="completed", output=[dict(type="message", role="assistant",
+        usage = dict(input_tokens=member+1, output_tokens=self.stage+1)
+        yield "response", dict(status="completed", usage=usage, output=[dict(type="message", role="assistant",
                                content=[dict(type="output_text", text=text, annotations=[])])])
 
 
@@ -357,9 +358,22 @@ def run(stack, browser, host, account, state, replace):
         assert len(m.downloads)==1
         assert all(f"actor{other.number} " not in m.tab.locator(".transcript").inner_text()
                    for other in members if other != m)
+    def settled():
+        with account.app.db() as db:
+            return not db.execute("SELECT 1 FROM settings WHERE name LIKE 'usage.attempt.%'").fetchone()
+
+    wait(settled)
     with account.app.db() as db:
         assert not db.execute("SELECT 1 FROM run_leases").fetchone()
         assert db.execute("SELECT count(*) FROM settings WHERE name LIKE 'first.send.%'").fetchone()[0] == 2*count
+        usage = {account_id: tuple(map(int, totals)) for account_id, *totals in db.execute("""
+            SELECT account_id, sum(calls), sum(total_tokens), sum(missing_usage)
+            FROM galpi_model_usage GROUP BY account_id""")}
+    # All second answers were interrupted before a usage report. Only members
+    # with permission made a third call, with a distinct measured token total.
+    assert usage == {m.workspace: (2+(m!=blocked), m.number+2+(m.number+4 if m!=blocked else 0), 1)
+                     for m in members}
+    print("PASS member totals (calls, tokens, unreported)", [usage[m.workspace] for m in members], flush=True)
     assert calls[:] == [1]*(3*count-1)+[0]
     print("PASS members",count,"cross-account 404s",denied,"chats",2*count,"turns",3*count-1,
           "provider calls",calls[:],"revoked source and resume denied",flush=True)

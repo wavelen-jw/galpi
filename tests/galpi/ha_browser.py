@@ -33,7 +33,7 @@ PARTS = [" ".join(f"항목{i:03d}" for i in range(n, n+24)) for n in (1,25,49)]
 PARTS = [PARTS[0]+" [S", "2] "+PARTS[1]+" [S4] ", PARTS[2]+" [S6]"]
 
 
-def serve(port, index, calls, ready, delivery=None, soak=None, members=None, outage=None):
+def serve(port, index, calls, ready, delivery=None, soak=None, members=None, outage=None, storage=None):
     class Model(Recorder):
         async def stream(self, inputs, *args):
             if delivery is not None:
@@ -52,7 +52,12 @@ def serve(port, index, calls, ready, delivery=None, soak=None, members=None, out
             yield "response", dict(status="completed", output=[dict(type="message", role="assistant",
                                   content=[dict(type="output_text", text=text, annotations=[])])])
 
-    if outage:
+    if storage:
+        from tests.galpi.ha_storage import StorageModel, disrupt
+        os.environ["GALPI_ONEDIT_HOST_ORIGIN"] = f"https://127.0.0.1:{port}"
+        app = server(StorageModel(storage), StorageModel(storage))
+        target = disrupt(app, storage, index)
+    elif outage:
         from tests.galpi.ha_outage import OutageModel, disrupt
         os.environ["GALPI_ONEDIT_HOST_ORIGIN"] = f"https://127.0.0.1:{port}"
         app = server(OutageModel(outage), OutageModel(outage))
@@ -176,6 +181,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--members", type=int, metavar="N", help="concurrent members (at least 3)")
     mode.add_argument("--outage", type=int, choices=(30, 60, 180), help="seconds without a writable DB")
+    mode.add_argument("--storage", nargs="?", const="deferred", choices=("deferred", "checkout"),
+                      help="attachment outage and web process death during usage accounting")
     mode.add_argument("--delivery", action="store_true")
     mode.add_argument("--browser-load", action="store_true")
     args = parser.parse_args()
@@ -184,7 +191,7 @@ def main():
         parser.error("--members needs at least three members")
     if seconds < 0 or (args.browser_load and seconds < 45):
         parser.error("invalid load duration (browser load requires at least 45 seconds)")
-    if seconds and (args.members or args.delivery or args.outage):
+    if seconds and (args.members or args.delivery or args.outage or args.storage):
         parser.error("duration only applies to load tests")
 
     root = isolated_host()
@@ -229,9 +236,14 @@ def main():
             from tests.galpi.ha_outage import setup
             outage = setup(ctx)
 
+        storage = None
+        if args.storage:
+            from tests.galpi.ha_storage import setup
+            storage = setup(ctx, args.storage)
+
         def launch(index, listen=port):
             ready = ctx.Event()
-            proc = ctx.Process(target=serve, args=(listen, index, calls, ready, delivery, soak, members, outage))
+            proc = ctx.Process(target=serve, args=(listen, index, calls, ready, delivery, soak, members, outage, storage))
             proc.start()
             stack.callback(kill, proc)
             assert ready.wait(20), "web startup"
@@ -253,6 +265,10 @@ def main():
                 control(replica, "promote")
             proc = launch(index)
 
+        if storage:
+            from tests.galpi.ha_storage import run
+            run(stack, browser, host, c, storage, writer, replica, launch, proc, kill)
+            return
         if outage:
             from tests.galpi.ha_outage import run
             run(stack, browser, host, c, outage, args.outage, writer, replica, launch, lambda: kill(proc))
