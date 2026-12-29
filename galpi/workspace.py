@@ -5,7 +5,7 @@ turn.workspace. Cross-work discovery requires both a specific owner opt-in
 and history enabled on an otherwise unscoped request to the home model.
 """
 import json
-from . import shared as accounts, editions, edition_review, edition_pages
+from . import shared as accounts, editions, edition_review, edition_pages, memory_import
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -478,6 +478,12 @@ def install(app):
         with store.db() as db:
             db.execute("BEGIN")
             return edition_review.suggestions(db,o,request.ids)
+
+    @routes.post("/memories/import")
+    def import_memories(batch: memory_import.Import, o: Annotated[str, authenticated]):
+        if not isinstance(o, accounts.Member):
+            raise HTTPException(404)
+        return memory_import.save(store, o, batch)
 
     @routes.put("/account/auto-memory")
     def automatic(control: Automatic, o: Annotated[str, authenticated]):

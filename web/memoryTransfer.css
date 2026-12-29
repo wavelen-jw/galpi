@@ -1,0 +1,49 @@
+.memory-heading,.memory-actions {flex-wrap:wrap}
+.memory-actions {display:flex;gap:6px}
+.panel.memory-transfer {width:min(560px,94vw)}
+.memory-transfer .panel-body {padding-bottom:18px}
+.memory-transfer .panel-body h3 {
+  display:flex;align-items:center;gap:9px;font-size:15px;margin:0 0 7px;
+}
+.memory-transfer .panel-body h3:not(:first-child) {margin-top:24px}
+.memory-transfer h3 span {
+  display:grid;place-items:center;width:24px;height:24px;border-radius:50%;
+  background:var(--tint);color:var(--strong);font-size:13px;
+}
+.memory-transfer .panel-body p {font-size:13px;margin:7px 0 12px;line-height:1.65}
+.memory-transfer .panel-body p:last-child {margin-bottom:0}
+.memory-transfer .copy-prompt {color:var(--strong);border-color:var(--line);background:var(--tint)}
+.memory-transfer [role=status] {font-size:13px;color:var(--strong);margin-left:10px}
+.memory-transfer textarea,.memory-transfer select {
+  border:1px solid var(--border);background:var(--canvas);border-radius:10px;
+  padding:10px 12px;line-height:1.6;color:var(--body);
+}
+.memory-transfer textarea[readonly] {background:var(--well);font-size:13px}
+.memory-transfer details {margin-top:9px;color:var(--sub);font-size:13px}
+.memory-transfer details[open] summary {margin-bottom:7px}
+.memory-transfer summary {width:fit-content}
+.memory-transfer blockquote {white-space:pre-wrap;border-left:2px solid var(--border);margin:0;padding-left:10px}
+.memory-transfer footer,.transfer-toolbar,.transfer-toolbar label {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.memory-transfer footer {
+  justify-content:flex-end;padding:14px 22px;border-top:1px solid var(--line);
+}
+.transfer-back {margin-right:auto;color:var(--sub);font-size:13px}
+.memory-transfer [role=alert] {padding:10px 22px;background:var(--bad-bg)}
+.transfer-toolbar {justify-content:space-between;font-weight:600}
+.transfer-toolbar select {padding:5px 8px;font-weight:400}
+.transfer-toolbar button {color:var(--strong);font-size:13px}
+.transfer-note {padding:10px 12px;border-radius:10px;background:var(--tint)}
+.memory-transfer section {margin-top:19px;border-top:1px solid var(--line);padding-top:16px}
+.transfer-row {display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;margin-top:11px}
+.transfer-row input[type=checkbox] {margin-top:12px}
+.transfer-row textarea {padding:7px 10px;min-height:40px;field-sizing:content}
+.transfer-row textarea:focus,.transfer-row:has(:checked) textarea {border-color:var(--brand)}
+.transfer-row details {margin-top:4px}
+@media(max-width:560px) {
+  .memory-transfer textarea,.memory-transfer select {font-size:16px}
+  .memory-transfer footer {padding:12px 14px}
+  .memory-transfer footer button {padding-inline:9px}
+  .memories .memory-heading .secondary {padding:5px 8px}
+}

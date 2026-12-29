@@ -15,7 +15,7 @@ from galpi.backend.materials import record_order
 from galpi.backend.runtime import limits, schema
 from galpi.backend.store import dump, now, uid
 
-from . import recurrence
+from . import memory_import, recurrence
 
 
 KINDS = ("preference", "method", "fact", "experience")
@@ -354,7 +354,7 @@ def retire(db, owner, memory):
     db.execute("DELETE FROM memories WHERE owner=? AND id=?", (owner,key))
     # Independent manual records have immutable IDs. Only runs that actually
     # used this version must stop. Withheld history still needs full invalidation.
-    if source == "사용자 직접 입력" and not withheld:
+    if (source == "사용자 직접 입력" or (source or "").startswith(memory_import.ORIGIN)) and not withheld:
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("galpi.manual."+owner, uid()))
     else:
         changed(db, owner)

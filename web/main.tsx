@@ -35,6 +35,7 @@ import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
 import { DocumentDivider } from "./DocumentDivider";
+import { MemoryTransfer } from "./MemoryTransfer";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
@@ -294,6 +295,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [memoryBody,MB]=useState("");
   const [memoryQuery,filterMemory]=useState("");
   const [memoryType,classifyMemory]=useState("");
+  const [importingMemory,showMemoryImport]=useState(false);
+  const [importNotice,reportImport]=useState("");
   const [rewrite,setRewrite]=useState<{id:string;text:string;context:DraftContext}>();
   useEffect(()=>setRewrite(undefined),[chat?.id]);
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
@@ -336,7 +339,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const noteTask=useRef<(NoteTask & {space:string})|undefined>(undefined);
   const [noteReview,setNoteReview]=useState<{turn:string;revision:string}>();
   const [workspace, setWorkspace] = useState("");
-  function resetMemory(){setEditingMemory(null);MB("");}
+  function resetMemory(){setEditingMemory(null);MB("");showMemoryImport(false);reportImport("");}
   const stick = useRef(true);
   const sidebarButton = useRef<HTMLButtonElement>(null);
   const [hubKey,reopenHub]=useState(0);
@@ -2745,9 +2748,15 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             <small className="policy-note"><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a> · <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a></small>
           </>}
           <div className="memory-heading"><h3>저장한 기억</h3>
-            {!editingMemory&&<button className="secondary" disabled={blocked} id="memory-new" onClick={()=>{MB("");setEditingMemory("new");}}>
-              <Icon name="plus" size={15}/>선호 추가</button>}
+            {!editingMemory&&<div className="memory-actions">
+              {common&&!threadOnly&&<button className="secondary" disabled={blocked} onClick={()=>{
+                reportImport("");memoryIssue("");showMemoryImport(true);
+              }}><Icon name="download" size={15}/>기억 가져오기</button>}
+              <button className="secondary" disabled={blocked} id="memory-new" onClick={()=>{MB("");setEditingMemory("new");}}>
+                <Icon name="plus" size={15}/>선호 추가</button>
+            </div>}
           </div>
+          {importNotice&&!editingMemory&&<p role="status" className="transfer-note">{importNotice}</p>}
           {editingMemory?<form className="preference-form" onSubmit={e=>{
             e.preventDefault();
             const prior=editingMemory==="new"?null:editingMemory;
@@ -2784,6 +2793,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           </div>}
           {filteredMemories.map(m=><div key={m.id} className="data-row">
             <small className="memory-origin">{memoryKind[m.kind]} · {memoryScope(m,me.workspaces)}
+              {m.source?.startsWith("가져온 기억 · ")&&" · "+m.source}
               {m.dailyModel?" · 매일 기억 정리 · "+(info(m.dailyModel)?.name||m.dailyModel):!!m.basis?.length && " · 반복 요청으로 자동 저장"}
               {m.updated ? " · "+new Date(m.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"}):""}
               {!m.confirmed?" · 확인 대기":!m.active?" · 사용 중지":""}</small>
@@ -2812,6 +2822,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </section>}
       </div>
     </Modal>}
+    {settings==="memories"&&me&&common&&!threadOnly&&importingMemory&&<MemoryTransfer
+      key={demo.workspace} enabled={!!me.personalize} close={()=>showMemoryImport(false)}
+      memories={mem.filter((m):m is Memory=>m.kind!=="decision")}
+      save={async batch=>{
+        const {added,skipped}=await req("/memories/import","POST",batch);
+        const latest=await req("/memories").catch(()=>null);
+        if(latest) setMem(latest);
+        filterMemory("");classifyMemory("");showMemoryImport(false);
+        reportImport(`기억 ${added}개를 저장했습니다.`+(skipped?` 중복 ${skipped}개는 건너뛰었습니다.`:"")+
+          (latest?"":" 목록을 다시 확인하려면 개인화를 닫았다가 열어 주세요."));
+      }}/>}
     {evidence && <Modal title={markdownView?"답변 원문(Markdown)":"출처 원문"} closeLabel={markdownView?"답변 원문 닫기":"원문 닫기"} close={() => EV("")} variant="evidence">
       <div className="panel-body">
         {retrySource&&<button disabled={readingSource} className="secondary" onClick={()=>void see(retrySource.turn,retrySource.number,retrySource.start)}>S{retrySource.number} 원문 다시 시도</button>}

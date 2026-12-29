@@ -36,6 +36,97 @@ def btn(p, name):
     return p.get_by_role("button", name=name, exact=True)
 
 
+def check_memory_import(p, dest):
+    """Synthetic account only. Check the wire payload as well as the restored UI."""
+    p.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    imports = []
+    p.on("request", lambda req: imports.append(req.post_data_json)
+         if req.url.endswith("/memories/import") else None)
+    p.locator("#chat-sidebar .identity").click()
+    btn(p, "개인화").click()
+    launch = btn(p, "기억 가져오기")
+    launch.click()
+    modal = p.locator("dialog.memory-transfer")
+    btn(modal, "요청문 복사").click()
+    prompt = p.evaluate("navigator.clipboard.readText()")
+    assert "1. 인구통계 정보" in prompt and "5. 요청 사항" in prompt and "가져온 위치" in prompt
+    pasted = modal.locator("#memory-paste")
+    pasted.fill("평범한 대화문을 기억으로 저장하지 않는다.")
+    btn(modal, "기억 검토").click()
+    expect(modal.get_by_role("alert")).to_contain_text("분류")
+    sample = """## 1. 인구통계 정보
+* 사용자의 별칭은 가람입니다.
+  * 증거: 사용자가 "가람으로 불러 주세요"라고 했습니다. 날짜: [2026-12-25].
+2. 관심분야 및 선호 사항
+* 매주 독서 모임에 참여합니다.
+3. 인간관계
+* 동료는 가상인물입니다.
+4. 날짜가 지정된 이벤트, 프로젝트, 계획
+* 봄 독서 행사 준비 중입니다.
+5. 요청 사항
+* 항상 결론을 먼저 적어 주세요.
+가져온 위치: ChatGPT"""
+
+    def review():
+        p.evaluate("text=>navigator.clipboard.writeText(text)", sample)
+        pasted.focus()
+        pasted.press("Control+a")
+        pasted.press("Control+v")
+        expect(pasted).to_have_value(sample)
+        btn(modal, "기억 검토").click()
+        expect(modal.get_by_role("checkbox")).to_have_count(5)
+        expect(btn(modal, "0개 저장")).to_be_disabled()
+
+    review()
+    btn(modal, "정보 전체 선택").click()
+    expect(modal.get_by_role("checkbox").last).not_to_be_checked()
+    p.keyboard.press("Escape")
+    expect(launch).to_be_focused()
+    launch.click()
+    expect(pasted).to_have_value("")
+    modal.screenshot(path=dest / "memory-paste.png")
+    review()
+    modal.locator("summary").first.click()
+    expect(modal.locator("blockquote")).to_contain_text("가람으로 불러 주세요")
+    modal.get_by_role("checkbox").first.check()
+    modal.get_by_role("checkbox").last.check()
+    modal.get_by_role("textbox").first.fill("별칭은 가람입니다.")
+    btn(modal, "다시 붙여넣기").click()
+    expect(pasted).to_have_value(sample)
+    btn(modal, "기억 검토").click()
+    expect(modal.get_by_role("textbox").first).to_have_value("별칭은 가람입니다.")
+    expect(btn(modal, "2개 저장")).to_be_enabled()
+    modal.locator("summary").first.click()
+    modal.get_by_role("combobox").focus()
+    modal.screenshot(path=dest / "memory-review.png")
+    p.set_viewport_size({"width": 390, "height": 844})
+    assert modal.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && el.querySelector('.panel-body').scrollWidth<=el.clientWidth+1")
+    modal.screenshot(path=dest / "memory-mobile.png")
+    assert not imports
+    p.route("**/memories/import", lambda route: route.fulfill(status=503, json={"detail": "storage_unavailable"}), times=1)
+    btn(modal, "2개 저장").click()
+    expect(modal.get_by_role("alert")).to_contain_text("저장소")
+    expect(modal.get_by_role("textbox").first).to_have_value("별칭은 가람입니다.")
+    btn(modal, "2개 저장").click()
+    expect(p.get_by_text("기억 2개를 저장했습니다.", exact=True)).to_be_visible()
+    assert imports == 2 * [dict(source="ChatGPT", items=[
+        dict(section=1, body="별칭은 가람입니다."), dict(section=5, body="항상 결론을 먼저 적어 주세요.")])]
+    p.set_viewport_size({"width": 1363, "height": 936})
+    p.reload()
+    p.locator("#chat-sidebar .identity").click()
+    btn(p, "개인화").click()
+    records = p.locator("#memories .data-row").filter(has_text="가져온 기억 · ChatGPT")
+    expect(records).to_have_count(2)
+    expect(records.filter(has_text="별칭은 가람입니다.")).to_have_count(1)
+    launch.click()
+    review()
+    expect(modal.get_by_role("checkbox").last).to_be_disabled()
+    btn(modal, "취소").click()
+    expect(launch).to_be_focused()
+    assert len(imports) == 2
+    print("PASS memory prompt, paste, validation, cancel, review, approved payload, retry, mobile, reload and duplicate prevention")
+
+
 def check_editor_clipboard(p):
     from scripts.galpi_file_menu_check import check_frame_policy
 
@@ -2294,6 +2385,10 @@ def run(root, browser):
             benchmark(p, luna, sends, visits, timings, save=save_doc if os.getenv("CHECK_EDITOR_TIMINGS") else None)
             close_profile(p)
             assert not issues, issues
+            return
+        if dest := os.getenv("CHECK_MEMORY_IMPORT"):
+            check_memory_import(p, Path(dest))
+            assert not sends and not issues, issues
             return
         if os.getenv("CHECK_TOOL_FLOW"):
             offset = len(visits)
