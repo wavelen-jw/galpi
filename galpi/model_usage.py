@@ -10,7 +10,9 @@ import os
 from pathlib import Path
 from queue import Empty, Queue
 import re
+from uuid import uuid4
 
+from .backend.objects import staged
 from .backend.postgres import StorageUnavailable
 from .pg_primary import MARKER, USAGE_FILE
 
@@ -161,10 +163,143 @@ def _calls(receipts):
 
 
 async def record_calls(store, owner, provider, receipts, stamp):
-    """Flush after the generation time limit, including on revoked turns."""
+    """Batch accounting for background tasks without a foreground turn."""
     meter = getattr(getattr(store, "store", store), "model_usage", None)
     if meter is not None and (calls := list(_calls(receipts))):
         await asyncio.to_thread(meter.record, owner, provider, *calls, stamp=stamp)
+
+
+ATTEMPT = "usage.attempt."
+
+
+class Attempts:
+    """Short-lived dispatch records. A lost worker never needs a model replay."""
+
+    def __init__(self, meter):
+        self.meter = meter
+        self.directory = meter.store.root / ".usage-pending"
+
+    def start(self, db, owner, provider, stamp, turn):
+        account = OWNER.fullmatch(owner)
+        if not account:
+            return None
+        model = next((p.id for p in self.meter.profiles if p.matches(provider.key)), None)
+        if not model:
+            self.meter._failed()
+            return None
+        uid = account[2]
+        # The admission month and organization must not change on recovery.
+        # Only the transient row needs the local lease ID. No provider IDs.
+        group = [_month(stamp), uid, self.meter.settings.orgs.get(uid, "미지정"), model]
+        token = uuid4().hex
+        db.pg.execute("INSERT INTO settings(name,value) VALUES(%s,%s)",
+                      (ATTEMPT + token, turn + " " + json.dumps(group)))
+        return token
+
+    @staticmethod
+    def _settle(db, token, measurement):
+        # Raw pool connections use autocommit. The marker and the additive
+        # monthly update must commit together, even on a lost acknowledgment.
+        with db.pg.transaction():
+            found = db.pg.execute("DELETE FROM settings WHERE name=%s RETURNING value",
+                                  (ATTEMPT + token,)).fetchone()
+            if not found:
+                return
+            group = json.loads(found[0].split(" ", 1)[1])
+            basis, counts = measurement
+            long = group[3] == "luna" and counts[1] > LUNA_THRESHOLD
+            db.pg.execute(UPSERT, (*group, long, basis, *counts))
+
+    def _preserve(self, token, measured):
+        # A web can be killed while waiting for a DB connection. Persist the
+        # numeric report before that wait, outside files/ and drafts/. The
+        # replicated marker alone suffices when there was no report.
+        if measured == _measure(None):
+            return None
+        try:
+            self.directory.mkdir(mode=0o700, exist_ok=True)
+            if self.directory.is_symlink():
+                raise OSError("invalid_usage_directory")
+            path = self.directory / token
+            with staged(path, json.dumps(measured, default=str).encode("ascii")) as publish:
+                publish()
+            return path
+        except OSError:
+            self.meter._failed()
+            return None  # still try to settle directly on the writer
+
+    def complete(self, token, usage):
+        try:
+            measured = _measure(usage)
+            path = self._preserve(token, measured)
+            with self.meter.store.db() as db:
+                self._settle(db, token, measured)
+            if path:
+                path.unlink(missing_ok=True)
+        except StorageUnavailable:
+            self.meter.store.ops.record("model.usage.deferred", status=503)
+        except Exception:
+            self.meter._failed()
+
+    def _read(self, path):
+        try:
+            with open(path, "rb", opener=lambda p, f: os.open(p, f | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+                basis, values = json.loads(stream.read(1024))
+            if (basis not in ("estimate", "reported", "tokens", "unknown") or not isinstance(values, list)
+                    or len(values) != len(COUNTS)+1
+                    or any(_tokens(n) is None for n in values[:-1]) or values[0] != 1
+                    or values[-2] not in (0, 1)):
+                raise ValueError
+            values[-1] = _amount(Decimal(values[-1]))
+            if values[-1] is None:
+                raise ValueError
+            return basis, values
+        except FileNotFoundError:
+            return _measure(None)
+        except (ArithmeticError, TypeError, ValueError):
+            self.meter._failed()
+            return _measure(None)
+
+    def recover(self):
+        # A live worker owns its in-progress calls. Lease retirement, including
+        # cancellation or deletion, lets any other worker finish the count.
+        # Also remove a side file if the original commit actually succeeded.
+        try:
+            local = set()
+            if self.directory.is_symlink():
+                raise OSError("invalid_usage_directory")
+            if self.directory.is_dir():
+                for path in self.directory.iterdir():
+                    if UID.fullmatch(path.name):
+                        local.add(path.name)
+                    if len(local) >= 8:
+                        break
+            with self.meter.store.db() as db:
+                rows = db.pg.execute("""
+                    SELECT name FROM settings s WHERE name >= %s AND name < %s
+                    AND NOT EXISTS (SELECT 1 FROM run_leases l WHERE l.turn=split_part(s.value,' ',1))
+                    LIMIT 8""", (ATTEMPT, ATTEMPT+"~"))
+                abandoned = {name[len(ATTEMPT):] for name, in rows}
+                for token in sorted(local | abandoned):
+                    if not UID.fullmatch(token):
+                        continue
+                    path = self.directory / token
+                    try:
+                        measurement = self._read(path)
+                    except OSError:
+                        # Retain this marker for a later read without blocking
+                        # unrelated members or replacing a report with zeros.
+                        self.meter._failed()
+                        continue
+                    self._settle(db, token, measurement)
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError:
+                        self.meter._failed()  # already counted, cleanup can retry
+        except StorageUnavailable:
+            return
+        except Exception:
+            self.meter._failed()
 
 
 class ModelUsage:
@@ -172,6 +307,7 @@ class ModelUsage:
         self.store = store
         self.settings = Settings(institution)
         self.profiles = store.model_profiles
+        self.attempts = Attempts(self)
         # Only precomputed counters for calls that never got a connection.
         # Bound memory independently of outage duration and request volume.
         self._pending = Queue(maxsize=256)
@@ -222,6 +358,7 @@ class ModelUsage:
     async def recover(self):
         while True:
             await asyncio.sleep(2)
+            await asyncio.to_thread(self.attempts.recover)
             if not self._pending.empty():
                 await asyncio.to_thread(self.flush_pending)
 
