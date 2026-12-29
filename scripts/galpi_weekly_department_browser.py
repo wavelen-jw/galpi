@@ -512,7 +512,8 @@ def _handoff(page, panel, board, composer, result, model, files, reopen, out, le
     expect(consent).not_to_be_checked()
     composer.locator(".plan-units summary").click()
     consent.check()
-    composer.get_by_label("회신.hwpx " + LEVELS[lower][0] + " 이름", exact=True).fill(override)
+    contributor = "국·실" if agency else "과"
+    composer.get_by_label("회신.hwpx " + contributor + " 이름", exact=True).fill(override)
     expect(consent).not_to_be_checked()
     consent.check()
     btn(composer, "초안 작성").click()

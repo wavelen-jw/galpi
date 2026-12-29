@@ -343,7 +343,7 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
         {!first&&<>
         {weeklyToday?<details className="weekly-report-option">
           <summary>별도 한 쪽 보고서 · {openAi?"AI 작성 설정":"자동 집계"}</summary>
-          <small>과·국·기관의 주간계획 초안은 취합을 시작한 뒤 ‘자동 작성 예약’에서 설정하세요.</small>
+          <small>과·국·실·기관의 주간계획 초안은 취합을 시작한 뒤 ‘자동 작성 예약’에서 설정하세요.</small>
           {reportOptions}
         </details>:reportOptions}
         {composer?.text.trim()&&<details className="collection-draft">

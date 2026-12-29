@@ -249,7 +249,10 @@ def test_upgrade_keeps_existing_plans_and_routes():
                        VALUES('id','sender','upper','role','bureau','lower','','receipt','plan')""")
             db.execute(sql)
             assert db.execute("SELECT source FROM weekly_department_plans").fetchall() == [("plan",)]
-            assert db.execute("SELECT sender,active FROM weekly_routes").fetchall() == [("sender", 0)]
+            office = (scripts / "galpi_weekly_office_upgrade.sql").read_text()
+            db.execute(office)
+            db.execute(office)
+            assert db.execute("SELECT sender,active,input_level FROM weekly_routes").fetchall() == [("sender", 0, "")]
         finally:
             db.rollback()
             db.execute(statement("DROP SCHEMA {} CASCADE", namespace))

@@ -319,12 +319,12 @@ def test_auto_reuses_privately_reviewed_response_and_revocation_hides_citations(
                                        accept=["P2"])).status_code == 403
 
 
-@pytest.mark.parametrize("level", ["department", "bureau", "agency"])
+@pytest.mark.parametrize("level", ["department", "bureau", "office", "agency"])
 def test_late_submitter_before_original_in_roster_merges_then_corrects_new_task(
         manager, monkeypatch, clock, bridge, level):
     monkeypatch.setattr(manager.web.work.state, "onedit", bridge, raising=False)
     model = manager.web.models.allowed["luna"]
-    names = ("누리과", "다온과")
+    names = ("누리국", "다온국") if level == "office" else ("누리과", "다온과")
     board = create(manager, names=names)
     scope = dict(job=board["id"], level=level)
     submit(manager, board, document(project=TITLE, plan=BEFORE), index=1)
@@ -359,7 +359,7 @@ def test_late_submitter_before_original_in_roster_merges_then_corrects_new_task(
     assert lines[-1].endswith(extra) and lines[-2].endswith("별관 교육")
     assert sum("40명(직접 고친 안내)" in text for text in lines) == 1
     if level != "department":
-        assert "(다온과·누리과)" in lines[-3] and "(누리과)" in lines[-1]
+        assert f"({names[1]}·{names[0]})" in lines[-3] and f"({names[0]})" in lines[-1]
     assert manager.get(download(saved["source"])).content == raw
     submit(manager, board, document(project=TITLE, plan=BEFORE, note=extra.replace("참석", "참석 취소")),
            index=0, number=2)

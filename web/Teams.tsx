@@ -63,7 +63,7 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
         weekly_plan_revision:"변경할 위치를 확인할 수 없어 저장본을 그대로 두었습니다. 제출 자료와 저장본을 확인하거나 전체 계획을 다시 작성하세요.",
         weekly_plan_permission:"자료 사용 권한이 바뀌었습니다. 업무공간에서 AI 사용 권한을 확인하세요.",
         weekly_plan_material:"선택한 자료에서 읽을 수 있는 본문이 없습니다. 다른 자료를 선택하세요.",
-        weekly_plan_unit:"연락처를 빼고 과나 국 이름만 한 줄로 입력해 주세요.",
+        weekly_plan_unit:"연락처를 빼고 과·국·실 이름만 한 줄로 입력해 주세요.",
         weekly_plan_size:"선택한 자료가 모델에 한 번에 보낼 수 있는 분량을 넘습니다. 참고 자료를 줄여 주세요.",
         weekly_plan_format:"AI 응답 형식을 읽을 수 없어 새 초안을 저장하지 않았습니다. 다시 시도해 주세요.",
         weekly_plan_evidence:"작성한 내용의 근거를 확인하지 못했습니다. 참고할 자료와 일정을 확인하고 다시 시도하세요.",

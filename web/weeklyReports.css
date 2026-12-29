@@ -49,7 +49,7 @@
 .weekly-home .weekly-starts>.weekly-plan-start+.weekly-plan-start {background:var(--well);color:inherit}
 .weekly-starts>.collection-more {display:flex;align-items:center;gap:6px;justify-self:start}
 .weekly-from-files {margin-top:10px;font-size:14px}
-.weekly-from-files .weekly-plan-levels {margin-bottom:0;grid-template-columns:repeat(3,minmax(0,1fr))}
+.weekly-from-files .weekly-plan-levels {margin-bottom:0;grid-template-columns:repeat(2,minmax(0,1fr))}
 .weekly-from-files .weekly-plan-start {color:inherit;background:var(--canvas);border:1px solid var(--line);font-size:14px}
 .weekly-from-files .weekly-plan-start svg {display:none}
 .weekly-tasks .weekly-task-action .primary {padding:8px 13px;min-height:38px;font-size:14px}

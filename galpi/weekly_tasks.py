@@ -3,8 +3,6 @@
 from . import collection_close, collection_review, collection_weekly as weekly
 from . import editions, weekly_department, weekly_plan, weekly_routes, workspace
 
-INPUT_LEVEL = {"bureau": "department", "agency": "bureau"}
-
 
 def current_rounds(db, user, week):
     return db.execute(
@@ -84,6 +82,7 @@ def _saved_heads(db, owner, records):
 
 def assignment(db, route, jobs, personal, plans, spaces):
     item = weekly_routes.describe(route)
+    item["inputLevel"] = weekly_routes.input_level(route)
     # Show the series name next to the planning period, not a second week
     # (the automatically generated request title includes its send date).
     item["title"] = route["series_title"]
@@ -106,7 +105,7 @@ def assignment(db, route, jobs, personal, plans, spaces):
             return dict(item, state="waiting")
         item["workspace"] = space
     changed = False
-    if route["level"] == "department":
+    if item["inputLevel"] == "personal":
         source = personal.get(space)
     else:
         job = jobs.get(route["input_series"], "")
@@ -114,7 +113,7 @@ def assignment(db, route, jobs, personal, plans, spaces):
             return dict(item, state="waiting")
         if job:
             item["job"] = job
-        history = plans(job, space, INPUT_LEVEL[route["level"]])
+        history = plans(job, space, item["inputLevel"])
         source = history[0]["source"] if history else None
         changed = bool(history and not history[0]["current"])
     if source:

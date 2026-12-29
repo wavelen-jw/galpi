@@ -30,7 +30,8 @@ OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
-CHAIN = "--weekly-chain" in sys.argv
+OFFICE = "--weekly-office" in sys.argv
+CHAIN = OFFICE or "--weekly-chain" in sys.argv
 REPEAT = "--weekly-repeat" in sys.argv
 MANAGER_CORRECTION = "--weekly-manager-correction" in sys.argv
 WEEKLY_MANAGER = "--weekly-manager" in sys.argv or MANAGER_CORRECTION
@@ -479,7 +480,7 @@ def run(kit, host, code, site, browser):
     if CHAIN:
         from galpi_weekly_chain_browser import verify_weekly_chain
 
-        verify_weekly_chain(browser, host, code, site, OUT)
+        verify_weekly_chain(browser, host, code, site, OUT, office=OFFICE)
         return
 
     if PLAN:

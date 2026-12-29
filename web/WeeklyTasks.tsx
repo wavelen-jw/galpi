@@ -9,6 +9,7 @@ import {destinations} from "./WeeklyHandoff";
 export type PlanEntry={level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string;reviewChanges?:boolean;setup?:boolean};
 type Role={id:string;title:string;name:string;level:PlanLevel};
 type Route=Role&{
+  inputLevel?:"personal"|"department"|"bureau"|"office";
   manager:string;deadline:string|null;state:keyof typeof states;submitted?:boolean;review?:boolean;
   job?:string;workspace?:string;source?:string;
 };
@@ -28,11 +29,14 @@ const states={
   pending:"연결 요청 중",waiting:"요청 대기",ready:"작성 전",draft:"작성 중",submitted:"제출 완료",
   review:"보완 필요",changed:"수정 필요",replaced:"다른 판본 반영 중",closed:"마감"
 };
-const fromLevel={department:"mine",bureau:"department",agency:"bureau"} as const;
+function inputLevel(item:Route):PlanEntry["level"]{
+  if(item.inputLevel)return item.inputLevel==="personal"?"mine":item.inputLevel;
+  return item.level==="department"?"mine":item.level==="bureau"?"department":"bureau";
+}
 
 function SendTask({item,write,paired=false}:{item:Route;write:Props["write"];paired?:boolean}){
   const {state,job,source,workspace}=item;
-  const entry={level:fromLevel[item.level],job,source,workspace};
+  const entry={level:inputLevel(item),job,source,workspace};
   const waiting=state==="waiting"||state==="pending";
   const label=state!=="pending"?states[state]:item.review?"보완 필요":item.submitted?"이번 주 제출 완료":"연결 요청 중";
   return <article className="weekly-task" data-kind="send" data-state={state}>
@@ -95,7 +99,7 @@ function ManageTask({item,visit,write}:{item:Managed;visit:Props["visit"];write:
       </button>}
     </div>
     {choosing&&!level&&write&&<div className="weekly-task-action weekly-choose">
-      {(["department","bureau","agency"] as const).map(unit=><button type="button" key={unit}
+      {(Object.keys(destinations) as PlanLevel[]).map(unit=><button type="button" key={unit}
         className="secondary" onClick={()=>write({job,level:unit})}>{destinations[unit]} 계획 작성</button>)}
     </div>}
   </article>;
@@ -187,7 +191,7 @@ export function WeeklyTasks({client,busy,lock,write,visit,activity}:Props){
       return false;
     }
     const group=route.job&&grouped.get(route.job);
-    if(!group||group.item.level!==fromLevel[route.level])return true;
+    if(!group||group.item.level!==inputLevel(route))return true;
     group.routes.push(route);
     return false;
   });

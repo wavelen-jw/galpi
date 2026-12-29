@@ -1,10 +1,11 @@
-"""Four isolated members. Hand off reviewed editions through the UI, without mail or re-upload."""
+"""Hand off reviewed editions between isolated members through the UI, with or without an office."""
 
 from datetime import date
 from hashlib import sha256
 import json
 import re
 import time
+from typing import NamedTuple
 from unittest.mock import patch
 from xml.etree.ElementTree import fromstring
 from zipfile import ZipFile
@@ -24,10 +25,22 @@ from galpi_weekly_plan_model import PERIOD
 from galpi_works_browser import _member
 
 
-STEPS = ("personal", "department", "bureau", "agency")
-NAMES = ("김하늘", "장서윤", "오은결", "문지호")
-LABELS = ("개인", "과", "국", "기관")
-UNITS = (NAMES[0], "대중교통과", "교통국", "해솔시")
+class Stage(NamedTuple):
+    level: str
+    name: str
+    label: str
+    unit: str
+
+
+DIRECT = (
+    Stage("personal", "김하늘", "개인", "김하늘"),
+    Stage("department", "장서윤", "과", "대중교통과"),
+    Stage("bureau", "오은결", "국", "교통국"),
+    Stage("agency", "문지호", "기관", "해솔시"),
+)
+VIA_OFFICE = (*DIRECT[:-1], Stage("office", "유지안", "실", "도시정책실"), DIRECT[-1])
+# Existing multi-week and revision scenarios follow the direct route.
+STEPS, NAMES, LABELS, UNITS = zip(*DIRECT)
 
 
 def _lines(raw):
@@ -38,15 +51,16 @@ class ChainTrialModel(WeeklyTrialModel):
     """Authorize only fresh synthetic inputs, then the exact preceding reviewed HWPX."""
 
     expected = None
+    stages = DIRECT
 
     def authorize(self, step, raw_files):
         if self.expected or step != len(self.calls) or len(raw_files) != (1 if step else 2):
             raise ValueError("Unexpected weekly chain order")
-        self.expect_step(step, raw_files, PERIOD, STEPS[step])
+        self.expect_step(step, raw_files, PERIOD, self.stages[step].level)
 
     def expect_step(self, step, raw_files, period, label):
         if step:
-            prefix = weekly_department.WRITING[STEPS[step]]
+            prefix = weekly_department.WRITING[self.stages[step].level]
             dates = dict(start=period["start"], end=period["end"])
         else:
             prefix, dates = weekly_plan.PROMPT + weekly_plan.MARKER, period
@@ -108,13 +122,13 @@ def _weekly(page):
     return panel
 
 
-def _prepare(page, host, step, form):
+def _prepare(page, host, step, form, *, stages=DIRECT):
     panel = _weekly(page)
     btn(panel, "담당자·부서에 제출 요청").click()
     with page.expect_file_chooser() as chooser:
         btn(panel, "기기에서 선택").click()
-    chooser.value.set_files(dict(name=UNITS[step] + " 주간업무계획.hwpx", mimeType="application/hwp+zip", buffer=form))
-    panel.get_by_label("제출할 담당자·부서", exact=True).fill(UNITS[step-1])
+    chooser.value.set_files(dict(name=stages[step].unit + " 주간업무계획.hwpx", mimeType="application/hwp+zip", buffer=form))
+    panel.get_by_label("제출할 담당자·부서", exact=True).fill(stages[step-1].unit)
     panel.get_by_label("제출 기한", exact=True).fill(PERIOD["today"])
     btn(panel, "주간보고 시작").click()
     board = panel.locator(".collection-board")
@@ -201,9 +215,9 @@ def _compose(page, step, model, approved, out):
     if step:
         card = panel.locator('.weekly-task[data-kind="manage"]')
         expect(card).to_contain_text("1/1")
-        page.screenshot(path=out / (STEPS[step] + "-received.png"))
-        btn(card, LABELS[step] + " 계획 작성").click()
-        expect(panel.locator(".plan-files")).to_contain_text(UNITS[step-1])
+        page.screenshot(path=out / (model.stages[step].level + "-received.png"))
+        btn(card, model.stages[step].label + " 계획 작성").click()
+        expect(panel.locator(".plan-files")).to_contain_text(model.stages[step-1].unit)
     else:
         more_plans(panel)
         btn(panel, "내 다음 주 계획 작성").click()
@@ -223,14 +237,14 @@ def _generate(page, panel, step, model, approved, out, call):
     result = panel.locator(".weekly-plan-result")
     error = panel.locator(".weekly-plan [role=alert]")
     expect(result.or_(error).first).to_be_visible(timeout=300000)
-    page.screenshot(path=out / (STEPS[step] + "-draft.png"))
+    page.screenshot(path=out / (model.stages[step].level + "-draft.png"))
     assert result.is_visible(), error.first.inner_text()
     assert len(model.calls) == call + 1
     expect(result.locator(".plan-document")).to_be_visible()
     return result, round(time.monotonic() - start, 2)
 
 
-def _reopen(page, step, *, week="2027-01-04", direct=False):
+def _reopen(page, step, *, week="2027-01-04", direct=False, stages=DIRECT):
     page.reload()
     if direct:
         page.locator("#chat-sidebar .weekly-shortcut").click()
@@ -244,7 +258,7 @@ def _reopen(page, step, *, week="2027-01-04", direct=False):
         board = panel.locator(".collection-board")
         expect(board.locator(".collection-total")).to_have_text("1/1")
         expect(board.locator(".collection-row")).to_contain_text("주간계획 제출")
-        btn(panel, LABELS[step] + " 주간계획 작성").click()
+        btn(panel, stages[step].label + " 주간계획 작성").click()
     else:
         more_plans(panel)
         btn(panel, "내 다음 주 계획 작성").click()
@@ -252,13 +266,13 @@ def _reopen(page, step, *, week="2027-01-04", direct=False):
     return panel.locator(".weekly-plan-result")
 
 
-def _sent(site, step, week="2027-01-04"):
+def _sent(site, step, week="2027-01-04", *, stages=DIRECT):
     with site.db() as db:
         rows = db.execute(
             """SELECT h.channel,h.id,t.applied,s.hash,s.owner,c.manager FROM hwpx_targets t
                JOIN hwpx_collections c ON c.id=t.collection JOIN hwpx_submissions h ON h.target=t.id
                JOIN weekly_rounds w ON w.job=c.id JOIN sources s ON s.id=h.source
-               WHERE t.name=? AND w.week=? ORDER BY h.rowid""", (UNITS[step], week)
+               WHERE t.name=? AND w.week=? ORDER BY h.rowid""", (stages[step].unit, week)
         ).fetchall()
     if rows:
         assert [row["id"] for row in rows if row["id"] == row["applied"]] == [rows[-1]["id"]]
@@ -267,9 +281,10 @@ def _sent(site, step, week="2027-01-04"):
 
 
 def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, week="2027-01-04", repeat=False,
-            edition=None):
-    label = STEPS[step] + ("-v2" if previous else "")
-    target = LABELS[step+1]
+            edition=None, stages=DIRECT):
+    label = stages[step].level + ("-v2" if previous else "")
+    destination = stages[step+1]
+    target = destination.label
     box = page.locator(".plan-handoff")
     invitation = box.get_by_label("전용 작성 링크", exact=True)
 
@@ -299,6 +314,7 @@ def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, wee
             page.evaluate("navigator.clipboard.writeText('')")
         assert req.value.ok and not req.value.request.post_data_json.get("confirm")
         preview = req.value.json()
+        assert not preview["sent"] and preview["level"] == destination.level
         remember = box.get_by_role("checkbox", name="다음 주에도 이 제출처 사용")
         expect(remember).to_be_checked()
         if not repeat:
@@ -310,12 +326,12 @@ def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, wee
     else:
         preview = send(target + "에 제출", result)
         expect(invitation).to_have_count(0)
-    assert preview["name"] == UNITS[step] and preview["level"] == STEPS[step+1]
-    assert preview["manager"] == NAMES[step+1] and preview["number"] == (edition or (2 if previous else 1))
+    assert preview["name"] == stages[step].unit and preview["level"] == destination.level
+    assert preview["manager"] == destination.name and preview["number"] == (edition or (2 if previous else 1))
     assert preview["start"] == period["start"] and preview["end"] == period["end"]
     assert not preview["issues"] and not preview["sent"] and bool(preview["previous"]) == bool(previous)
-    assert _sent(site, step, week) == previous
-    expect(box).to_contain_text(UNITS[step])
+    assert _sent(site, step, week, stages=stages) == previous
+    expect(box).to_contain_text(stages[step].unit)
     action = "수정 제출" if previous else "제출하기"
     expect(btn(box, action)).to_be_enabled()
     # The UI hides the invitation during preview. Never save link or password input.
@@ -323,6 +339,7 @@ def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, wee
     page.screenshot(path=out / (label + "-preview.png"), mask=hidden)
     receipt = send(action)
     assert receipt["sent"] and not receipt["review"]
+    assert receipt["level"] == destination.level and receipt["name"] == stages[step].unit
     if repeat:
         assert receipt["route"] == ("pending" if link else "active")
     expect(box.get_by_role("status")).to_contain_text("수정 제출 완료" if previous else "제출 완료")
@@ -330,11 +347,14 @@ def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, wee
     assert receipt["number"] == preview["number"] and receipt["time"]
 
 
-def verify_weekly_chain(browser, host, code, site, out):
+def verify_weekly_chain(browser, host, code, site, out, *, office=False):
     assert site.works_lab is None
     expect.set_options(timeout=30000)
     bridge = site.work.state.onedit
     model = site.recorders[0]
+    assert not office or not model.live
+    stages = VIA_OFFICE if office else DIRECT
+    model.stages = stages
     prior, memo, form = _examples(bridge, out)
     approved = [prior, memo]
     checks, docs, transfers, elapsed = [], {}, {}, {}
@@ -351,65 +371,76 @@ def verify_weekly_chain(browser, host, code, site, out):
     uploads = []
     with patch.object(collection_weekly, "today", today), patch.object(collection, "today", today):
         try:
-            for i, name in enumerate(NAMES):
-                page = _member(browser, host, code, name, f"chain{i}@example.org", enter=False,
+            for i, stage in enumerate(stages):
+                page = _member(browser, host, code, stage.name, f"chain{i}@example.org", enter=False,
                                login_form=out / "00-login.png" if not i else None)
                 pages.append(page)
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 if i:
-                    links[i-1] = _prepare(page, host, i, form)
+                    links[i-1] = _prepare(page, host, i, form, stages=stages)
                 else:
                     btn(page, "업무공간").click()
                     folder(page, "대중교통", {BASE: prior, "교통시설 운영회의.hwpx": memo})
                     page.goto("about:blank")
                 page.close()  # Retain only the account context between stages.
-            assert len(set(links.values())) == 3 and not model.calls
-            passed("four isolated accounts, three weekly requests and three unique links without mail")
+            assert len(set(links.values())) == len(stages)-1 and not model.calls
+            passed(f"{len(stages)} isolated accounts with {len(links)} unique weekly links without mail")
 
-            for step, label in enumerate(STEPS):
+            for step, stage in enumerate(stages):
+                label = stage.level
                 page = pages[step].context.new_page()
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 page.on("filechooser", lambda _: uploads.append(True))
                 page.goto(host + "/")
                 result, elapsed[label] = _compose(page, step, model, approved, out)
                 passed(label + " draft from exactly the authorized inputs after consent")
-                if step == len(STEPS)-1:
-                    for recipient in LABELS[1:]:
-                        expect(btn(result, recipient + "에 제출")).to_have_count(0)
+                if label == "agency":
+                    expect(result.get_by_role("button", name=re.compile("에 제출$"))).to_have_count(0)
+                if label == "bureau":
+                    expect(btn(result, "실에 제출")).to_be_visible()
+                    expect(btn(result, "기관에 제출")).to_be_visible()
+                if label == "office":
+                    expect(btn(result, "기관에 제출")).to_be_visible()
                 _open(page, result, out, label)
                 previous = []
                 pane = page.locator(".onedit-pane")
-                if step == 1:
-                    _submit(page, pane, site, step, links[step], previous, out)
-                elif step == 3:
+                if label == "bureau":
+                    expect(btn(pane, "실에 제출")).to_be_enabled()
+                    expect(btn(pane, "기관에 제출")).to_be_enabled()
+                via_editor = label in ("department", "office")
+                if via_editor:
+                    _submit(page, pane, site, step, links[step], previous, out, stages=stages)
+                elif label == "agency":
                     expect(pane.get_by_role("button", name=re.compile("에 제출$"))).to_have_count(0)
-                result = _reopen(page, step, direct=not step)
-                if step in links and step != 1:
-                    _submit(page, result, site, step, links[step], previous, out)
+                result = _reopen(page, step, direct=not step, stages=stages)
+                if step in links and not via_editor:
+                    _submit(page, result, site, step, links[step], previous, out, stages=stages)
                 # Downloads only verify what was sent. No downloaded file is ever uploaded.
                 raw, docs[label] = _download(page, result, out, bridge, label)
+                if label in ("office", "agency"):
+                    assert f"({stages[step-1].unit})" in "".join(docs[label]["lines"])
                 if step in links:
                     previous.append(docs[label]["sha256"])
-                    assert _sent(site, step) == previous
+                    assert _sent(site, step, stages=stages) == previous
                     passed(label + " handoff to another account, exact reviewed bytes in the current submission")
                 if step == 0:
                     _open(page, result, out, "personal-review", edit=True)
-                    assert _sent(site, step) == previous
-                    _submit(page, pane, site, step, links[step], previous, out)
-                    result = _reopen(page, step, direct=True)
+                    assert _sent(site, step, stages=stages) == previous
+                    _submit(page, pane, site, step, links[step], previous, out, stages=stages)
+                    result = _reopen(page, step, direct=True, stages=stages)
                     expect(result).to_contain_text("수정한 주간업무계획")
                     raw, docs["personal-v2"] = _download(page, result, out, bridge, "personal-v2")
                     assert docs["personal-v2"]["sha256"] != previous[0]
                     previous.append(docs["personal-v2"]["sha256"])
-                    assert _sent(site, step) == previous
+                    assert _sent(site, step, stages=stages) == previous
                     passed("personal edit preserved v1 until explicit v2 resubmission, both immutable receipts retained")
                 if step in links:
-                    transfers[label] = dict(to=STEPS[step+1], receipts=previous, applied=previous[-1])
+                    transfers[label] = dict(to=stages[step+1].level, receipts=previous, applied=previous[-1])
                 assert len(model.calls) == step + 1 and not uploads
                 approved = [raw]
                 page.close()
-            assert len(model.calls) == 4 and [c["step"] for c in model.calls] == list(STEPS)
-            passed("four levels and one revision verified in Onedit and Chrome, no file picker between steps")
+            assert [c["step"] for c in model.calls] == [s.level for s in stages]
+            passed(f"{len(stages)} levels and one revision verified in Onedit and Chrome, no file picker between steps")
             (out / "chain.json").write_text(json.dumps(dict(
                 chrome=browser.version, mail=False, accounts=len(pages), checks=checks,
                 model=model.calls[0]["model"], modelCalls=len(model.calls), secondsToDraft=elapsed,

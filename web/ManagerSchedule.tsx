@@ -95,7 +95,8 @@ export function ManagerSchedule({client,busy,lock,item,level,setLevel,job,model,
         <select aria-label="작성 단위" value={level} onChange={e=>setLevel(e.target.value as PlanLevel)}>
           <option value="department">담당자별 계획 → 과 계획</option>
           <option value="bureau">과별 계획 → 국 계획</option>
-          <option value="agency">국별 계획 → 기관 계획</option>
+          <option value="office">국별 계획 → 실 계획</option>
+          <option value="agency">국·실별 계획 → 기관 계획</option>
         </select>
       </label>
       {different&&<small>저장하면 기존 {destinations[item.level]} 계획 예약이 {destinations[level]} 계획 예약으로 바뀝니다.</small>}

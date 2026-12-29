@@ -7,9 +7,10 @@ import {WeeklyUpdate,type Revision} from "./WeeklyUpdate";
 import {period,PlanResult,PlanQuestions,type Controls,type Plan} from "./WeeklyPlan";
 
 const levels={
-  department:{label:"과",unit:"",next:"bureau",icon:"people",hint:"담당자별 업무를 하나로 정리"},
-  bureau:{label:"국",unit:"과",next:"agency",icon:"report",hint:"과별 계획을 국장 보고용으로 정리"},
-  agency:{label:"기관",unit:"국",next:undefined,icon:"book",hint:"국별 계획을 기관장 보고용으로 정리"}
+  department:{label:"과",unit:"",icon:"people",hint:"담당자별 업무를 하나로 정리"},
+  bureau:{label:"국",unit:"과",icon:"report",hint:"과별 계획을 국장 보고용으로 정리"},
+  office:{label:"실",unit:"국",icon:"report",hint:"국별 계획을 실장 보고용으로 정리"},
+  agency:{label:"기관",unit:"국·실",icon:"book",hint:"국·실별 계획을 기관장 보고용으로 정리"}
 } as const;
 export type PlanLevel=keyof typeof levels;
 type Options={start:string;spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string;level?:PlanLevel}[]};
@@ -155,7 +156,7 @@ export function DepartmentPlan({home,job,editions,level:initialLevel,initialSpac
         say(item.source===latest.source?"문서를 그대로 두고 최신 제출 자료를 확인한 것으로 표시했습니다.":
           "변경안을 새 한글 파일로 저장했습니다. 기존 저장본과 제출본은 유지됩니다.");
       }}/>:
-      plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,label,unit}} next={levels[level].next}
+      plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,level,unit}}
         reviewChanges={revision&&plan===latest?compare:undefined}/>:<>
       <div className="weekly-line plan-heading"><h3>{label} 주간계획 {scheduling?"자동 작성 예약":"작성"}</h3>
         {!scheduling&&scope&&<span>{period(scope)}</span>}</div>
@@ -298,7 +299,7 @@ function Composer({client,busy,lock,scope,job,workspace,created,unavailable,leve
     {error&&<div role="alert">{error}</div>}
     {!!selected.length&&(busy&&inflight.current?<p role="status">{unit?contributors+" 계획에서 공동 업무와 주요 일정을 정리하고 있습니다…":"중복된 업무와 서로 다른 일정을 확인하고 한글 초안을 작성하고 있습니다…"}</p>:
       <small className="plan-private"><Icon name="lock" size={14}/>
-        {plans.length?"이전 파일도 보관합니다. ":""}초안은 내 문서에 저장됩니다.{level!=="agency"&&" 검토 후 "+(level==="department"?"국":"기관")+"에 직접 제출하세요."}
+        {plans.length?"이전 파일도 보관합니다. ":""}초안은 내 문서에 저장됩니다.{level!=="agency"&&" 검토 후 "+(level==="department"?"국":level==="bureau"?"실 또는 기관":"기관")+"에 직접 제출하세요."}
       </small>)}
   </>;
 }

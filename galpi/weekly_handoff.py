@@ -14,8 +14,6 @@ from .backend.extraction import MAX_UPLOAD
 from .backend.materials import ingest
 from .backend.store import digest, dump, uid
 
-NEXT = {"personal": "department", "department": "bureau", "bureau": "agency"}
-
 
 class Handoff(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -23,6 +21,7 @@ class Handoff(BaseModel):
     doc: str = Field(default="", pattern=r"^T[0-9a-f]{16}$")
     token: str = Field(default="", pattern=r"^[0-9a-f]{64}$")
     route: str = Field(default="", pattern=r"^R[0-9a-f]{16}$")
+    level: weekly_department.Level | None = None
     remember: bool = False
     password: str = Field(default="", max_length=64)
     confirm: bool = False
@@ -59,7 +58,7 @@ def saved(store, db, user, source):
         check(row, "source", 403)
         plan = json.loads(row["plan"])
         level, job = plan.get("level", "department"), row["job"]
-        check(level in NEXT, "level", 422)
+        check(level in weekly_routes.DESTINATIONS, "level", 422)
         # Reconcile the same applied/allowed set that drives the source plan's
         # "자료 변경" banner. No model request, even when the provider is offline.
         page, _, _ = weekly_department.snapshot(store, db, user, job, row["space"], level)
@@ -69,7 +68,7 @@ def saved(store, db, user, source):
               and (not job or current == before), "stale")
     sha = db.execute("SELECT hash FROM sources WHERE owner=? AND id=?", (owner, source)).fetchone()[0]
     series = weekly.info(db, job)["series"] if job else ""
-    return dict(space=row["space"], input_series=series, file=head["name"], number=head["version"], hash=sha, level=NEXT[level],
+    return dict(space=row["space"], input_series=series, file=head["name"], number=head["version"], hash=sha, input_level=level,
                 week=row["week"], job=job)
 
 
@@ -89,6 +88,9 @@ def authorize(store, data, key):
 
 def inspect(store, db, user, data, key):
     source = saved(store, db, user, data.source)
+    choices = weekly_routes.DESTINATIONS[source["input_level"]]
+    source["level"] = data.level or choices[0]
+    check(source["level"] in choices, "level", 422)
     if data.route:
         bound = weekly_routes.resolve(db, user, data, source)
         check(bound.doc == data.doc and bound.token == data.token, "link")

@@ -140,10 +140,14 @@ def test_approved_lower_level_plans_flow_up_only_and_histories_remain_separate(m
     author = dict(workspace=space(manager, "주간 계획"))
     target = dict(workspace=space(manager, "기관 취합"))
     hwpx(manager, author["workspace"], "민원과.hwpx", VISIT)
-    levels = {"department": draft, "bureau": bureau, "agency": agency}
+
+    def office(page, *sources, **scope):
+        return dict(draft(page, *sources, **scope), level="office", title="시민지원실 주간업무계획")
+
+    levels = {"department": draft, "bureau": bureau, "office": office, "agency": agency}
     pages = {level: view(manager, level=level, **author) for level in levels}
     assert len({p["version"] for p in pages.values()}) == len(levels)
-    model.replies = [reply()] * 4
+    model.replies = [reply()] * (len(levels) + 1)
     outputs = {}
     for level, build in levels.items():
         doc = write(manager, build(pages[level], **author))
@@ -160,7 +164,8 @@ def test_approved_lower_level_plans_flow_up_only_and_histories_remain_separate(m
     for source in outputs.values():
         assert manager.put(LUNA + "/files/" + source + "/permission", json=dict(enabled=True)).is_success
     allowed = {"department": set(), "bureau": {outputs["department"]},
-               "agency": {outputs["department"], outputs["bureau"]}}
+               "office": {outputs["department"], outputs["bureau"]},
+               "agency": {outputs["department"], outputs["bureau"], outputs["office"]}}
     for level, build in levels.items():
         page = view(manager, level=level, **target)
         assert {f["id"] for f in page["files"]} == allowed[level]
@@ -170,7 +175,7 @@ def test_approved_lower_level_plans_flow_up_only_and_histories_remain_separate(m
     task, = upper["tasks"]
     assert task["details"] == [f"(시민서비스국) {VISIT}"]
     assert {e["source"] for e in task["evidence"]} == {outputs["bureau"]}
-    assert len(model.inputs) == 4
+    assert len(model.inputs) == len(levels) + 1
 
 
 def test_only_redundant_closers_after_a_complete_manuscript_are_ignored(manager, model):

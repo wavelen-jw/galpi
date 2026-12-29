@@ -7,8 +7,12 @@ import {stamp} from "./CollectionMail";
 import type {Controls,Plan} from "./WeeklyPlan";
 import "./weeklyHandoff.css";
 
-export const destinations={department:"과",bureau:"국",agency:"기관"};
+export const destinations={department:"과",bureau:"국",office:"실",agency:"기관"};
 type Level=keyof typeof destinations;
+// A bureau may report directly to the agency or through an office.
+export const targetsByPlan:Record<NonNullable<Doc["weeklyPlan"]>,Level[]>={
+  personal:["department"],department:["bureau"],bureau:["office","agency"],office:["agency"],agency:[]
+};
 type Destination={id:string;title:string;name:string;manager:string;level:Level;deadline:string};
 type Receipt={
   route?:"pending"|"active";
@@ -24,7 +28,7 @@ const reasons:Record<string,string>={
   weekly_handoff_period:"작성 기간이 다른 회차입니다. 이 주의 작성 링크를 확인하세요.",
   weekly_handoff_closed:"마감된 회차입니다. 담당자에게 문의하세요.",
   weekly_handoff_level:"이 링크에는 이 단계의 계획을 제출할 수 없습니다. 상위 담당자의 작성 링크를 확인하세요.",
-  weekly_handoff_source:"내가 작성한 개인·과·국 주간계획에서 제출할 수 있습니다.",
+  weekly_handoff_source:"내가 작성한 개인·과·국·실 주간계획에서 제출할 수 있습니다.",
   weekly_handoff_changed:"저장본이나 제출 상태가 바뀌었습니다. 목록에서 최신 저장본을 다시 열어 주세요.",
   weekly_handoff_stale:"작성 자료가 바뀌었습니다. 최신 자료로 계획을 다시 작성해 주세요.",
   weekly_handoff_material:"저장한 한글 문서를 읽을 수 없습니다. 온편집에서 다시 확인하세요.",
@@ -85,7 +89,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
         options=data.items.filter(item=>item.level===next);
         if(options.length===1){
           const id=options[0].id;
-          const item:Receipt=await request(client,"/weekly/handoff","POST",{source,route:id});
+          const item:Receipt=await request(client,"/weekly/handoff","POST",{source,route:id,level:next});
           if(!active)return;
           if(item.level!==next){fail(reasons.weekly_handoff_level);return;}
           select(id);setPreview(item);
@@ -118,7 +122,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
     pending.current=true;lock(true);check(confirm?"confirm":"preview");fail("");
     try{
       const result:Receipt=await request(client,"/weekly/handoff","POST",{
-        source,...key,password:secret||undefined,...(destination?{}:{remember:reuse}),
+        source,level:next,...key,password:secret||undefined,...(destination?{}:{remember:reuse}),
         ...(confirm&&preview?{confirm:true,version:preview.version}:{})
       });
       if(result.level!==next){setPreview(undefined);fail(reasons.weekly_handoff_level);return;}
@@ -172,7 +176,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
       </>}
     </div>:<>
       <div className="plan-handoff-file">
-        <b>{preview.sent?"제출처":"제출 전 확인"} · {preview.title} · {preview.name}</b>
+        <b>{preview.sent?"제출처":label+"에 제출 전 확인"} · {preview.title} · {preview.name}</b>
         <small>총괄 {preview.manager} · 제출 기한 {preview.deadline}</small>
         <small>계획 기간 {preview.start} ~ {preview.end}</small>
         <div><Icon name="file" size={16}/>{preview.file} · v{preview.number}</div>
@@ -212,15 +216,16 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel}:Props){
 }
 
 export function EditorHandoff({doc,client,disabled}:{doc:Doc;client:Controls["client"];disabled:boolean}){
-  const [open,show]=useState(false);
+  const [next,show]=useState<Level>();
   const [busy,lock]=useState(false);
-  const next=doc.weeklyPlan&&({personal:"department",department:"bureau",bureau:"agency",agency:undefined} as const)[doc.weeklyPlan];
-  if(!next)return null;
-  const label=destinations[next]+"에 제출";
+  const choices=doc.weeklyPlan&&targetsByPlan[doc.weeklyPlan];
+  if(!choices?.length)return null;
   return <>
-    <button type="button" className="use-selection" disabled={disabled}
-      title={disabled?"변경한 내용을 저장한 뒤 제출하세요.":label} onClick={()=>show(true)}>{label}</button>
-    {open&&<Modal title={label} close={()=>{if(!busy)show(false);}}>
+    {choices.map(target=><button type="button" key={target} className="use-selection" disabled={disabled}
+      title={disabled?"변경한 내용을 저장한 뒤 제출하세요.":undefined} onClick={()=>show(target)}>
+      {destinations[target]}에 제출
+    </button>)}
+    {next&&<Modal title={destinations[next]+"에 제출"} close={()=>{if(!busy)show(undefined);}}>
       <div className="panel-body weekly-reports weekly-plan editor-handoff">
         <WeeklyHandoff client={client} fileLabel={doc.name+" · v"+doc.version} plan={{source:doc.id,edited:doc.series!==doc.id}}
           next={next} busy={busy} lock={lock}/>

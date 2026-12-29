@@ -43,7 +43,8 @@ CREATE INDEX IF NOT EXISTS weekly_plan_claims ON weekly_plan_runs(state,started)
 CREATE TABLE IF NOT EXISTS weekly_routes(
  id TEXT PRIMARY KEY, sender TEXT NOT NULL, series TEXT NOT NULL, origin TEXT NOT NULL,
  level TEXT NOT NULL, input_series TEXT NOT NULL, space TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0,
- receipt TEXT NOT NULL, submitted_source TEXT NOT NULL, UNIQUE(series,origin,sender));
+ receipt TEXT NOT NULL, submitted_source TEXT NOT NULL, input_level TEXT NOT NULL DEFAULT '',
+ UNIQUE(series,origin,sender));
 CREATE INDEX IF NOT EXISTS weekly_routes_sender ON weekly_routes(sender);
 CREATE TABLE IF NOT EXISTS weekly_department_plans(
  source TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,

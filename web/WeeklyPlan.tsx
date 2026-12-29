@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
-import {WeeklyHandoff,destinations} from "./WeeklyHandoff";
+import {WeeklyHandoff,destinations,targetsByPlan} from "./WeeklyHandoff";
 import {UnavailableSchedule,WeeklySchedule,type Schedule} from "./WeeklySchedule";
 import {PersonalUpdate,type Preview} from "./WeeklyUpdate";
 import "./weeklyPlan.css";
@@ -83,7 +83,7 @@ export function WeeklyPlan({home,initialSpace,initialPlan,setup,...props}:Contro
     {error&&<div role="alert">{error}</div>}
     {!inputs&&!error&&<div role="status">내 업무자료를 확인하고 있습니다…</div>}
     {plan&&notice&&<div role="status">{notice}</div>}
-    {plan?<PlanResult key={plan.source} plan={plan} {...props} next="department" applied={applied}/>:
+    {plan?<PlanResult key={plan.source} plan={plan} {...props} applied={applied}/>:
       inputs&&choice&&!space?<section className="plan-schedule">
         <b>선택한 업무공간을 열 수 없습니다.</b>
         <small>업무공간이 삭제됐거나 접근 권한이 바뀌었는지 확인하세요.</small>
@@ -243,14 +243,14 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved,setu
   </>;
 }
 
-export function PlanResult({plan,actions,department,next,reviewChanges,applied,...controls}:Controls&{
+export function PlanResult({plan,actions,department,reviewChanges,applied,...controls}:Controls&{
   reviewChanges?:()=>void;applied?:(item:Plan)=>void;
-  plan:Plan;next?:keyof typeof destinations;department?:{label:string;unit:string;names:string[];changed:string[];current:boolean}
+  plan:Plan;department?:{level:keyof typeof destinations;unit:string;names:string[];changed:string[];current:boolean}
 }){
   const [saving,save]=useState(false);
-  const [handoff,expand]=useState(false);
+  const [handoff,expand]=useState<keyof typeof destinations>();
   const {busy}=controls;
-  const destination=next&&department?.current!==false?next:undefined;
+  const choices=department?.current===false?[]:targetsByPlan[department?.level??"personal"];
   const [error,fail]=useState("");
   async function download(){
     fail("");save(true);
@@ -258,7 +258,7 @@ export function PlanResult({plan,actions,department,next,reviewChanges,applied,.
     catch(e){fail(failure(e));}
     finally{save(false);}
   }
-  const level=department?.label;
+  const level=department&&destinations[department.level];
   const scan=!department&&plan.scan;
   const mergeLabel=department?.unit?"공동 업무":"중복 통합";
   const merged=plan.tasks.reduce((n,t)=>n+(t.mergedDetails?.length??0),0);
@@ -296,13 +296,14 @@ export function PlanResult({plan,actions,department,next,reviewChanges,applied,.
       <div className="weekly-line">
         {actions.edit&&<button type="button" className="primary" disabled={busy} onClick={()=>void actions.edit?.(plan)}>
           <Icon name="editor" size={17}/>온편집에서 열기</button>}
-        {destination&&<button type="button" className="secondary" aria-expanded={handoff} disabled={busy}
-          onClick={()=>expand(!handoff)}><Icon name="send" size={17}/>{destinations[destination]}에 제출</button>}
+        {choices.map(target=><button key={target} type="button" className="secondary" aria-expanded={handoff===target} disabled={busy}
+          onClick={()=>expand(handoff===target?undefined:target)}><Icon name="send" size={17}/>{destinations[target]}에 제출</button>)}
         <button type="button" className="secondary" disabled={busy||saving} onClick={()=>void download()}>
           <Icon name="download" size={17}/>HWPX 다운로드</button>
       </div>
-      {destination&&!handoff&&<small className="personal-send-note">저장만으로는 제출되지 않습니다. ‘{destinations[destination]}에 제출’에서 먼저 제출처를 확인하세요.</small>}
-      {destination&&handoff&&<WeeklyHandoff plan={plan} next={destination} {...controls}/>}
+      {!!choices.length&&!handoff&&<small className="personal-send-note">저장만으로는 제출되지 않습니다. {choices.length>1?
+        "요청을 보낸 실 또는 기관을 선택하고 제출처를 확인하세요.":"‘"+destinations[choices[0]]+"에 제출’에서 먼저 제출처를 확인하세요."}</small>}
+      {handoff&&choices.includes(handoff)&&<WeeklyHandoff plan={plan} next={handoff} {...controls}/>}
     </div>
     {error&&<div role="alert">{error}</div>}
     {department&&<details>

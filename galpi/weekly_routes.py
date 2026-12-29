@@ -9,6 +9,21 @@ from . import collection, collection_close, collection_weekly as weekly, teams
 from .backend.store import uid
 
 
+# The first destination remains the default for clients without a selector.
+DESTINATIONS = {
+    "personal": ("department",),
+    "department": ("bureau",),
+    "bureau": ("agency", "office"),
+    "office": ("agency",),
+}
+# Before the optional office step each destination had one possible sender.
+LEGACY_INPUT = {"department": "personal", "bureau": "department", "agency": "bureau"}
+
+
+def input_level(row):
+    return row["input_level"] or LEGACY_INPUT[row["level"]]
+
+
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid")
     action: Literal["accept", "remove"]
@@ -43,16 +58,21 @@ def record(db, user, data, source, target, receipt):
         return None
     db.execute(
         """INSERT INTO weekly_routes
-           (id,sender,series,origin,level,input_series,space,receipt,submitted_source)
-           VALUES(?,?,?,?,?,?,?,?,?)""",
-        (uid("R"), user, target["series"], target["origin"], source["level"],
+           (id,sender,series,origin,level,input_level,input_series,space,receipt,submitted_source)
+           VALUES(?,?,?,?,?,?,?,?,?,?)""",
+        (uid("R"), user, target["series"], target["origin"], source["level"], source["input_level"],
          source["input_series"], source["space"], receipt, data.source)
     )
     return "pending"
 
 
 def matches(route, source):
-    return all(route[k] == source[k] for k in ("level", "space", "input_series"))
+    # A folder or series may yield both a bureau plan and an office plan.
+    # An agency connection for one of them never authorizes the other.
+    return (input_level(route) == source["input_level"]
+            and route["level"] in DESTINATIONS[source["input_level"]]
+            and route["level"] == source.get("level", route["level"])
+            and all(route[k] == source[k] for k in ("space", "input_series")))
 
 
 # The recurring grant authorizes submission of a single plan. Resolve the actual
@@ -106,8 +126,9 @@ def resolve(db, user, data, source):
         rows = routes(db, user, week.isoformat(), data.route)
         if len(rows) == 1:
             row = rows[0]
-            if matches(row, source) and available(db, row):
-                return data.model_copy(update=dict(doc=row["doc"], token=collection.active_token(row)))
+            if (not data.level or data.level == row["level"]) and matches(row, source) and available(db, row):
+                return data.model_copy(update=dict(doc=row["doc"], token=collection.active_token(row),
+                                                   level=row["level"]))
     raise HTTPException(409, "weekly_handoff_link")
 
 
