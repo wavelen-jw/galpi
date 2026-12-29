@@ -1,0 +1,137 @@
+import {useRef,useState} from "react";
+import {Modal} from "./ui";
+import type {Doc} from "./chatTypes";
+import {HandoffError,request} from "./Teams";
+import {Issues,type Issue} from "./CollectionIssues";
+import {stamp} from "./CollectionMail";
+import type {Controls,Plan} from "./WeeklyPlan";
+
+export const destinations={department:"과",bureau:"국",agency:"기관"};
+type Level=keyof typeof destinations;
+type Receipt={
+  title:string;name:string;manager:string;deadline:string;start:string;end:string;level:Level;
+  file:string;number:number;version:string;previous:boolean;issues:Issue[];
+  same:boolean;sent:boolean;review:boolean;time?:number;
+};
+
+const reasons:Record<string,string>={
+  weekly_handoff_link:"사용할 수 없는 작성 링크입니다. 담당자에게 최신 링크를 요청하세요.",
+  weekly_handoff_password:"링크 암호를 확인해 주세요.",
+  weekly_handoff_round:"주간업무보고 요청에서 받은 작성 링크를 사용하세요.",
+  weekly_handoff_period:"작성 기간이 다른 회차입니다. 이 주의 작성 링크를 확인하세요.",
+  weekly_handoff_closed:"마감된 회차입니다. 담당자에게 문의하세요.",
+  weekly_handoff_level:"이 링크에는 이 단계의 계획을 제출할 수 없습니다. 상위 담당자의 작성 링크를 확인하세요.",
+  weekly_handoff_source:"내가 작성한 개인·과·국 주간계획에서 제출할 수 있습니다.",
+  weekly_handoff_changed:"저장본이나 제출 상태가 바뀌었습니다. 목록에서 최신 저장본을 다시 열어 주세요.",
+  weekly_handoff_stale:"작성 자료가 바뀌었습니다. 최신 자료로 계획을 다시 작성해 주세요.",
+  weekly_handoff_material:"저장한 한글 문서를 읽을 수 없습니다. 온편집에서 다시 확인하세요.",
+  limited:"시도 횟수가 많습니다. 잠시 후 다시 확인하세요."
+};
+
+// The link is a credential. Never navigate to it or store it with the plan.
+function invitation(value:string){
+  try{
+    const url=new URL(value.trim());
+    const match=/^#join=(T[a-f0-9]{16})\.([a-f0-9]{64})$/.exec(url.hash);
+    if(match&&url.origin===location.origin&&!url.username&&!url.password)return {doc:match[1],token:match[2]};
+  }catch{/* Incomplete pasted URL. */}
+}
+
+export function WeeklyHandoff({plan,next,client,lock,busy,fileLabel}:Pick<Controls,"client"|"lock"|"busy">&{
+  plan:Pick<Plan,"source"|"edited">;next:Level;fileLabel?:string;
+}){
+  const [link,setLink]=useState("");
+  const [password,setPassword]=useState("");
+  const [protectedLink,protect]=useState(false);
+  const [preview,setPreview]=useState<Receipt>();
+  const [error,fail]=useState("");
+  const pending=useRef(false);
+  const label=destinations[next];
+
+  async function send(){
+    if(busy||pending.current||preview?.sent)return;
+    const key=invitation(link);
+    if(!key){fail("이 갈피에서 받은 전용 작성 링크 전체를 붙여 넣으세요.");return;}
+    pending.current=true;lock(true);fail("");
+    try{
+      // A new preview never commits. Only the confirmation button submits the
+      // specific saved edition and recipient state that the user just saw.
+      const result:Receipt=await request(client,"/weekly/handoff","POST",{
+        source:plan.source,...key,password:password||undefined,...(preview?{confirm:true,version:preview.version}:{})
+      });
+      if(result.level!==next){fail(reasons.weekly_handoff_level);return;}
+      setPreview(result);
+      if(result.sent){setLink("");setPassword("");}
+    }catch(e){
+      setPreview(undefined);
+      const code=e instanceof HandoffError?e.code:"";
+      if(code==="weekly_handoff_password"){
+        protect(true);setPassword("");
+        if(!protectedLink)return;
+      }
+      fail(Object.hasOwn(reasons,code)?reasons[code]:preview?
+        "제출 결과를 확인하지 못했습니다. 제출처를 다시 확인하면 접수 여부를 알 수 있습니다.":
+        "제출처를 확인하지 못했습니다. 연결 상태를 확인하고 다시 시도하세요.");
+    }finally{
+      pending.current=false;lock(false);
+    }
+  }
+  return <fieldset className="plan-handoff" disabled={busy} aria-label={label+"에 제출"}>
+    {!preview?<div>
+      {fileLabel&&<p>{fileLabel}</p>}
+      <label>{label}에서 받은 전용 작성 링크
+        <input autoComplete="off" spellCheck={false} aria-label="전용 작성 링크" value={link}
+          placeholder="요청 메일이나 담당자가 보낸 링크 붙여넣기" onChange={e=>{
+            setLink(e.target.value);setPassword("");protect(false);fail("");
+          }}/>
+      </label>
+      {protectedLink&&<label>링크 암호
+        <input type="password" autoComplete="off" aria-label="링크 암호" value={password}
+          onChange={e=>{setPassword(e.target.value);fail("");}}/>
+      </label>}
+      <button type="button" className="secondary" disabled={!link.trim()||(protectedLink&&!password)}
+        onClick={()=>void send()}>{busy?"확인 중…":"제출처 확인"}</button>
+    </div>:<>
+      <b>{preview.title} · {preview.name}</b>
+      <small>총괄 {preview.manager} · 제출 기한 {preview.deadline}</small>
+      <small>계획 기간 {preview.start} ~ {preview.end}</small>
+      <div className="plan-handoff-file">{preview.file} · v{preview.number} · {plan.edited?"수정한 저장본":"초안"}</div>
+      {!!preview.issues.length&&<><b>보완 필요</b><Issues items={preview.issues}/></>}
+      {preview.sent?<div role="status">
+        <b>{preview.same?"이미 제출한 저장본입니다.":preview.previous?"수정 제출 완료":"제출 완료"}</b>
+        {preview.time&&<small>{stamp(preview.time)}</small>}
+        <small>{preview.review?"보완 필요로 접수했습니다. 수정 후 같은 링크로 다시 제출하세요.":
+          "이후 편집한 내용은 같은 링크로 수정 제출할 때 반영됩니다."}</small>
+      </div>:<>
+        <small>이 HWPX 한 개만 전달합니다. 총괄자가 열어보고 AI로 {label} 계획을 작성할 때 사용할 수 있습니다.</small>
+        {!!preview.issues.length?<small>보완 필요로 접수하며 기존 반영본은 유지합니다.</small>:
+          preview.previous&&<small>기존 제출 이력을 남기고 이 저장본을 반영합니다.</small>}
+        <div className="weekly-line">
+          <button type="button" className="primary" onClick={()=>void send()}>
+            {busy?"제출 중…":preview.previous?"수정 제출":"제출하기"}
+          </button>
+          <button type="button" className="collection-more" onClick={()=>setPreview(undefined)}>제출처 변경</button>
+        </div>
+      </>}
+    </>}
+    {error&&<div role="alert">{error}</div>}
+  </fieldset>;
+}
+
+export function EditorHandoff({doc,client,disabled}:{doc:Doc;client:Controls["client"];disabled:boolean}){
+  const [open,show]=useState(false);
+  const [busy,lock]=useState(false);
+  const next=doc.weeklyPlan&&({personal:"department",department:"bureau",bureau:"agency",agency:undefined} as const)[doc.weeklyPlan];
+  if(!next)return null;
+  const label=destinations[next]+"에 제출";
+  return <>
+    <button type="button" className="use-selection" disabled={disabled}
+      title={disabled?"변경한 내용을 저장한 뒤 제출하세요.":label} onClick={()=>show(true)}>{label}</button>
+    {open&&<Modal title={label} close={()=>{if(!busy)show(false);}}>
+      <div className="panel-body weekly-reports weekly-plan editor-handoff">
+        <WeeklyHandoff client={client} fileLabel={doc.name+" · v"+doc.version} plan={{source:doc.id,edited:doc.series!==doc.id}}
+          next={next} busy={busy} lock={lock}/>
+      </div>
+    </Modal>}
+  </>;
+}

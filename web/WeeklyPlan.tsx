@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
+import {WeeklyHandoff,destinations} from "./WeeklyHandoff";
 import "./weeklyPlan.css";
 
 type Material={id:string;name:string;time:number;version:number;allowed:boolean;reason:string;hwpx:boolean;historical:boolean};
@@ -58,7 +59,7 @@ export function WeeklyPlan({home,...props}:Controls&{home:()=>void}){
     </div>
     {error&&<div role="alert">{error}</div>}
     {!inputs&&!error&&<div role="status">내 업무자료를 확인하고 있습니다…</div>}
-    {plan?<PlanResult plan={plan} actions={actions}/>:inputs&&<>
+    {plan?<PlanResult key={plan.source} plan={plan} {...props} next="department"/>:inputs&&<>
       <div className="weekly-line plan-heading"><h3>다음 주 계획 작성</h3><span>{period(inputs)}</span></div>
       <fieldset disabled={busy}>
         {inputs.spaces.length>0&&<label className="plan-select">내 업무공간
@@ -162,8 +163,13 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
   </>;
 }
 
-export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActions;department?:{label:string;unit:string;names:string[];changed:string[];current:boolean}}){
+export function PlanResult({plan,actions,department,next,...controls}:Controls&{
+  plan:Plan;next?:keyof typeof destinations;department?:{label:string;unit:string;names:string[];changed:string[];current:boolean}
+}){
   const [saving,save]=useState(false);
+  const [handoff,expand]=useState(false);
+  const {busy}=controls;
+  const destination=next&&department?.current!==false?next:undefined;
   const [error,fail]=useState("");
   async function download(){
     fail("");save(true);
@@ -188,11 +194,14 @@ export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActi
       <div><Icon name="file"/><b>{plan.name}</b></div>
       <small>{stamp(plan.time)} · {department?"자료 "+department.names.length+"개":plan.template?"지난주 계획 서식":"기본 서식"} · 내 문서로 저장</small>
       <div className="weekly-line">
-        {actions.edit&&<button type="button" className="primary" onClick={()=>void actions.edit?.(plan)}>
+        {actions.edit&&<button type="button" className="primary" disabled={busy} onClick={()=>void actions.edit?.(plan)}>
           <Icon name="editor" size={17}/>온편집에서 열기</button>}
-        <button type="button" className="secondary" disabled={saving} onClick={()=>void download()}>
+        {destination&&<button type="button" className="secondary" aria-expanded={handoff} disabled={busy}
+          onClick={()=>expand(!handoff)}><Icon name="send" size={17}/>{destinations[destination]}에 제출</button>}
+        <button type="button" className="secondary" disabled={busy||saving} onClick={()=>void download()}>
           <Icon name="download" size={17}/>HWPX 다운로드</button>
       </div>
+      {destination&&handoff&&<WeeklyHandoff plan={plan} next={destination} {...controls}/>}
     </div>
     {error&&<div role="alert">{error}</div>}
     {department&&<details>

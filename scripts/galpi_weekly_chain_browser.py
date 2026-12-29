@@ -1,0 +1,367 @@
+"""Four isolated members. Hand off reviewed editions through the UI, without mail or re-upload."""
+
+from datetime import date
+from hashlib import sha256
+import json
+import re
+import time
+from unittest.mock import patch
+from xml.etree.ElementTree import fromstring
+from zipfile import ZipFile
+
+from playwright.sync_api import expect
+
+from galpi import collection, collection_text, collection_weekly, weekly_department, weekly_plan
+from galpi.backend.store import digest, dump
+from galpi.onedit.weekly_plan import render
+from galpi_collection_browser import _rendered
+from galpi_collection_review_browser import _native, _REOPEN
+from galpi_panel_browser import btn, find
+from galpi_weekly_model import WeeklyTrialModel
+from galpi_weekly_plan_browser import BASE, folder
+from galpi_weekly_plan_model import PERIOD
+from galpi_works_browser import _member
+
+
+STEPS = ("personal", "department", "bureau", "agency")
+NAMES = ("김하늘", "장서윤", "오은결", "문지호")
+LABELS = ("개인", "과", "국", "기관")
+UNITS = (NAMES[0], "대중교통과", "교통국", "해솔시")
+
+
+def _lines(raw):
+    return collection_text.paragraphs(collection_text.roots(raw))
+
+
+class ChainTrialModel(WeeklyTrialModel):
+    """Authorize only fresh synthetic inputs, then the exact preceding reviewed HWPX."""
+
+    expected = None
+
+    def authorize(self, step, raw_files):
+        if self.expected or step != len(self.calls) or len(raw_files) != (1 if step else 2):
+            raise ValueError("Unexpected weekly chain order")
+        if step:
+            prefix = weekly_department.WRITING[STEPS[step]]
+            dates = dict(start=PERIOD["start"], end=PERIOD["end"])
+        else:
+            prefix, dates = weekly_plan.PROMPT + weekly_plan.MARKER, PERIOD
+        docs = {f"D{i}": {str(n): text for n, text in enumerate(_lines(raw), 1)}
+                for i, raw in enumerate(raw_files, 1)}
+        self.expected = (STEPS[step], prefix, dict(**dates, documents=docs))
+
+    def packet(self, inputs):
+        if not self.expected:
+            raise ValueError("No weekly draft has been authorized")
+        step, prefix, data = self.expected
+        self.expected = None
+        if inputs != [dict(role="user", content=prefix + dump(data))]:
+            raise ValueError("Unexpected source or prompt in weekly chain")
+        hashes = {k: digest(dump(list(doc.values())).encode()) for k, doc in data["documents"].items()}
+        (self.out / (step + "-input.json")).write_text(json.dumps(data, ensure_ascii=False, indent=2))
+        return data, dict(step=step, documents=hashes)
+
+    @staticmethod
+    def mock_answer(data):
+        tasks = []
+        count = "80명" if "today" in data else "90명"
+        for name, term, text in (
+            ("마을버스 노선 개편안", "결재", "1월 11일 마을버스 노선 개편안 시장 결재"),
+            ("마을버스 노선 개편 주민 설명회", count, f"1월 13일 시청 대회의실에서 주민 {count} 대상 설명회 개최"),
+            ("정류장 승강기 교체", "승강기", "1월 15일 솔빛역 정류장 승강기 교체"),
+        ):
+            refs = [f"{k}:{n}" for k, doc in data["documents"].items() for n, line in doc.items() if term in line]
+            if "today" in data:
+                tasks.append(dict(title=name, details=[text], refs=refs))
+            else:
+                tasks.append(dict(title=name, details=[dict(text=text, refs=refs)]))
+        return dump(dict(tasks=tasks, questions=[]))
+
+
+def _examples(bridge, out):
+    def make(title, period, rows):
+        return render(bridge, None, title, period, [dict(title=k, details=[v]) for k, v in rows])[0]
+
+    prior = make("주간업무계획", "2027. 1. 4. ~ 1. 10.", [
+        ("마을버스 노선 개편", "1월 11일 마을버스 노선 개편안 시장 결재 예정"),
+        ("청사 출입증 회수", "1월 6일 출입증 회수 완료"),
+    ])
+    memo = make("교통시설 운영회의", "2027. 1. 7.", [
+        ("마을버스 노선 개편 주민 설명회", "1월 13일 시청 대회의실에서 주민 80명 대상 설명회 개최"),
+        ("정류장 승강기 교체", "1월 15일 솔빛역 정류장 승강기 교체"),
+    ])
+    form = make("주간업무계획", "2027. 1. 11. ~ 1. 17.", [("사업명", "추진 일정과 내용")])
+    for name, raw in (("prior", prior), ("memo", memo), ("form", form)):
+        (out / (name + ".hwpx")).write_bytes(raw)
+    return prior, memo, form
+
+
+def _weekly(page):
+    page.bring_to_front()
+    btn(page, "자료 취합").click()
+    panel = page.get_by_role("dialog", name="자료 취합", exact=True)
+    btn(panel, "주간업무보고").click()
+    return panel
+
+
+def _prepare(page, host, step, form):
+    panel = _weekly(page)
+    btn(panel, "새 한글 서식으로 요청하기").click()
+    with page.expect_file_chooser() as chooser:
+        btn(panel, "기기에서 선택").click()
+    chooser.value.set_files(dict(name=UNITS[step] + " 주간업무계획.hwpx", mimeType="application/hwp+zip", buffer=form))
+    panel.get_by_label("대상 기관", exact=True).fill(UNITS[step-1])
+    panel.get_by_label("제출 기한", exact=True).fill(PERIOD["today"])
+    btn(panel, "주간보고 시작").click()
+    board = panel.locator(".collection-board")
+    expect(board.locator(".collection-total")).to_have_text("0/1", timeout=90000)
+    btn(board.locator(".collection-row"), "링크 복사").click()
+    expect(board.locator(".collection-notice")).to_contain_text("링크를 복사했습니다")
+    link = page.evaluate("navigator.clipboard.readText()")
+    page.evaluate("navigator.clipboard.writeText('')")
+    if not link.startswith(host + "/#join="):
+        raise AssertionError("No local weekly collection link")
+    page.goto("about:blank")
+    return link
+
+
+def _download(page, result, out, bridge, label):
+    with page.expect_response(lambda r: "/files/" in r.url and r.url.endswith("/download")) as reply, \
+            page.expect_download() as saved:
+        btn(result, "HWPX 다운로드").click()
+    path = out / (label + ".hwpx")
+    saved.value.save_as(path)
+    raw = path.read_bytes()
+    assert reply.value.ok and reply.value.body() == raw
+    with ZipFile(path) as archive:
+        assert archive.testzip() is None
+    lines = _lines(raw)
+    text = "\n".join(lines)
+    path.with_suffix(".txt").write_text(text + "\n")
+    compact = re.sub(r"\s", "", text)
+    for term in ("마을버스", "결재", "설명회", "솔빛역", "승강기"):
+        assert term in compact, term
+    count, old = ("80명", "90명") if label == "personal" else ("90명", "80명")
+    assert compact.count(count) == 1 and old not in compact and "출입증" not in compact
+    pages = _native(bridge.assets, _REOPEN, raw)
+    glyphs = "".join(node.text or "" for svg in pages for node in fromstring(svg).findall(".//{*}text"))
+    assert pages and "".join(glyphs.split()) == compact
+    return raw, dict(sha256=sha256(raw).hexdigest(), pages=len(pages), lines=lines)
+
+
+def _open(page, result, out, label, *, edit=False):
+    btn(result, "온편집에서 열기").click()
+    pane = page.locator(".onedit-pane")
+    frame = page.frame_locator('iframe[title="온편집"]')
+    expect(pane.locator(".editor-status")).to_contain_text("v1", timeout=30000)
+    btn(page, "문서만 보기").click()
+    _rendered(frame, "80명" if label.startswith("personal") else "90명")
+    find(page, frame, "솔빛역")
+    frame.locator("#status-fit-page").click()
+    expect(frame.locator("#view-status")).to_have_attribute("data-view-mode", "page")
+    expect(frame.locator("#pages .page").first).to_be_in_viewport(ratio=0.999999)
+    page.screenshot(path=out / (label + "-onedit.png"))
+    if edit:
+        frame.locator("#status-fit-width").click()
+        expect(frame.locator("#view-status")).to_have_attribute("data-view-mode", "width")
+        # Change the headcount with the pointer and keyboard, just as the reviewer would.
+        digit = frame.locator("#pages .page svg text").filter(has_text="8").first
+        digit.scroll_into_view_if_needed()
+        point = digit.evaluate("""el => {
+          const r=el.getExtentOfChar(el.textContent.indexOf('8'));
+          const p=new DOMPoint(r.x+r.width*.18,r.y+r.height*.5).matrixTransform(el.getScreenCTM());
+          return [p.x,p.y]
+        }""")
+        frame_box = page.locator('iframe[title="온편집"]').bounding_box()
+        page.mouse.click(frame_box["x"] + point[0], frame_box["y"] + point[1])
+        page.keyboard.press("Delete")
+        page.keyboard.insert_text("9")
+        _rendered(frame, "90명")
+        expect(btn(pane, "과에 제출")).to_be_disabled()
+        btn(page, "저장").click()
+        expect(pane.locator(".editor-status")).to_contain_text("v2", timeout=30000)
+        expect(btn(pane, "과에 제출")).to_be_enabled()
+        page.screenshot(path=out / "personal-v2-saved.png")
+
+
+def _compose(page, step, model, approved, out):
+    panel = _weekly(page)
+    if step:
+        btn(panel, "2027-01-04 회차 열기").click()
+        board = panel.locator(".collection-board")
+        expect(board.locator(".collection-total")).to_have_text("1/1")
+        expect(board.locator(".collection-row")).to_contain_text("주간계획 제출")
+        page.screenshot(path=out / (STEPS[step] + "-received.png"))
+        btn(board, LABELS[step] + " 주간계획 작성").click()
+        expect(panel.locator(".plan-files")).to_contain_text(UNITS[step-1])
+    else:
+        btn(panel, "다음 주 계획 작성").click()
+        panel.get_by_label("지난주 계획", exact=True).select_option(label=BASE)
+    create = btn(panel, "초안 작성")
+    expect(create).to_be_disabled()
+    panel.get_by_role("checkbox", name="제출 자료 전문 전송에 동의합니다." if step else "전문 전송 동의",
+                      exact=True).check()
+    assert len(model.calls) == step
+    model.authorize(step, approved)
+    start = time.monotonic()
+    create.click()
+    result = panel.locator(".weekly-plan-result")
+    error = panel.locator(".weekly-plan [role=alert]")
+    expect(result.or_(error).first).to_be_visible(timeout=300000)
+    page.screenshot(path=out / (STEPS[step] + "-draft.png"))
+    assert result.is_visible(), error.first.inner_text()
+    assert len(model.calls) == step + 1
+    expect(result.locator(".plan-document")).to_be_visible()
+    return result, round(time.monotonic() - start, 2)
+
+
+def _reopen(page, step):
+    page.reload()
+    panel = _weekly(page)
+    if step:
+        btn(panel, "2027-01-04 회차 열기").click()
+        btn(panel, LABELS[step] + " 주간계획 작성").click()
+    else:
+        btn(panel, "다음 주 계획 작성").click()
+    panel.locator(".weekly-plan-history .collection-job").click()
+    return panel.locator(".weekly-plan-result")
+
+
+def _sent(site, step):
+    with site.db() as db:
+        rows = db.execute(
+            """SELECT h.channel,h.id,t.applied,s.hash,s.owner,c.manager FROM hwpx_targets t
+               JOIN hwpx_collections c ON c.id=t.collection JOIN hwpx_submissions h ON h.target=t.id
+               JOIN sources s ON s.id=h.source WHERE t.name=? ORDER BY h.rowid""", (UNITS[step],)
+        ).fetchall()
+    if rows:
+        assert [row["id"] for row in rows if row["id"] == row["applied"]] == [rows[-1]["id"]]
+    assert all(r["channel"] == "weekly" and r["owner"] == "@account-" + r["manager"] for r in rows)
+    return [r["hash"] for r in rows]
+
+
+def _submit(page, result, site, step, link, previous, out):
+    label = STEPS[step] + ("-v2" if previous else "")
+    target = LABELS[step+1]
+    btn(result, target + "에 제출").click()
+    box = page.locator(".plan-handoff")
+    box.get_by_label("전용 작성 링크", exact=True).focus()
+    page.evaluate("text => navigator.clipboard.writeText(text)", link)
+    try:
+        page.keyboard.press("Control+v")
+    finally:
+        page.evaluate("navigator.clipboard.writeText('')")
+
+    def send(action):
+        with page.expect_response(lambda r: r.url.endswith("/weekly/handoff") and r.request.method == "POST") as req:
+            btn(box, action).click()
+        response = req.value
+        if not response.ok:
+            raise AssertionError((label, action, response.status, response.json().get("detail")))
+        return response.json()
+
+    preview = send("제출처 확인")
+    assert preview["name"] == UNITS[step] and preview["level"] == STEPS[step+1]
+    assert preview["manager"] == NAMES[step+1] and preview["number"] == (2 if previous else 1)
+    assert preview["start"] == PERIOD["start"] and preview["end"] == PERIOD["end"]
+    assert not preview["issues"] and not preview["sent"] and bool(preview["previous"]) == bool(previous)
+    assert _sent(site, step) == previous
+    expect(box).to_contain_text(UNITS[step])
+    action = "수정 제출" if previous else "제출하기"
+    expect(btn(box, action)).to_be_enabled()
+    # The UI hides the invitation during preview. Never save link or password input.
+    hidden = [page.locator('input[type="password"], .plan-handoff input')]
+    page.screenshot(path=out / (label + "-preview.png"), mask=hidden)
+    receipt = send(action)
+    assert receipt["sent"] and not receipt["review"]
+    expect(box.get_by_role("status")).to_contain_text("수정 제출 완료" if previous else "제출 완료")
+    page.screenshot(path=out / (label + "-sent.png"), mask=hidden)
+    assert receipt["number"] == preview["number"] and receipt["time"]
+
+
+def verify_weekly_chain(browser, host, code, site, out):
+    assert site.works_lab is None
+    expect.set_options(timeout=30000)
+    bridge = site.work.state.onedit
+    model = site.recorders[0]
+    prior, memo, form = _examples(bridge, out)
+    approved = [prior, memo]
+    checks, docs, transfers, elapsed = [], {}, {}, {}
+
+    def passed(message):
+        print("PASS", message, flush=True)
+        checks.append(message)
+
+    def today():
+        return date.fromisoformat(PERIOD["today"])
+
+    pages = []
+    links = {}
+    uploads = []
+    with patch.object(collection_weekly, "today", today), patch.object(collection, "today", today):
+        try:
+            for i, name in enumerate(NAMES):
+                page = _member(browser, host, code, name, f"chain{i}@example.org", enter=False,
+                               login_form=out / "00-login.png" if not i else None)
+                pages.append(page)
+                page.set_viewport_size({"width": 1440, "height": 1000})
+                if i:
+                    links[i-1] = _prepare(page, host, i, form)
+                else:
+                    btn(page, "업무공간").click()
+                    folder(page, "대중교통", {BASE: prior, "교통시설 운영회의.hwpx": memo})
+                    page.goto("about:blank")
+                page.on("filechooser", lambda _: uploads.append(True))
+            assert len(set(links.values())) == 3 and not model.calls
+            passed("four isolated accounts, three weekly requests and three unique links without mail")
+
+            for step, label in enumerate(STEPS):
+                page = pages[step]
+                page.goto(host + "/")
+                result, elapsed[label] = _compose(page, step, model, approved, out)
+                passed(label + " draft from exactly the authorized inputs after consent")
+                if step == len(STEPS)-1:
+                    for recipient in LABELS[1:]:
+                        expect(btn(result, recipient + "에 제출")).to_have_count(0)
+                _open(page, result, out, label)
+                previous = []
+                pane = page.locator(".onedit-pane")
+                if step == 1:
+                    _submit(page, pane, site, step, links[step], previous, out)
+                elif step == 3:
+                    expect(pane.get_by_role("button", name=re.compile("에 제출$"))).to_have_count(0)
+                result = _reopen(page, step)
+                if step in links and step != 1:
+                    _submit(page, result, site, step, links[step], previous, out)
+                # Downloads only verify what was sent. No downloaded file is ever uploaded.
+                raw, docs[label] = _download(page, result, out, bridge, label)
+                if step in links:
+                    previous.append(docs[label]["sha256"])
+                    assert _sent(site, step) == previous
+                    passed(label + " handoff to another account, exact reviewed bytes in the current submission")
+                if step == 0:
+                    _open(page, result, out, "personal-review", edit=True)
+                    assert _sent(site, step) == previous
+                    _submit(page, pane, site, step, links[step], previous, out)
+                    result = _reopen(page, step)
+                    expect(result).to_contain_text("수정한 주간업무계획")
+                    raw, docs["personal-v2"] = _download(page, result, out, bridge, "personal-v2")
+                    assert docs["personal-v2"]["sha256"] != previous[0]
+                    previous.append(docs["personal-v2"]["sha256"])
+                    assert _sent(site, step) == previous
+                    passed("personal edit preserved v1 until explicit v2 resubmission, both immutable receipts retained")
+                if step in links:
+                    transfers[label] = dict(to=STEPS[step+1], receipts=previous, applied=previous[-1])
+                assert len(model.calls) == step + 1 and not uploads
+                approved = [raw]
+                page.goto("about:blank")
+            assert len(model.calls) == 4 and [c["step"] for c in model.calls] == list(STEPS)
+            passed("four levels and one revision verified in Onedit and Chrome, no file picker between steps")
+            (out / "chain.json").write_text(json.dumps(dict(
+                chrome=browser.version, mail=False, accounts=len(pages), checks=checks,
+                model=model.calls[0]["model"], modelCalls=len(model.calls), secondsToDraft=elapsed,
+                documents=docs, transfers=transfers, reuploads=len(uploads),
+            ), ensure_ascii=False, indent=2) + "\n")
+        finally:
+            for page in pages:
+                page.context.close()

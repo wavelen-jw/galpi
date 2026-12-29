@@ -29,7 +29,7 @@ export type Submission={id:string;source:string;number:number;time:number;mailTi
 const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",submitted:"반영 완료"};
 export type Target={emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
-export type Board=Summary & {weekly?:{series:string;week:string;time:string};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
+export type Board=Summary & {weekly?:{series:string;week:string;time:string;level?:PlanLevel};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
 export type Props={weekly?:boolean;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
@@ -442,7 +442,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
         {held.length===1?"보완 위치 보기":"보완 기관 보기"}</button>
     </div>}
     {outdated&&!isCurrentReport(board)&&<div role="status" className="collection-notice">반영 자료가 바뀌어 이전 보고서를 열지 않았습니다. 아래에서 갱신 상태를 확인하세요.</div>}
-    {board.weekly&&planActions&&<DepartmentStart busy={busy} open={compose}/>}
+    {board.weekly&&planActions&&<DepartmentStart busy={busy} open={compose} preferred={board.weekly.level}/>}
     {board.weekly&&<WeeklyComparison board={board} client={client} view={view} stale={stale} busy={busy}/>}
     {(!loadingMail||settings)&&<div className="collection-results">
       <CollectionReport question={entry==="analysis"?composer?.text:undefined} editCopy={editReport?async item=>{

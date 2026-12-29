@@ -61,6 +61,13 @@ def info(db, job):
         return dict(series=row["series"], week=row["week"], time=row["clock"])
 
 
+def plan_level(first, last):
+    # Weekly submission IDs are namespaced by the receiving plan level.
+    # Mixed inputs must not let one participant choose for the whole round.
+    if first and first.partition(":")[0] == last.partition(":")[0]:
+        return first.partition(":")[0]
+
+
 def due_label(db, job, deadline):
     entry = info(db, job)
     return deadline + " " + entry["time"] if entry else deadline
@@ -289,7 +296,8 @@ async def attached(work):
 
 
 def install(app, routes, user_auth):
-    from . import weekly_comparison, weekly_department, weekly_plan
+    from . import weekly_comparison, weekly_department, weekly_handoff, weekly_plan
+    weekly_handoff.install(app, routes, user_auth)
     weekly_department.install(app, routes, user_auth)
     weekly_plan.install(app, routes, user_auth)
     weekly_comparison.install(app, routes, user_auth)

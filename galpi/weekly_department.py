@@ -111,6 +111,15 @@ def options(store, db, user):
            JOIN weekly_series s ON w.series=s.id JOIN hwpx_collections c ON w.job=c.id
            WHERE s.manager=? AND c.manager=? ORDER BY w.week DESC,w.rowid DESC""", (user, user)
     )]
+    levels = {r[0]: weekly.plan_level(r[1], r[2]) for r in db.execute(
+        """SELECT t.collection,min(h.request_id),max(h.request_id)
+           FROM hwpx_submissions h JOIN hwpx_targets t ON t.id=h.target
+           JOIN hwpx_collections c ON c.id=t.collection
+           WHERE h.channel='weekly' AND c.manager=? GROUP BY t.collection""", (user,)
+    )}
+    for item in rounds:
+        if level := levels.get(item["id"]):
+            item["level"] = level
     spaces = [dict(id=s["name"], title=s.get("title", s["name"]))
               for s in workspace.catalog(db, "@account-" + user)]
     return dict(model=collection_report.model(store, db, user)[0], **weekly_plan.period(), rounds=rounds, spaces=spaces)

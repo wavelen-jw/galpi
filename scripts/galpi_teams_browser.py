@@ -30,6 +30,7 @@ OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
+CHAIN = "--weekly-chain" in sys.argv
 PLAN = "--weekly-plan" in sys.argv
 PLAN_LEVEL = next((level for level in ("department", "bureau", "agency") if "--weekly-" + level in sys.argv), None)
 COMPARE = "--weekly-compare" in sys.argv
@@ -65,6 +66,7 @@ if "--live-synthetic" in sys.argv:
     if not TEST_PG or not (
         flags == {"--open", "--weekly-compare", "--live-synthetic"}
         or flags == {"--open", "--weekly-plan", "--live-synthetic"}
+        or flags == {"--open", "--weekly-chain", "--live-synthetic"}
         or flags == {"--open", "--weekly-department", "--live-synthetic"}
         or flags == {"--open", "--weekly-bureau", "--live-synthetic"}
         or flags == {"--open", "--weekly-agency", "--live-synthetic"}
@@ -187,7 +189,11 @@ process.exit(0);""")
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if PLAN:
+        if CHAIN:
+            from galpi_weekly_chain_browser import ChainTrialModel
+
+            one = ChainTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif PLAN:
             from galpi_weekly_plan_model import PlanTrialModel
 
             one = PlanTrialModel(OUT, live="--live-synthetic" in sys.argv)
@@ -402,6 +408,12 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if CHAIN:
+        from galpi_weekly_chain_browser import verify_weekly_chain
+
+        verify_weekly_chain(browser, host, code, site, OUT)
         return
 
     if PLAN:

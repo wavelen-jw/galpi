@@ -5,30 +5,34 @@ import {failure,stamp} from "./CollectionMail";
 import {period,PlanResult,PlanQuestions,type Controls,type Plan} from "./WeeklyPlan";
 
 const levels={
-  department:{label:"과",unit:"",icon:"people",hint:"담당자별 업무를 하나로 정리"},
-  bureau:{label:"국",unit:"과",icon:"report",hint:"과별 계획을 국장 보고용으로 정리"},
-  agency:{label:"기관",unit:"국",icon:"book",hint:"국별 계획을 기관장 보고용으로 정리"}
+  department:{label:"과",unit:"",next:"bureau",icon:"people",hint:"담당자별 업무를 하나로 정리"},
+  bureau:{label:"국",unit:"과",next:"agency",icon:"report",hint:"과별 계획을 국장 보고용으로 정리"},
+  agency:{label:"기관",unit:"국",next:undefined,icon:"book",hint:"국별 계획을 기관장 보고용으로 정리"}
 } as const;
 export type PlanLevel=keyof typeof levels;
-type Options={spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string}[]};
+type Options={spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string;level?:PlanLevel}[]};
 type Material={id:string;target:string;name:string;unit?:string;allowed:boolean;reason:string;time:number;applied:string};
 type Draft=Plan&{title:string;units?:Record<string,string>;current:boolean;names:string[];changed:string[]};
 type Scope={model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[]};
 type Props=Controls&{level:PlanLevel;home:()=>void;job?:string;editions?:string};
 const path="/weekly/department";
 
-export function DepartmentStart({open,busy}:{open:(level:PlanLevel)=>void;busy:boolean}){
-  return <div className="weekly-plan-levels">
-    {(Object.keys(levels) as PlanLevel[]).map(level=>{
-      const {label,icon,hint}=levels[level];
-      const title=label+" 주간계획 작성";
-      return <button key={level} type="button" className="weekly-plan-start" aria-label={title} disabled={busy} onClick={()=>open(level)}>
-        <Icon name={icon} size={21}/>
-        <span>{title}<small>{hint}</small></span>
-        <Icon name="right" size={17}/>
-      </button>;
-    })}
-  </div>;
+export function DepartmentStart({open,busy,preferred}:{open:(level:PlanLevel)=>void;busy:boolean;preferred?:PlanLevel}){
+  function button(level:PlanLevel){
+    const {label,icon,hint}=levels[level];
+    const title=label+" 주간계획 작성";
+    return <button key={level} type="button" className="weekly-plan-start" aria-label={title} disabled={busy} onClick={()=>open(level)}>
+      <Icon name={icon} size={21}/>
+      <span>{title}<small>{hint}</small></span>
+      <Icon name="right" size={17}/>
+    </button>;
+  }
+  const others=(Object.keys(levels) as PlanLevel[]).filter(level=>level!==preferred);
+  const options=<div className="weekly-plan-levels">{others.map(button)}</div>;
+  return preferred?<div className="weekly-plan-preferred">
+    {button(preferred)}
+    <details><summary>다른 단위로 작성</summary>{options}</details>
+  </div>:options;
 }
 
 export function DepartmentPlan({home,job,editions,level,...controls}:Props){
@@ -96,14 +100,14 @@ export function DepartmentPlan({home,job,editions,level,...controls}:Props){
         <Icon name="refresh" size={15}/>새로고침</button>}
     </div>
     {error&&<div role="alert">{error}</div>}
-    {plan?<PlanResult plan={plan} department={{...plan,label,unit}} actions={actions}/>:<>
+    {plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,label,unit}} next={levels[level].next}/>:<>
       <div className="weekly-line plan-heading"><h3>{label} 주간계획 작성</h3>{scope&&<span>{period(scope)}</span>}</div>
       <fieldset disabled={busy}>
         {options&&<label className="plan-select">자료 선택
           <select aria-label="자료 선택" value={choice} onChange={e=>select(e.target.value)}>
             <option disabled value="">주간보고 회차 또는 업무공간 선택</option>
             {!!options.rounds.length&&<optgroup label="주간보고 반영본">
-              {options.rounds.map(r=><option value={"job="+r.id} key={r.id}>{r.title} · {r.week} 주</option>)}
+              {options.rounds.map(r=><option value={"job="+r.id} key={r.id}>{r.title} · {r.week} 주{r.level&&" · "+levels[r.level].label+" 취합"}</option>)}
             </optgroup>}
             {!!options.spaces.length&&<optgroup label="업무공간의 한글 파일">
               {options.spaces.map(s=><option value={"workspace="+s.id} key={s.id}>{s.title}</option>)}

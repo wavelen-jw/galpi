@@ -61,6 +61,8 @@ def decision(db, item, target, stamp, *, issues=()):
     if not item["correction"]:
         return "다른 내용의 회신입니다. 정정 대상이 명확하지 않습니다."
     authors = db.execute("SELECT 1 FROM collection_points WHERE submission=?", (current["id"],)).fetchone()
+    if current["channel"] == "weekly":
+        return "주간계획 제출본과 정정 메일의 내용이 다릅니다."
     if current["channel"] != "mail" or authors:
         return "공동편집 제출본과 정정 메일의 내용이 다릅니다."
     if (

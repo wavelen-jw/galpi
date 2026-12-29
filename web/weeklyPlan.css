@@ -48,3 +48,12 @@
 .department-plan .collection-notice {position:static}
 .department-plan .plan-files small {margin:3px 0}
 .department-plan .plan-merged {display:inline-block;margin-right:6px;padding:1px 6px;border-radius:5px;background:var(--tint);color:var(--strong);font-size:12px;font-weight:600}
+.weekly-plan-preferred {margin:12px 0}
+.weekly-plan-preferred>details>summary {cursor:pointer;padding:8px 0;color:var(--sub);font-size:14px}
+.weekly-plan fieldset.plan-handoff {border-top:1px solid var(--border);margin-top:14px;padding-top:14px;font-size:14px}
+.plan-handoff label {display:block;font-weight:600;margin-bottom:10px}
+.plan-handoff input {width:100%;min-width:0;background:var(--canvas)}
+.editor-handoff fieldset.plan-handoff {margin:0;border:0;padding:0}
+.editor-handoff .plan-handoff-file,.editor-handoff .plan-handoff [role=status] {background:var(--tint)}
+.plan-handoff-file,.plan-handoff [role=status] {background:var(--canvas);padding:9px 12px;border-radius:10px;margin:9px 0}
+.plan-handoff .weekly-line {justify-content:flex-start;margin-top:12px}

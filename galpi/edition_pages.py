@@ -78,8 +78,19 @@ def documents(db, owner, ids, *, heads=False, history=False):
               WHERE r.source IN (SELECT value FROM selected)
             UNION SELECT s.source,'submission' FROM hwpx_submissions s JOIN hwpx_targets t ON s.target=t.id
               JOIN jobs c ON c.id=t.collection WHERE s.source IN (SELECT value FROM selected)
+            UNION SELECT e.source,'weekly.personal' FROM selected x JOIN galpi_editions e ON x.value=e.source
+              JOIN weekly_plans p ON p.source=e.series
+            UNION SELECT e.source,'weekly.' || coalesce(json_extract(w.plan,'$.level'),'department')
+              FROM selected x JOIN galpi_editions e ON x.value=e.source
+              JOIN weekly_department_plans w ON w.source=e.series
             ORDER BY 1,2""", (source_ids,manager)):
-            meta[sid].setdefault("collectionRoles", []).append(kind)
+            if kind.startswith("weekly."):
+                # A saved revision can be opened from the editor or the library.
+                # This hint grants no access. The server rechecks the edition on submission.
+                if sid in meta and meta[sid]["newest"] == sid:
+                    meta[sid]["weeklyPlan"] = kind.partition(".")[2]
+            else:
+                meta[sid].setdefault("collectionRoles", []).append(kind)
     if meta and db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
         for source,team,reviewing in db.execute("""SELECT d.head,d.team,
                 EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head)

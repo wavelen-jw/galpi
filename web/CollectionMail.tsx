@@ -27,16 +27,16 @@ export function staleSelection(mailbox:Mailbox,mail?:Sent){
     "네이버웍스 연결이 바뀌었습니다. 요청 메일을 다시 선택하세요.":"";
 }
 export const applied=(t:Target)=>t.history.find(s=>s.id===t.applied);
-export const edition=(s:Submission)=>s.number?"v"+s.number:"메일";
-export const channels=(s:Submission)=>s.channels.map(c=>c==="mail"?"메일":"공동편집").join(" · ");
+export const edition=(s:Submission)=>s.number?"v"+s.number:s.channels.includes("weekly")?"주간계획":"메일";
+export const channels=(s:Submission)=>s.channels.map(c=>c==="mail"?"메일":c==="weekly"?"주간계획 제출":"공동편집").join(" · ");
 export const submissionLabel=(t:Target,s:Submission)=>s.id===t.applied?"현재 반영본":s.id===t.review?"보완 필요":
   s.state==="candidate"?"확인할 후보":s.state==="ignored"?"제외한 후보":s.issues?.length&&!s.overridden?"이전 보완본":"이전 제출본";
 export function submitted(t:Target,s:Submission):Preview{
   const version=edition(s);
-  // Mail has no shared-editing version number. Use submission time in Korea and
-  // the stable receipt to disambiguate attachments arriving in the same second.
+  // Mail has no shared version. Different weekly files can each start at v1.
+  // Include the receipt even for two submissions from the same second.
   const time=new Date((s.time+9*3600)*1000).toISOString().slice(0,19).replace(/:|-/g,"").replace("T","-");
-  const fileVersion=s.number?version:version+"_"+time+"_"+s.id.slice(-8);
+  const fileVersion=s.number&&!s.channels.includes("weekly")?version:version+"_"+time+"_"+s.id.slice(-8);
   return {title:t.name+" · 제출본 "+version,receipt:{target:t.id,id:s.id},
     filename:t.name+"_제출본_"+fileVersion+".hwpx",source:s.source,time:s.time,issues:s.issues};
 }

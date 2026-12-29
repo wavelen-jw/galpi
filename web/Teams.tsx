@@ -41,6 +41,10 @@ const roles=<><option value="edit">편집자</option><option value="view">열람
 import {localTime,versionLabel} from "./versionLabel";
 const canEdit=(role:Role)=>role==="edit"||role==="owner";
 
+export class HandoffError extends Error {
+  constructor(readonly code:string){super(code);}
+}
+
 export async function request(client:TeamClient,path:string,method="GET",body?:unknown){
   const file=body instanceof File ? body : null;
   const form=body instanceof FormData?body:null;
@@ -49,6 +53,10 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
     body:form??file??JSON.stringify(body)});
   if(!r.ok){
     if(r.status===401)client.onExpired?.();
+    if(path==="/weekly/handoff"){
+      const code=(await r.json().catch(()=>null))?.detail;
+      throw new HandoffError(r.status===429?"limited":typeof code==="string"?code:"");
+    }
     if(path==="/weekly/plan"||path.split("?")[0]==="/weekly/department"){
       const reasons:Record<string,string>={
         weekly_plan_changed:"자료나 작성 기간이 달라졌습니다. 새로고침한 뒤 전송할 자료를 확인하세요.",

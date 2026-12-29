@@ -213,7 +213,7 @@ def provision_pending(store, user, job, *, recurring):
 async def changed(panel, row, submitted, watch=False):
     """Check actual acknowledged operations, never admissions or presence."""
     # A new series may start above v1 if a namesake was deleted.
-    if submitted and submitted["channel"]=="mail":
+    if submitted and submitted["channel"] in ("mail", "weekly"):
         different = row["head"]!=row["series"] and row["draft_hash"]!=submitted["hash"]
     else:
         different = row["head"] != (submitted["source"] if submitted else row["series"])
@@ -319,6 +319,10 @@ async def dashboard(store, panel, user, job, *, brief=None):
                              if report["status"] != "ready" or not report["current"]
                              or r["source"] != report["current"]["source"]), None)
         weekly = collection_weekly.info(db, job)
+        if weekly:
+            direct = [r["request_id"] for entries in history.values() for r in entries if r["channel"] == "weekly"]
+            if direct and (level := collection_weekly.plan_level(min(direct), max(direct))):
+                weekly["level"] = level
         closed=closing.receipt(db,job)
         sent=db.execute("SELECT count(*) FROM collection_dispatch WHERE job=? AND kind='request' AND state='accepted'",(job,)).fetchone()[0]
     by_id = {h["id"]:h for entries in history.values() for h in entries}
