@@ -1,3 +1,4 @@
+import {accountClient, recoveryWorkspace} from "./accountRequest";
 import {EmailLogin} from "./EmailLogin";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Brand, Icon } from "./ui";
@@ -29,15 +30,7 @@ const errors: Record<string,string> = {
   delivery:"메일을 보내지 못했습니다. 잠시 후 회원가입을 다시 시도해 주세요.",
 };
 
-async function request(mode:"institution"|"login"|"register"|"recover"|"recovery-code", body:Record<string,string|boolean>) {
-  const response=await fetch("/work/account/"+mode,{
-    method:"POST", headers:{"Content-Type":"application/json"},
-    body:JSON.stringify(body), cache:"no-store", redirect:"error",
-  });
-  const data=await response.json();
-  if (!response.ok) throw Error(errors[data.detail] || "요청을 처리하지 못했습니다. 다시 시도해 주세요.");
-  return data;
-}
+const request = accountClient(errors, "요청을 처리하지 못했습니다. 다시 시도해 주세요.");
 
 // A server session already exists when the one-time credential is displayed.
 // Never replay the password or copy it to URLs, storage or the chat model.
@@ -182,10 +175,8 @@ export function AccountEntry({idSignup,emailLogin,initialEmail,institution,previ
           <div className="issued-box"><input id="account-backup" readOnly autoComplete="off" value={backup} onFocus={e=>e.currentTarget.select()}/></div>
           <small>비밀번호와 따로 보관하세요. 분실 시 이 코드로 새 비밀번호를 받을 수 있습니다.</small>
         </div>:<button className="account-switch" type="button" disabled={busy} onClick={()=>void perform(async()=>{
-          const response=await fetch("/work/session",{cache:"no-store",redirect:"error"});
-          const session=await response.json();
-          if(!response.ok||!session.workspace||session.email!==issued.email)throw Error(errors.original_browser);
-          const result=await request("recovery-code",{email:issued.email,workspace:session.workspace});
+          const workspace = await recoveryWorkspace(issued.email, errors.original_browser);
+          const result=await request("recovery-code",{email:issued.email,workspace});
           setBackup(result.recovery);
         })}>비밀번호 분실에 대비해 복구 코드 받기</button>)}
         {error&&<div role="alert">{error}</div>}

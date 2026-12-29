@@ -22,7 +22,7 @@ from galpi.core.nemotron import selected
 from galpi.backend.preview import ARCHIVE_AGE, ARCHIVE_COOKIE
 from galpi.backend.request_models import ArchiveCode
 from galpi.backend.runtime import Luna
-from . import __version__, shared, web_access as access
+from . import __version__, account_routes, shared, web_access as access
 from .institution import Institution
 from . import works_auth, institution_oidc, oauth_sessions
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
@@ -350,11 +350,8 @@ class Site:
                     response = await entry(self.team_link, req, name if self.accounts else "")
                 elif path == "/work/ops/guest-entry":
                     response = await self.guest_timing(req)
-                elif self.accounts and path in ("/work/account/institution", "/work/account/register", "/work/account/login",
-                                              "/work/account/recovery-code", "/work/account/recover"):
+                elif account_routes.handles(path, members=self.accounts is not None):
                     response = await self.account_request(req, name, browser)
-                elif path in ("/work/account/send-code","/work/account/verify-code","/work/account/complete","/work/account/manage"):
-                    response = await self.account_request(req,name,browser)
                 elif path == "/work/session" and req.method == "GET":
                     response = await self.session_response(
                         name, browser, grant, archive_name, expiry, account_token,
@@ -735,53 +732,32 @@ class Site:
         return response
 
     async def account_request(self, req, name, browser):
-        if req.method != "POST":
-            raise HTTPException(405)
-        if req.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
-            raise HTTPException(415)
-        raw = bytearray()
-        async for part in req.stream():
-            if len(raw) + len(part) > 2048:
-                raise HTTPException(413)
-            raw.extend(part)
-        try:
-            data = json.loads(raw)
-        except (ValueError, RecursionError):
-            raise HTTPException(400) from None
-        peer = req.client.host if req.client else "local"
-        action = req.url.path.rsplit("/", 1)[-1]
+        data = await account_routes.read_payload(req)
         if self.accounts is None:
             raise HTTPException(404)
-        if self.institution and action != "institution":
-            raise HTTPException(403)
-        if action == "institution":
-            if not self.institution:
-                raise HTTPException(404)
+        peer = req.client.host if req.client else "local"
+        action = req.url.path.rsplit("/", 1)[-1]
+        channel = account_routes.channel(action, data, institution=bool(self.institution), otp=self.accounts.otp)
+        if channel == "institution":
             if self.connectors and self.connectors.provider:
                 if data or name:
                     raise HTTPException(400)
-                return await asyncio.to_thread(oauth_sessions.begin,self.connectors)
+                return await asyncio.to_thread(oauth_sessions.begin, self.connectors)
             body, session = await asyncio.to_thread(self.institution.login, self.accounts, req.scope, data, name)
-            response = JSONResponse(body)
-            self.member_cookies(response, *session)
-            return response
-        if (self.accounts.otp and action in ("register", "recover", "recovery-code")
-                and isinstance(data, dict) and data.get("method") == "id"):
+        elif channel == "account":
             body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
-        elif self.accounts.otp:
-            from . import email_login
-            if action=="manage":
-                return JSONResponse(await asyncio.to_thread(email_login.manage,self.accounts,name,data,peer,req.headers.get("x-galpi-workspace")))
-            if action not in ("send-code","verify-code","complete","login"):
-                raise HTTPException(403)
-            audit: dict[str,str] = {}
-            req.scope["galpi.auth"] = audit
-            body,session=await asyncio.to_thread(email_login.login,self.accounts,action,data,browser,name,peer,
-                                                 req.headers.get("user-agent",""),audit=audit)
         else:
-            if action in ("send-code","verify-code","complete","manage"):
-                raise HTTPException(403)
-            body, session = await asyncio.to_thread(self.accounts.handle, action, data, browser, name, peer)
+            from . import email_login
+            if channel == "manage":
+                return JSONResponse(await asyncio.to_thread(
+                    email_login.manage, self.accounts, name, data, peer, req.headers.get("x-galpi-workspace"),
+                ))
+            audit: dict[str, str] = {}
+            req.scope["galpi.auth"] = audit
+            body, session = await asyncio.to_thread(
+                email_login.login, self.accounts, action, data, browser, name, peer,
+                req.headers.get("user-agent", ""), audit=audit,
+            )
         response = JSONResponse(body, status_code=201 if action == "register" else 200)
         if session:
             self.member_cookies(response, *session)
