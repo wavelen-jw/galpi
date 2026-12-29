@@ -2179,6 +2179,17 @@ def run(kit, host, code, site, browser):
         from galpi_panel_browser import enter, title, find
 
         a = user("a")
+        expect_https = bool({"--https-only", "--stalled-ws"}.intersection(sys.argv))
+        native_transport = LIVE_KITS[KIT_VERSION].get("liveHttps") == "batch-v1"
+        handshakes = []
+
+        def inspect_transport(response):
+            if response.status == 201 and response.request.headers.get("x-galpi-live") == "enter":
+                # Only collect the negotiation bits. Never record the channel or ticket.
+                handshakes.append((response.request.headers.get("x-galpi-batch"),
+                                   response.headers.get("x-galpi-batch")))
+
+        a.on("response", inspect_transport)
         seed_team(a)
         a.locator(".team-open").filter(has_text="행정혁신팀").click()
         a.get_by_label("팀 파일 선택").set_input_files(str(kit / "공동작성.hwpx"))
@@ -2190,12 +2201,22 @@ def run(kit, host, code, site, browser):
         btn(a, "버전 저장").click()
         expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨", timeout=18000)
         a.screenshot(path=OUT / "saved-live.png")
+        assert len(site.team_link.channels) == int(expect_https)
         btn(a, "문서 닫기").click()
+        deadline = time.monotonic() + 5
+        while site.team_link.channels and time.monotonic() < deadline:
+            a.wait_for_timeout(50)
+        assert not site.team_link.channels, "closed editor retained an HTTPS channel"
         frame = enter(a)
         find(a, frame, "Together42")
+        if native_transport:
+            assert frame.locator("body").evaluate(
+                "() => Function.prototype.toString.call(window.WebSocket).includes('[native code]')")
+        handshake = ("1", "1") if native_transport else (None, None)
+        assert handshakes == ([handshake, handshake] if expect_https else []), handshakes
         a.screenshot(path=OUT / "reopened.png")
         if "--ops" in sys.argv:
-            transport = "https" if {"--https-only", "--stalled-ws"}.intersection(sys.argv) else "ws"
+            transport = "https" if expect_https else "ws"
             for _ in range(20):
                 records = site.ops.report()["latest"]
                 joins = [r[1] for r in records if r[2] == "teams.join.POST"]

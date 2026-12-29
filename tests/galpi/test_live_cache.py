@@ -93,6 +93,19 @@ def test_only_verified_boot_resources_are_hinted():
     assert ".wasm" not in shared and chunk in shared and font in shared
 
 
+def test_frame_leaves_live_transport_to_the_editor_for_every_kit(panel_host, monkeypatch):
+    bridge = panel_host.a.web.work.state.onedit
+    monkeypatch.setattr(bridge, 'team_panel', panel_host.link, raising=False)
+    for supports_https in (False, True):
+        monkeypatch.setattr(panel_host.link, 'native_live_https', supports_https, raising=False)
+        script = panel_host.a.get(FRAME + "/galpi-frame.js")
+        assert script.status_code == 200
+        assert b"WebSocket" not in script.content
+        assert b"X-Galpi-Live" not in script.content
+        assert b"e.source !== parent || e.origin !== host || e.data?.type !== 'galpi-live-admitted'" in script.content
+        assert b"transport.name = 'onedit-live-transport'" in script.content
+
+
 def test_optional_transport_is_inert_on_empty_and_guest_frames(panel_host):
     link = panel_host.link
     shell = FRAME + "/ai/live/"

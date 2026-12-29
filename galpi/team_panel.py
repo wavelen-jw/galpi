@@ -154,6 +154,7 @@ class Panel(Link):
         self.shared_core = kit.get("coreCache") == "shared-sha256-v1"
         self.entry_metrics = kit.get("entryMetrics") == "timing-v1"
         self.parallel_redeem = kit.get("transport") == "parallel-redeem-v1"
+        self.native_live_https = kit.get("liveHttps") == "batch-v1"
         self.bundle_prefix = f"assets/{app}-"
         self.panel = dict(origin=self.config.editor, phase=self.phase, hostOpen=True,
                           rich=True, extended=True, handoff=True, liveSync=True)
@@ -856,7 +857,9 @@ class Panel(Link):
                            (until, grant["seat"], sid))
 
     def access(self, req, room):
-        browser = digest(req.cookies.get(COOKIE, "").encode())
+        return self.access_for_browser(digest(req.cookies.get(COOKIE, "").encode()), room)
+
+    def access_for_browser(self, browser, room):
         with self.store.db() as db:
             row = db.execute(
                 """SELECT c.*,p.sid,p.expires,r.doc,m.role,m.account,login.value AS login_value

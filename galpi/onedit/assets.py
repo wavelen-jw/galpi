@@ -152,9 +152,8 @@ if (window !== parent && location.pathname === '/galpi-connect') {
   const liveFrame = location.pathname === '/ai/live/';
   let rememberFontSetup;
   if (liveFrame) {
-    /* GALPI_LIVE_TRANSPORT */
-    // This marker only selects an ordering. The socket proxy verifies the
-    // active account before upgrade and the redeemed ticket before forwarding.
+    // Onedit owns the transport. This marker only selects the order of
+    // admission and connection after the trusted host grants access.
     const transport = document.head.querySelector('meta[name="galpi-live-transport"]');
     if (transport?.content === 'parallel-redeem-v1') {
       const activate = e => {
@@ -381,9 +380,7 @@ class FrameBoundary:
                         "X-Content-Type-Options": "nosniff", "Cache-Control":"no-store",
                         "Referrer-Policy": "no-referrer", "Cross-Origin-Resource-Policy":"same-origin",
                         "Permissions-Policy":"camera=(), microphone=(), geolocation=()"}
-        transport = Path(__file__).with_name('live_transport.js').read_text(encoding='utf-8')
-        self.boot = BOOT.replace('HOST_ORIGIN', json.dumps(self.config.host)).replace(
-            '/* GALPI_LIVE_TRANSPORT */', transport)
+        self.boot = BOOT.replace('HOST_ORIGIN', json.dumps(self.config.host))
 
     async def frame(self, req):
         path, method = req.url.path, req.method

@@ -43,14 +43,23 @@ def check_guest_commands(page, frame):
     expect(page.get_by_role("status")).to_contain_text("참여 회원에게")
     expect(page.get_by_role("dialog")).to_have_count(0)
 
-    # Hold this guest's own input until the real recovery button is offered.
+    # Hold only this guest's writes. Onedit can use either a socket or POST,
+    # and HTTPS reads must remain live while the acknowledgement is delayed.
     body = frame.locator("body")
     body.evaluate("""()=>{
-      const send=WebSocket.prototype.send, held=[];
-      WebSocket.prototype.send=function(data){held.push([this,data])};
+      const send=WebSocket.prototype.send, fetch=window.fetch, held=[];
+      WebSocket.prototype.send=function(data){held.push(()=>send.call(this,data))};
+      window.fetch=(url,options)=>{
+        const action=new Headers(options?.headers).get("X-Galpi-Live");
+        if (!["text","binary","batch"].includes(action)) return fetch(url,options);
+        return new Promise(resolve=>held.push(()=>resolve(fetch(url,options))));
+      };
       window.resumeTestSocket=()=>{
         WebSocket.prototype.send=send;
-        held.forEach(([socket,data])=>send.call(socket,data));
+        window.fetch=fetch;
+        delete window.resumeTestSocket;
+        held.forEach(release=>release());
+        return held.length;
       };
     }""")
     try:
@@ -62,7 +71,8 @@ def check_guest_commands(page, frame):
         assert event.value.suggested_filename.endswith(".txt")
         assert "GuestDraft" in event.value.path().read_text(encoding="utf-8-sig")
     finally:
-        body.evaluate("()=>window.resumeTestSocket()")
+        held = body.evaluate("()=>window.resumeTestSocket()")
+    assert held, "No guest write was held for the recovery test"
 
 
 def print_preview(browser, page, frame, mode, out):

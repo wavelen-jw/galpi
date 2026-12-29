@@ -24,7 +24,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .backend.store import digest, now
 from .ops_log import current, emit
-from . import live_poll
+from . import live_proxy
 from .team_access import document, end_authority, member, original, panel_member, require, source_row
 from .web_access import identify
 from .web_assets import editor_response, packed_editor_code, packed_engine
@@ -144,6 +144,7 @@ class Link:
     engine: tuple[bytes, bytes] | None = None
     live_hints = ""
     bundle_prefix: str | None = None
+    native_live_https = False
     extended = False
     host_open = False
     shared_core = parallel_redeem = entry_metrics = False
@@ -157,7 +158,8 @@ class Link:
         self.token = token
         self.nodes = {}
         self.primary = self.add_node(port, token)
-        self.channels: dict[str, live_poll.PollSocket] = {}
+        self.channels: dict[str, live_proxy.Binding] = {}
+        self.live_http = None
         self.entry_traces: dict[str, tuple[float, str]] = {}
         self.inventory = {}
         self.static: dict[str, bytes] = {}
@@ -588,38 +590,30 @@ class Link:
                 return trace
         return ""
 
-    async def relay(self, ws):
-        match = ROUTE.fullmatch(ws.url.path)
-        if not match:
-            raise HTTPException(404)
-        require(
-            ws.headers.get("origin") == self.config.editor, 403
-        )
-        room = match[1]
+    def access_for_browser(self, browser, room):
+        raise NotImplementedError
+
+    def live_grant(self, req, room):
         guest = None
-        if cookie := ws.cookies.get("__Host-galpi-guest-"+room):
+        if cookie := req.cookies.get("__Host-galpi-guest-"+room):
             from .guest_edit import session
             try:
                 with self.store.db() as db:
                     guest = session(db, room, browser=digest(cookie.encode()))
             except HTTPException:
                 pass  # Expired guest cookies must not block account sessions.
-        grant = guest or self.access(ws, room)
+        grant = guest or self.access(req, room)
         if not grant["credential"]:
             require(self.parallel_redeem and guest is None, 403)
-        polling = isinstance(ws, live_poll.PollSocket)
-        ws.entry_trace = self.entry_trace(grant["sid"])
-        ws.stage = "accept"
-        await ws.accept()
-        ws.stage = "ticket"
-        first = await asyncio.wait_for(ws.receive_json(), 15)
-        require(isinstance(first, dict) and first.get("type") == "enter", 403)
+        return guest, grant
+
+    def verify_live_ticket(self, req, room, first, guest, grant):
         if guest and isinstance(first.get("ticket"), str) and digest(first["ticket"].encode()) != guest["credential"]:
-            grant = self.access(ws, room)
+            grant = self.access(req, room)
         if not grant["credential"] and self.parallel_redeem and not guest:
             # The upgrade raced /shared/redeem. Accept exactly the previously
             # authenticated seat and session, never a replacement in this tab.
-            completed = self.access(ws, room)
+            completed = self.access(req, room)
             require(all(completed[k] == grant[k] for k in
                         ("seat", "session", "sid", "account", "role", "room", "doc")), 403)
             grant = completed
@@ -631,12 +625,15 @@ class Link:
             403,
         )
 
+        is_guest = guest is not None and grant is guest
+        browser = seat if is_guest else grant["browser"]
+
         def current_access():
-            if guest and grant is guest:
+            if is_guest:
                 from .guest_edit import session
                 with self.store.db() as db:
                     return session(db, room, browser=seat)
-            return self.access(ws, room)
+            return self.access_for_browser(browser, room)
 
         async def check():
             current = await asyncio.to_thread(current_access)
@@ -650,14 +647,54 @@ class Link:
             )
             return current
 
+        return grant, check, is_guest
+
+    async def watch_live(self, check, guest, expired=None):
+        refresh = getattr(self, "refresh_session", None)
+        retry_at = 0
+        while True:
+            await asyncio.sleep(1)
+            if expired and expired():
+                return
+            current = await check()
+            # Keep renewing only a connected participant. Independent of
+            # browser timers, including throttled or background tabs.
+            if refresh and self.extended and now() >= retry_at and (
+                current["expires"] <= (now() + REFRESH_WINDOW_SECONDS) * 1000
+            ):
+                retry_at = now() + 30
+                try:
+                    await asyncio.wait_for(refresh(current, guest=guest), 5)
+                except HTTPException as exc:
+                    if exc.status_code < 500:
+                        raise
+                except (httpx.HTTPError, TimeoutError, OSError, ValueError):
+                    # Neither a lost response nor an unavailable host
+                    # confers extra time. Retry under the original lease.
+                    pass
+
+    async def relay(self, ws):
+        match = ROUTE.fullmatch(ws.url.path)
+        if not match:
+            raise HTTPException(404)
+        require(
+            ws.headers.get("origin") == self.config.editor, 403
+        )
+        room = match[1]
+        guest, grant = self.live_grant(ws, room)
+        ws.entry_trace = self.entry_trace(grant["sid"])
+        ws.stage = "accept"
+        await ws.accept()
+        ws.stage = "ticket"
+        first = await asyncio.wait_for(ws.receive_json(), 15)
+        require(isinstance(first, dict) and first.get("type") == "enter", 403)
+        grant, check, is_guest = self.verify_live_ticket(ws, room, first, guest, grant)
         ws.entry_trace = self.entry_trace(grant["sid"])
         ws.stage = "upstream"
         async with self.socket(grant["room"]) as upstream:
             await check()
             await upstream.send(json.dumps(first))
             ws.stage = "snapshot"
-            if polling:
-                ws.admitted(check, "__Host-galpi-guest-" + room if grant is guest else COOKIE)
 
             async def push():
                 while True:
@@ -685,34 +722,10 @@ class Link:
                     if ws.stage == "snapshot":
                         ws.stage = "connected"
                         if self.store.ops.enabled:
-                            self.store.ops.record("live.https.ready" if polling else "live.ws.ready",
+                            self.store.ops.record("live.ws.ready",
                                                   trace=ws.entry_trace)
 
-            async def watch():
-                refresh = getattr(self, "refresh_session", None)
-                retry_at = 0
-                while True:
-                    await asyncio.sleep(1)
-                    if polling and monotonic() >= ws.deadline:
-                        return
-                    current = await check()
-                    # Keep renewing only a connected participant. Independent of
-                    # browser timers, including throttled or background tabs.
-                    if refresh and self.extended and now() >= retry_at and (
-                        current["expires"] <= (now() + REFRESH_WINDOW_SECONDS) * 1000
-                    ):
-                        retry_at = now() + 30
-                        try:
-                            await asyncio.wait_for(refresh(current, guest=grant is guest), 5)
-                        except HTTPException as exc:
-                            if exc.status_code < 500:
-                                raise
-                        except (httpx.HTTPError, TimeoutError, OSError, ValueError):
-                            # Neither a lost response nor an unavailable host
-                            # confers extra time. Retry under the original lease.
-                            pass
-
-            tasks = [asyncio.create_task(f()) for f in (push, pull, watch)]
+            tasks = [asyncio.create_task(f) for f in (push(), pull(), self.watch_live(check, is_guest))]
             try:
                 done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for t in done:
@@ -731,14 +744,13 @@ class Link:
             code = 4003
         except self.socket_error as exc:
             upstream = getattr(getattr(exc, "rcvd", None), "code", None)
-            if upstream in (1008, 4003):
+            if upstream in (1008, 4003, 4008, 4009):
                 code = upstream
         except (WebSocketDisconnect, OSError, TimeoutError, ValueError, RuntimeError):
             pass
         finally:
             if ws.stage != "connected" and self.store.ops.enabled:
-                transport = "https" if isinstance(ws, live_poll.PollSocket) else "ws"
-                self.store.ops.record(f"live.{transport}.{ws.stage}", trace=ws.entry_trace,
+                self.store.ops.record(f"live.ws.{ws.stage}", trace=ws.entry_trace,
                                       status=403 if code in (1008, 4003) else 499)
             try:
                 await ws.close(code=code)
@@ -750,8 +762,9 @@ class Link:
             return await self.serve_socket(WebSocket(scope, receive, send))
         try:
             req = Request(scope, receive)
-            if ROUTE.fullmatch(req.url.path) and self.extended:
-                res = await live_poll.transport(self, req)
+            if match := ROUTE.fullmatch(req.url.path):
+                require(self.extended and self.native_live_https, 404)
+                res = await live_proxy.forward(self, req, match[1])
             else:
                 res = await self.http(req)
         except HTTPException as e:
@@ -762,7 +775,7 @@ class Link:
         if self.store.ops.enabled and path.endswith("/shared/redeem"):
             self.store.ops.record("live.redeem", trace=scope.get("galpi.redeem_trace", ""),
                                   status=res.status_code)
-        cache = "no-store"
+        cache = "no-store, no-transform" if isinstance(res, live_proxy.AuthorizedStream) else "no-store"
         if path.startswith("/ai/live/assets/"):
             cache = res.headers.get("Cache-Control", cache)
         elif (
