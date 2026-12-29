@@ -27,6 +27,9 @@
 .connector-conditions button {grid-column:1/-1;justify-self:end;min-width:102px;min-height:42px}
 .connector-reading h3 {margin:18px 0 6px}
 .connector-reading > b {color:var(--sub);font-weight:500}
+.connector-reading > details {border-top:1px solid var(--border);margin-top:14px}
+.connector-reading > details > summary {cursor:pointer;padding:12px 0;color:var(--strong);font-weight:650}
+.connector-reading > details > p {color:var(--sub);font-size:13px;line-height:1.6;margin:0 0 14px}
 .connector-sources [role=alert] {margin:12px 0}
 .connector-sources .connector-empty {text-align:center;padding:10px}
 .connector-count {font-size:15px;font-weight:650;margin-top:20px}

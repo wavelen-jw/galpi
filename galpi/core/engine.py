@@ -107,6 +107,9 @@ class Run:
     def request_tools(self, items, *, final=False):
         return self.tools
 
+    def tool_round_limit(self):
+        return 4
+
     def setup_only(self, calls):
         """A successful disclosure with no actual task tool run."""
         return False
@@ -397,12 +400,13 @@ class Run:
         retry = 0
         text_recovery = False
         prefix = None
-        # Four tool rounds, final answer and at most one text recovery.
+        # Four tool rounds by default, final answer and at most one text recovery.
         # Allow one menu-only exchange without consuming a tool round.
         self.setup_rounds = 0
-        for step in range(7):
+        for step in range(9):
             self.tool_round = step - self.setup_rounds
-            if self.tool_round >= 6:
+            round_limit = min(6, self.tool_round_limit())
+            if self.tool_round >= round_limit + 2:
                 break
             if step and not retry:
                 measured = await self.measure(items, caps, min(soft, self.remaining - caps.output))
@@ -420,7 +424,7 @@ class Run:
                 if measured + reserve_estimate + 2 * cap <= self.remaining < 2 * (measured + cap):
                     self.receipts.append(dict(operation="tool_reserve", observed=used,
                                               estimate=reserve_estimate, byte_bound=measured))
-            final = bool(retry) or self.tool_round >= 4 or time.monotonic() >= self.access.until or (
+            final = bool(retry) or self.tool_round >= round_limit or time.monotonic() >= self.access.until or (
                 measured + cap + 512 > caps.window) or (
                 measured + reserve_estimate + 2 * cap > self.remaining)
             response = await self.attempt(items, final, cap, measured, text_recovery=text_recovery,
@@ -433,7 +437,7 @@ class Run:
             if response["status"] != "completed":
                 await self.save("incomplete_output", output)
                 if not retry and not response.get("recovery_exhausted") and (
-                        self.tool_round < 4 or getattr(self.provider, "length_recovery_cap", 0)):
+                        self.tool_round < round_limit or getattr(self.provider, "length_recovery_cap", 0)):
                     # A final call may already be a plain view of all tool results.
                     # Keep that exact prompt when only the output allowance failed.
                     reframe = bool(ids) and not response.get("tool_results_as_reference")

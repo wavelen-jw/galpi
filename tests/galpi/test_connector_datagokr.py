@@ -43,6 +43,17 @@ def test_automatic_hits_cover_all_sections_without_changing_manual_order():
     assert chosen == [hits[0], hits[5], hits[10]]
 
 
+@pytest.mark.parametrize("limit, numbers", [(1, [1]), (3, [1, 6, 11]), (10, [*range(1, 10), 11])])
+def test_limited_catalog_keeps_sections_and_portal_order(limit, numbers):
+    source = item()
+    paths = [f"/data/{i}/{kind}.do" for i, kind in enumerate(
+        ["fileData"] * 5 + ["openapi"] * 5 + ["standard"] * 2, 1)]
+    html = FORM + "".join(card(path) for path in paths)
+    args = ops.values(source["operations"]["search"], {"query": QUERY, "limit": limit})
+    hits = ops.execute(source, "search", args, {}, httpx.MockTransport(lambda _: httpx.Response(200, text=html)), None)
+    assert [hit["url"] for hit in hits] == [BASE + paths[number - 1] for number in numbers]
+
+
 @pytest.mark.parametrize("locators, expected", [
     ([], []),
     (["1:STD"], ["1:STD"]),

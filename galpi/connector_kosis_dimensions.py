@@ -110,13 +110,18 @@ def select(fields: dict[str, dict[str, str]], question: str) -> dict[str, dict[s
     ranked = []
     for field, options in fields.items():
         for i, (code, label) in enumerate(options.items()):
-            name = "".join(_PARENT.sub("", label).casefold().split())
+            parent = _PARENT.search(label)
+            name = "".join((label[:parent.start()] if parent else label).casefold().split())
             if len(name) >= 2 and name in prompt:
                 priority = 0
             elif re.match("[가-힣]{2}", name) and name[:2] in prompt:
                 priority = 1
+            elif not parent:
+                priority = 2
             else:
-                priority = 2 if not _PARENT.search(label) else 3
+                # Some codebooks nest provinces under a common national
+                # total. Surface siblings before a long list of grandchildren.
+                priority = 4 if _PARENT.search(options.get(parent[1], "")) else 3
             ranked.append((priority, i, field, code, label))
     # Keep the leading choice of every dimension even if most matching labels
     # belong to one large classification.
@@ -125,3 +130,60 @@ def select(fields: dict[str, dict[str, str]], question: str) -> dict[str, dict[s
     for _, _, field, code, label in ranked[:_LIMIT]:
         result.setdefault(field, {})[code] = label
     return result
+
+
+def province_codes(fields, selected):
+    """Give the model a ready-to-use set only for unambiguous, visible labels."""
+    from .connector_table_regions import mixed_boundaries, province
+
+    groups = {}
+    for field, choices in selected.items():
+        if field == "itmId":
+            continue
+        codes = {code: name for code, label in fields[field].items()
+                 if (name := province(_PARENT.sub("", label)))}
+        names = set(codes.values())
+        if (2 <= len(codes) <= 20 and len(codes) == len(names)
+                and not mixed_boundaries(names) and codes.keys() <= choices.keys()):
+            groups[field] = "+".join(codes)
+    return groups
+
+
+def matches(fields, selected, question):
+    """Show matching names with their ancestors, without granting more codes."""
+    from .connector_table_regions import province
+
+    prompt = "".join(question.casefold().split())
+    result = {}
+    for field, choices in selected.items():
+        for code, label in choices.items():
+            path = [_PARENT.sub("", label)]
+            name = "".join(path[0].casefold().split())
+            short = province(name[:2]) if name[:2] in prompt else None
+            if len(name) < 2 or (name not in prompt and not (short and short == province(name))):
+                continue
+            for _ in range(3):
+                parent = _PARENT.search(label)
+                if not parent:
+                    break
+                label = fields[field][parent[1]]
+                path.append(_PARENT.sub("", label))
+            result.setdefault(field, {})[code] = " / ".join(reversed(path))
+    return result
+
+
+def matching_codes(fields, matched):
+    """Suggest only visible, unambiguous leaves. Parent totals stay separate."""
+    groups = {}
+    for field, paths in matched.items():
+        leaves = {code: path for code, path in paths.items()
+                  if not any(other.startswith(path + " / ") for other in paths.values())}
+        if not 1 <= len(leaves) <= 20:
+            continue
+        labels = [_PARENT.sub("", fields[field][code]) for code in leaves]
+        if len(set(labels)) != len(labels):
+            continue
+        all_labels = [_PARENT.sub("", label) for label in fields[field].values()]
+        if all(all_labels.count(name) == 1 for name in labels):
+            groups[field] = "+".join(leaves)
+    return groups

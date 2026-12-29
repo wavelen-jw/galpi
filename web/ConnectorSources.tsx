@@ -10,9 +10,9 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
 type Values = Record<string,string>;
 type Group = "series" | "period";
 type Source = Binding & {personal?:boolean; oauth?:string; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
-  guidance?:boolean; kosisDataId?:string; cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
+  guidance?:boolean; lawTools?:boolean; kosisDataId?:string; cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
-  can_read:boolean; can_analyze?:boolean; analysis_columns?:string[]; statistics?:StatisticsPreview};
+  can_read:boolean; can_analyze?:boolean; analysis_columns?:string[]; analysis_groups?:string[]; statistics?:StatisticsPreview};
 export type ConnectorPick = Binding & Passage & {name:string; host:string; original?:boolean; guidance?:boolean};
 
 function selectionTitle(item:ConnectorPick) {
@@ -32,8 +32,13 @@ const fileFields:Input[] = [
 ];
 const fileNotice = "파일 분석 시 포털에는 선택한 자료의 식별 정보만 보냅니다. 갈피가 파일을 임시로 내려받아 분석 조건을 적용하며, 첨부하면 집계 결과만 전달됩니다.";
 type FileAnalysis = {action:"analyze_file";token:string;values:Values};
+const lawDates:Input[] = [
+  {name:"article", label:"비교할 조문", type:"string", required:false},
+  {name:"from_date", label:"이전 기준일", type:"date", required:false},
+  {name:"to_date", label:"이후 기준일", type:"date", required:false},
+];
 type Request = (Binding & {action:"credential"|"disconnect"})|{action:"list";tokens?:string[];question?:string} | (Binding & (
-  {action:"aggregate";values:Values;group:Group}|FileAnalysis|
+  {action:"aggregate";values:Values;group:Group}|FileAnalysis|{action:"consult_law";token:string;values:Values}|
   {action:"search";query:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}));
 
 function fieldValue(field:Input, initial?:Values) {
@@ -52,7 +57,8 @@ function choiceText(value:string|boolean|number) {
   return typeof value==="boolean" ? (value?"예":"아니요") : String(value);
 }
 
-function Conditions({fields,initial,busy,read=false,aggregate=false,analyze=false,focus=false,changed,submit}:{
+function Conditions({fields,initial,busy,read=false,aggregate=false,analyze=false,focus=false,changed,submit,submitLabel}:{
+  submitLabel?:string;
   fields:Input[]; initial?:Values; busy:boolean; read?:boolean; aggregate?:boolean; analyze?:boolean; focus?:boolean;
   changed:()=>void; submit:(values:Values,group:Group)=>void;
 }) {
@@ -95,7 +101,7 @@ function Conditions({fields,initial,busy,read=false,aggregate=false,analyze=fals
     </label>}
     <button type="submit" className="primary" disabled={busy}>
       <Icon name={read?"book":aggregate||analyze?"report":"search"} size={17}/>
-      {analyze?(busy?"분석 중":"다시 분석"):read?(busy?"조회 중":"원문 조회"):aggregate?(busy?"집계 중":"집계 실행"):(busy?"검색 중":"검색")}
+      {submitLabel?(busy?"조회 중":submitLabel):analyze?(busy?"분석 중":"다시 분석"):read?(busy?"조회 중":"원문 조회"):aggregate?(busy?"집계 중":"집계 실행"):(busy?"검색 중":"검색")}
     </button>
   </form>;
 }
@@ -184,7 +190,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    if(request.action==="read"||request.action==="search"||request.action==="analyze_file")setBinary(undefined);
+    if(request.action==="read"||request.action==="search"||request.action==="analyze_file"||request.action==="consult_law")setBinary(undefined);
     setBusy(request);
     warn("");
     try {
@@ -231,6 +237,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         setBinary(request.action==="read" && data.file?{...data.file,token:data.records[0].token}:undefined);
       }
       else if (request.action==="analyze_file") warn("분석할 수 있는 공개 파일이 없습니다. 이용 안내를 확인해 주세요.");
+      else if (request.action==="consult_law") warn("조건에 맞는 조문이나 시행본을 찾을 수 없습니다.");
       else warn("선택한 자료의 원문을 찾을 수 없습니다. 다시 검색해 주세요.");
     } catch {
       if (!controller.signal.aborted) warn("자료원을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
@@ -522,7 +529,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
               if (source.read_inputs?.length) { warn(""); confirmRead(row); }
               else void send({action:"read",id:source.id,revision:source.revision,token:row.token,
                 values:source.inputs?{}:undefined});
-            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":source.guidance?"이용 안내":"원문 조회"}</button>}
+            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":source.lawTools?"조문 조회·신구 비교":source.guidance?"이용 안내":"원문 조회"}</button>}
             {row.can_analyze && !expired(row) && <button className="secondary" type="button" disabled={!!busy} onClick={e=>{
               opener.current=e.currentTarget;
               void send({action:"analyze_file",id:source.id,revision:source.revision,token:row.token,values:{}});
@@ -547,6 +554,24 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         changed={()=>warn("")} submit={values=>{
           void send({action:"read",id:source.id,revision:source.revision,token:reading.token,values});
         }}/>
+      {source.lawTools && <>
+        <details>
+          <summary>검색어로 조문 찾기</summary>
+          <Conditions read fields={[{name:"query",label:"조문 검색어 (2~40자)",type:"string",required:true}]}
+            busy={!!busy} submitLabel="조문 찾기" changed={()=>warn("")} submit={values=>{
+              void send({action:"consult_law",id:source.id,revision:source.revision,token:reading.token,values});
+            }}/>
+        </details>
+        <details>
+          <summary>신구 조문 비교</summary>
+          <p>특정 조문은 제3조처럼 입력하세요. 조문을 비우면 법령 전체를 비교합니다.
+            두 날짜를 비우면 선택한 시행본과 직전 시행본을 비교합니다.
+            이후 기준일만 지정하면 그날과 직전 시행본을, 이전 기준일만 지정하면 그날과 오늘을 비교합니다.</p>
+          <Conditions read fields={lawDates} busy={!!busy} submitLabel="신구 비교" changed={()=>warn("")} submit={values=>{
+            void send({action:"consult_law",id:source.id,revision:source.revision,token:reading.token,values});
+          }}/>
+        </details>
+      </>}
       {issue}
     </div>}
     {!inspecting && source && (!source.personal||signedIn) && detail && <div className="panel-body connector-detail">
@@ -571,7 +596,8 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
             필터를 쓰려면 열과 값을 함께 입력하세요. 조건을 바꾼 뒤 다시 분석하면 위 결과가 갱신됩니다.</span>
         </div>
         <Conditions analyze key={detail.token} fields={fileFields.map(field=>field.name==="filter_value"
-          ? field : {...field,choices:detail.analysis_columns})} initial={analysis.values} busy={!!busy}
+          ? field : {...field,choices:field.name==="group_by"
+            ? [...(detail.analysis_groups??[]),...(detail.analysis_columns??[])] : detail.analysis_columns})} initial={analysis.values} busy={!!busy}
           changed={()=>warn("")} submit={values=>{
             if (!!values.filter_column !== !!values.filter_value) { warn("필터 열과 필터 값을 함께 입력하세요."); return; }
             void send({action:"analyze_file",id:source.id,revision:source.revision,token:fileSource.token,values});

@@ -181,7 +181,8 @@ def collect(query, transport, headers, check):
     rows, pages, revision, updated, url = _observations(query, transport, headers, check)
     if not rows:
         return []
-    result = summarize(rows, query.group, pages=pages, conditions=query.conditions)
+    result = summarize(rows, query.group, pages=pages, conditions=query.conditions,
+                       compare=query.op.get("profile") == "kosis-data")
     evidence = result["statistics"]
     if query.countries:
         evidence["country_codes"] = True

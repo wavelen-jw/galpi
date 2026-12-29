@@ -113,6 +113,9 @@ def test_pages_split_dimensions_and_keep_only_matching_codes_in_model_budget():
     selected = select(fields, "가람시 바다구 샘물동 시설 수")
     assert sum(map(len, selected.values())) == 65
     assert selected["objL1"]["6100100100"] == "샘물동 (상위: 61001)"
+    from galpi.connector_kosis_dimensions import matches
+    matched = matches(fields, selected, "샘물동 시설 수")
+    assert matched["objL1"] == {"6100100100":"가람시 / 바다구 / 샘물동"}
     assert selected["objL2"] == {"0":"계"}
     assert "filter" not in str(selected)
 
@@ -172,3 +175,35 @@ def test_choice_budget_prioritizes_named_and_top_level_entries_in_all_fields():
     assert list(choices["objL1"])[:4] == ["100", "88001", "88", "21"]
     assert all(fields[k][code] == label for k, options in choices.items() for code, label in options.items())
     assert len(fields["objL1"]) == 303
+
+
+def test_choice_budget_preserves_peers_under_a_common_total_before_grandchildren():
+    options = {"00":"전국"}
+    for region in range(11, 28):
+        options[str(region)] = f"권역{region} (상위: 00)"
+        for town in range(20):
+            options[f"{region}{town:03}"] = f"지역{region}{town:03} (상위: {region})"
+    chosen = select({"objL1":options, "itmId":{"T20":"인원"}}, "전국 17개 시도별 인구")["objL1"]
+    assert all(str(code) in chosen for code in range(11, 28)) and len(chosen) == 64
+
+
+def test_province_set_excludes_totals_children_partial_and_ambiguous_labels():
+    fields = {"itmId": {"T1": "서울", "T2": "부산"},
+              "objL1": {"00": "전국", "11": "서울특별시 (상위: 00)", "11110": "종로구 (상위: 11)",
+                        "26": "부산광역시", "41": "경기도", "41610": "광주시 (상위: 41)"}}
+    assert dimensions.province_codes(fields, fields) == {"objL1": "11+26+41"}
+    assert not dimensions.province_codes(fields, {"objL1": {"11": "서울", "41": "경기도"}})
+    for extra in ({"12": "서울시"}, {"29": "광주광역시", "99": "전남광주통합특별시"}):
+        mixed = {"objL1": fields["objL1"] | extra}
+        assert not dimensions.province_codes(mixed, mixed)
+
+
+def test_matching_codes_separate_ancestors_and_skip_even_hidden_duplicates():
+    fields = {"objL1": {"11": "서울특별시", "26": "부산광역시", "11110": "종로구 (상위: 11)",
+                        "26140": "서구 (상위: 26)"}}
+    matched = dimensions.matches(fields, fields, "서울과 부산의 인구")
+    assert dimensions.matching_codes(fields, matched) == {"objL1": "11+26"}
+    matched = dimensions.matches(fields, fields, "서울 종로구와 부산 서구의 인구")
+    assert dimensions.matching_codes(fields, matched) == {"objL1": "11110+26140"}
+    fields["objL1"]["27170"] = "서구 (상위: 27)"
+    assert not dimensions.matching_codes(fields, matched)

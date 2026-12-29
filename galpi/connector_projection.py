@@ -211,6 +211,11 @@ def project(record, question):
     """Produce a citation-ready excerpt. Preserve the full chosen summary on ambiguity."""
     stats = record["statistics"]
     original = record["body"]
+    # The model already chose this query's periods, subjects and indicators.
+    # Re-filtering by the whole question can drop observations due to dates
+    # from another source, or turn part of an indicator name into an operation.
+    if record.get("_automatic") and stats.get("comparison"):
+        return original
     if not question.strip() or len(question)>12_000 or not stats.get("group"):
         return original
     q = question.casefold()
@@ -265,7 +270,8 @@ def project(record, question):
                     series[subject][d] = number
                     if not named or subject in chosen:
                         by_time[d][subject] = number
-            by_period = _SUM.search(q) or (stats["group"]=="period" and not (chosen and not _MEAN.search(q)))
+            by_period = _SUM.search(q.replace(indicator.casefold(), "")) or (
+                stats["group"]=="period" and not (chosen and not _MEAN.search(q)))
             if by_period:
                 if chosen:
                     lines[-1] += " · 계산 대상 " + ", ".join(sorted(chosen))

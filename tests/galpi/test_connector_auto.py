@@ -350,3 +350,86 @@ def test_codes_bound_to_table_and_accepted_tool_output_only():
     for invalid in (dict(tblId="DT_SECOND"), dict(objL1="11+29"), dict(objL2="26")):
         with pytest.raises(ValueError):
             lookup._plan("kosis_values", dict(CODES, **invalid), question)
+
+
+def test_manual_and_model_law_comparisons_require_a_bound_edition(member, browsers, monkeypatch):
+    from galpi import connector_law_links, connector_operations
+    from tests.galpi.test_connector_law_links import CHANGE, SOURCE
+    from tests.galpi.test_accounts import SECOND
+    c = member
+    law = next(i for i in user(c, "list")["items"] if i.get("lawTools"))
+    calls = []
+
+    def public(endpoint, name, args, headers, transport, **kwargs):
+        calls.append((name, args))
+        if name == "search_law_name":
+            return dict(query="가상법", 결과=[dict(MST="234",법령명="가상법",시행일자="20250101",ef_yd="20250101")])
+        assert name == "compare_law_versions"
+        assert args == dict(mst="234", no="제3조", from_date="20230401", to_date="20250501")
+        return CHANGE
+
+    monkeypatch.setattr(connector_operations, "tool_output", public)
+    monkeypatch.setattr(connector_law_links, "tool_output", public)
+    hit, = user(c, "search", law, values=dict(query="가상법"))["records"]
+    other = browsers()
+    register(other, SECOND)
+    dates = dict(article="제3조",from_date="2023-04-01",to_date="2025-05-01")
+    for bad in (dict(dates, mst="235"), dict(dates, from_date="2024-02-30"), dict(query="검색어", **dates)):
+        user(c, "consult_law", law, token=hit["token"], values=bad, status=400)
+    user(other, "consult_law", law, token=hit["token"], values=dates, status=409)
+    assert len(calls) == 1
+    row, = user(c, "consult_law", law, token=hit["token"], values=dates)["records"]
+    assert row["url"] == SOURCE and "종전" in row["body"] and not row["can_read"]
+    user(c, "auto.set", consent="granted")
+    search = call("search_public", source="law", query="가상법")
+    compare = call("consult_law", result="S1", operation="compare", article="제3조",
+                   from_date="20230401", to_date="20250501")
+    c.primary.replies = [search, compare, "두 시행본의 문구 [S2]"]
+    question = "가상법 제3조를 2023년 4월 1일과 2025년 5월 1일 기준으로 비교해 줘."
+    turn = say(c, _thread(c), "luna", question)
+    assert "consult_law" not in c.menus[0] and "consult_law" in c.menus[1]
+    assert len(calls) == 4 and reference(c, turn, 2)["excerpt"] == row["body"]
+    c.primary.replies = [compare, "조회 불가"]
+    say(c, _thread(c), "luna", question)
+    assert len(calls) == 4 and "consult_law" not in c.menus[-2]
+
+
+@pytest.mark.parametrize("error,retries", [(httpx.ReadTimeout, 1), (httpx.RemoteProtocolError, 1), (ValueError, 0)])
+def test_builtin_retry_only_for_transient_kosis_reads(member, monkeypatch, error, retries):
+    from galpi import connector_aggregate
+    c = member
+    times = []
+    def fake(query, transport, headers, check):
+        times.append(query)
+        if len(times) == 1:
+            raise error("remote_format")
+        return []
+    monkeypatch.setattr(connector_aggregate, "collect", fake)
+    user(c, "auto.set", consent="granted")
+    c.primary.replies = [call("kosis_values", **CODES), "조회 불가"]
+    say(c, _thread(c), "luna", "기관 101 DT_1B040A3 서울 부산 11+26 2023~2024년 T20 조회")
+    assert len(times) == 1 + retries
+
+
+def test_cross_file_calculation_uses_verified_summaries_only(member, monkeypatch):
+    from galpi import connector_portal_attachment
+    from galpi.connector_table_regions import PROVINCE_GROUP
+    c = member
+    downloads = []
+    def download(number, transport_for, check):
+        check()
+        downloads.append(number)
+        return "시도,유형,비고\n서울,갑,비전송메모\n서울,을,비전송메모\n서울,갑,비전송메모\n".encode(), "csv"
+    monkeypatch.setattr(connector_portal_attachment, "download", download)
+    user(c, "auto.set", consent="granted")
+    def one(label):
+        return dict(call("analyze_public_file", result="S1", group_by=PROVINCE_GROUP,
+                         filter_column="유형", filter_value=label), call_id="call_"+label)
+    compare = call("compare_public", left="S2", right="S3", measure="rows", scale=None)
+    c.primary.replies = [SEARCH, one("갑"), one("을"), compare, "차이 1 [S2] [S3]"]
+    turn = say(c, _thread(c), "luna", QUESTION)
+    assert "compare_public" not in c.menus[2] and "compare_public" in c.menus[3]
+    assert "계산값" in str(c.primary.inputs[-1]) and downloads == ["12345"]
+    assert all("비전송메모" not in reference(c, turn, i)["excerpt"] for i in (2,3))
+    assert "비전송메모" not in str(c.primary.inputs)
+    assert "analysis_metrics" not in str(c.primary.inputs)

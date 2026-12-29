@@ -59,31 +59,35 @@ class TurnFile:
             raw, ext = source.download(number, transport_for, check)
             check()
             self.locator, self.raw, self.ext = locator, raw, ext
-        columns = []
-        body = analyze(self.raw, self.ext, options, check, columns=columns)
+        columns, groups, metrics = [], [], {}
+        body = analyze(self.raw, self.ext, options, check, columns=columns, group_choices=groups, metrics=metrics)
         check()
         digest = sha256(self.raw).hexdigest()
         origin = "표준데이터 전체 페이지를 CSV로 구성" if kind == "STD" else f"포털 원본 {self.ext.upper()}"
         body = f"{origin} · {len(self.raw)}바이트\n분석 파일 SHA-256 {digest}\n{body}"
         return dict(_row(selected["title"] + " · 파일 분석", body, selected["url"], version=digest[:16]),
-                    analysis_columns=columns)
+                    analysis_columns=columns, analysis_groups=groups, analysis_metrics=metrics)
 
 
-def automatic_hits(hits):
-    """Keep the first result per portal section, then fill in original order."""
+def _section_order(hits, field):
     # Portal cards are grouped by type. Truncating the raw list first can
     # eliminate the entire API and standard dataset sections.
     first, rest = {}, []
-    for hit in hits:
-        locator = hit.get("locator")
+    for i, hit in enumerate(hits):
+        locator = hit.get(field)
         if not isinstance(locator, str) or not (match := _LOCATOR.fullmatch(locator)):
             continue
         kind = match[2]
         if kind in first:
-            rest.append(hit)
+            rest.append(i)
         else:
-            first[kind] = hit
-    return [*first.values(), *rest][:3]
+            first[kind] = i
+    return [*first.values(), *rest]
+
+
+def automatic_hits(hits):
+    """Keep the first result per portal section, then fill in original order."""
+    return [hits[i] for i in _section_order(hits, "locator")[:3]]
 
 
 def template():
@@ -240,7 +244,11 @@ def response(op, args, headers, transport):
         listing.close()
         if (listing.depth or listing.keyword != query or (not listing.items and not listing.empty)):
             raise ValueError("remote_format")
-        return dict(items=list(listing.items.values())[:limit]), address
+        cards = list(listing.items.values())
+        # Manual results keep the portal's order even when some are omitted.
+        if len(cards) > limit:
+            cards = [cards[i] for i in sorted(_section_order(cards, "id")[:limit])]
+        return dict(items=cards), address
     if op.get("profile") != "datagokr-detail" or op.get("endpoint") != DETAIL_ENDPOINT:
         raise ValueError("invalid_endpoint")
     locator = args.get("officialId")

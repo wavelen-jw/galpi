@@ -115,6 +115,7 @@ export function policyFormatNotice(reason?:string, turn?:{answer:string;initialD
 const toolLabel:Record<string,string>={
   search_public:"공공 자료원 검색 중", read_public:"공공 자료원 상세 확인 중", kosis_values:"국가통계 수치 조회 중",
   analyze_public_file:"공공데이터 파일 분석 중",
+  consult_law:"법령과 관련 자료 확인 중", compare_public:"자료원 간 수치 비교 중",
   search:"관련 자료 검색 중", search_in:"문서 안에서 검색 중", read:"원문 읽는 중",
   related:"연관 자료 확인 중", web_search_call:"공개 웹 검색 중", search_web:"웹 검색 중", mcp_call:"연결 자료 조회 중",
   prepare_collection:"자료 취합 준비 중",request_tools:"필요한 도구 준비 중", writing_method:"작성법 확인 중", memory:"기억 확인 중", calculate:"계산 중",

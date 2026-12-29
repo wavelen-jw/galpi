@@ -573,8 +573,38 @@ class Registry:
             else:
                 headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
                            else self.vault.headers(item))
+            retried = False
+
+            def read_once_more_if_interrupted(read):
+                # At most one repeat per lookup, including all codebook pages.
+                # A failed permission, malformed response or partial result is final.
+                nonlocal retried
+                try:
+                    return read()
+                except (httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.HTTPStatusError) as exc:
+                    if (retried or not check or not item.get("_builtin") or headers or item["auth"] != "none"
+                            or item.get("template") not in ("kosis-search", "kosis-data")
+                            or item["endpoint"] != operations.KOSIS_ENDPOINT
+                            or isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (502, 503, 504)):
+                        raise
+                    check()
+                    retried = True
+                    return read()
+
             if action == "aggregate":
-                return aggregate.collect(value, transport_for, headers, check), ""
+                return read_once_more_if_interrupted(lambda: aggregate.collect(value, transport_for, headers, check)), ""
+            law_plan = value if action == "consult_law" else None
+            if (action == "search" and scope is not None and item.get("_builtin")
+                    and item.get("template") in ("law-cases", "law-interpretations") and not value.get("full_text")):
+                from .connector_law_links import reference_query
+                law_plan = reference_query(item["template"], value["query"])
+            if law_plan is not None:
+                from . import connector_law_links, connector_openlaw
+                if (not item.get("_builtin") or item["template"] != law_plan["template"]
+                        or item["endpoint"] != connector_openlaw.ENDPOINT or item["auth"] != "none"
+                        or headers or not check or item.get("personal")):
+                    raise ValueError("invalid_endpoint")
+                return connector_law_links.execute(law_plan, headers, transport_for(item["endpoint"]), check), ""
             if action == "analyze_file":
                 if not portal.can_download(item) or headers or not check or not selected:
                     raise ValueError("invalid_endpoint")
@@ -596,12 +626,14 @@ class Registry:
                     params = dict(orgId=org, tblId=table, type="ITM", pageSize=connector_kosis_dimensions.PAGE_SIZE)
                     if page > 1:
                         params["page"] = page
-                    return tool_output(endpoint, "kosis_table_info", params, {}, transport_for(endpoint))
+                    return read_once_more_if_interrupted(
+                        lambda: tool_output(endpoint, "kosis_table_info", params, {}, transport_for(endpoint)))
 
                 return [connector_kosis_dimensions.collect(table, request_page, check)], ""
             if "operations" in item:
                 endpoint = item["operations"][action]["endpoint"]
-                return operations.execute(item,action,value,headers,transport_for(endpoint),preview,selected=selected), ""
+                return read_once_more_if_interrupted(
+                    lambda: operations.execute(item,action,value,headers,transport_for(endpoint),preview,selected=selected)), ""
             transport = self.transport(item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
         except Problem:
@@ -887,11 +919,19 @@ class Registry:
                     value = aggregate.plan(item, self.network, data)
                 except operations.InvalidInput as exc:
                     raise Problem(str(exc)) from None
-            elif action in ("read", "analyze_file"):
+            elif action in ("read", "analyze_file", "consult_law"):
                 key, revision, hit = self._result(db, data.get("token"), scope, model)
                 if (key,revision) != (item["id"],logins.claim(item)) or not self._can_read(item) or not hit.get("locator"):
                     raise Problem(EXPIRED, 409)
-                if action == "analyze_file":
+                if action == "consult_law":
+                    from .connector_law_links import manual_request
+                    if not item.get("_builtin") or item.get("template") != "law":
+                        raise Problem(UNAVAILABLE, 403)
+                    try:
+                        value = manual_request(data.get("values"), hit["locator"])
+                    except ValueError:
+                        raise Problem("조문은 제3조 또는 제3조의2처럼 입력하고, 두 기준일은 날짜순으로 지정하세요. 검색어는 2~40자로 입력하세요.") from None
+                elif action == "analyze_file":
                     from .connector_auto_inputs import analysis_options
                     if not portal.can_download(item) or not portal.file_locator(hit):
                         raise Problem(UNAVAILABLE, 403)
@@ -913,7 +953,7 @@ class Registry:
                     raise Problem(UNAVAILABLE, 403)
                 if logins.claim(self._source(db, data, uid, model)) != logins.claim(item):
                     raise Problem(EXPIRED, 409)
-                if action == "analyze_file":
+                if action in ("analyze_file", "consult_law"):
                     self._result(db, data.get("token"), scope, model)
 
         # Never hold a database transaction open over a network call.
@@ -928,14 +968,14 @@ class Registry:
             current = self._source(db, data, uid, model)
             if logins.claim(current) != logins.claim(item):
                 raise Problem(EXPIRED, 409)
-            if action in ("read", "analyze_file"):
+            if action in ("read", "analyze_file", "consult_law"):
                 self._result(db, data.get("token"), scope, model)
             if error == MESSAGES["public_offline"]:
                 # Built-ins retry on demand, without a background health check.
                 # A temporary outage must not turn into a failed operator test.
                 raise Problem(error, 503)
-            if error and action == "analyze_file":
-                # Unsupported individual attachments do not disable the portal.
+            if error and action in ("analyze_file", "consult_law"):
+                # A missing edition or unsupported file does not disable the source.
                 raise Problem(error, 422)
             if error and current.get("personal"):
                 if error in (MESSAGES["secret_missing"],"자료원 응답 오류 (HTTP 401)","자료원 응답 오류 (HTTP 403)"):
@@ -968,6 +1008,8 @@ class Registry:
         if "operations" not in item:
             return info
         ops = item["operations"]
+        if item.get("_builtin") and item.get("template") == "law":
+            info["lawTools"] = True
         info["inputs"] = operations.public_inputs(ops["search"])
         if ops.get("read", {}).get("profile", "").endswith("-detail"):
             info["guidance"] = True
@@ -1006,6 +1048,7 @@ class Registry:
                 response[-1]["can_analyze"] = True
             if action == "analyze_file":
                 response[-1]["analysis_columns"] = record["analysis_columns"]
+                response[-1]["analysis_groups"] = record.get("analysis_groups", [])
             if "statistics" in record:
                 response[-1]["statistics"] = {k:v for k,v in record["statistics"].items()
                                               if k in ("count", "pages", "missing", "tables", "caption")}

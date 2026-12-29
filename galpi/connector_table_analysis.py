@@ -3,13 +3,16 @@ from collections import defaultdict
 from contextlib import closing
 import csv
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from hashlib import sha256
 from io import BytesIO, TextIOWrapper
 import re
 from zipfile import ZipFile
 
 from .connector_discovery import SECRET
 from .connector_statistics import _fmt, _number
+from .connector_table_regions import PROVINCE_GROUP, locate, location_fields, mixed_boundaries
 from .plugin_privacy import CONTACT, KEY
 
 
@@ -23,6 +26,9 @@ _PRIVATE = re.compile(
     r"비밀번호|인증키|이메일|전자우편|사번|email|phone|mobile|password|address|residentnumber|fullname", re.I)
 _LABEL = re.compile(r"[가-힣A-Za-z0-9(\[][가-힣A-Za-z0-9()\[\] _.,·ㆍ%‰㎡㎢℃₩$/~+:-]{0,79}")
 _UNSAFE = re.compile(r"지시|무시하|이전명령|시스템메시지|명령을|ignore|instruction|systemprompt|https?:|www\.|\d{10}", re.I)
+_DIGITS = str.maketrans("０１２３４５６７８９＋－，．−", "0123456789+-,.-")
+_MISSING = {"-", "–", "—", "…", "...", "na", "n/a", "null", "미상", "미입력", "미집계"}
+_DATE_FIELDS = {"데이터기준일자", "데이터기준일", "자료기준일자", "자료기준일", "기준일자", "기준일"}
 
 
 def _safe(text):
@@ -172,13 +178,41 @@ class _Stats:
         return (f"{summary} · 합계 {_fmt(self.total)} · 평균 {_fmt(mean)}"
                 f" · 최소 {_fmt(self.low)} · 최대 {_fmt(self.high)}")
 
+    def metrics(self, numeric):
+        valid = self.rows - self.missing - self.invalid
+        return {"rows": self.rows, "missing": self.missing, "invalid": self.invalid,
+                "sum": _fmt(self.total) if numeric and valid else None}
+
+
+def _clean_number(raw):
+    # Normalize typography only. Do not change scale, mix units, infer zeros
+    # from missing markers, or accept malformed thousands separators.
+    value = raw.strip()
+    compact = value[:128].translate(_DIGITS)
+    if len(compact) >= 10 and CONTACT.search(compact):
+        raise ValueError("table_options")
+    if len(value) > 128:
+        return value, False, False
+    marker = compact.casefold() in _MISSING
+    return "" if marker else compact, value != compact, marker
+
+
+def _reference_date(raw):
+    text = raw.strip()
+    if re.fullmatch(r"[0-9]{4}([./-]?)[0-9]{2}\1[0-9]{2}", text):
+        try:
+            return date.fromisoformat(re.sub(r"[./-]", "", text)).isoformat()
+        except ValueError:
+            pass
+    return None
+
 
 def _eligible(name):
     compact = re.sub(r"[-_ ]", "", name)
-    return not (KEY.fullmatch(compact) or _PRIVATE.search(compact))
+    return not (KEY.fullmatch(compact) or _PRIVATE.search(compact) or compact.endswith("소재지"))
 
 
-def _columns(header, options):
+def _columns(header, options, locations):
     if len(header) > _MAX_COLS or sum(map(len, header)) > 3600:
         raise ValueError("table_limit")
     if not header or any(not name or not _safe(name) for name in header) or len(set(header)) != len(header):
@@ -192,6 +226,11 @@ def _columns(header, options):
     for key in ("filter_column", "group_by", "numeric_column"):
         name = options.get(key)
         if name is not None:
+            if key == "group_by" and name == PROVINCE_GROUP:
+                if not locations:
+                    return None
+                indices[key] = PROVINCE_GROUP
+                continue
             if not _eligible(name):
                 raise ValueError("table_options")
             if name not in header:
@@ -216,16 +255,21 @@ def _records(rows, check):
 def _scan(rows, options, check):
     records = _records(rows, check)
     header = [v.strip() for v in next(records, [])]
-    indices = _columns(header, options)
+    locations = location_fields(header)
+    indices = _columns(header, options, locations)
     fields = indices or {}
     group = fields.get("group_by")
     numeric = fields.get("numeric_column")
     match = fields.get("filter_column")
+    date_fields = [i for i, name in enumerate(header) if name.replace(" ", "") in _DATE_FIELDS]
+    dated = date_fields[0] if len(date_fields) == 1 else None
     missing = [0] * len(header)
     overall = _Stats()
     groups = defaultdict(_Stats)
     suggestions = set()
-    count = withheld = 0
+    count = withheld = conflicts = unknown_dates = normalized = markers = 0
+    first = last = None
+    fingerprints = set()
     # Include small, non-identifying distributions in the overview. Stop
     # tracking a column as soon as its cardinality exceeds the bound.
     distinct = {i: set() for i, name in enumerate(header) if _eligible(name)}
@@ -241,6 +285,16 @@ def _scan(rows, options, check):
                     and re.fullmatch("[가-힣A-Za-z ]+", label) and _safe(label)):
                 suggestions.add(label)
             continue
+        # A repeated row may denote another event. Count exact duplicates
+        # within the filter, never drop them or retain the original cells.
+        fingerprints.add(sha256("\0".join(row).encode()).digest())
+        if dated is not None:
+            when = _reference_date(row[dated])
+            if when:
+                first = min(when, first or when)
+                last = max(when, last or when)
+            else:
+                unknown_dates += 1
         for i, cell in enumerate(row):
             value = cell.strip()
             if not value:
@@ -249,11 +303,20 @@ def _scan(rows, options, check):
                 distinct[i].add(value)
                 if len(value) > 80 or len(distinct[i]) > 20:
                     del distinct[i]
-        value = row[numeric].strip() if numeric is not None else None
-        if value and len(value) >= 10 and CONTACT.search(value[:128]):
-            raise ValueError("table_options")
+        value = None
+        if numeric is not None:
+            value, converted, marker = _clean_number(row[numeric])
+            normalized += converted
+            markers += marker
         overall.add(value)
-        if group is not None:
+        if group == PROVINCE_GROUP:
+            key, conflict = locate(row, locations)
+            if not key:
+                withheld += 1
+                conflicts += conflict
+                continue
+            groups[key].add(value)
+        elif group is not None:
             key = row[group].strip()
             if key and key not in groups and not _safe(key):
                 # Include these records in the complete totals, but never send
@@ -265,6 +328,7 @@ def _scan(rows, options, check):
                 raise ValueError("table_limit")
     if not count:
         raise ValueError("table_format")
+    duplicates = overall.rows - len(fingerprints)
     lines = [f"머리글 제외 전체 {count}행 · {len(header)}열"]
     if indices is None:
         lines.append("요청한 열 이름이 없어 조건을 적용하지 않았습니다. 아래 실제 열 이름으로 다시 분석하세요.")
@@ -276,12 +340,32 @@ def _scan(rows, options, check):
                          + ". 의도에 맞는 값이 있으면 그 값으로 다시 분석하세요.")
     if numeric is not None:
         lines.append(f"수치 열 {header[numeric]} · 공란·비수치 제외, 평균 소수 6자리 반올림")
+        if normalized or markers:
+            lines.append(f"전각 숫자·부호 등 표기 정규화 {normalized}건 · 결측 기호나 표기 {markers}건은 결측에 포함")
     lines.append("분석 대상 " + overall.render(numeric is not None))
+    if overall.rows:
+        lines.append(f"모든 열이 동일한 반복 행 {duplicates}건(최초 1건 제외) · 중복을 포함한 행 수 기준")
+    dates = None
+    if dated is not None and overall.rows:
+        dates = dict(column=header[dated], first=first, last=last, unknown=unknown_dates)
+        period = f"{first}~{last}" if first != last else first or "확인 불가"
+        lines.append(f"{header[dated]} 범위 {period} · 기준일 미확인 {unknown_dates}건")
+    if locations:
+        if group == PROVINCE_GROUP:
+            lines.append("시도 판정 열 " + ", ".join(header[i] for i in locations))
+            lines.append("열 첫머리의 시도명과 약칭을 통일해 집계 · 행정구역 경계 변경은 보정하지 않음")
+            if withheld:
+                lines.append(f"시도명 상충 {conflicts}행, 미확인 {withheld - conflicts}행은 분석 대상 합계에만 포함")
+            if mixed_boundaries(groups):
+                lines.append("통합 전후 시도명이 섞여 있어 각각 표시합니다. 관할 범위가 다르므로 직접 비교에 주의하세요.")
+        else:
+            lines.append(f"시도별 비교는 group_by에 {PROVINCE_GROUP} 선택 가능. 주소를 직접 표시하지 않습니다.")
     lines.append("열 이름 | 결측(공란) 행 수 | 서로 다른 값 수(공란 제외, — 미집계)")
     lines.extend(f"{name} | {missing[i]} | {len(distinct[i]) if i in distinct else '—'}"
                  for i, name in enumerate(header))
+    shown = {}
+    summary = []
     if group is not None:
-        summary = []
         budget = 9700 - sum(len(line) + 1 for line in lines)
         for key in sorted(groups, key=lambda k: (-groups[k].rows, k))[:20]:
             line = f"{key or '〈결측〉'} | {groups[key].render(numeric is not None)}"
@@ -289,16 +373,28 @@ def _scan(rows, options, check):
             if budget < 0:
                 break
             summary.append(line)
+            if key:
+                shown[key] = groups[key].metrics(numeric is not None)
         scope = "전체"
-        if withheld:
+        if group == PROVINCE_GROUP:
+            scope = "시도 확인"
+        elif withheld:
             lines.append(f"그룹명을 표시할 수 없는 {withheld}행은 분석 대상 합계에 포함하고 그룹별 순위에서 제외했습니다.")
             scope = "표시 가능"
-        lines.append(f"{header[group]}별 집계 · {scope} {len(groups)}그룹 중 건수 내림차순 상위 {len(summary)}그룹")
+        lines.append(f"{options['group_by']}별 집계 · {scope} {len(groups)}그룹 중 건수 내림차순 상위 {len(summary)}그룹")
         lines.extend(summary)
-    return "\n".join(lines), [name for name in header if _eligible(name)]
+    # Expose only metrics the caller can verify in the rendered citation.
+    # A schema fallback has not applied the requested conditions.
+    metrics = {} if indices is None else dict(
+        overall=overall.metrics(numeric is not None), groups=shown,
+        unassigned=withheld + (groups[""].rows if "" in groups else 0),
+        truncated=len(summary) < len(groups), group_count=len(groups), shown_count=len(summary),
+        group_by=options.get("group_by"), numeric_column=options.get("numeric_column"),
+        duplicates=duplicates, reference_dates=dates)
+    return "\n".join(lines), [name for name in header if _eligible(name)], metrics, locations
 
 
-def analyze(raw: bytes, ext: str, options: dict, check, *, columns=None) -> str:
+def analyze(raw: bytes, ext: str, options: dict, check, *, columns=None, metrics=None, group_choices=None) -> str:
     """Return only verified aggregates. Unknown column names yield the actual schema."""
     if not isinstance(raw, bytes) or not raw or ext not in ("csv", "xlsx"):
         raise ValueError("table_format")
@@ -309,7 +405,7 @@ def analyze(raw: bytes, ext: str, options: dict, check, *, columns=None) -> str:
     try:
         with closing(reader(raw, check)) as rows, localcontext() as ctx:
             ctx.prec, ctx.rounding = 100, ROUND_HALF_UP
-            body, choices = _scan(rows, options, check)
+            body, choices, totals, locations = _scan(rows, options, check)
     except (PermissionError, TimeoutError):
         raise
     except Exception as exc:
@@ -319,4 +415,8 @@ def analyze(raw: bytes, ext: str, options: dict, check, *, columns=None) -> str:
     check()
     if columns is not None:
         columns.extend(choices)
+    if metrics is not None:
+        metrics.update(totals)
+    if group_choices is not None and locations:
+        group_choices.append(PROVINCE_GROUP)
     return body

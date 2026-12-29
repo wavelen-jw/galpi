@@ -696,6 +696,14 @@ class Run(engine.Run):
                                                 last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu
 
+    def tool_round_limit(self):
+        # Independent evidence paths can require lookup, schema, values and
+        # then a local comparison. Keep the same model, token cap and deadline.
+        lookup = self.access.public_lookup
+        if lookup and lookup.combined:
+            return 6
+        return super().tool_round_limit()
+
     def setup_only(self, calls):
         menu = self.access.tool_menu
         return bool(menu and menu.enabled_this_round and all(c["name"] == "request_tools" for c in calls))
