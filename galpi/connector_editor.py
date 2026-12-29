@@ -748,6 +748,7 @@ function trialField(field,role,values) {
   control.dataset.name=field.name;
   control.required=!!field.required;
   control.value=Object.hasOwn(values,field.name)?values[field.name]:(field.default??'');
+  control.dataset.initialValue=String(field.default??'');
   return control;
 }
 function testInputs(item, last={}) {
@@ -810,7 +811,7 @@ function renderSamples(result) {
 function exportSettings(item) {
   const box=el('exportSettings');
   box.replaceChildren();
-  if (item.managed || !item.operations) return;
+  if (item.managed || !item.operations || (item.template && !templates[item.template])) return;
   const key='source-'+item.id;
   const row={key};
   for (const prop of ['kind','name','description','endpoint','auth','header','personal','oauth','audience','users','orgs','models','operations','read_only'])

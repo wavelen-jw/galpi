@@ -8,7 +8,13 @@ import stat
 
 from .backend.store import digest, dump
 from .connector_network import NetworkPolicy
+from .connector_operations import supported_template
 from .plugin_service import parse_apps
+
+
+# Entries from earlier installations may coexist with usable registrations.
+# Skip these without loading credentials or probes. Other spelling errors are fatal.
+_WITHDRAWN = ("briefing", "national-rnd", "evidence-v1", "evidence-v2", "evidence-api")
 
 
 def _unique(pairs):
@@ -118,7 +124,7 @@ class Configuration:
                 key = digest(("galpi.connector." + name).encode())[:32]
                 if key in self.declarations or key in self.skipped:
                     raise ValueError
-                if self.omit_public(raw["endpoint"]):
+                if raw.get("template") in _WITHDRAWN or self.omit_public(raw["endpoint"]):
                     self.skipped.add(key)
                     continue
                 item = _validate(raw, options, self.network)
@@ -137,6 +143,8 @@ class Configuration:
                 raise ValueError(f"invalid_GALPI_CONNECTORS_FILE:connectors[{index}]") from None
 
     def permitted(self, item):
+        if "template" in item and not supported_template(item["template"]):
+            return False
         if item.get("oauth"):
             profile = self.resources.get(item["oauth"])
             if not profile or item.get("_oauth") != profile["stamp"]:

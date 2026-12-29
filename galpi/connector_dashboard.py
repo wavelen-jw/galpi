@@ -5,6 +5,7 @@ from html import escape
 import json
 
 from .connector_editor import EDITOR_CSS, EDITOR_HTML, EDITOR_SCRIPT
+from .connector_guide import GUIDE_CSS, GUIDE_HTML, GUIDE_SCRIPT, registration_guide
 from .connector_operations import STATISTICS_KEYS
 from .market_dashboard import MARKET_CSS, market_panel, MARKET_SCRIPT
 from .ops_log import STYLE
@@ -61,7 +62,7 @@ dt{color:var(--sub)}dd{margin:0}
  h1{margin:14px 0 0;font-size:22px}input,select{font-size:16px}
  aside h2{margin:0 0 6px}dl{grid-template-columns:5em minmax(0,1fr)}
 }
-""" + EDITOR_CSS + WEB_CSS + MARKET_CSS
+""" + EDITOR_CSS + GUIDE_CSS + WEB_CSS + MARKET_CSS
 
 _SCRIPT = r"""
 'use strict';
@@ -81,7 +82,7 @@ const node = (name, text='', cls='') => {
   n.className = cls;
   return n;
 };
-""" + EDITOR_SCRIPT + r"""
+""" + EDITOR_SCRIPT + GUIDE_SCRIPT + r"""
 function notice(message='', failed=false) {
   const area = el('notice');
   area.className = failed ? 'bad' : '';
@@ -191,7 +192,13 @@ function show(item, trial={}) {
   line('허용 모델', names(item.models, data.models));
   el('managed').hidden = !item.managed;
   el('undoMapping').hidden=!!item.managed||priorMapping?.id!==item.id||priorMapping?.kind!==item.kind;
-  el('modify').hidden = el('delete').hidden = Boolean(item.managed);
+  const withdrawn=item.template && !Object.hasOwn(templates,item.template);
+  el('modify').hidden = !!withdrawn || Boolean(item.managed);
+  el('delete').hidden = Boolean(item.managed);
+  el('blocked').textContent = withdrawn ? '지원이 종료된 행정자료 서식입니다. 새 커넥터를 등록하세요.' :
+    '현재 서버 설정에서 허용한 주소가 아닙니다. 연결 주소와 내부망 허용 목록을 확인하세요.';
+  el('fillExample').hidden = !guide?.examples[item.template];
+  el('fillExample').disabled = Boolean(item.blocked);
   el('blocked').hidden = !item.blocked;
   el('pause').hidden = !item.enabled;
   el('enable').hidden = item.enabled;
@@ -254,7 +261,9 @@ function routeSelection() {
   el('endpoint').setCustomValidity(data.allow_public===false && address && !baseOnly && !allowed ?
     '서버 설정에 등록한 내부 주소를 경로까지 정확히 입력하세요.' : '');
 }
-function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank', template='') {
+function edit(item=null, kind='', template='') {
+  if (!item && !kind && templates.law) template='law';
+  kind = kind || templates[template]?.kind || (data.presets.get?'get':Object.keys(data.presets)[0]);
   const source = item || (template ? {...templates[template],template,models:[],audience:'selected'} : data.presets[kind]);
   current = item || {...source, kind, id:'', revision:0, has_secret:false};
   form.hidden = false;
@@ -263,7 +272,8 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank', t
   list();
   el('heading').textContent = item ? '커넥터 수정' : '새 커넥터 등록';
   el('cancel').hidden = !item && !data.items.length;
-  el('presets').hidden = Boolean(item);
+  el('presets').hidden = Boolean(item || source.template);
+  showGuide(source.template);
   el('templateBox').hidden=!!item || !Object.keys(templates).length;
   el('template').value=current.template||'';
   el('typeText').textContent = item ? labels[item.kind] : '';
@@ -289,8 +299,8 @@ function edit(item=null, kind=data.allow_public===false ? 'get' : 'worldbank', t
     const spec=templates[source.template];
     el('templateSummary').textContent=spec.name+' · '+spec.tools.join(' → ');
   }
-  el('methodHint').textContent = source.template ?
-    '등록한 서버가 아래 작업을 지원하는지 확인하세요. 등록 후 연결 시험을 통과해야 활성화할 수 있습니다.' : {
+  el('methodHint').hidden=!!source.template;
+  el('methodHint').textContent = source.template ? '' : {
     openapi:'명세 파일 또는 주소를 불러오고 검색·원문 조회에 사용할 작업을 고르세요.',
     worldbank:'지표 주소에 format=json을 포함하세요. 공개 기본 주소를 인증 없이 등록하면 여러 국가와 연도를 함께 집계할 수 있습니다.',
     learn:'Microsoft Learn 문서를 검색하고 검색 결과에서 원문을 조회합니다.',
@@ -434,13 +444,22 @@ for (const kind of Object.keys(data.presets).filter(known)) {
   button.onclick = () => change(() => edit(null, kind));
   el('presets').append(button);
 }
-for(const [key,spec] of Object.entries(templates))
-  el('template').add(new Option(spec.name,key));
+const groups=new Map();
+for (const [key,spec] of Object.entries(templates)) {
+  const name=guide?.examples[key]?.group;
+  if(name && !groups.has(name)){
+    const group=node('optgroup');
+    group.label=name;
+    el('template').append(group);
+    groups.set(name,group);
+  }
+  (groups.get(name)||el('template')).append(new Option(spec.name,key));
+}
 el('template').oninput=event=>event.stopPropagation();
 el('template').onchange=()=>{
   const key=el('template').value;
   el('template').value=current.template||'';
-  change(()=>key?edit(null,templates[key].kind,key):edit());
+  change(()=>edit(null,key?templates[key].kind:'get',key));
 };
 const routes = data.routes || [];
 el('network').textContent = data.allow_public===false ?
@@ -617,6 +636,7 @@ def dashboard(uid: str, data: dict) -> str:
     if "templates" in data and not data.get("marketOnly"):
         state["templates"] = {name: {k: spec[k] for k in ("kind", "name", "description", "endpoint", "tools", "guidance")}
                               for name, spec in data["templates"].items()}
+        state["guide"] = registration_guide(state["templates"])
     if data.get("oauthProfiles"):
         state["oauthProfiles"] = data["oauthProfiles"]
     if data.get("marketOnly"):
@@ -661,7 +681,8 @@ def dashboard(uid: str, data: dict) -> str:
 <label>사용자별 인증 관리<select id="memberAccount"></select></label>
 <button id="revokeMember" class="secondary">선택 계정 인증 회수</button>
 <small>다시 연결할 수 없게 하려면 이용 대상 또는 기관 권한도 변경하세요.</small></div>
-<div class="block"><h3>연결 시험</h3>
+<div class="block"><div class="line split"><h3>연결 시험</h3>
+<button type="button" class="secondary" id="fillExample" hidden>시험 예시 채우기</button></div>
 <form class="test" id="tester" autocomplete="off"><div id="conditions" class="conditions" hidden></div><label>시험 검색어<input id="query" maxlength="500" autocomplete="off"></label>
 <button type="submit">연결 시험</button></form>
 <small id="testHint"></small>
@@ -673,6 +694,7 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="line split"><h2 id="heading" tabindex="-1">새 커넥터 등록</h2><b id="typeText"></b></div>
 <label id="templateBox" hidden>행정자료 서식<select id="template">
 <option value="">직접 설정</option></select></label>
+{GUIDE_HTML}
 <div class="line" id="presets"></div><p id="methodHint"></p>
 <div id="templateReview" class="inspector" hidden>
 <b id="templateSummary"></b>

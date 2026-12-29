@@ -9,7 +9,8 @@ import pytest
 
 from galpi import connector_evidence, connector_operations as ops
 from galpi.connector_config import Configuration
-from galpi.connectors import _validate, Problem
+from galpi.connector_guide import registration_guide
+from galpi.connectors import _save, _validate, Problem
 from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import browsers, register, SECOND
 from tests.galpi.test_connector_admin import FIRST, PAGE, get_api, operator, post, save
@@ -57,40 +58,58 @@ def test_template_policies_and_file_round_trip(settings):
         _validate(get_api(kind="mcp", endpoint=URL, operations=dict(search=bad_op), read_only=True), OPTIONS, conf.network)
 
 
-@pytest.mark.parametrize("key", ["evidence-v1", "evidence-v2", "evidence-api", "briefing", "national-rnd"])
-def test_evidence_contracts_and_transport(settings, key):
-    net = Configuration().network
-    item = _validate(config(key), OPTIONS, net)
-    v = 2 if key in ("evidence-v2", "national-rnd") else 1
-    args = ops.values(item["operations"]["search"], {"query":"공개 시험"})
-    calls = []
-    source = "https://www.ntis.go.kr/ThSearchProjectList.do?searchWord=ABC"
-    result = dict(schemaVersion=v, items=[dict(CATALOG["items"][0], sourceUrl=source,
-                                               metadata=dict(detailOfficialId="project:ABC"))])
-    if key=="briefing":
-        result.pop("schemaVersion")
-        assert args["mode"]=="semantic"
+WITHDRAWN = ("evidence-v1", "evidence-v2", "evidence-api", "briefing", "national-rnd")
+EXAMPLE = Path(__file__).resolve().parents[2]/"docs"/"connectors.administration.example.json"
 
-    def reply(req):
-        assert str(req.url)==URL
-        body=json.loads(req.content)
-        if key=="evidence-api":
-            assert req.method=="POST" and body==args
-            calls.append(body)
-            return httpx.Response(200,json=result)
-        if body["method"]=="notifications/initialized":
-            return httpx.Response(202)
-        data = dict(protocolVersion="2025-03-26")
-        if body["method"]=="tools/call":
-            assert body["params"]==dict(name=f"evidence_search_v{v}", arguments=args)
-            calls.append(body)
-            data=dict(structuredContent=result)
-        return httpx.Response(200,json=dict(id=body["id"],result=data))
 
-    hit, = ops.execute(item,"search",args,{},httpx.MockTransport(reply),None)
-    assert len(calls)==1 and "공개 목록 요약" in hit["body"]
-    if key=="national-rnd":
-        assert hit["url"]==source and hit["locator"]=="project:ABC"
+def test_only_three_sources_have_examples_and_all_trial_fields_are_valid(settings):
+    keys = {"law", "law-cases", "law-interpretations", "public-data", "kosis-search", "kosis-data"}
+    for public in (False, True):
+        options = ops.template_options(public)
+        assert set(options) == keys
+        guide = registration_guide(options)
+        assert guide["manifest"] == json.loads(EXAMPLE.read_text())
+        assert set(guide["examples"]) == keys
+        for key, sample in guide["examples"].items():
+            operations = _validate(config(key), OPTIONS, Configuration().network)["operations"]
+            args = ops.values(operations["search"], sample["values"])
+            assert sample["values"].items() <= args.items()
+            if "read" in operations:
+                ops.values(operations["read"], sample["read_values"], locator="123")
+            else:
+                assert not sample["read_values"]
+
+
+def test_removed_templates_do_not_probe_or_disable_other_declarations(settings):
+    old = [config("public-data", key=key, template=key, auth="bearer", secret_file="missing.token",
+                  auto_enable=True, test_values={"query":"unused"}) for key in WITHDRAWN]
+    settings(*old, config("law",key="law"))
+    conf = Configuration()
+    conf.prepare(OPTIONS)
+    assert len(conf.skipped)==5 and len(conf.declarations)==1
+    for entry in old:
+        assert not conf.permitted(entry)
+        with pytest.raises(Problem):
+            _validate(entry,OPTIONS,conf.network)
+    settings(config("law",key="typo",template="lawz"))
+    with pytest.raises(ValueError, match="invalid_GALPI_CONNECTORS_FILE"):
+        Configuration().prepare(OPTIONS)
+
+
+def test_previously_saved_withdrawn_source_cannot_connect(operator, settings, site):
+    c = operator
+    restart(c)
+    old = save(c, config("public-data"))
+    old.update(template="briefing", enabled=True, tested=True)
+    with c.web.connectors.store.db() as db:
+        _save(db, old)
+    c.web.connectors.transport = lambda endpoint: pytest.fail("removed template contacted")
+    assert post(c,"list")["items"][0]["blocked"]
+    assert not user(c,"list")["items"]
+    post(c,"test",old,values={"query":"test"},status=403)
+    post(c,"enable",old,status=403)
+    user(c,"search",old,values={"query":"test"},status=403)
+    post(c,"delete",old)
 
 
 def test_reject_mismatched_origin_detail_and_response_version():
@@ -200,15 +219,38 @@ def test_template_browser_registration(operator, settings, site):
 
     with screen(serve) as page:
         assert "kosismcp2026" not in page.content()
-        for key in ("evidence-api", "law", "kosis-search", "kosis-data", "public-data"):
+        assert page.locator("#template optgroup").evaluate_all("gs=>gs.map(g=>g.label)") == [
+            "국가법령정보","공공데이터","국가통계"]
+        assert page.locator("#template optgroup option").count() == 6
+        assert page.input_value("#template") == "law"
+        page.select_option("#template", "")
+        assert page.is_hidden("#registrationGuide")
+        assert page.locator("#presets button").count() == 4
+        page.select_option("#template","law")
+        page.click("#registrationGuide > summary")
+        for key in ("law", "law-cases", "law-interpretations", "kosis-search", "kosis-data", "public-data"):
             page.select_option("#template", key)
             assert page.input_value("#name") == ops.template_options(False)[key]["name"]
             assert not page.input_value("#endpoint")
+            example = json.loads(page.text_content("#configExample pre"))
+            assert len(example["routes"]) == len(example["connectors"]) == 1
+            assert example["connectors"][0]["template"] == key
+            assert example["routes"][0]["endpoint"] == example["connectors"][0]["endpoint"]
+            assert page.is_visible("#guideFields")
+            if key == "kosis-data":
+                assert "DT_1B040A3" in page.text_content("#guideFields")
         page.select_option("#route", URL)
         page.select_option("#auth", "bearer")
         page.fill("#secret", FIRST)
         page.select_option("#audience", "all")
         page.check('#models input[value="luna"]')
+        with page.expect_download() as event:
+            page.click("#downloadExample")
+        assert event.value.suggested_filename == EXAMPLE.name
+        assert json.loads(event.value.path().read_text()) == json.loads(EXAMPLE.read_text())
+        assert page.input_value("#endpoint")==URL and page.input_value("#secret")==FIRST
+        assert not page.is_checked("#templateConsent")
+        page.click("#registrationGuide > summary")
         page.click("#editor button[type=submit]")
         assert not calls and not requests
         page.check("#templateConsent")
@@ -222,7 +264,14 @@ def test_template_browser_registration(operator, settings, site):
         page.fill("#description","공공데이터 목록 시험")
         page.click("#editor button[type=submit]")
         page.wait_for_selector("#modify")
+        page.click("#fillExample")
+        assert page.input_value('#conditions [data-name="query"]') == "공영주차장"
+        assert page.input_value('#conditions [data-name="limit"]') == "3"
+        assert not calls and requests == ["save","save"]
         page.fill('#conditions [data-name="query"]', "공개 목록")
+        page.once("dialog",lambda dialog: dialog.dismiss())
+        page.click("#fillExample")
+        assert page.input_value('#conditions [data-name="query"]') == "공개 목록"
         page.click("#tester button[type=submit]")
         page.wait_for_selector("#enable:enabled")
         assert "이용 안내 미리보기" in page.text_content("#records")
@@ -326,15 +375,3 @@ def test_member_browser_keeps_three_sources_and_prefills_only_codes(operator, se
         assert [name for name,_ in calls] == [
             "evidence_search_v1", "evidence_detail_v1", "search_laws", "get_law", "kosis_search", "kosis_get_data"]
         assert calls[-1][1] == ARGS
-
-
-def test_ntis_guide_requires_the_selected_report_and_discloses_no_full_text():
-    url = "https://www.ntis.go.kr/outcomes/popup/srchTotlRschRpt.do?cmd=get_contents&rstId=REP-ABC"
-    guide = dict(DETAIL, sourceUrl=url, title="합성 보고서")
-    args = dict(officialId="report:REP-ABC")
-    record = connector_evidence.normalize("rnd-detail", guide, args)
-    assert record["url"] == url and "원문 미포함" in record["body"]
-    for invalid in (dict(guide,truncated=False), dict(guide,verificationStatus="CONFIRMED"),
-                    dict(guide,sourceUrl=url+"2"), dict(guide,sourceUrl=SOURCE)):
-        with pytest.raises(ValueError):
-            connector_evidence.normalize("rnd-detail", invalid, args)

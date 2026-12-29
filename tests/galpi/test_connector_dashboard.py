@@ -70,7 +70,7 @@ def test_static_csp_covers_exact_assets_and_only_same_origin_connections():
 
 def test_no_saved_items_still_offers_registration_and_test():
     page = dashboard("2"*32, dict(example(), items=[]))
-    for label in ("새 커넥터 등록", "세계은행 지표 API", "Microsoft Learn MCP", "연결 주소", "인증 방식",
+    for label in ("새 커넥터 등록", "등록 안내와 예시", "시험 예시 채우기", "연결 주소", "인증 방식",
                   "검색 도구", "원문 조회 도구", "허용 모델", "이용 대상", "사용자·기관 선택",
                   "연결 시험", "활성화", "중지", "삭제", "수정"):
         assert label in page

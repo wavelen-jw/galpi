@@ -81,21 +81,21 @@ def test_operator_only_no_forged_headers_or_cross_site_mutations(operator, brows
     page = c.get(PAGE)
     assert page.status_code == 200 and page.headers["content-security-policy"] == CSP
     assert "no-store" in page.headers["cache-control"]
-    assert BANK in page.text and LEARN in page.text and EMAIL not in page.text and SECOND not in page.text
+    assert all(value not in page.text for value in (BANK, LEARN, EMAIL, SECOND))
     assert post(c, "list")["items"] == []
     monkeypatch.delenv("GALPI_OPS_ADMINS")
     assert c.get(PAGE).status_code == c.post(PAGE, json={"action":"list"}).status_code == 403
 
 
-def test_public_preset_lifecycle_audience_and_revision(operator, browsers):
+def test_legacy_public_source_lifecycle_audience_and_revision(operator, browsers):
     c, colleague = operator, browsers()
     register(colleague, SECOND)
     other = colleague.headers["X-Galpi-Workspace"]
     c.web.connectors.organizations[other] = "가상기관"
     listing = post(c, "list")
     assert listing["orgs"] == ["가상기관"] and set(listing["accounts"]) == {other, c.headers["X-Galpi-Workspace"]}
-    bank = listing["presets"]["worldbank"]
-    assert bank["endpoint"] == BANK
+    assert set(listing["presets"]) == {"openapi", "get", "json", "mcp"}
+    bank = get_api(kind="worldbank", endpoint=BANK)
     item = save(c, dict(bank, audience="selected", orgs=["가상기관"], users=[other],
                         models=["solar"], enabled=True, tested=True))
     assert item["orgs"] == ["가상기관"] and item["users"] == [other] and item["models"] == ["solar"]

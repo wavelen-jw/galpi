@@ -28,11 +28,6 @@ from .workspace import label, require_workspace
 BANK = "https://api.worldbank.org/v2/country/KOR/indicator/SP.POP.TOTL?format=json"
 LEARN = "https://learn.microsoft.com/api/mcp"
 PRESETS = {
-    "worldbank": dict(name="세계은행 · 인구 통계", endpoint=BANK,
-                      description="대한민국 연도별 총인구를 검색하거나 전체 집계에서 여러 국가와 연도를 비교합니다."),
-    "learn": dict(name="Microsoft Learn", endpoint=LEARN, search_tool="microsoft_docs_search",
-                  read_tool="microsoft_docs_fetch", search_param="query", read_param="url",
-                  description="Microsoft 기술 문서를 검색하고 원문을 조회합니다."),
     "openapi": dict(name="", endpoint=""),
     "get": dict(name="", endpoint=""),
     "json": dict(name="", endpoint=""),
@@ -104,7 +99,7 @@ def _validate(raw, options, network):
     c: dict = {key:_text(raw.get(key, ""), limit, required=key in ("name", "endpoint", "kind"))
          for key, limit in dict(name=60, description=180, endpoint=2048, kind=20, search_tool=80,
                                 read_tool=80, search_param=80, read_param=80, header=80).items()}
-    if c["kind"] not in PRESETS:
+    if c["kind"] not in PRESETS and c["kind"] not in ("worldbank", "learn"):
         raise Problem("지원하는 연결 유형을 선택하세요.")
     try:
         url = network.endpoint(c["endpoint"])
@@ -412,7 +407,7 @@ class Registry:
         if self.provider:
             opts["oauthProfiles"] = {k:v["label"] for k,v in self.provider.resources.items()}
         presets = {kind:dict(config, kind=kind, models=list(opts["models"]), audience="all", auth="none")
-                   for kind, config in PRESETS.items() if self.network.allow_public or kind not in ("worldbank", "learn")}
+                   for kind, config in PRESETS.items()}
         items = []
         # Login counts, never per-user identifiers or credential handles.
         due = {key: count for key,count in db.execute("""SELECT connector,count(*)

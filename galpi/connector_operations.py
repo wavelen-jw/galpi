@@ -30,7 +30,11 @@ STATISTICS_KEYS = {"subject", "period", "value", "indicator", "unit", "source", 
 
 # Only these server-owned templates can enable response transformations. Neither
 # discovered schemas nor manually submitted operations can select a profile.
-_TEMPLATES = {**connector_law.templates(), **connector_kosis.templates(), **connector_evidence.templates()}
+_TEMPLATES = {**connector_law.templates(), **connector_evidence.templates(), **connector_kosis.templates()}
+
+
+def supported_template(key):
+    return isinstance(key, str) and key in _TEMPLATES
 
 
 def template_options(allow_public):
@@ -39,9 +43,9 @@ def template_options(allow_public):
         operations = spec["operations"]
         public_kosis = allow_public and key.startswith("kosis-")
         options[key] = dict(name=spec["name"], description=spec["description"],
-                            kind="mcp" if operations["search"]["method"] == "MCP" else "openapi",
+                            kind="mcp",
                             endpoint="https://kosismcp2026.vercel.app/api/mcp" if public_kosis else "",
-                            tools=[op.get("tool", op["method"]) for op in operations.values()],
+                            tools=[op["tool"] for op in operations.values()],
                             guidance=key in connector_evidence.DETAILS)
     return options
 
@@ -200,7 +204,7 @@ def validate(config, raw, network):
     profiles = {}
     if "template" in raw:
         key = raw["template"]
-        if (not isinstance(key, str) or key not in _TEMPLATES or "operations" in raw
+        if (not supported_template(key) or "operations" in raw
                 or any(raw.get(k) for k in ("search_tool", "read_tool", "search_param", "read_param"))):
             raise InvalidInput("행정자료 서식과 직접 입력한 작업은 함께 사용할 수 없습니다.")
         config["template"] = key
