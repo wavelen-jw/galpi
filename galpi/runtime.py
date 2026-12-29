@@ -84,7 +84,7 @@ def _solar_skill_tools(menu, *, complete, delivered, selected_last=False):
 class Access(tools.Access):
     public_only = False
     gateway = False
-    writing = None
+    writing: Lookup | None = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -409,6 +409,7 @@ class Run(engine.Run):
     def __init__(self, *args, skills=()):
         self.conditional_citations = False
         self.original_author_guide = None
+        self.deferred_files = False
         self.menu_saving = 0
         self.drafting = False
         self.active_plan = None

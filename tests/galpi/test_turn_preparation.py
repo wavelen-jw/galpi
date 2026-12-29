@@ -8,6 +8,7 @@ from galpi import search_web
 from galpi.backend.request_models import DirectSend, InputLimit
 from galpi.backend.turn_admission import check_request
 from galpi.turn_tools import UNREAD, assemble_menu, prepare_tools
+from tests.core.test_context import store
 
 
 def test_working_copy_and_attachment_descriptions_do_not_leak_between_turns():
@@ -54,3 +55,20 @@ def test_studio_instruction_requires_its_own_endpoint(approved, code):
     with pytest.raises(HTTPException) as exc:
         check_request(state, "member", request, preview=False)
     assert exc.value.detail == code
+
+
+def test_first_compact_menu_without_attachment_deferral(store):
+    """An ordinary turn can need its tool menu before any deferred file is found."""
+    from galpi.models import LUNA
+    from galpi.runtime import Run
+    from tests.core.test_context import prior
+    from tests.core.test_execution import Wire
+
+    turn = prior(store, "Tcompact", status="running", answer="")
+    store.auto_tools = True
+    provider = Wire([])
+    provider.key = LUNA.destination
+    params = DirectSend(text="일정 확인", model="luna", auto_tools=True, writing_mode="off")
+    run = Run(store, "self", turn, params, provider, None)
+    assert run.access.tool_menu is not None
+    assert "request_tools" in [tool.get("name") for tool in run.request_tools([])]
