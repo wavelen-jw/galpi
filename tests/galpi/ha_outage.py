@@ -139,6 +139,10 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
         # In a common workspace the selected provider and storage route can
         # differ. Reloading picks the selected provider as the new default.
         admitted.tab.get_by_label("대화 모델", exact=True).select_option("solar")
+        # Keep a narrower scope on the accepted but unacknowledged question.
+        scope = admitted.tab.locator(".composer-scope")
+        scope.locator(".scope-trigger").click()
+        scope.get_by_role("button", name="이 대화만", exact=True).click()
     pending.message.fill("actor3 신규 질문")
     revoked.send()
     expect(article(revoked)).to_have_text(answer(0, 0), timeout=15000)
@@ -202,6 +206,7 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
     wait(lambda: flags[APPROVED] and rows(admitted)[0][2] == "completed")
     if seconds == 60:
         assert admitted.sends[0][0] == OPEN and admitted.sends[0][2]["model"] == "solar"
+        assert admitted.sends[0][2]["conversation_only"] is True
     pending.send()
     wait(lambda: flags[UNSEEN])
     assert calls[:] == [1, 1, 1, 0] and not rows(pending)
@@ -259,6 +264,7 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
             m.tab.reload()
             expect(m.message).to_have_value(m.sends[0][2]["text"], timeout=10000)
         expect(admitted.tab.get_by_label("대화 모델", exact=True)).to_have_value("solar")
+        expect(scope.locator(".scope-trigger")).to_contain_text("이 대화만")
         assert [len(m.sends) for m in (admitted, pending)] == attempts
     for m in (admitted, pending):
         m.send()
@@ -268,6 +274,8 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
               "saved",len(rows(m)), "calls",calls[m.number], flush=True)
     assert all(all(r == m.sends[0] for r in m.sends) for m in (admitted, pending))
     assert rows(admitted) == original and len(rows(pending)) == 1
+    if seconds == 60:
+        expect(scope.locator(".scope-trigger")).not_to_contain_text("이 대화만")
     assert calls[:] == [1, 1, 1, 1]
     assert all(len(m.sends) == 1 for m in (running, revoked))
     admitted.snapshot(0)

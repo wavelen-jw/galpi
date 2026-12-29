@@ -255,9 +255,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     [approve, A] = useState(false),
     [history, H] = useState(false),
     [web, W] = useState(false),
-    [sourceLimit, setSourceLimit] = useState<"conversation"|null>(null),
-    [webFirst, setWebFirst] = useState(false),
     [correction, C] = useState(false);
+  const [searchChoice,setSearchChoice]=useState<{owner:Demo["workspace"];id:string;model:Model;mode:DraftContext["searchMode"]}>();
   const directChat = demo?.enabled === false && me?.direct_chat === true;
   const draftStore=useMemo(()=>composerDrafts(hosted && directChat ? demo?.workspace : null),[directChat,demo?.workspace,token]);
   const restoring=useRef(0);
@@ -953,6 +952,19 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const blocked = busy || navigating || signingIn || work.blocked;
   const canPickSkill=!studio && work.enabled && !web && !correction && work.canPick;
   const bundleChat=acceptedChat??chat?.id??"";
+  // Search options apply to one unsent question. A previous conversation's
+  // selection must never become the default while the next chat is loading.
+  function selectSearch(mode?:DraftContext["searchMode"],id=bundleChat,home=model){
+    setSearchChoice(mode?{owner:demo?.workspace,id,model:home,mode}:undefined);
+  }
+  const searchMode=searchChoice?.owner===demo?.workspace && searchChoice?.id===bundleChat ? searchChoice.mode : undefined;
+  const sourceLimit=searchMode==="conversation";
+  const canOfferWeb = hosted && directChat && !studio && !!info(model)?.webFirst &&
+    !sourceLimit && !correction && (!work.attached || !!work.writing || work.intent==="compose" || work.intent==="report");
+  const webFirst=searchMode==="web" && searchChoice?.model===model && canOfferWeb;
+  useLayoutEffect(()=>{
+    if(!navigating && !signingIn && searchChoice && !sourceLimit && !webFirst)setSearchChoice(undefined);
+  },[navigating,signingIn,searchChoice,sourceLimit,webFirst]);
   const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
   const directory=teams?.openPanel?teams:undefined;
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
@@ -982,6 +994,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     (work.automatic||work.editor?.pin||work.shared?.pin||work.intent==="working")?"selection":undefined):undefined);
   const draftContext:DraftContext={
     model,review,workspace,skill:draftSkill,gaps:gaps.length?gaps:undefined,
+    autoSources:bundleChat ? undefined : tools.autoSaveFailed ? [] : tools.autoSources,
+    searchMode:sourceLimit || webFirst ? searchMode : undefined,
     files:draftFiles(selected,restoredById,filesById),
   };
   const draftRecord=encodeDraft(input,draftContext);
@@ -1011,6 +1025,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   async function restoreComposer(id:string,draft:ComposerDraft,home:Model,fallback:Model,enabled=work.enabled) {
     if(hosted)choose(info(draft.context?.model)?.id ?? fallback);
     await restoreChoices(draft.context,home,enabled);
+    if(!id)tools.restoreAutoSources(draft.context?.workspace.trim()??"",draft.context?.autoSources);
+    const mode=draft.context?.searchMode;
+    if(mode==="web" && !info(draft.context?.model)?.webFirst){
+      selectSearch();
+      setNeedsReview(draft.context?.review??"source");
+    }else selectSearch(mode,id,draft.context?.model??fallback);
     I(draft.text);
     C(!!draft.correction);W(false);A(false);
     draftStore.consumed(id,draft);
@@ -1223,10 +1243,6 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       }
     });
   },[session,storage,common,chat?.id,chat?.head,blocked,uploading,example,gate,work.editor]);
-  const canOfferWeb = hosted && directChat && !studio && !!info(model)?.webFirst &&
-    !sourceLimit && !correction && (!work.attached || !!work.writing || work.intent==="compose" || work.intent==="report");
-  useEffect(() => setSourceLimit(null), [chat?.id, demo?.workspace]);
-  useEffect(() => setWebFirst(false), [chat?.id, model, canOfferWeb, demo?.workspace]);
   // Keep only the actual conversation, editor and personal decision references
   // hot. Other workspace pages must not replace an attachment in the composer.
   const activeKey=JSON.stringify([...new Set([
@@ -1476,7 +1492,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         connectors:!retry && selectedSources.length ? selectedSources.map(item=>item.token) : undefined,
         auto_sources:tools.autoSaveFailed ? [] : !retry && !parent ? tools.autoSources : undefined,
         current_only:only || undefined,
-        conversation_only:(!retry && sourceLimit==="conversation") || undefined,
+        conversation_only:(!retry && sourceLimit) || undefined,
         onedit:edit.automatic && edit.context?.mode==="edit" ? {...edit.context,autoSelection:true} :
           edit.pin?.memoBatch ? {...edit.context,memoBatch:edit.pin.memoBatch.map(memoPayload)}:edit.context,
         writing_mode:requestWeb || requestCorrection ? undefined : edit.writingMode,
@@ -1511,8 +1527,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         }
         setAcceptedChat(id);
       }
-      setWebFirst(false);
-      if (!retry) setSourceLimit(null);
+      if (!retry) selectSearch();
       if(!retry)work.accepted();
       const done = await readReply(res.body, sessions.view(stream,id,{
         start:turn=>{
@@ -1968,6 +1983,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           if(!draft){work.restoreWriting(undefined);choose(next);}
           tools.clearSources();
           tools.resetAutoSources();
+          selectSearch();
           setRestoredFiles([]);setLostSkill(false);
           if(clearing || question || task || project){
             setNeedsReview(undefined);
@@ -2123,8 +2139,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     automatic={automaticSearch} count={selectedSources.length}
     sources={canConsult?()=>showSources():undefined}
     chatOnly={allowChatOnly?!!sourceLimit:undefined}
-    toggleChat={()=>setSourceLimit(sourceLimit?null:"conversation")}
-    webFirst={canOfferWeb?webFirst:undefined} toggleWeb={()=>setWebFirst(!webFirst)}>
+    toggleChat={()=>selectSearch(sourceLimit?undefined:"conversation")}
+    webFirst={canOfferWeb?webFirst:undefined} toggleWeb={()=>selectSearch(webFirst?undefined:"web")}>
     {workspaceControl}
     {!chat?.head && (searchSpace||restrictTo) && <button className="search-range" disabled={blocked}
       aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
@@ -2426,9 +2442,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {tools.sources}
             {enabledOptions && <div className="active-tools" role="group" aria-label="적용 중인 도구">
               {showHistory && <button disabled={blocked} aria-label="과거 대화 검색 끄기" onClick={() => {H(false); }}>과거 대화 검색<Icon name="cross" size={14}/></button>}
-              {sourceLimit && <button disabled={blocked} aria-label="자료 범위 제한 해제" onClick={()=>setSourceLimit(null)}>
+              {sourceLimit && <button disabled={blocked} aria-label="자료 범위 제한 해제" onClick={()=>selectSearch()}>
                 이 대화만<Icon name="cross" size={14}/></button>}
-              {canOfferWeb && webFirst && <button disabled={blocked} aria-label="웹 검색 우선 해제" onClick={()=>setWebFirst(false)}>웹 검색 우선<Icon name="cross" size={14}/></button>}
+              {webFirst && <button disabled={blocked} aria-label="웹 검색 우선 해제" onClick={()=>selectSearch()}>웹 검색 우선<Icon name="cross" size={14}/></button>}
               {web && <button disabled={blocked} aria-label="공개 웹 검색 끄기" onClick={() => W(false)}>공개 웹 검색<Icon name="cross" size={14}/></button>}
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
               {showScope && !bottomScope && scopeActions}

@@ -2,12 +2,39 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { downloadBlob, downloadFile, openingReceipt, postTurn, recoverTranscript, TemporaryReadFailure, readReply, turnEvents, StreamInterrupted, responseNotice, policyFormatNotice } from "../web/turnStream.ts";
 import { explain } from "../web/editorErrors.ts";
+import { decodeDraft, encodeDraft } from "../web/composerDraft.ts";
 import { OpenRefusal } from "../.onedit/current/sdk/dist/ai-host-v1/open.js";
 
 const frame = (type, value) => "data: " + JSON.stringify({type, value}) + "\r\n\r\n";
 const start = frame("start", "T1");
 const delta = frame("delta", "정정한 문단");
 const done = frame("done", { turn: "T1", status: "completed" });
+test("a reloaded first send keeps its explicit search scope and receipt until the user changes it",async()=>{
+  for(const groups of [undefined,[],["data"],["kosis","law"]])for(const searchMode of [undefined,"conversation","web"]){
+    let record="";
+    const store={read:()=>record,write:(_,value)=>{record=value;return true;}};
+    const claim=({autoSources,searchMode})=>openingReceipt(store).claim("/luna/chats/new/send","a",
+      JSON.stringify({text:"첫 질문",files:[],auto_sources:autoSources,
+        conversation_only:searchMode==="conversation"||undefined,web_first:searchMode==="web"||undefined}));
+    const context={files:[],workspace:"",model:"luna",autoSources:groups,searchMode};
+    const first=await claim(context);
+    const restored=decodeDraft(encodeDraft("첫 질문",context));
+    assert.deepEqual(restored.context.autoSources,groups);
+    assert.equal((await claim(restored.context)).id,first.id);
+    const changed=await claim({...context,autoSources:groups===undefined?[]:undefined});
+    assert.notEqual(changed.id,first.id);
+    assert.notEqual((await claim({...context,autoSources:groups===undefined?[]:undefined,
+      searchMode:searchMode?undefined:"conversation"})).id,changed.id);
+  }
+  for(const autoSources of [["unknown"],["law","law"],"data",null]){
+    const restored=decodeDraft(JSON.stringify({text:"첫 질문",files:[],workspace:"",autoSources}));
+    assert.equal(restored.context.review,"invalid");
+    assert.equal(restored.context.autoSources,undefined);
+  }
+  for(const searchMode of ["unexpected","web",false]){
+    assert.equal(decodeDraft(JSON.stringify({text:"질문",files:[],workspace:"",searchMode})).context.review,"invalid");
+  }
+});
 async function collect(text) {
   const body = new ReadableStream({start(controller) {
     for (const byte of new TextEncoder().encode(text)) controller.enqueue(Uint8Array.of(byte));

@@ -8,13 +8,15 @@ type Settings={groups:Group[];consent:"pending"|"granted"|"denied";chatGroups:So
 type Change={consent:"granted"|"denied"}|{group:SourceGroup;enabled:boolean}|{chatGroups:SourceGroup[]|null};
 const destinations={law:"www.law.go.kr",data:"www.data.go.kr",kosis:"kosismcp2026.vercel.app"};
 
+const sourceBinding=(account:string,workspace:string,chat?:string)=>JSON.stringify([account,workspace,chat]);
+
 export function useAutoSources(account:string,workspace:string,model:string,chat?:string) {
   const scope=useMemo(()=>({account,workspace,model,chat}),[account,workspace,model,chat]);
   const [loaded,load]=useState<{scope:typeof scope;settings?:Settings;error?:string;saveFailed?:boolean;saving?:boolean}>();
   const current=loaded?.scope===scope?loaded:undefined;
-  // A new chat has no server-side id yet. Keep only explicit overrides in
-  // memory until its first send, including [] for "all off".
-  const binding=JSON.stringify([account,workspace,chat]);
+  // A new chat has no server-side id yet. Its draft can contain an explicit
+  // override (including [] for "all off"), never consent or access grants.
+  const binding=sourceBinding(account,workspace,chat);
   const [draft,setDraft]=useState<{binding:string;groups:SourceGroup[]}>();
   const override=draft?.binding===binding?draft.groups:undefined;
   const request=useRef<AbortController|null>(null);
@@ -54,10 +56,15 @@ export function useAutoSources(account:string,workspace:string,model:string,chat
     else void update({chatGroups:groups});
   }
   function bindDocument(id:string){
-    if(override)setDraft({binding:JSON.stringify([account,workspace,id]),groups:override});
+    if(override)setDraft({binding:sourceBinding(account,workspace,id),groups:override});
   }
+  function restoreDraft(owner:string,space:string,groups?:SourceGroup[]){
+    setDraft(owner && groups ? {binding:sourceBinding(owner,space),groups} : undefined);
+  }
+  // Keep the original request stable across retries. The UI shows only enabled
+  // groups and the server intersects the request with current permissions.
   return {settings,enabled,selected,choose,update,saving:current?.saving,error:current?.error,
-    saveFailed:current?.saveFailed,draft:explicit,reset:()=>setDraft(undefined),bindDocument};
+    saveFailed:current?.saveFailed,draft:override,reset:()=>setDraft(undefined),bindDocument,restoreDraft};
 }
 export type AutoSources=ReturnType<typeof useAutoSources>;
 
