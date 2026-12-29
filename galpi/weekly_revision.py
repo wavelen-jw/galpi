@@ -117,7 +117,7 @@ def _plan_lines(packet):
         for index, text in enumerate([task["title"], *task["details"]]):
             normalized = " ".join(text.split())
             prefix = ""
-            if index and packet["level"] != "department":
+            if index and packet.get("level", "department") != "department":
                 match = re.match(r"^\(.*?\)\s+", normalized)
                 if match:
                     prefix = match[0]
@@ -186,13 +186,18 @@ def _operations(answer, lines, docs, previous, start, sources):
         base = lines[name][3]
         before, after = (weekly_plan.line(change[k]) for k in ("before", "after"))
         _verify(before != after and base.count(before) == 1 and collection_text.MASK not in after)
-        old = _quotes(previous, change["oldRefs"])
         new = _quotes(docs, change["refs"])
-        changed = {r.split(":")[0] for r in change["oldRefs"]}
-        _verify(changed <= {r.split(":")[0] for r in change["refs"]})
-        _verify({q["source"] for q in old} <= sources[name])
-        _verify(any(q["text"] not in {o["text"] for o in old} for q in new))
-        for fragment, quotes in ((before, old), (after, new)):
+        if previous is None:
+            # A new notice in the owner's folder can supersede a different file.
+            # The old fragment is checked against the original AI manuscript.
+            old = []
+        else:
+            old = _quotes(previous, change["oldRefs"])
+            changed = {r.split(":")[0] for r in change["oldRefs"]}
+            _verify(changed <= {r.split(":")[0] for r in change["refs"]})
+            _verify({q["source"] for q in old} <= sources[name])
+            _verify(any(q["text"] not in {o["text"] for o in old} for q in new))
+        for fragment, quotes in ([(before, old)] if old else []) + [(after, new)]:
             cited = " ".join(q["text"] for q in quotes)
             _verify(weekly_evidence.numbers(fragment) <= weekly_evidence.numbers(cited))
             weekly_plan.validate_dates(fragment, cited, week)
@@ -296,21 +301,7 @@ def _refresh_quotes(packet, docs, previous):
         item["evidence"] = evidence
 
 
-def _review(answer, docs, previous, packet, current, raw, root):
-    lines = _plan_lines(packet)
-    # Retain authorship across a no-impact correction that reworded a
-    # cited paragraph. Do not display its old quote as current evidence.
-    targets = packet.get("_revision", {}).get("targets")
-    if targets is None:
-        targets = {name: [k for k, f in packet["inputs"].items()
-                          if any(q["source"] == f["id"] for q in data[0]["evidence"])]
-                   for name, data in lines.items()}
-    sources = {name: {packet["inputs"][k]["id"] for k in keys} for name, keys in targets.items()}
-    edits = _operations(answer, lines, docs, previous, packet["start"], sources)
-    notices = [weekly_plan.line(s) for s in answer["notices"]]
-    saved = writer.paragraphs(raw)
-    anchors = _positions(packet, lines, writer.paragraphs(root), saved)
-    _refresh_quotes(packet, docs, previous)
+def rebase(packet, lines, edits, anchors, saved):
     changes = []
     for name, ops in edits.items():
         task, index, prefix, text = lines[name]
@@ -344,6 +335,25 @@ def _review(answer, docs, previous, packet, current, raw, root):
                      for label, quotes in (("현재", evidence), ("이전", prior)) for q in quotes]
             changes.append(dict(id=name, before=original, after=marker+after,
                                 conflict=conflict, evidence=proof))
+    return changes
+
+
+def _review(answer, docs, previous, packet, current, raw, root):
+    lines = _plan_lines(packet)
+    # Retain authorship across a no-impact correction that reworded a
+    # cited paragraph. Do not display its old quote as current evidence.
+    targets = packet.get("_revision", {}).get("targets")
+    if targets is None:
+        targets = {name: [k for k, f in packet["inputs"].items()
+                          if any(q["source"] == f["id"] for q in data[0]["evidence"])]
+                   for name, data in lines.items()}
+    sources = {name: {packet["inputs"][k]["id"] for k in keys} for name, keys in targets.items()}
+    edits = _operations(answer, lines, docs, previous, packet["start"], sources)
+    notices = [weekly_plan.line(s) for s in answer["notices"]]
+    saved = writer.paragraphs(raw)
+    anchors = _positions(packet, lines, writer.paragraphs(root), saved)
+    _refresh_quotes(packet, docs, previous)
+    changes = rebase(packet, lines, edits, anchors, saved)
     # Keep local unit overrides associated with the roster, not the old source ID.
     if "units" in packet:
         packet["units"] = {current[k]["id"]: packet["units"][old["id"]]

@@ -71,11 +71,14 @@ def reason(row, denied):
 
 def present(row, saved, available):
     packet = json.loads(saved["plan"])
+    # Only the current owner, after a fresh permission check, may see a proposal.
+    packet.pop("_discovery", None)
+    packet.pop("_revision", None)
     for item in packet["tasks"] + packet["questions"]:
         # A deleted or moved original must not remain readable via a saved quote.
         item["evidence"] = [e for e in item["evidence"] if e["source"] in available]
     return dict(source=row["id"], name=row["name"], time=row["created"], workspace=row["workspace"],
-                edited=row["id"] != saved["source"], **packet)
+                edited=row["id"] != saved["source"] or bool(packet.get("keptEdits")), **packet)
 
 
 def catalog(store, db, user, scope=None):
@@ -150,7 +153,7 @@ def token(user, draft):
     return digest(dump([user, draft.model_dump()]).encode())
 
 
-def selection(store, db, user, draft, expected=None):
+def selection(store, db, user, draft, expected=None, *, allow_empty=False):
     require(draft.fullText, "permission", 403)
     page, provider, owner = catalog(store, db, user, draft.workspace)
     space = page["spaces"][0]
@@ -159,7 +162,7 @@ def selection(store, db, user, draft, expected=None):
     require(draft.version == space["version"])
     allowed = {f["id"]: f for f in space["files"] if f["allowed"]}
     ids = set(draft.sources)
-    require(ids and len(ids) == len(draft.sources), "material", 422)
+    require((ids or allow_empty) and len(ids) == len(draft.sources), "material", 422)
     require(ids <= allowed.keys(), "permission", 403)
     require(not draft.previous or (draft.previous in ids and allowed[draft.previous]["hwpx"]), "material", 422)
     return page, provider, owner
@@ -324,6 +327,9 @@ def save(store, user, draft, provider, raw, packet, *, scheduled=None):
         if scheduled:
             scheduled.verify(db, sid)
             packet["automatic"] = True
+            if scheduled.discover:
+                from . import weekly_discovery
+                weekly_discovery.stamp(packet, draft, page["spaces"][0], scheduled.discover)
         target = "" if page["spaces"][0]["shared"] else draft.workspace
         require(not db.execute("SELECT 1 FROM weekly_plans WHERE request=?", (token(user, draft),)).fetchone())
         workspace.connect(db, sid, target)
@@ -408,8 +414,12 @@ async def generate(store, bridge, user, draft, request, *, scheduled=None):
             if scheduled:
                 scheduled.verify(db)
 
+    instruction, parser = PROMPT, parse
+    if scheduled and scheduled.discover:
+        from . import weekly_discovery
+        instruction, parser = weekly_discovery.PROMPT, weekly_discovery.parse
     raw, packet = await compose(bridge, request, provider, data, sources, template, recheck,
-                                prompt=PROMPT + MARKER, parser=parse, title="주간업무계획")
+                                prompt=instruction + MARKER, parser=parser, title="주간업무계획")
     await asyncio.to_thread(save, store, user, draft, provider, raw, packet, scheduled=scheduled)
     plan = await asyncio.to_thread(saved_plan, store, user, draft)
     require(plan)
@@ -417,8 +427,9 @@ async def generate(store, bridge, user, draft, request, *, scheduled=None):
 
 
 def install(app, routes, user_auth):
-    from . import weekly_auto
+    from . import weekly_auto, weekly_discovery
     weekly_auto.install(app, routes, user_auth)
+    weekly_discovery.install(app, routes, user_auth)
     store = app.state.store
     path = "/teams/weekly/plan"
 
@@ -427,10 +438,12 @@ def install(app, routes, user_auth):
         with store.db() as db:
             db.execute("BEGIN")
             page = catalog(store, db, user)[0]
-            schedules = {s["workspace"]: s for s in weekly_auto.overview(db, user)}
+            schedules = {s["workspace"]: s for s in weekly_auto.overview(store, db, user, page)}
             for space in page["spaces"]:
                 if item := schedules.get(space["id"]):
                     space["schedule"] = item
+                    if item.get("update", {}).get("state") == "ready":
+                        weekly_discovery.offer(store, db, user, item, space)
             return page
 
     install_writer(app, routes, user_auth, path, Draft, saved_plan, generate)

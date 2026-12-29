@@ -4,12 +4,15 @@ import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
 import {WeeklyHandoff,destinations} from "./WeeklyHandoff";
 import {WeeklySchedule,type Schedule} from "./WeeklySchedule";
+import {PersonalUpdate,type Preview} from "./WeeklyUpdate";
 import "./weeklyPlan.css";
 
 type Material={id:string;name:string;time:number;version:number;allowed:boolean;reason:string;hwpx:boolean;historical:boolean};
 type Evidence={source:string;name:string;location:string;text:string};
 export type Plan={
   source:string;name:string;time:number;start:string;end:string;workspace:string;template:boolean;edited:boolean;revised?:boolean;
+  scan?:{workspace:string;files:number;newTasks:number;ongoing:number;check:number;excluded:number};
+  update?:Preview;
   tasks:{title:string;details:string[];evidence:Evidence[];mergedDetails?:number[]}[];questions:{text:string;evidence:Evidence[]}[];
 };
 export type Space={schedule?:Schedule;id:string;title:string;version:string;files:Material[];previous:string;plans:Plan[];shared:boolean};
@@ -56,8 +59,14 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
     fail("");show(undefined);view(undefined);retry(n=>n+1);
   }
   function result(item:Plan){
+    say("");
     view(item);
     body.current?.scrollTo(0,0);
+  }
+  function applied(item:Plan){
+    result(item);
+    say(item.source===plan?.source?"기존 문서를 유지하고 변경 사항을 확인했습니다.":"변경안을 새 한글 파일에 저장했습니다. 기존 저장본과 제출본은 유지됩니다.");
+    props.refresh();
   }
   const space=inputs?.spaces.find(s=>s.id===choice);
   return <div className="panel-body weekly-reports weekly-plan" ref={body}>
@@ -65,11 +74,14 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
       <button className="collection-back" disabled={busy} onClick={plan?reload:home}>
         <Icon name="right" size={16}/>{plan?"내 계획 목록":"주간업무보고"}
       </button>
-      {!plan&&<button className="collection-more" disabled={busy} onClick={reload}><Icon name="refresh" size={15}/>새로고침</button>}
+      {(!plan||plan.scan)&&<button className="collection-more" disabled={busy} onClick={()=>{
+        pendingPlan.current=plan?.source;say("");reload();
+      }}><Icon name="refresh" size={15}/>새로고침</button>}
     </div>
     {error&&<div role="alert">{error}</div>}
     {!inputs&&!error&&<div role="status">내 업무자료를 확인하고 있습니다…</div>}
-    {plan?<PlanResult key={plan.source} plan={plan} {...props} next="department"/>:inputs&&<>
+    {plan&&notice&&<div role="status">{notice}</div>}
+    {plan?<PlanResult key={plan.source} plan={plan} {...props} next="department" applied={applied}/>:inputs&&<>
       <div className="weekly-line plan-heading"><h3>다음 주 계획 작성</h3><span>{period(inputs)}</span></div>
       <fieldset disabled={busy}>
         {inputs.spaces.length>0&&<label className="plan-select">내 업무공간
@@ -193,8 +205,8 @@ function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Con
   </>;
 }
 
-export function PlanResult({plan,actions,department,next,reviewChanges,...controls}:Controls&{
-  reviewChanges?:()=>void;
+export function PlanResult({plan,actions,department,next,reviewChanges,applied,...controls}:Controls&{
+  reviewChanges?:()=>void;applied?:(item:Plan)=>void;
   plan:Plan;next?:keyof typeof destinations;department?:{label:string;unit:string;names:string[];changed:string[];current:boolean}
 }){
   const [saving,save]=useState(false);
@@ -209,6 +221,7 @@ export function PlanResult({plan,actions,department,next,reviewChanges,...contro
     finally{save(false);}
   }
   const level=department?.label;
+  const scan=!department&&plan.scan;
   const mergeLabel=department?.unit?"공동 업무":"중복 통합";
   const merged=plan.tasks.reduce((n,t)=>n+(t.mergedDetails?.length??0),0);
   const outline=<>
@@ -224,8 +237,15 @@ export function PlanResult({plan,actions,department,next,reviewChanges,...contro
   return <section className={"weekly-plan-result"+(department?" department-result":"")}>
     <div className="weekly-line plan-heading">
       <h3>{department?(plan.revised?level+" 주간계획 변경본":plan.edited?"수정한 "+level+" 주간계획":level+" 주간계획 초안"):
-        plan.edited?"수정한 주간업무계획":"주간업무계획 초안"}</h3><span>{period(plan)}</span>
+        plan.revised?"주간업무계획 변경본":plan.edited?"수정한 주간업무계획":"주간업무계획 초안"}</h3><span>{period(plan)}</span>
     </div>
+    {scan&&<div className="plan-scan">
+      <b>{plan.update&&"저장본 기준 · "}업무자료 {scan.files}개 검토</b>
+      <span>신규 업무 {scan.newTasks}건 · 계속 업무 {scan.ongoing}건 · 확인 필요 {scan.check}건</span>
+      {scan.excluded>0&&<small>검토에서 제외한 자료 {scan.excluded}개</small>}
+    </div>}
+    {scan&&plan.update&&applied&&<PersonalUpdate key={plan.update.key} {...controls} preview={plan.update}
+      workspace={scan.workspace} base={plan.source} saved={applied}/>}
     {department&&!department.current&&<div className="collection-notice" role="status">
       <b>{department.changed.length?"자료 변경 · 이전 자료로 작성한 문서입니다.":"이전 주간계획입니다."}</b>
       {!!department.changed.length&&<small>{department.unit&&"변경된 "+department.unit+"별 자료 · "}{department.changed.join(", ")}</small>}
@@ -251,7 +271,7 @@ export function PlanResult({plan,actions,department,next,reviewChanges,...contro
       <small>{department.names.join(", ")}</small>
     </details>}
     {plan.edited&&<p>{!plan.revised&&"아래 내용은 AI가 처음 작성한 초안입니다. "}직접 수정한 내용은 저장한 한글 파일에서 확인하세요.</p>}
-    <PlanQuestions questions={plan.questions}/>
+    <PlanQuestions questions={plan.update?.questions??plan.questions}/>
     {plan.revised&&plan.edited?<details><summary>AI 변경안과 작성 근거 보기</summary>{outline}</details>:outline}
   </section>;
 }

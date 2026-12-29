@@ -26,12 +26,22 @@
 ### 개인 초안을 매주 미리 준비하기
 
 1. **다음 주 계획 작성**에서 업무공간, 지난주 계획과 참고 자료를 고르고 **매주 초안 예약**을 누릅니다. 한국 시간 기준 요일과 시각을 바꿀 수 있습니다. 예약 시각이 이미 지났다면 다음 예약일부터 시작합니다.
-2. 모델과 대상 파일을 확인하고 **매주 선택한 자료의 전문 전송에 동의합니다**를 선택한 뒤 **예약 저장**을 누릅니다. 이 동의는 해당 계정과 업무공간에만 적용됩니다. 선택한 참고 자료의 최신 저장본만 사용하며 이후 추가한 새 파일은 자동으로 보내지 않습니다. 추가하려면 **예약 변경**에서 선택하고 다시 동의하세요.
+2. 모델과 대상 파일을 확인하고 전문 전송에 동의한 뒤 **예약 저장**을 누릅니다. 이 동의는 해당 계정과 업무공간에만 적용됩니다. 기본 설정은 선택한 참고 자료의 최신 저장본만 사용합니다. 새 파일을 매주 함께 쓰려면 아래의 **새로 추가한 업무자료 자동 포함**을 켜세요. 기존 예약은 직접 변경할 때까지 선택한 파일만 사용합니다.
 3. 지난주 계획을 지정했다면 첫 예약일에 그 문서를 사용합니다. 이후에는 직전 주에 해당하는 내 계획이 있을 때 그 최신 저장본을 함께 보냅니다. 이전 계획을 고르지 않고 이월만 선택할 수도 있습니다. 건너뛴 주의 계획이 없으면 참고 자료만 사용합니다.
 4. 창을 닫아도 서버가 예약 시각부터 다음 주 계획을 준비합니다. **이번 주 할 일 → 초안 열기**에서 내용과 근거를 검토하고 온편집에서 고쳐 저장하세요. 직접 작성한 다음 주 계획이 있으면 그대로 둡니다. 과에 제출하려면 검토 후 직접 제출해야 합니다.
 5. **예약 관리**에서 다음 한 번을 건너뛰거나 일시정지·해제할 수 있습니다. 이미 저장한 한글 문서는 남습니다. 재개할 때 자료와 동의를 다시 확인합니다. 이미 전송한 모델 요청은 회수할 수 없으며, 중지 뒤 도착한 결과는 저장하지 않습니다.
 
 서버는 기본 1분마다 예약을 확인합니다. 재시작 시 아직 작성할 수 있는 주의 예약만 처리합니다. 권한·모델 변경, 전송 제한, 초안 생성 실패 등은 예약 카드에서 확인합니다. 이미 요청을 보냈을 수 있는 중단 건은 중복 발송을 피하기 위해 자동 재호출하지 않습니다. 해당 주에 자료를 확인한 뒤 **지금 다시 작성**을 누르세요.
+
+### 업무공간의 새 자료와 초안 작성 후 바뀐 일정 반영
+
+**매주 초안 예약** 또는 **예약 관리 → 예약 변경**에서 **새로 추가한 업무자료 자동 포함**을 켭니다. 현재 체크한 자료와 이후 해당 공간에 들어오는 자료의 범위를 확인하고 **새 자료를 포함한 전문 전송과 변경안 작성에 동의합니다**를 선택합니다. 파일이 없는 공간도 미리 예약할 수 있습니다.
+
+- **포함 범위**는 해당 공간에 있는 내 문서 중 AI 사용이 허용된 최신 판본입니다. 새 파일은 현재 업무공간에 들어온 것만 포함합니다. 다른 공간·하위 폴더의 자료와 선택 해제한 파일의 수정본은 포함하지 않습니다. 기존 주간계획은 지난주 계획으로 지정하거나 참고 자료에서 직접 선택한 경우에 사용합니다. 판본을 합쳐 제외한 자료와 선택한 자료가 섞이면 예약 범위를 다시 확인하세요.
+- **예약 시각**에는 문서의 본문과 표 텍스트 전체에서 다음 주 업무를 찾습니다. 작성일이 오래된 연간계획도 대상입니다. 한 번에 모델이 읽을 수 있는 양을 넘으면 자료를 자르지 않고 작성을 중단합니다. 자료를 좁히거나 별도 업무공간을 사용하세요. **초안 열기**에서 검토 자료 수, 신규·계속 업무와 확인할 사항을 보고 작성 근거를 확인합니다. 구분과 일정 판단은 AI의 제안입니다.
+- **개인 예약 초안이 만들어진 뒤** 다음 주가 시작되기 전까지 새 공문이나 수정본이 들어오면 변경안을 준비합니다. 변경 검토 때마다 현재 허용한 자료 전체와 이번 주 AI 원고를 모델에 보냅니다. 이번 초안에 직접 고친 문장은 갈피 안에서 비교합니다. 다음 회차에 지난주 계획 이월을 선택했다면 그때는 직접 고친 최신본도 참고 자료로 보냅니다.
+- **이번 주 할 일 → 초안 열기**에서 바뀐 문장과 근거를 확인합니다. 같은 부분을 고쳤다면 **내 문장 유지**와 **변경안 반영** 중 선택합니다. **변경안 저장**은 검토한 파일의 해당 부분만 바꾸고 새 업무가 있으면 맨 뒤에 추가한 별도 HWPX를 만듭니다. 기존 개조식과 마지막에 있는 단순 2열 업무표에 새 항목을 추가할 수 있습니다. 안전하게 수정하기 어려운 서식이면 저장본을 유지합니다. 변경이 없으면 **확인 완료**만 누르면 됩니다.
+- 예약을 바꿔도 이미 작성한 계획에 새 동의가 소급 적용되지 않습니다. 자동 제출은 하지 않습니다. 변경안 작성 실패 시 자료와 권한을 확인하고 **예약 관리 → 변경안 다시 준비**를 누르세요. 새 자료가 도착했거나 저장본을 직접 고쳤다면 최신 초안을 다시 열어 검토합니다.
 
 ### 담당자별 계획을 과 주간계획으로 정리
 
@@ -311,7 +321,7 @@
 
 ## 기존 PostgreSQL 설치 전환
 
-신규 초기화에는 29차까지의 테이블이 모두 포함됩니다. 24~26차와 28차는 기존 계획과 제출 이력을 사용하므로 별도 전환 SQL이 필요하지 않습니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql), [21차 주간 대조 SQL](../scripts/galpi_weekly_compare_upgrade.sql), [22차 개인 계획 SQL](../scripts/galpi_weekly_plan_upgrade.sql), [23차 과 주간계획 SQL](../scripts/galpi_weekly_department_upgrade.sql), [27차 반복 제출처 SQL](../scripts/galpi_weekly_routes_upgrade.sql), [29차 개인 초안 예약 SQL](../scripts/galpi_weekly_auto_upgrade.sql)을 순서대로 실행합니다. 27~28차까지 적용한 설치에서는 29차 SQL만 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
+신규 초기화에는 29차까지의 테이블이 모두 포함됩니다. 30차는 기존 예약과 주간계획에 전송 범위와 변경안 정보를 저장하며 추가 전환 SQL은 필요하지 않습니다. 24~26차와 28차는 기존 계획과 제출 이력을 사용하므로 별도 전환 SQL이 필요하지 않습니다. 기존 설치는 새 앱을 시작하기 전에 백업하고 대상 DB와 스키마를 확인합니다. 스키마 소유자로 아직 적용하지 않은 SQL만 순서대로 한 번씩 실행합니다. 이미 [1차 취합 SQL](../scripts/galpi_collections_upgrade.sql), [2차 수신 SQL](../scripts/galpi_collection_mail_upgrade.sql), [2.5차 네이버웍스 SQL](../scripts/galpi_collection_works_upgrade.sql), [3차 보완·전체취합본 SQL](../scripts/galpi_collection_review_upgrade.sql)까지 적용한 설치에서는 [4차 한 쪽 보고서 SQL](../scripts/galpi_collection_report_upgrade.sql), 13차 연락처 SQL, 14차 발송 SQL, [17차 마감 SQL](../scripts/galpi_collection_close_upgrade.sql), [20차 주간업무보고 SQL](../scripts/galpi_collection_weekly_upgrade.sql), [21차 주간 대조 SQL](../scripts/galpi_weekly_compare_upgrade.sql), [22차 개인 계획 SQL](../scripts/galpi_weekly_plan_upgrade.sql), [23차 과 주간계획 SQL](../scripts/galpi_weekly_department_upgrade.sql), [27차 반복 제출처 SQL](../scripts/galpi_weekly_routes_upgrade.sql), [29차 개인 초안 예약 SQL](../scripts/galpi_weekly_auto_upgrade.sql)을 순서대로 실행합니다. 27~28차까지 적용한 설치에서는 29차 SQL만 실행합니다. 4차에서는 기관별 집계 근거, 갱신 상태, 보고서 이력을 담는 표 세 개를 추가합니다. 새 버전은 시작할 때 모든 테이블의 존재를 확인합니다. 이 SQL은 기존 제출본을 변경하지 않으며 실제 메일함에 연결하지 않습니다.
 
 ```bash
 : "${PGSCHEMA:?기존 갈피 PostgreSQL 스키마를 지정하세요}"
@@ -359,7 +369,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -
   tests/galpi/test_onedit.py tests/galpi/test_weekly_compilation.py tests/galpi/test_weekly_comparison.py \
   tests/galpi/test_weekly_plan*.py tests/galpi/test_weekly_department.py tests/galpi/test_weekly_bureau.py \
   tests/galpi/test_weekly_agency.py tests/galpi/test_weekly_handoff.py tests/galpi/test_weekly_routes.py \
-  tests/galpi/test_weekly_organization.py tests/galpi/test_weekly_auto.py tests/galpi/test_draft_places_upgrade.py
+  tests/galpi/test_weekly_organization.py tests/galpi/test_weekly_auto.py tests/galpi/test_weekly_discovery.py \
+  tests/galpi/test_weekly_append.py tests/galpi/test_weekly_revision.py tests/galpi/test_draft_places_upgrade.py
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
   scripts/galpi_teams_browser.py "$KIT" --open --collection
 ```
@@ -388,6 +399,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 부분 변경은 같은 키트로 `--open --weekly-revision`을 실행합니다. 전송이 허용된 합성 자료 시험은 `--live-synthetic`을 추가합니다. 처음 네 단계 작성과 세 단계 정정, 기관 담당자 직접 수정과 국의 정정이 겹치는 추가 시험을 순서대로 진행합니다. 변경 전후 브라우저 다운로드, 과거 판본 재다운로드, 온편집 재개봉, 실제 전송 문서와 제안·검토 화면을 대조합니다. `revision.json`과 `model-calls.json`은 기본 7회, `conflict/`는 마지막 충돌 시험까지 기록합니다.
 
 개인 초안 예약은 같은 키트로 `--open --weekly-auto`를 실행합니다. 예약 전 미호출, 첫 주 온편집 수정과 재개봉, 서버 재시작 후 둘째 주 입력 원문 대조, 셋째 주 일시정지, 자동 제출·재업로드가 없음을 확인합니다. 기본값은 모의 모델입니다. 합성 자료 전송이 허용된 환경에서는 `--live-synthetic`을 추가합니다. `auto.json`, `model-calls.json`, 주별 HWPX와 화면을 남깁니다.
+
+새 자료 자동 포함은 같은 키트로 `--open --weekly-discovery`를 실행합니다. 시험 달력에서 3주간 매주 새 공문의 표와 오래된 계획을 사용합니다. 첫 주에는 직접 수정한 초안에 오후 변경 공문의 일정만 반영하고 다음 회차에 그 판본을 다시 쓰는지 확인합니다. 동의한 합성 자료 시험은 `--live-synthetic`을 추가합니다. 각 요청을 합성 원문과 대조하며, 결과는 `discovery.json`, `model-calls.json`, 주별 HWPX와 화면으로 남깁니다.
 
 반복 제출은 같은 키트로 `--open --weekly-repeat`을 실행합니다. 4개 계정이 세 주에 걸쳐 개인·과·국·기관 계획을 작성합니다. 두 번째 주부터는 링크를 다시 입력하지 않습니다. 마지막 주에는 검토한 계획을 고쳐 제출하고 상위 계획의 변경 안내·기존본 보존과 연결 해제를 확인합니다. 합성 자료 전송이 허용된 시험 환경은 `--live-synthetic`을 추가합니다. 메일함은 사용하지 않습니다. `repeat.json`, `model-calls.json`, 주별 HWPX와 화면이 저장됩니다. 12명·4과·2국·기관 총괄자 계정의 3주 반복과 담당자 교체는 `test_weekly_organization.py`에서 격리 DB와 모의 모델로 검사합니다.
 

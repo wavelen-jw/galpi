@@ -25,7 +25,7 @@ class Change(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     workspace: str
     expected: str
-    action: Literal["pause", "skip", "remove", "retry"]
+    action: Literal["pause", "skip", "remove", "retry", "retryUpdate"]
     expectedNext: str = ""
 
 
@@ -35,6 +35,7 @@ class Save(weekly_plan.Draft):
     weekday: int = Field(ge=0, le=6)
     time: weekly.Clock
     usePrevious: bool
+    discover: bool = False
 
 
 def _stamp(instant):
@@ -78,10 +79,11 @@ def _materials(db, user, space, config, start):
     return [heads.get(sid, "") for sid in anchors], previous
 
 
-def overview(db, user):
+def overview(store, db, user, page=None):
+    from . import weekly_discovery
     start = weekly_plan.period()["start"]
     rows = db.execute(
-        """SELECT s.*,r.state,r.problem FROM weekly_plan_schedules s LEFT JOIN weekly_plan_runs r
+        """SELECT s.*,r.state,r.problem,r.source FROM weekly_plan_schedules s LEFT JOIN weekly_plan_runs r
            ON r.manager=s.manager AND r.space=s.space AND r.week=? WHERE s.manager=? ORDER BY s.next_due""",
         (start, user)
     ).fetchall()
@@ -105,12 +107,21 @@ def overview(db, user):
                 message = "이미 작성한 다음 주 계획을 유지했습니다."
         elif state == "skipped":
             message = "이번 회차는 건너뜁니다."
+        extra = {}
+        if config.get("discover") and key in spaces:
+            if page is None:
+                page = weekly_plan.catalog(store, db, user)[0]
+            scope = next(s for s in page["spaces"] if s["id"] == key)
+            sources = weekly_discovery.include(db, user, config, scope, sources, previous)
+            if state == "ready" and not row["paused"] and key in plans:
+                extra = weekly_discovery.summary(db, row, config, plans[key], scope, sources, previous)
         result.append(dict(workspace=key, title=spaces.get(key, {}).get("title", key),
                            version=row["version"], weekday=row["weekday"], time=row["clock"],
                            next=_next(row, date.fromisoformat(start) - weekly.WEEK)[:10], model=config["model"],
                            paused=bool(row["paused"]), state=state, message=message,
                            sources=[sid for sid in sources if sid], previous=previous,
-                           usePrevious=config["usePrevious"], source=plans.get(key, "")))
+                           usePrevious=config["usePrevious"], source=plans.get(key, ""),
+                           discover=bool(config.get("discover")), **extra))
     return result
 
 
@@ -126,6 +137,7 @@ def _record(db, key, state, instant, token=""):
 
 
 def _change(store, db, user, command):
+    from . import weekly_discovery
     key = user, command.workspace
     row = _schedule(db, key)
     require((row["version"] if row else "") == command.expected)
@@ -134,7 +146,7 @@ def _change(store, db, user, command):
     current = (*key, (monday + weekly.WEEK).isoformat())
     version = uid()
     if command.action == "save":
-        page, _, _ = weekly_plan.selection(store, db, user, command)
+        page, _, _ = weekly_plan.selection(store, db, user, command, allow_empty=command.discover)
         require(not command.previous or command.usePrevious, "material", 422)
         due = _slot(monday, command.weekday, command.time)
         if row:
@@ -150,6 +162,9 @@ def _change(store, db, user, command):
                       shared=page["spaces"][0]["shared"], first=first.isoformat(),
                       sources=[sid for sid in command.sources if sid != command.previous],
                       previous=command.previous, usePrevious=command.usePrevious)
+        if command.discover:
+            config.update(discover=version, excluded=weekly_discovery.exclusions(
+                db, user, page["spaces"][0], command.sources))
         db.execute(
             """INSERT INTO weekly_plan_schedules(manager,space,version,weekday,clock,next_due,config)
                VALUES(?,?,?,?,?,?,?) ON CONFLICT(manager,space) DO UPDATE SET version=excluded.version,
@@ -157,7 +172,7 @@ def _change(store, db, user, command):
                config=excluded.config,paused=0""",
             (*key, version, command.weekday, command.time, due, dump(config))
         )
-        return next(r for r in overview(db, user) if r["workspace"] == command.workspace)
+        return next(r for r in overview(store, db, user) if r["workspace"] == command.workspace)
 
     require(row)
     if command.action == "remove":
@@ -168,6 +183,8 @@ def _change(store, db, user, command):
     paused = command.action == "pause"
     if paused:
         db.execute("DELETE FROM weekly_plan_runs WHERE manager=? AND space=? AND state='running'", key)
+    elif command.action == "retryUpdate":
+        weekly_discovery.retry(db, current)
     elif command.action == "skip":
         require(not command.expectedNext or command.expectedNext == due[:10])
         week = weekly.monday(date.fromisoformat(due[:10])) + weekly.WEEK
@@ -198,6 +215,7 @@ class Run:
     space: str
     start: str
     token: str
+    discover: str = ""
 
     @property
     def key(self):
@@ -227,6 +245,9 @@ class Run:
             require(config["shared"] == space["shared"], "permission", 403)
             require(config["pin"] == collection_report.model(store, db, self.user)[1], "model", 503)
             ids, previous = _materials(db, self.user, self.space, config, self.start)
+            if self.discover:
+                from . import weekly_discovery
+                ids = weekly_discovery.include(db, self.user, config, space, ids, previous)
             require(all(ids) and (previous or not config["previous"] or config["first"] != self.start),
                     "permission", 403)
             if previous and previous not in ids:
@@ -288,7 +309,7 @@ def _claim(store, key):
         if space in weekly_tasks.personal_heads(db, user, week[2]):
             _record(db, week, "existing", instant)
             return
-        run = Run(*week, uid())
+        run = Run(*week, uid(), json.loads(row["config"]).get("discover", ""))
         _record(db, week, "running", instant, run.token)
         return run
 
@@ -309,6 +330,9 @@ async def tick(work):
                 raise
             if not isinstance(exc, HTTPException):
                 log.warning("Scheduled plan unavailable (%s)", type(exc).__name__)
+
+    from . import weekly_discovery
+    await weekly_discovery.tick(work)
 
 
 async def poll(work, stop):

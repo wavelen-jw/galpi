@@ -81,3 +81,9 @@
 .plan-schedule select,.plan-schedule input[type=time] {display:block;width:100%;margin-top:4px;border:1px solid var(--border);border-radius:9px;padding:8px;background:var(--canvas)}
 .plan-schedule .weekly-line>label {flex:1 1 130px;font-size:13px}
 .plan-schedule .weekly-line {gap:8px}
+.plan-update-status {color:var(--strong)}
+.plan-scan {display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 14px;font-size:14px}
+.plan-scan small {flex-basis:100%}
+.weekly-plan-result .weekly-update {margin:14px 0;border-top:1px solid var(--line)}
+.weekly-plan-result .weekly-update h3 {font-size:16px;margin:14px 0 0}
+.weekly-plan-result .weekly-update h4 {margin:4px 0;color:var(--sub);font-weight:500;font-size:14px}

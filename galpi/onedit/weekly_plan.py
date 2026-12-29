@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZipFile
 import json
+import re
 
 from fastapi import HTTPException
 
@@ -99,7 +100,37 @@ def paragraphs(raw: bytes) -> list[str]:
     return _outline(raw)[0]
 
 
-def revise(bridge, raw: bytes, changes: dict[int, str]) -> bytes:
+def _additions(before, shape, tasks, expected):
+    """Use the reviewed outline's own markers or insert whole table rows."""
+    if tasks is None or tasks == []:
+        return [], []
+    check(isinstance(tasks, list), "editor_weekly_file", 422)
+    table = any(node[0] == "tbl" for node in shape)
+    styles = {}
+    if not table:
+        for i, text in enumerate(before):
+            match = re.match(r"^ *([□■ㅁ○◦ㅇ●•-]) +", text)
+            if match:
+                styles.setdefault("title" if match[1] in "□■ㅁ" else "detail", (i, match[0]))
+        check("title" in styles and "detail" in styles, "editor_weekly_file", 422)
+    donors, rows = [], []
+    for task in tasks:
+        check(isinstance(task, dict) and isinstance(task.get("details"), list) and task["details"],
+              "editor_weekly_file", 422)
+        if table:
+            rows.append(len(task["details"]))
+        for i, value in enumerate([task.get("title"), *task["details"]]):
+            check(isinstance(value, str) and value.strip() and all(ord(c) >= 32 for c in value),
+                  "editor_weekly_file", 422)
+            prefix = ""
+            if not table:
+                source, prefix = styles["detail" if i else "title"]
+                donors.append(source)
+            expected.append(prefix + " ".join(value.split()))
+    return donors, rows
+
+
+def revise(bridge, raw: bytes, changes: dict[int, str], *, additions=None) -> bytes:
     """Edit only accepted spans of the reviewed HWPX. Preserve private edits and styles."""
     before, runs, shape = _outline(raw)
     expected = before.copy()
@@ -117,7 +148,8 @@ def revise(bridge, raw: bytes, changes: dict[int, str]) -> bytes:
         check(all(ord(c) >= 32 for a, b, text in patches[i] for c in before[i][a:b] + text),
               "editor_weekly_file", 422)
         expected[i] = replacement
-    if not patches:
+    donors, rows = _additions(before, shape, additions, expected)
+    if not patches and not additions:
         return raw
     check(weekly._SLOTS.acquire(blocking=False), "editor_weekly_busy", 429)
     try:
@@ -127,14 +159,26 @@ def revise(bridge, raw: bytes, changes: dict[int, str]) -> bytes:
             worker = Path(__file__).with_name("weekly_revision.mjs")
             (root / worker.name).write_bytes(worker.read_bytes())
             (root / "review.hwpx").write_bytes(raw)
-            edits = dict(before=before, patches=patches, expected=expected)
+            edits = dict(before=before, patches=patches, expected=expected, donors=donors, rows=rows)
             (root / "changes.json").write_text(json.dumps(edits, ensure_ascii=False), encoding="utf-8")
             weekly._worker(root, worker.name)
             output = (root / "result.hwpx").read_bytes()
         after, final, structure = _outline(output)
-        check(after == expected and structure == shape
+        if rows:
+            # New rows go after the last cell and before any trailing blank paragraphs.
+            end = max((i+1 for i, node in enumerate(shape) if node[0] == "cellSpan"), default=0)
+            last = max((i+1 for i, node in enumerate(structure) if node[0] == "cellSpan"), default=0)
+            check(end and sum(node[0] == "tr" for node in structure[end:last]) == len(rows),
+                  "editor_weekly_integrity", 422)
+            structure = structure[:end] + structure[last:]
+        check(after == expected and len(structure) == len(shape) + len(donors) and structure[:len(shape)] == shape
               and all(index == final[i][0] and (i in patches or spans == final[i][1])
                       for i, (index, spans) in enumerate(runs)), "editor_weekly_integrity", 422)
+        for i, source in enumerate(donors):
+            donor, spans = runs[source]
+            index, added = final[len(runs) + i]
+            check(index == len(shape) + i and structure[index][:3] == shape[donor][:3]
+                  and all(style == spans[0][0] for style, _ in added), "editor_weekly_integrity", 422)
         return output
     finally:
         weekly._SLOTS.release()

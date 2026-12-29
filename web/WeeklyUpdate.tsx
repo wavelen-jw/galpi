@@ -6,7 +6,7 @@ import {period,Quotes,type Controls,type Plan} from "./WeeklyPlan";
 
 export type Revision={previous:string[];current:string[];blocked?:string};
 type Change={id:string;before:string;after:string;conflict:boolean;evidence:Plan["tasks"][number]["evidence"]};
-type Preview={key:string;changes:Change[];notices:string[]};
+export type Preview={key:string;changes:Change[];notices:string[];files?:number;questions?:Plan["questions"]};
 type Props=Controls&{
   job:string;level:PlanLevel;label:string;model:string;version:string;draft:Draft;revision:Revision;
   saved:(item:Draft)=>void;unavailable:boolean;
@@ -40,18 +40,65 @@ function Item({change,choice,choose}:{change:Change;choice?:boolean;choose:(valu
   </div>;
 }
 
-export function WeeklyUpdate({client,job,level,label,model,version,draft,revision,saved,unavailable,busy,lock}:Props){
-  const [preview,show]=useState<Preview>();
-  const [consent,agree]=useState(false);
-  const [error,fail]=useState("");
+function useReview(preview?:Preview){
   const [choices,pick]=useState(new Map<string,boolean>());
-  const requestId=useRef("");
-  const pending=useRef(false);
-  const {previous,current,blocked}=revision;
   const changes=preview?.changes??[];
   const conflicts=changes.filter(c=>c.conflict&&!choices.has(c.id)).length;
   const accept=changes.filter(c=>!c.conflict||choices.get(c.id)).map(c=>c.id);
   const keep=changes.filter(c=>c.conflict&&choices.get(c.id)===false).map(c=>c.id);
+  const details=preview&&<>
+    <h4>{changes.length?"변경할 문장 "+changes.length+"개":preview.notices.length?
+      "원문 확인이 필요합니다.":"이 계획에서 바꿀 문장이 없습니다."}</h4>
+    {changes.map(change=><Item key={change.id} change={change} choice={choices.get(change.id)}
+      choose={value=>pick(new Map(choices).set(change.id,value))}/>)}
+    {!!preview.notices.length&&<section className="plan-review">
+      <b>확인할 사항</b>
+      {preview.notices.map((note,i)=><p key={i}>{note}</p>)}
+    </section>}
+  </>;
+  return {details,changes,conflicts,accept,keep};
+}
+
+export function PersonalUpdate({client,busy,lock,workspace,base,preview,saved}:Pick<Controls,"client"|"busy"|"lock">&{
+  workspace:string;base:string;preview:Preview;saved:(item:Plan)=>void;
+}){
+  const {details,changes,conflicts,accept,keep}=useReview(preview);
+  const pending=useRef(false);
+  const [error,fail]=useState("");
+  async function apply(){
+    if(pending.current||busy||conflicts)return;
+    pending.current=true;lock(true);fail("");
+    try{
+      const item:Plan=await request(client,"/weekly/plan/update","POST",{workspace,base,key:preview.key,accept,keep});
+      saved(item);
+    }catch(e){fail(failure(e));}
+    finally{pending.current=false;lock(false);}
+  }
+  return <section className="weekly-update">
+    <h3>업무자료 변경{preview.files?" · 최신 자료 "+preview.files+"개 검토":""}</h3>
+    <fieldset disabled={busy}>
+      {details}
+      <div className="weekly-line update-save">
+        <small>{conflicts?"직접 수정한 문장 "+conflicts+"개를 확인해 주세요.":accept.length?
+          "기존 문서를 보존하고 새 한글 파일에 반영합니다. 제출은 직접 진행하세요.":
+          "기존 문서를 유지하고 변경 사항을 확인한 것으로 표시합니다."}</small>
+        <button type="button" className="primary" disabled={!!conflicts} onClick={()=>void apply()}>
+          {changes.length?"변경안 저장":"확인 완료"}
+        </button>
+      </div>
+    </fieldset>
+    {error&&<div role="alert">{error}</div>}
+  </section>;
+}
+
+export function WeeklyUpdate({client,job,level,label,model,version,draft,revision,saved,unavailable,busy,lock}:Props){
+  const [preview,show]=useState<Preview>();
+  const [consent,agree]=useState(false);
+  const [error,fail]=useState("");
+  const requestId=useRef("");
+  const pending=useRef(false);
+  const {previous,current,blocked}=revision;
+  const {details,changes,conflicts,accept,keep}=useReview(preview);
   async function proceed(){
     if(unavailable||pending.current||busy||!model||blocked||!consent||conflicts)return;
     pending.current=true;lock(true);fail("");
@@ -80,14 +127,7 @@ export function WeeklyUpdate({client,job,level,label,model,version,draft,revisio
     {blocked||!model?<p role="alert">{blocked||"현재 AI를 사용할 수 없습니다. 기존 저장본은 그대로 유지됩니다."}</p>:
       <fieldset disabled={unavailable||busy}>
         {preview?<>
-          <h4>{changes.length?"변경할 문장 "+changes.length+"개":preview.notices.length?
-            "원문 확인이 필요합니다.":"이 계획에서 바꿀 문장이 없습니다."}</h4>
-          {changes.map(change=><Item key={change.id} change={change} choice={choices.get(change.id)}
-            choose={value=>pick(new Map(choices).set(change.id,value))}/>)}
-          {!!preview.notices.length&&<section className="plan-review">
-            <b>확인할 사항</b>
-            {preview.notices.map((note,i)=><p key={i}>{note}</p>)}
-          </section>}
+          {details}
           <div className="weekly-line update-save">
             <small>{conflicts?"직접 수정한 문장 "+conflicts+"개를 확인해 주세요.":accept.length?
               "새 한글 파일로 저장합니다. 제출은 저장 후 직접 진행하세요.":

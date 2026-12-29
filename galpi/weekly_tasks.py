@@ -143,4 +143,4 @@ def overview(store, db, user):
 
     return dict(**period, outgoing=[assignment(db, r, jobs, heads, plans, spaces) for r in outgoing],
                 managed=[managed(db, user, row, plans) for row in owned],
-                schedules=weekly_auto.overview(db, user), connections=weekly_routes.connections(db, user))
+                schedules=weekly_auto.overview(store, db, user), connections=weekly_routes.connections(db, user))
