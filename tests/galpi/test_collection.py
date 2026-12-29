@@ -5,6 +5,7 @@ from datetime import date, timedelta
 import json
 import os
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -165,7 +166,36 @@ def test_workspace_isolation_same_filename_independent_rounds(manager, browsers)
     assert invalid.status_code == 422 and invalid.json()["detail"] == "collection_template"
 
 
-def test_guest_submission_replay_version_order_and_revocation(panel_host, browsers, monkeypatch):
+def replay_during_receipt_lookup(guest, revise, doc, monkeypatch):
+    """A peer commits between reading an agency's applied ID and looking up its receipt."""
+    from galpi import collection_submit
+
+    authorize = collection_submit.authorize
+    paused, resume = Event(), Event()
+
+    def pause_after_save(db, data, *args):
+        target = authorize(db, data, *args)
+        if not paused.is_set() and db.execute(
+            "SELECT 1 FROM team_versions WHERE room=? AND point=? AND doc=?",
+            (data.room, data.head, doc),
+        ).fetchone():
+            paused.set()
+            assert resume.wait(30)
+        return target
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(1) as pool:
+        patch.setattr(collection_submit, "authorize", pause_after_save)
+        first = pool.submit(guest.post, GUEST, json=revise)
+        try:
+            assert paused.wait(30)
+            peer = guest.post(GUEST, json=revise)
+        finally:
+            resume.set()
+        return first.result(), peer
+
+
+@pytest.mark.parametrize("interleave", [False, True], ids=["parallel", "receipt-lookup"])
+def test_guest_submission_replay_version_order_and_revocation(panel_host, browsers, monkeypatch, interleave):
     # Keep the existing team fixture's Link emulator, giving its room the
     # target's actual blank-form source instead of the generic team source.
     h = panel_host
@@ -228,9 +258,12 @@ def test_guest_submission_replay_version_order_and_revocation(panel_host, browse
     assert guest.post(GUEST, json=revise).status_code == 502
     assert h.a.get(job).json() == before
     h.failures["header"] = ""
-    with ThreadPoolExecutor(2) as pool:
-        duplicates = list(pool.map(lambda _: guest.post(GUEST, json=revise), range(2)))
-    assert all(r.is_success for r in duplicates)
+    if interleave:
+        duplicates = replay_during_receipt_lookup(guest, revise, row["doc"], monkeypatch)
+    else:
+        with ThreadPoolExecutor(2) as pool:
+            duplicates = list(pool.map(lambda _: guest.post(GUEST, json=revise), range(2)))
+    assert [r.status_code for r in duplicates] == [200, 200]
     assert duplicates[0].json() == duplicates[1].json()
     assert guest.post(GUEST, json=send).status_code == 409
     assert guest.post(GUEST, json=dict(send, requestId="late", previous=result["current"]["id"])).status_code == 409

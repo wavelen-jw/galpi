@@ -708,6 +708,9 @@ class Panel(Link):
             )["source"]
             del copy
         with self.store.db() as db:
+            # Read the applied submission and any duplicate receipt at one snapshot.
+            # Recheck the current grants and version under the final write lock below.
+            db.execute("BEGIN")
             check(db, sid)
             saved = source_row(db, doc, sid)
             require(not exported or saved["hash"] == exported, 409)
