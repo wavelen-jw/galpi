@@ -1,0 +1,23 @@
+.auto-sources {
+  display:grid;gap:8px;padding:12px 14px;border-radius:13px;
+  background:var(--well);font-size:14px;color:var(--body);line-height:1.5;
+  word-break:keep-all;overflow-wrap:anywhere;
+}
+.auto-sources small {font-size:13px;color:var(--sub)}
+.auto-sources label,.auto-sources .auto-row {display:flex;align-items:center;gap:6px}
+.auto-sources label {cursor:pointer;min-height:32px}
+.auto-sources label:has(:disabled) {cursor:default;color:var(--sub)}
+.auto-sources .auto-row {flex-wrap:wrap;column-gap:12px}
+.auto-sources input[type=checkbox] {width:17px;height:17px;min-height:0;margin:0;padding:0;accent-color:var(--strong)}
+.auto-consent {display:grid;gap:6px;border-top:1px solid var(--line);padding-top:10px}
+.auto-sources button {font-size:13px;min-height:34px;padding:5px 10px}
+.connector-sources .auto-sources {margin-bottom:18px}
+.auto-first {font-size:13px;margin:4px 0;padding:8px 11px}
+.auto-first .auto-consent {border:0;padding:0;display:flex;align-items:center;flex-wrap:wrap}
+.auto-first .auto-consent span {flex:1 1 260px}
+.auto-first .auto-row {column-gap:4px;margin-left:auto}
+@media(max-width:560px){
+  .auto-sources label {min-height:38px}
+  .auto-sources button {min-height:38px}
+  .auto-sources .auto-row {column-gap:6px}
+}

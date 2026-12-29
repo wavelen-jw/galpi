@@ -45,7 +45,11 @@ def stream(run):
             if not row:
                 raise PermissionError("turn_retired")
             receipts = json.loads(row[0])
-            if eligible and not any(r.get("operation") == "partial_answer" for r in receipts):
+            if getattr(run.store, "connector_records", None):
+                # Public results may have arrived after a preamble. A partial
+                # answer cannot be resumed without its committed snapshots.
+                receipts = [r for r in receipts if r.get("operation") != "partial_answer"]
+            elif eligible and not any(r.get("operation") == "partial_answer" for r in receipts):
                 # A crashed run never reaches commit(). Keep its source grants
                 # with the first visible text, including inherited restrictions.
                 from .shared import inherit_turn

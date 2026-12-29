@@ -173,6 +173,8 @@ def prepare_tools(*, store, owner, row, params, evidence, model, config, limit, 
         writing=option, working=not web and (doc or {}).get("mode") == "working",
         attachment=config.get("attachment", ATTACHMENT) if not web and evidence.current_files else None,
         choices=choices, gateway=gateway, native_web=native)
+    if not web and (lookup := getattr(store, "public_lookup", None)):
+        tools_for_turn.extend(lookup.tools)
     return TurnTools(tools_for_turn, writing=writing, choices=choices, light=light, custom_sources=custom,
                      local_only=bool(collections) and set(collections) <= {"memory", "conversations"},
                      conversations_only=bool(collections) and set(collections) == {"conversations"},

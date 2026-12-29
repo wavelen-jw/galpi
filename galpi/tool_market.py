@@ -28,7 +28,7 @@ def user(registry, db, uid, model, data):
         if not isinstance(view, dict):
             raise Problem("검색 조건을 확인하세요.")
         return paginate(catalog.for_member(registry, db, uid, model, view.get("detail", "")), view)
-    payload = catalog.for_member(registry, db, uid, model)
+    payload = catalog.for_member(registry, db, uid, model, grouped=action in ("market.list", "market.read"))
     if action == "market.list":
         return payload
     if action == "market.read":
@@ -50,7 +50,14 @@ def user(registry, db, uid, model, data):
     elif action in ("market.skillAutomatic", "market.skillRegistration"):
         registration.skill(registry, db, uid, model, item, data)
     elif action == "market.pin":
-        registration.pin(db, uid, item, data.get("pinned"))
+        targets = [item]
+        if "sourceGroup" in data:
+            group = catalog.source_group(item)
+            if not group or data["sourceGroup"] != group:
+                raise Problem("자료원을 다시 확인하세요.", 409)
+            targets = [i for i in payload["items"] if catalog.source_group(i) == group]
+        for target in targets:
+            registration.pin(db, uid, target, data.get("pinned"))
     elif action == "market.report":
         publication.report(db, uid, item, data)
     else:

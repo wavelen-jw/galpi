@@ -1,0 +1,136 @@
+import {useLayoutEffect,useMemo,useRef,useState} from "react";
+import {marketRequest} from "./marketRequest";
+import "./autoSources.css";
+
+export type SourceGroup="law"|"data"|"kosis";
+type Group={id:SourceGroup;name:string;enabled:boolean};
+type Settings={groups:Group[];consent:"pending"|"granted"|"denied";chatGroups:SourceGroup[]|null};
+type Change={consent:"granted"|"denied"}|{group:SourceGroup;enabled:boolean}|{chatGroups:SourceGroup[]|null};
+const destinations={law:"www.law.go.kr",data:"www.data.go.kr",kosis:"kosismcp2026.vercel.app"};
+
+export function useAutoSources(account:string,workspace:string,model:string,chat?:string) {
+  const scope=useMemo(()=>({account,workspace,model,chat}),[account,workspace,model,chat]);
+  const [loaded,load]=useState<{scope:typeof scope;settings?:Settings;error?:string;saveFailed?:boolean;saving?:boolean}>();
+  const current=loaded?.scope===scope?loaded:undefined;
+  // A new chat has no server-side id yet. Keep only explicit overrides in
+  // memory until its first send, including [] for "all off".
+  const binding=JSON.stringify([account,workspace,chat]);
+  const [draft,setDraft]=useState<{binding:string;groups:SourceGroup[]}>();
+  const override=draft?.binding===binding?draft.groups:undefined;
+  const request=useRef<AbortController|null>(null);
+  async function update(change?:Change) {
+    if(!account||request.current)return;
+    const controller=request.current=new AbortController();
+    if(change)load({scope,settings:current?.settings,saving:true});
+    try {
+      const action=!change?"auto.get":"chatGroups" in change?"auto.chat":"auto.set";
+      const {response,result}=await marketRequest(account,{workspace,model,chat,action,...change},controller.signal);
+      if(controller.signal.aborted)return;
+      if(!response.ok||!Array.isArray(result.groups)) {
+        // Older installations can still use the manual connector dialog.
+        if(!change&&(response.ok||[400,404].includes(response.status))){load({scope});return;}
+        throw Error();
+      }
+      if(change&&"chatGroups" in change)setDraft(undefined);
+      load({scope,settings:result});
+    }catch {
+      if(!controller.signal.aborted)load({scope,saveFailed:!!change||current?.saveFailed,
+        error:change?"설정 저장을 확인하지 못해 이 대화의 자동 검색을 끕니다.":"자동 검색 설정을 불러오지 못했습니다."});
+    }finally{
+      if(request.current===controller)request.current=null;
+    }
+  }
+  useLayoutEffect(()=>{
+    setDraft(value=>value?.binding===binding?value:undefined);
+    void update();
+    return ()=>{request.current?.abort();request.current=null;};
+  },[scope]);
+  const settings=current?.settings;
+  const enabled=settings?.groups.filter(g=>g.enabled).map(g=>g.id)??[];
+  const explicit=override&&settings?override.filter(id=>enabled.includes(id)):override;
+  const selected=explicit??settings?.chatGroups??null;
+  function choose(groups:SourceGroup[]|null){
+    if(!chat)setDraft(groups?{binding,groups}:undefined);
+    else void update({chatGroups:groups});
+  }
+  function bindDocument(id:string){
+    if(override)setDraft({binding:JSON.stringify([account,workspace,id]),groups:override});
+  }
+  return {settings,enabled,selected,choose,update,saving:current?.saving,error:current?.error,
+    saveFailed:current?.saveFailed,draft:explicit,reset:()=>setDraft(undefined),bindDocument};
+}
+export type AutoSources=ReturnType<typeof useAutoSources>;
+
+function ErrorNotice({auto}:{auto:AutoSources}){
+  return auto.error?<div className="auto-row" role="alert">{auto.error}
+    <button type="button" className="secondary" onClick={()=>void auto.update()}>설정 다시 확인</button>
+  </div>:null;
+}
+
+function Consent({auto,composer}:{auto:AutoSources;composer?:()=>void}) {
+  const {settings,update,saving}=auto;
+  if(!settings)return <ErrorNotice auto={auto}/>;
+  const {groups,consent}=settings;
+  const permitted=consent==="granted";
+  if(!groups.length&&!permitted)return null;
+  const names=groups.filter(g=>g.enabled).map(g=>g.name).join("·");
+  if(composer&&(consent!=="pending"||!names))return null;
+  return <div className="auto-consent">
+    <span>{!permitted&&<b>AI 자동 검색{consent==="denied"?" 꺼짐":""} · </b>}
+      {!permitted&&"허용하면 "}AI가 필요할 때 {composer?"외부 자료원("+names+")":"선택한 외부 자료원"}에
+      검색어와 조회 조건을 보냅니다. 동의는 모든 대화에 적용됩니다.
+      {groups.some(g=>g.id==="kosis"&&g.enabled)&&" 국가통계는 외부 중계 서버를 거칩니다."}</span>
+    {!composer&&<small>{groups.map(g=>g.name+" ("+destinations[g.id]+")").join(" · ")}</small>}
+    <div className="auto-row">
+      {composer&&<button type="button" disabled={saving} onClick={composer}>세부 설정</button>}
+      {consent!=="denied"&&<button type="button" className="secondary" disabled={saving}
+        onClick={()=>void update({consent:"denied"})}>{permitted?"자동 검색 동의 철회":"사용 안 함"}</button>}
+      {!permitted&&<button type="button" className="primary" disabled={saving}
+        onClick={()=>void update({consent:"granted"})}>자동 검색 허용</button>}
+    </div>
+  </div>;
+}
+
+export function FirstUseNotice({auto,open}:{auto:AutoSources;open:()=>void}) {
+  if(!auto.saveFailed&&(auto.settings?.consent!=="pending"||!(auto.selected??auto.enabled).length))return null;
+  return <div className="auto-sources auto-first" role="group" aria-label="외부 자료원 자동 검색 동의">
+    <Consent auto={auto} composer={open}/>
+  </div>;
+}
+
+export function AutoChatSettings({auto}:{auto:AutoSources}) {
+  const {settings,enabled,selected,choose,saving}=auto;
+  if(!settings?.groups.length)return settings?.consent==="granted"?
+    <div className="auto-sources"><Consent auto={auto}/></div>:<ErrorNotice auto={auto}/>;
+  const ids=selected??enabled;
+  return <div className="auto-sources" role="group" aria-label="이 대화의 AI 자동 검색">
+    <b>이 대화의 AI 자동 검색</b>
+    <div className="auto-row">
+      {settings.groups.map(({id,name,enabled})=><label key={id}>
+        <input type="checkbox" aria-label={"이 대화에서 "+name+" 검색"}
+          checked={enabled&&ids.includes(id)} disabled={saving||!enabled}
+          onChange={event=>choose(event.target.checked?[...ids,id]:ids.filter(other=>other!==id))}/>
+        {name}{!enabled&&" (개인 설정 꺼짐)"}
+      </label>)}
+    </div>
+    <div className="auto-row">
+      <button type="button" className="secondary" disabled={saving||!ids.length} onClick={()=>choose([])}>이 대화에서 모두 끄기</button>
+      <button type="button" className="secondary" disabled={saving||selected===null} onClick={()=>choose(null)}>개인 설정 따르기</button>
+    </div>
+    <small>{selected===null?"개인 설정을 따릅니다.":"이 대화에만 적용됩니다."} 개인 설정은 업무도구의 커넥터에서 변경할 수 있습니다.</small>
+    <Consent auto={auto}/>
+  </div>;
+}
+
+export function AutoMarketSettings({auto,id}:{auto:AutoSources;id:SourceGroup}) {
+  const group=auto.settings?.groups.find(g=>g.id===id);
+  if(!group)return <ErrorNotice auto={auto}/>;
+  return <div className="auto-sources">
+    <label><input type="checkbox" role="switch" aria-label={group.name+" AI 자동 검색"}
+      checked={group.enabled} disabled={auto.saving}
+      onChange={event=>void auto.update({group:id,enabled:event.target.checked})}/>
+      <b>내 AI 자동 검색에 포함</b></label>
+    <small>꺼도 아래에서 직접 조회할 수 있습니다.</small>
+    <Consent auto={auto}/>
+  </div>;
+}

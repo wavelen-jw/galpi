@@ -529,6 +529,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 "insert into chats values(?,?,?,?,?)",
                 (id, o, c["title"] + " · 분기", row["parent"], now()),
             )
+            if getattr(o, "destinations", None):
+                from ..connector_preferences import branch as branch_sources
+                branch_sources(db, o, cid, id)
         return {"id": id, "target": target} if target else {"id": id}
 
     async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False):
@@ -552,6 +555,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             turn_store, key, epoch, workspace = admit_sources(
                 db, store, app.state, o, p, parent, policy,
                 one=one, invalidate=invalidate, direct_chat=direct_chat)
+            if common and not (preview or studio or plugin) and getattr(p, "auto_tools", False):
+                from ..connector_auto import admit
+                admit(db, turn_store, o, p, cid, workspace, policy)
             # Replace only the provisional title of an interrupted opening.
             # A later cancellation must not rename an established conversation.
             title = c["title"]

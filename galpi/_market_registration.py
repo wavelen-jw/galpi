@@ -29,7 +29,7 @@ def add_selected(registry, db, uid, model, payload, bundle, selected):
         remaining.remove(key)
         if (choice.get("permissions") != tool["permissions"]
                 or choice.get("requiresLogin", False) is not tool.get("requiresLogin", False)
-                or tool["owned"] or tool["installed"] or (tool["kind"] == "connector" and tool["pinned"])):
+                or tool["owned"] or (tool["pinned"] if tool["kind"] == "connector" else tool["installed"])):
             raise Problem(STALE, 409)
         tools.append(tool)
     owner = shared.principal(uid, model, registry.site.models.allowed)

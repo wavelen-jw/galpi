@@ -194,6 +194,9 @@ class Store:
             for c in expired:
                 removed = self.reachable(db,c["owner"],[c["head"]])
                 db.execute("DELETE FROM chats WHERE id=?",(c["id"],))
+                if c["owner"].startswith("@account-"):
+                    from ..connector_preferences import set_chat
+                    set_chat(db, c["owner"].removeprefix("@account-"), c["id"], None)
                 removed -= self.reachable(db,c["owner"],self.head_ids(db,c["owner"]))
                 for tid in removed:
                     db.execute("DELETE FROM items WHERE turn=?",(tid,))

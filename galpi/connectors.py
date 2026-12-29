@@ -270,7 +270,7 @@ class Credentials:
 
 
 class Sources(tuple):
-    """Keep managed sources out of the LLM tool catalog and automatic search."""
+    """The registry grants explicit selections and a separate opt-in public lookup."""
     registry: "Registry"
 
 
@@ -546,6 +546,13 @@ class Registry:
         return records, error
 
     def _remote(self, item, action, value, scope=None, *, preview=None, check=None, selected=None):
+        def transport_for(endpoint):
+            from .connector_network import PublicTransport
+            transport = self.transport(endpoint)
+            if item.get("_builtin") and check and isinstance(transport, PublicTransport):
+                transport.before_send = check
+            return transport
+
         if not _LIMIT.acquire(blocking=False):
             return [], MESSAGES["busy"]
         try:
@@ -559,10 +566,10 @@ class Registry:
                 headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
                            else self.vault.headers(item))
             if action == "aggregate":
-                return aggregate.collect(value, self.transport, headers, check), ""
+                return aggregate.collect(value, transport_for, headers, check), ""
             if "operations" in item:
                 endpoint = item["operations"][action]["endpoint"]
-                return operations.execute(item,action,value,headers,self.transport(endpoint),preview,selected=selected), ""
+                return operations.execute(item,action,value,headers,transport_for(endpoint),preview,selected=selected), ""
             transport = self.transport(item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
         except Problem:
@@ -800,12 +807,17 @@ class Registry:
             market = isinstance(action, str) and action.startswith("market.")
             if market:
                 db.execute("BEGIN" if action in ("market.list", "market.shortcuts") else "BEGIN IMMEDIATE")
+            if action in ("auto.get", "auto.set", "auto.chat"):
+                db.execute("BEGIN" if action == "auto.get" else "BEGIN IMMEDIATE")
             scope = self._scope(db, name, uid, model, space)
             if market:
                 from . import tool_market
                 return tool_market.user(self, db, uid, model, data)
             if market_access.recovering(db):
                 raise Problem("복구 후 관리자 확인이 필요합니다.", 503)
+            if action in ("auto.get", "auto.set", "auto.chat"):
+                from . import connector_preferences
+                return connector_preferences.user(self, db, uid, model, dict(data, workspace=space))
             if action == "list":
                 eligible = [c for c in _all(db) if self.allowed(c, uid, model)]
                 result: dict = dict(items=[
@@ -1010,7 +1022,8 @@ def skill_use(view, connection):
 def _sources(turn, records):
     # Keep C.<connector>.<revision> as the grant and retain old single-result links.
     for slot, record in enumerate(records):
-        suffix = f"~{slot}" if len(records) > 1 else ""
+        # Automatic lookup can add another result after S numbers were issued.
+        suffix = f"~{slot}" if len(records) > 1 or record.get("_automatic") else ""
         yield record["claim"] + "." + turn + suffix, record
 
 
@@ -1075,7 +1088,7 @@ def citation(db, store, owner, turn, ref):
 
 
 def persist(db, run, records):
-    if len(records) == 1:
+    if len(records) == 1 and not records[0].get("_automatic"):
         _, key, revision = records[0]["claim"].split(".")
         payload = _snapshot(records[0])
     else:

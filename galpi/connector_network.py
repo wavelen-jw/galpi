@@ -76,10 +76,15 @@ class _PinnedTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
         self.options = dict(verify=tls) if tls else {}
         self.fixed = url.params if fixed else {}
         self._app_cookie = cookie
+        self.before_send = None
         self.sync = None
         self.asynchronous = None
 
     def _pin(self, request):
+        # DNS resolution or MCP initialization may have outlived a turn.
+        # Session cleanup carries no query and can still be completed.
+        if self.before_send is not None and request.method != "DELETE":
+            self.before_send()
         url = request.url
         if ((url.scheme, url.raw_host, url.port, url.raw_path.partition(b"?")[0]) !=
                 (self.url.scheme, self.url.raw_host, self.url.port, self.url.raw_path.partition(b"?")[0])

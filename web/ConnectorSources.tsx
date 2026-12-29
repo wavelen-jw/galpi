@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState} from "react";
+import {useCallback, useEffect, useRef, useState, type ReactNode} from "react";
 import type {StatisticsPreview} from "./chatTypes";
 import {StatisticsSummary} from "./StatisticsEvidence";
 import {Icon, Modal, useAction} from "./ui";
@@ -19,7 +19,7 @@ function selectionTitle(item:ConnectorPick) {
   const kind=item.original?(item.guidance?"이용 안내 · ":"원문 · "):item.can_read?"검색 결과 · ":"";
   return kind+item.name+" · "+item.title;
 }
-type Props = {uploadOriginal?:(file:File)=>void;openLibrary?:()=>void;recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
+type Props = {automaticControls?:ReactNode;features?:string[];uploadOriginal?:(file:File)=>void;openLibrary?:()=>void;recipient?:string;onlyId?:string; account:string; model:string; workspace:string; close:()=>void} & (
   {pick:(p:ConnectorPick)=>void; selection?:never; change?:never; review?:never; question?:never} |
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
@@ -140,7 +140,7 @@ export function ConnectorSources(props:Props) {
   return <SourceDialog key={JSON.stringify([props.account,props.model,props.workspace,props.onlyId])} {...props}/>;
 }
 
-function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, close, pick, recipient, onlyId, selection=[], change, review, question=""}:Props) {
+function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,account, model, workspace, close, pick, recipient, onlyId, selection=[], change, review, question=""}:Props) {
   const [inspecting,inspect] = useState(review!==undefined);
   const [preview,setPreview] = useState<{question:string; bodies:Record<string,string>}>();
   const [invalid, setInvalid] = useState(new Set<string>());
@@ -201,15 +201,17 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
         // before showing the locally held content of a previous selection.
         setInvalid(new Set(request.tokens?.filter(t=>!data.valid?.includes(t))));
         setPreview(request.question && data.previews ? {question:request.question,bodies:data.previews} : undefined);
-        const visible:Source[] = onlyId ? data.items.filter((s:Source)=>s.id===onlyId) : data.items;
+        const visible:Source[] = onlyId ? data.items.filter((s:Source)=>features?.includes(s.id)??(s.id===onlyId)) : data.items;
         setOffline(data.offline===true && (!onlyId || !visible.length));
         if (source && !visible.some(item=>item.id===source.id && item.revision===source.revision)) {
           select(""); show(undefined); open(undefined); setQuery(""); setConditions({}); confirmRead(undefined);
         }
         setSources(visible);
         if (onlyId) {
-          select(visible.length ? onlyId : "");
-          if (!visible.length && !data.offline) warn("선택한 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
+          const initial=visible.find(item=>item.id===onlyId);
+          const previous=visible.find(item=>item.id===source?.id);
+          select(previous?.id??initial?.id??"");
+          if (!initial && !data.offline) warn("선택한 자료원을 이용할 수 없습니다. 허용 모델과 이용 권한을 확인하세요.");
         }
       }
       else if (request.action==="search" || request.action==="aggregate"){show(data.records);setCursor(data.nextCursor??"");}
@@ -223,7 +225,7 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
         setBusy(undefined);
       }
     }
-  }, [account,model,workspace,onlyId,source,selection]);
+  }, [account,model,workspace,onlyId,features,source,selection]);
 
   // A list refresh can revalidate grants, but the portal never gets the question.
   const refresh = useAction((reviewing=inspecting)=>{
@@ -362,6 +364,7 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
   </button>;
   return <Modal title={recipient?"자료원 검색 · "+recipient+"에 전달":"자료원 검색"} close={close} variant="connector-sources">
     <div className="panel-body" hidden={inspecting || !!detail || !!reading}>
+      {automaticControls}
       {(offline || (error && !!sources.length)) && <div className="connector-actions">
         {offline && <small role="status">연결이 끊긴 외부 자료원은 복구 후 다시 조회할 수 있습니다.</small>}
         {!!sources.length && <button className="secondary" type="button" disabled={!!busy} onClick={()=>void refresh()}>
@@ -369,8 +372,8 @@ function SourceDialog({uploadOriginal,openLibrary,account, model, workspace, clo
         </button>}
       </div>}
       {!!sources.length && <>
-        <label className="connector-label">자료원
-          <select disabled={!!onlyId} autoFocus={!onlyId} aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
+        <label className="connector-label">{automaticControls?"직접 조회할 자료원":"자료원"}
+          <select disabled={!!onlyId&&sources.length<2} autoFocus={!onlyId} aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
             <option value="">검색할 자료원을 선택하세요</option>
             {sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
           </select>

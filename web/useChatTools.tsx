@@ -1,4 +1,5 @@
 import {useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type SetStateAction} from "react";
+import {AutoChatSettings, FirstUseNotice, useAutoSources} from "./AutoSources";
 import {ChatBundle, useChatBundle} from "./ChatBundle";
 import {ConnectorPicks, ConnectorSources, type ConnectorPick} from "./ConnectorSources";
 import {usePlugins, usePluginTickets} from "./Plugins";
@@ -38,17 +39,19 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   const account=demo?.workspace??"";
   const bindingFor=(id?:string)=>JSON.stringify([demo?.workspace,id,workspace,model,canConsult]);
   const binding=bindingFor(chat);
+  const automatic=useAutoSources(canConsult?account:"",workspace,model,chat);
   const bundleLink=useChatBundle(store,bundleChat);
   const plugins=usePlugins(canConsult?account:"",binding,input,setInput,fail,
     canPickSkill&&!blocked?()=>work.choose("weekly"):undefined,bundleLink.literal);
   usePluginTickets(account,plugins.active?.run,work.editor?.review?.grant?.plugin);
   function bindDocument(id:string) {
     plugins.bindDocument(bindingFor(id));
+    automatic.bindDocument(id);
     bundleLink.bind(id,false);
   }
 
   const [market,setMarket]=useState<{binding:string;entry?:Market["entry"];skillQuery?:string}>();
-  const [sourceDialog,setSourceDialog]=useState<{binding:string;review?:string;source?:string}>();
+  const [sourceDialog,setSourceDialog]=useState<{binding:string;review?:string;source?:string;features?:string[]}>();
   const [sourcePicks,setSourcePicks]=useState<{binding:string;items:ConnectorPick[]}>();
   const selectedSources=sourcePicks?.binding===binding?sourcePicks.items:[];
   const skillSource=work.writing?.connection;
@@ -109,7 +112,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     if(kind==="connector"){
       if(action==="manage"){window.open("/work/ops/connectors","_blank","noopener");return;}
       if(skillSource&&skillSource.id!==item?.id){fail("선택한 스킬의 연결 자료원이 다릅니다. 먼저 스킬을 해제하세요.");return;}
-      setSourceDialog({binding,source:item?.id});
+      setSourceDialog({binding,source:item?.id,features:item?.features?.map(feature=>feature.id)});
       return;
     }
     if(!canPickSkill)return;
@@ -138,6 +141,8 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     details={plugin=>openMarket({bundle:bundleLink.id,plugin})}
     use={tool=>performTool(tool.kind==="skill"?"apply":tool.kind==="plugin"?"run":"query",tool.kind,tool)}/>;
   const sources=<>
+    {canConsult&&!blocked&&!skillSource&&!selectedSources.length&&!marketOpen&&!sourceDialog&&!plugins.dialog&&
+      <FirstUseNotice auto={automatic} open={()=>showSources()}/>}
     {skillSource && canConsult && (!selectedSources.length || wrongSource) &&
       <div className="skill-source-callout" role="group" aria-label="스킬 연결 자료원">
         <span><b>{skillSource.required?"필수":"선택"} 자료원</b> · {skillSource.purpose}
@@ -151,7 +156,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   </>;
   const dialogs=<>
     {marketOpen&&account&&<ToolMarket account={account} workspace={workspace} model={model} skills={canPickSkill}
-      skillQuery={market.skillQuery}
+      automatic={automatic} skillQuery={market.skillQuery}
       collections={openCollections&&!blocked?()=>{
         if(current()!==scope)return;
         leaveMarket();openCollections();
@@ -165,10 +170,13 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
       uploadOriginal={blocked||demo?.enabled?undefined:file=>{
         if(current()===scope){setSourceDialog(undefined);upload(file);}
       }}
+      automaticControls={!skillSource&&!sourceDialog.source?<AutoChatSettings auto={automatic}/>:undefined}
+      features={skillSource?undefined:sourceDialog.features}
       model={model} workspace={workspace} onlyId={skillSource?.id??sourceDialog.source} close={()=>setSourceDialog(undefined)}
       openLibrary={()=>{if(current()===scope){setSourceDialog(undefined);openLibrary();}}}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
   </>;
   return {plugins,bundleLink,bindDocument,openMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
-    shortcuts,sources,dialogs};
+    shortcuts,sources,dialogs,autoSources:automatic.draft,resetAutoSources:automatic.reset,
+    autoSaving:automatic.saving,autoSaveFailed:automatic.saveFailed};
 }

@@ -40,7 +40,11 @@ def test_default_member_market_and_pause_are_durable(admin, browsers):
         assert {c["id"] for c in user(member, "list", model=model)["items"]} == keys
         for tab in ("전체", "내 도구"):
             cards = market(member, view=dict(type="connector", tab=tab), model=model)["items"]
-            assert {c["id"] for c in cards} == keys
+            assert len(cards) == 3
+            assert {c["sourceGroup"]: c["name"] for c in cards} == {
+                "law": "국가법령정보", "data": "공공데이터", "kosis": "국가통계"}
+            assert {f["id"] for c in cards for f in c["features"]} == keys
+            assert all(c["automatic"] and c["id"] == c["features"][0]["id"] for c in cards)
             assert all(c["builtin"] and c["installed"] and c["published"] and c["example"]
                        and c["available"] and c["authLabel"] == "별도 인증 없음" for c in cards)
     restart(admin)
@@ -52,6 +56,9 @@ def test_default_member_market_and_pause_are_durable(admin, browsers):
     post(admin, "pause", a)
     restart(admin)
     assert not find(member, a["id"]) and not find(member, b["id"])
+    remaining = rows["law-interpretations"]
+    assert find(member, remaining["id"])["features"] == [dict(id=remaining["id"], name=remaining["name"])]
+    assert "detail" not in market(member, view=dict(detail="connector/" + b["id"]))
     assert {c["id"] for c in user(member, "list")["items"]} == keys - {a["id"]}
     paused = next(c for c in post(admin, "list")["items"] if c["id"] == a["id"])
     post(admin, "enable", paused)

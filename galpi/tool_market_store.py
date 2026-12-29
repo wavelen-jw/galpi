@@ -103,23 +103,41 @@ def delivered_skills(db, owner, receipts):
 def enrich(db, payload: dict, uid=None) -> dict:
     # At most five points per person, regardless of the number of button
     # presses. A return on a later day carries more weight than same-day reuse.
+    # Retain operation totals for direct links, and count a member who used
+    # several visible operations only once on their shared source card.
+    sources = {f["id"]: i["sourceGroup"] for i in payload["items"] if i.get("sourceGroup")
+               for f in i["features"]}
+    today = day()
     ranks = {(r["kind"], r["source"]): r for r in db.execute("""
         WITH activity AS (
           SELECT CASE WHEN kind='skill' AND source=ANY(?::text[]) THEN 'plugin' ELSE kind END AS kind,
                  source,account,day,uses
           FROM galpi_market_activity WHERE day BETWEEN ? AND ?
+          UNION ALL
+          SELECT 'source',g.source_group,a.account,a.day,a.uses
+          FROM unnest(?::text[],?::text[]) AS g(child,source_group)
+            JOIN galpi_market_activity a ON a.kind='connector' AND a.source=g.child
+          WHERE a.day BETWEEN ? AND ?
         ), by_account AS (
           SELECT kind,source,account,count(DISTINCT day) AS days,sum(uses) AS uses
           FROM activity GROUP BY kind,source,account)
         SELECT kind,source,count(*) AS users,sum(uses)::bigint AS uses,
           count(*) FILTER (WHERE days>1) AS repeaters,
           3*count(*) + count(*) FILTER (WHERE uses>1) + count(*) FILTER (WHERE days>1) AS popularity
-        FROM by_account GROUP BY kind,source""", (list(native_plugins.FORMER_SKILLS), day()-29, day()))}
+        FROM by_account GROUP BY kind,source""",
+        (list(native_plugins.FORMER_SKILLS), today-29, today, list(sources), list(sources.values()), today-29, today))}
     pins = {native_plugins.reference(r[0], r[1]) for r in db.execute(
         "SELECT kind,source FROM galpi_market_pins WHERE account=?", (uid,))} if uid else set()
-    for item in payload["items"]:
-        key = (item["kind"], item["id"])
-        item["pinned"] = key in pins
+    items = [*payload["items"], *payload.get("bundleConnectors", [])]
+    if "detail" in payload:
+        items.append(payload["detail"])
+    for item in items:
+        if item.get("sourceGroup"):
+            key = ("source", item["sourceGroup"])
+            item["pinned"] = any(("connector", f["id"]) in pins for f in item["features"])
+        else:
+            key = (item["kind"], item["id"])
+            item["pinned"] = key in pins
         if r := ranks.get(key):
             item.update(users=r["users"], uses=r["uses"], popularity=r["popularity"])
         if not uid:

@@ -16,6 +16,7 @@ from galpi.backend.runtime import (solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import SOLAR, Model, features
 from . import collection_plan, search_web
+from .connector_auto import TOOLS as PUBLIC_TOOLS
 from .tool_menu import ToolMenu, menu_reserve
 from .turn_tools import SEARCH_DESCRIPTION, UNREAD, menu as menu, prepare_tools
 from .backend.edit_guidance import COMMON_INSTRUCTIONS
@@ -89,6 +90,7 @@ class Access(tools.Access):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.tool_menu: ToolMenu | None = None
+        self.public_lookup = getattr(self.evidence.store, "public_lookup", None)
         self.changes = []
         self.known_reads = {}
         self.embedding_failed = False
@@ -106,6 +108,8 @@ class Access(tools.Access):
         # Called after both tool and aggregate wire limits. Never claim that
         # rejected output, a preview, or a result from another turn was seen.
         result = json.loads(item["output"])
+        if self.public_lookup:
+            self.public_lookup.accept(self, result)
         if self.pending_plan is not None:
             plan, expected = self.pending_plan
             if result == expected:
@@ -182,6 +186,13 @@ class Access(tools.Access):
 
     async def _use(self, name, args):
         self.pending_read = None
+        if name in PUBLIC_TOOLS:
+            if (not self.public_lookup or self.live_connection or self.params.web
+                    or self.public_only and not self.public_lookup.hits):
+                raise PermissionError
+            return await self.public_lookup.execute(self, name, args)
+        if self.public_lookup and self.public_lookup.hits:
+            raise PermissionError
         if self.tool_menu:
             if self.public_only and not (self.gateway and name == "search_web"):
                 raise PermissionError
@@ -509,7 +520,8 @@ class Run(engine.Run):
             self.overhead += menu_reserve(self.config)
 
     def drop_optional_tools(self):
-        if not self.access.collection_enabled and not (self.writing and self.writing.methods):
+        if (not self.access.collection_enabled and not (self.writing and self.writing.methods)
+                and not any(t.get("name") in PUBLIC_TOOLS for t in self.tools)):
             return False
         self.access.collection_enabled = False
         self.menu_saving = 0
@@ -517,7 +529,7 @@ class Run(engine.Run):
             self.writing.failed = True
             self.writing.methods.clear()
         self.tool_reserve = 0
-        self.tools = [t for t in self.tools if t.get("name") not in ("writing_method", "prepare_collection")]
+        self.tools = [t for t in self.tools if t.get("name") not in PUBLIC_TOOLS | {"writing_method", "prepare_collection"}]
         return True
 
     def manual_plan(self, context):
@@ -635,10 +647,20 @@ class Run(engine.Run):
         return frames
 
     def request_tools(self, items, *, final=False):
+        menu = self._request_tools(items, final=final)
+        if lookup := self.access.public_lookup:
+            if self.access.live_connection:
+                menu = [t for t in menu if t.get("name") not in PUBLIC_TOOLS]
+            return lookup.menu(menu, self.row["question"])
+        return menu
+
+    def _request_tools(self, items, *, final=False):
         if final and self.access.tool_menu:
             return []
         # Local evidence can precede a web search, never the reverse.
         if self.access.public_only:
+            if self.access.public_lookup and self.access.public_lookup.hits:
+                return [t for t in self.tools if t.get("name") in PUBLIC_TOOLS]
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
         if self.access.plan:
@@ -919,6 +941,8 @@ class Run(engine.Run):
             if (s.form is not scan or scan.turn != self.turn or scan.bound != s.current
                     or min(s.expires, scan.expires) <= ms()):
                 raise PermissionError("form_stale")
+        if lookup := getattr(self.store, "public_lookup", None):
+            lookup.guard(db)
         if getattr(self.store, "connector_records", None) or getattr(self.store, "connector_grants", None):
             from .connectors import guard
             guard(db, self)
@@ -965,6 +989,8 @@ class Run(engine.Run):
         if records := getattr(self.store, "connector_records", None):
             from .connectors import persist
             persist(db, self, records)
+            if self.access.public_lookup:
+                self.access.public_lookup.record_use(db)
         memory.commit(self, db)
         if getattr(self.store, "common",False) and self.store.auto_memory:
             from .daily import enqueue

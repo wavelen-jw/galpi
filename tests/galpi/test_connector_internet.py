@@ -106,9 +106,11 @@ def _member_queries(member, listing, guide):
     sources = {r["id"]:r for r in user(member,"list")["items"]}
     assert len(sources) == len(listing) == 6
     assert {urlsplit(c["endpoint"]).hostname for c in listing} == HOSTS
+    visible = {f["id"] for c in market(member)["items"] if c["kind"] == "connector" and c["published"]
+               for f in c.get("features", [c])}
     for item in listing:
         name = item["template"]
-        assert find(member,item["id"])["published"]
+        assert item["id"] in visible
         src = sources[item["id"]]
         sample = guide["examples"][name]
         response = user(member,"search",src,values=sample["values"])

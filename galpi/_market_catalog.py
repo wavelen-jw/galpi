@@ -1,5 +1,6 @@
 """Read the caller's visible editions and check submitted references against that view."""
 from . import market_access as access, market_inbox, native_plugins, plugin_store, shared, tool_bundles, tool_market_store as store
+from .connector_preferences import GROUPS, NAMES, enabled_groups
 from .connectors import Problem, _all
 from .plugins import _Directory
 from .writing import directory, personal
@@ -243,7 +244,10 @@ def visible_tools(registry, db, uid, model, rows, detail=None):
         allowed.add(c["id"])
         row = rows.get(("connector", c["id"]))
         if row and _permitted(row, org) and row["version"] == str(c["revision"]):
-            items.append(decorate(connector(registry, c), row, org))
+            item = decorate(connector(registry, c), row, org)
+            if item["builtin"] and c.get("template") in GROUPS:
+                item["template"] = c["template"]
+            items.append(item)
     if hasattr(registry.site.work.state, "onedit"):
         for app in native_plugins.registered(db, uid):
             removed = not app["installed"]
@@ -275,7 +279,46 @@ def _agents(registry, db, uid):
                    conditions=["기관에 요청을 보내거나 AI로 보고서를 작성할 때는 별도 확인이 필요합니다."])]
 
 
-def for_member(registry, db, uid, model, detail=None) -> dict:
+def source_group(item):
+    if item["kind"] == "connector" and item.get("builtin"):
+        return GROUPS.get(item.get("template"))
+
+
+def _group_connectors(db, uid, payload, detail):
+    # Bundle authorization and registration use individual editions. Only the
+    # regular member catalog groups the operations left after all grant checks.
+    operations = {i["template"]: i for i in payload["items"] if source_group(i)}
+    if not operations:
+        return
+    if payload["toolBundles"]:
+        payload["bundleConnectors"] = list(operations.values())
+    items = [i for i in payload["items"] if not source_group(i)]
+    enabled = enabled_groups(db, uid)
+    for group, name in NAMES.items():
+        children = [operations[k] for k, g in GROUPS.items() if g == group and k in operations]
+        if not children:
+            continue
+        card = children[0].copy()
+        del card["template"]
+        card.update(name=name, sourceGroup=group, automatic=group in enabled,
+                    short=("공공데이터포털에서 파일·API·표준데이터 목록과 이용 조건을 확인합니다."
+                           if group == "data" else " · ".join(c["name"].split(" · ")[-1] for c in children)),
+                    features=[dict(id=c["id"], name=c["name"]) for c in children],
+                    aliases=[c["name"] for c in children],
+                    description=" ".join(dict.fromkeys(c["description"] for c in children)),
+                    example="\n".join(c["example"] for c in children if c["example"]),
+                    tags=list(dict.fromkeys(t for c in children for t in c["tags"])),
+                    recommended=any(c["recommended"] for c in children),
+                    created=max(c["created"] for c in children),
+                    conditions=[*card["conditions"], "동의한 경우 AI가 필요한 검색어를 인터넷 자료원에 전송"])
+        items.append(card)
+        for child in children[1:]:
+            if detail == "connector/" + child["id"]:
+                payload["detail"] = child
+    payload["items"] = items
+
+
+def for_member(registry, db, uid, model, detail=None, *, grouped=True) -> dict:
     rows = records(db, uid)
     org = registry.organizations.get(uid, "")
     items = visible_tools(registry, db, uid, model, rows, detail)
@@ -292,6 +335,8 @@ def for_member(registry, db, uid, model, detail=None) -> dict:
     items.extend(_agents(registry, db, uid))
     config = access.policy(db)
     payload["reviewRequired"] = [k for k in access.KINDS if access.mode(config, org, k) == "market"]
+    if grouped:
+        _group_connectors(db, uid, payload, detail)
     return market_inbox.attach(db, uid, store.enrich(db, payload, uid))
 
 

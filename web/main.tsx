@@ -1409,6 +1409,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(!retry && awaitingPermission)return;
     if (!retry && text===input && plugins.select()) return;
     if (studio || !approvedForSend || !me || !text.trim() || sessions.current || busy || navigating || backgroundTurn) return;
+    if(!retry && tools.autoSaving){E("자동 검색 설정을 저장한 뒤 다시 보내세요.");return;}
     if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSources.length))) {
       if(canConsult) showSources();
       else E("이 스킬에 필요한 자료를 조회할 수 없습니다. 모델과 사용 권한을 확인해 주세요.");
@@ -1470,6 +1471,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         parent,
         files:requestFiles,
         connectors:!retry && selectedSources.length ? selectedSources.map(item=>item.token) : undefined,
+        auto_sources:tools.autoSaveFailed ? [] : !retry && !parent ? tools.autoSources : undefined,
         current_only:only || undefined,
         conversation_only:(!retry && sourceLimit==="conversation") || undefined,
         onedit:edit.automatic && edit.context?.mode==="edit" ? {...edit.context,autoSelection:true} :
@@ -1933,6 +1935,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           if(home!==storage)await refresh(home);
           if(!draft){work.restoreWriting(undefined);choose(next);}
           tools.clearSources();
+          tools.resetAutoSources();
           setRestoredFiles([]);setLostSkill(false);
           if(clearing || question || task || project){
             setNeedsReview(undefined);
@@ -2065,7 +2068,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     .filter(m=>(!memoryType||m.kind===memoryType)&&m.body.toLowerCase().includes(memoryQuery.trim().toLowerCase())):[];
   const automaticSearch=!!me?.personalize&&!threadOnly;
   const scopeHelp=sourceLimit ? "이번 질문에서는 업무공간을 자동 검색하지 않습니다." :
-    !automaticSearch ? "자동 검색이 꺼져 있습니다. 필요한 파일은 ＋에서 첨부하세요." :
+    !automaticSearch ? "업무공간 자동 검색이 꺼져 있습니다. 필요한 파일은 ＋에서 첨부하세요." :
     searchSpace ? "선택한 업무공간에서 AI 사용이 허용된 자료를 검색합니다." :
     "미분류와 기본 대화에서 검색을 허용한 업무공간을 살펴봅니다.";
   const workspaceControl=<>
@@ -2079,7 +2082,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     {chat?.head && work.editor && <small>문서를 닫은 후 대화 연결을 변경할 수 있습니다.</small>}
   </>;
   const scopeControl=me?.workspaces && !web && !studio && <details className="file-options scope-options" key={(chat?.id??"new")+":"+searchSpace}>
-    <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 자동 검색 꺼짐"}</summary>
+    <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 업무공간 자동 검색 꺼짐"}</summary>
     <div className="scope-workspace">{workspaceControl}</div>
   </details>;
   const scopeActions=<SearchScope key={chat?.id??"new"} disabled={blocked}
@@ -2464,6 +2467,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   {work.enabled && <button aria-label="한글 문서 열기" disabled={work.blocked} onClick={()=>work.choose("open")}>
                     <Icon name="editor"/><span>한글 문서 열기<small>HWP·HWPX 파일을 온편집에서 바로 편집</small></span></button>}
                   {canConsult && <hr/>}
+                  {canConsult && <button aria-label="자료원 검색" onClick={()=>showSources()}>
+                    <Icon name="search"/><span>자료원 검색<small>자동 검색 범위 설정과 직접 조회</small></span></button>}
                   {canConsult && <button aria-label="플러그인" onClick={plugins.open}>
                     <Icon name="panel"/><span>플러그인<small>등록한 업무 도구를 선택해 실행</small></span></button>}
                   <AttachmentFormats/>

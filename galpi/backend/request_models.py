@@ -160,6 +160,8 @@ class DirectSend(Send):
     # The authenticated site's registry validates the id before any side effects.
     model: str | None = Field(default=None, strict=True)
     auto_tools: bool = Field(default=False, strict=True)
+    # A restriction on public lookups, never a grant or external transfer consent.
+    auto_sources: list[Literal["law", "data", "kosis"]] | None = Field(default=None, max_length=3)
     # One-turn availability hint. Never changes the web-only or access policy.
     web_first: bool = Field(default=False, strict=True)
     current_only: bool = Field(default=False, strict=True)

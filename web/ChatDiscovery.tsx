@@ -10,7 +10,7 @@ export function SearchScope({label,automatic,disabled,count,sources,chatOnly,tog
   chatOnly?:boolean;toggleChat():void;webFirst?:boolean;toggleWeb():void;
 }) {
   const [anchor,setAnchor]=useState<HTMLButtonElement|null>(null);
-  const value=label+(!automatic&&!chatOnly?" · 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
+  const value=label+(!automatic&&!chatOnly?" · 업무공간 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
   return <div className="composer-scope">
     <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} title={"AI 검색 범위 · "+value}
       onClick={e=>setAnchor(anchor?null:e.currentTarget)}>
@@ -22,11 +22,11 @@ export function SearchScope({label,automatic,disabled,count,sources,chatOnly,tog
         {children}
       </div>
       {sources&&<button aria-label="외부 자료원 검색" onClick={sources}>
-        <Icon name="plug"/><span>연결된 자료원<small>자료를 검색해 이번 질문에 추가</small></span><Icon name="right" size={16}/>
+        <Icon name="plug"/><span>연결된 자료원<small>자동 검색 범위 설정과 직접 조회</small></span><Icon name="right" size={16}/>
       </button>}
       {(chatOnly!==undefined||webFirst!==undefined)&&<><hr/><div className="scope-caption">이번 질문에만 적용</div></>}
       {chatOnly!==undefined&&<button aria-label="이 대화만" aria-pressed={chatOnly} onClick={toggleChat}>
-        <Icon name="chat"/><span>이 대화만<small>이전 대화와 업무공간 자동 검색 제외</small></span>
+        <Icon name="chat"/><span>이 대화만<small>다른 대화와 업무공간, 외부 자료원 자동 검색 제외</small></span>
         {chatOnly&&<Icon name="check" size={16}/>}</button>}
       {webFirst!==undefined&&<button aria-label="웹 검색 우선" aria-pressed={webFirst} onClick={toggleWeb}>
         <Icon name="globe"/><span>웹 검색 우선<small>공개 웹 자료를 먼저 검색</small></span>

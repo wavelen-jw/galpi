@@ -236,7 +236,9 @@ def make_app(private_root, provider, owner, workspace):
 
 ## 실시간 MCP와 API
 
-사용자가 대화에서 직접 고르는 자료원은 [커넥터 관리자 화면과 폐쇄망 설정](../docs/CONNECTORS.md)을 사용한다. 관리자가 OpenAPI 명세나 MCP 도구 목록에서 검색과 원문 조회를 설정할 수 있다. 폐쇄망에서는 `GALPI_CONNECTORS_MODE=closed`와 `GALPI_CONNECTORS_FILE`을 함께 지정한다. 아래 파일 등록에도 같은 접속 주소 정책을 적용한다. 인터넷망 일반 로그인에서는 설정 없이 국가법령정보·공공데이터·국가통계 여섯 기능을 마켓과 내 도구에서 바로 조회할 수 있다. 추가 공개 자료원과 LiveSource는 서버 관리자가 [외부 연결과 자동 복구](../docs/CONNECTORS.md#외부-연결과-자동-복구)를 허용해야 한다. 폐쇄망에서는 외부 연결 확인도 수행하지 않는다.
+인터넷망 기본 설정(`internet_defaults`)에서는 인증 없이 제공하는 여섯 기능을 국가법령정보·공공데이터·국가통계 세 자료원으로 묶는다. 세 자료원은 [AI 자동 검색](../docs/CONNECTORS.md#ai-자동-검색-설정) 대상으로 기본 선택된다. 회원이 외부 전송에 동의하면 주 모델이 개인 설정과 대화별 선택, 계정과 모델 권한이 모두 허용한 범위에서 필요한 도구만 호출한다. `search_public`은 이번 질문의 짧은 공개 검색어로 검색하고, `read_public`은 이번 응답을 위해 찾은 결과의 상세를 조회한다. `kosis_values`는 통계표와 조회 조건으로 통계값을 가져온다.
+
+자동 검색을 꺼도 대화에서 자료원을 직접 조회할 수 있다. [커넥터 관리자 화면](../docs/CONNECTORS.md)에서 OpenAPI 명세나 MCP 도구 목록으로 추가한 연결은 자동 검색 대상에서 제외한다. 폐쇄망에서는 `GALPI_CONNECTORS_MODE=closed`와 `GALPI_CONNECTORS_FILE`을 함께 지정한다. 아래 파일 등록에도 같은 접속 주소 정책을 적용한다. 추가 공개 자료원과 LiveSource는 서버 관리자가 [외부 연결과 자동 복구](../docs/CONNECTORS.md#외부-연결과-자동-복구)를 허용해야 한다. 폐쇄망에서는 외부 연결 확인도 수행하지 않는다.
 
 웹서비스는 서버의 `GALPI_LIVE_SOURCES_FILE`이 가리키는 JSON 배열을 시작 시에만 읽는다. 지정하지 않으면 이 경로로 추가하는 연결은 없다. `account`에는 서버에서 확인한 회원 작업공간 식별자(`galpi_accounts.workspace`)를 넣는다. 모델별 허용 목록에서 빠진 모델은 해당 연결 결과가 담긴 문답도 이어받지 않는다. 아래는 가상 설정이다.
 
