@@ -102,10 +102,10 @@ def test_revocation_during_replacement(store):
     assert ("delta", "숨김") not in events
 
 
-def test_extra_cap_limited_to_final(tmp_path, transport):
+def test_output_ceiling_with_and_without_tools(tmp_path, transport):
     requests, responses = transport
     p = solar.provider(tmp_path / "meter", api_key="synthetic-only", limit_usd=.3)
-    for final, cap in [(False, 32768), (True, 24576), (True, 32769)]:
+    for final, cap in [(False, 32769), (True, 0), (True, 32769)]:
         with pytest.raises(solar.ProviderProblem, match="invalid_output_cap"):
             _collect(p.stream(QUESTION, TOOLS, final, cap))
     responses.append(_response({"content": "공개"}))
@@ -157,6 +157,8 @@ def test_real_stream_contract_on_cutoff(store, tmp_path, transport, quota, secon
     """SSE to storage and UI, including the second-call reserve."""
     requests, responses = transport
     p = solar.provider(tmp_path / "meter", api_key="synthetic-only", limit_usd=quota)
+    # Simulate a caller with a smaller first budget. The default starts at 32k.
+    p.capabilities = solar.Capabilities(p.profile.window, 16384)
     first = _response({"content": "쓰던 부분"}, finish="length").text
     first = first.replace('"completion_tokens": 8', '"completion_tokens": 16384')
     first = first.replace('"total_tokens": 20', '"total_tokens": 16396')
@@ -175,6 +177,19 @@ def test_real_stream_contract_on_cutoff(store, tmp_path, transport, quota, secon
     else:
         assert events[-1][1]["error"] == "evaluation_budget_limit"
     assert sum(k == "done" for k, _ in events) == 1
+
+
+def test_full_length_does_not_repeat_the_same_solar_call(store, tmp_path, transport):
+    requests, responses = transport
+    p = solar.provider(tmp_path / "meter", api_key="synthetic-only", limit_usd=.2)
+    first = _response({"content": "원고 일부"}, finish="length").text
+    first = first.replace('"completion_tokens": 8', '"completion_tokens": 32768')
+    first = first.replace('"total_tokens": 20', '"total_tokens": 32780')
+    responses.append(httpx2.Response(200, text=first))
+    row, events = run(store, None, p)
+    assert row["status"] == "incomplete" and row["answer"] == "원고 일부"
+    assert len(requests) == 1 and json.loads(requests[0])["max_tokens"] == 32768
+    assert not any(k == "retry" for k, _ in events)
 
 
 def test_real_stream_protocol_error_never_retries(store, tmp_path, transport):

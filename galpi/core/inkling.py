@@ -15,11 +15,11 @@ from urllib.parse import quote
 import httpx2
 
 from galpi.account_mail import AccountError, address
-from galpi.backend.compaction import Capabilities
+from galpi.backend.compaction import AUTHOR_OUTPUT_TOKENS, Capabilities
 from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, INKLING_ADDITION
 from galpi.backend.store import dump
 from galpi.models import Model
-from .solar import (FUN_FIELDS, OUTPUT, PUBLIC_SUMMARY, ProviderProblem,
+from .solar import (FUN_FIELDS, PUBLIC_SUMMARY, ProviderProblem,
                     chat_messages, chat_usage, check_http, read_sse)
 
 ROUTER = "https://openrouter.ai/api/v1"
@@ -70,7 +70,7 @@ class OpenRouterTransport:
     instruction_suffix = "\n" + INKLING_ADDITION
     instructions = COMMON_INSTRUCTIONS + instruction_suffix
     summary_instructions = PUBLIC_SUMMARY
-    capabilities = Capabilities(profile.window, OUTPUT)
+    capabilities = Capabilities(profile.window, AUTHOR_OUTPUT_TOKENS)
     summary_settings = {"api":"chat.completions","effort":effort,"route":profile.route}
 
     def __init__(self, api_key, *, transport=None):
@@ -118,7 +118,7 @@ class OpenRouterTransport:
             ready = (eligible and price_ok and features.issubset(endpoint["supported_parameters"])
                      and choices.get("auto") is True and choices.get("none") is True
                      and endpoint["context_length"]>=self.profile.window
-                     and endpoint["max_completion_tokens"]>=OUTPUT)
+                     and endpoint["max_completion_tokens"]>=self.capabilities.output)
         except (KeyError,TypeError,ValueError,StopIteration):
             ready = False
         if not ready:
@@ -177,7 +177,7 @@ class OpenRouterTransport:
         return usage
 
     async def request(self,messages,tools,final,cap, *, formatting=False) -> AsyncGenerator[tuple,None]:
-        if type(cap) is not int or not 0<cap<=OUTPUT:
+        if type(cap) is not int or not 0<cap<=self.capabilities.output:
             raise ProviderProblem("invalid_output_cap")
         if formatting and (tools or not final):
             raise ValueError("format_requires_tool_free_call")

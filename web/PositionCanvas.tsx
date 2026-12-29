@@ -1,10 +1,10 @@
-import {PositionProperties} from "./PositionProperties";
-import type {Rule,Rules} from "./layoutProposal";
+import {PositionProperties,RepeatTableOption} from "./PositionProperties";
+import type {Position,Rule,Rules} from "./layoutProposal";
 import {useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import {hostApi, type HostAccess} from "./onedit";
 import {Icon, Modal} from "./ui";
-import {keys, type Scan} from "./layoutProposal";
+import {keys, positionSummary, previewPositions, type Scan} from "./layoutProposal";
 import "./positionCanvas.css";
 
 type Line = {id:string; x:number; y:number; w:number; h:number};
@@ -12,11 +12,12 @@ type Sheet = {page:number; count:number; width:number; height:number; svg:string
 type Values = Record<string,string>;
 type Props = {
   auth:HostAccess; scan:Scan; name:string; slots:Values; suggested?:Values;
+  covered:Map<string,string>; toggleTable:(item:Position)=>void; locked:boolean;
   rules:Rules; proposed?:Rules; changeRule:(id:string,r:Rule)=>void;
   change:(value:Values)=>void; close:()=>void; confirm:()=>void; disabled:boolean;
 };
 
-export function PositionCanvas({auth,scan,name,slots,suggested,rules,proposed,changeRule,change,close,confirm,disabled}:Props) {
+export function PositionCanvas({auth,scan,name,slots,suggested,covered,toggleTable,locked,rules,proposed,changeRule,change,close,confirm,disabled}:Props) {
   const [page,go] = useState(0);
   const [zoom,scale] = useState(100);
   const [sheet,show] = useState<Sheet>();
@@ -34,14 +35,14 @@ export function PositionCanvas({auth,scan,name,slots,suggested,rules,proposed,ch
   },[auth,handle,sha256,page]);
   const active = sheet?.page===page ? sheet : undefined;
   const ids = new Set(active?.lines.map(line=>line.id));
-  const visible = scan.items.filter(x=>ids.has(x.id));
+  const visible = previewPositions(scan.items,ids);
   const starts = new Set<string>();
   const item = visible.find(x=>x.id===selected) ?? visible.find(x=>slots[x.id]) ?? visible[0];
   const id = item?.id;
+  const anchor = visible.find(x=>x.repeatTable?.members.includes(id));
   const value = slots[id]??"";
   const original = suggested?.[id]??"";
   const edited = (k:string)=>suggested && ((slots[k]??"").trim()!==(suggested[k]??"") || JSON.stringify(rules[k]??{})!==JSON.stringify(proposed?.[k]??{}));
-  const count = scan.items.filter(x=>slots[x.id]?.trim()).length;
   function update(key:string) {
     select(id);
     change({...slots,[id]:key});
@@ -78,11 +79,11 @@ export function PositionCanvas({auth,scan,name,slots,suggested,rules,proposed,ch
             <div ref={paper} className="pc-paper" style={{width:active.width*zoom/100,aspectRatio:active.width+"/"+active.height}}>
               <img src={"data:image/svg+xml;base64,"+active.svg} alt={name+" 원본 "+(page+1)+"쪽"} draggable={false} onError={()=>fail(true)}/>
               {!hidden && active.lines.map((line,i)=>{
-                const k = line.id, label = slots[k]?.trim() || "원문 유지";
+                const k = line.id, label = covered.get(k) || slots[k]?.trim() || "원문 유지";
                 const first = !starts.has(k);
                 starts.add(k);
                 return <button type="button" key={i} data-position={k} aria-pressed={k===id}
-                  className={"pc-line "+(edited(k)?"changed":slots[k]?.trim()?"linked":"fixed")}
+                  className={"pc-line "+(edited(k)?"changed":slots[k]?.trim()||covered.has(k)?"linked":"fixed")}
                   aria-label={k+" · "+label} title={label} tabIndex={first?0:-1}
                   style={{left:line.x/active.width*100+"%",top:line.y/active.height*100+"%",
                     width:line.w/active.width*100+"%",height:line.h/active.height*100+"%"}}
@@ -106,22 +107,28 @@ export function PositionCanvas({auth,scan,name,slots,suggested,rules,proposed,ch
                 <button type="button" aria-label="다음 위치" disabled={index===visible.length-1} onClick={()=>locate(visible[index+1].id)}>›</button></div>
               </div>
               <div>{item.sample||"빈칸"}{item.length>item.sample.length?"…":""}</div>
+              {!ids.has(id)&&<small>이 쪽에 위치 표시가 없는 칸입니다.</small>}
             </div>
-            {suggested && <div className="pc-row pc-proposal"><span>AI 제안 <b>{original||"원문 유지"}</b></span>
+            {anchor&&anchor!==item&&<button type="button" className="pc-repeat-link" onClick={()=>locate(anchor.id)}>2행 1열에서 행 반복 설정</button>}
+            <RepeatTableOption item={item} rule={rules[id]} change={r=>changeRule(id,r)}
+              disabled={locked} toggle={x=>{select(id);toggleTable(x);}}/>
+            {suggested&&!covered.has(id) && <div className="pc-row pc-proposal"><span>AI 제안 <b>{original||"원문 유지"}</b></span>
               {edited(id)&&<button type="button" onClick={()=>{update(original);changeRule(id,proposed?.[id]??{});}}>제안으로 복원</button>}</div>}
             <label className="pc-label">연결할 항목
-              <input aria-label="연결할 항목" value={value} maxLength={64} placeholder="원문 유지" onChange={e=>update(e.target.value)}/>
+              <input aria-label="연결할 항목" value={value} maxLength={64} disabled={covered.has(id)} placeholder={covered.get(id)??"원문 유지"} onChange={e=>update(e.target.value)}/>
             </label>
-            {value.trim()&&value.trim()!=="비우기"&&<PositionProperties rule={rules[id]??{}} change={r=>changeRule(id,r)}/>}
-            <details><summary>항목 목록</summary><div className="pc-choices">
-              {["",...keys].map(k=><button key={k} type="button" aria-pressed={k===value.trim()} onClick={()=>update(k)}>{k||"원문 유지"}</button>)}
-            </div></details>
-            <p>목록에 없는 항목은 직접 입력하세요.</p>
+            {covered.has(id)?<p>2행 1열에서 행 반복을 해제하면 각 칸을 따로 연결할 수 있습니다.</p>:<>
+              {value.trim()&&value.trim()!=="비우기"&&<PositionProperties rule={rules[id]??{}} change={r=>changeRule(id,r)}/>}
+              <details><summary>항목 목록</summary><div className="pc-choices">
+                {["",...keys].map(k=><button key={k} type="button" aria-pressed={k===value.trim()} onClick={()=>update(k)}>{k||"원문 유지"}</button>)}
+              </div></details>
+              <p>목록에 없는 항목은 직접 입력하세요.</p>
+            </>}
           </>}
           {!item && active && <p>이 쪽에서 확인할 수 있는 위치가 없습니다. 전체 목록도 확인하세요.</p>}
         </div>
         <div className="pc-footer">
-          <div className="pc-row"><b>전체 {scan.items.length}곳</b><span>연결·비우기 {count}곳</span></div>
+          <div className="pc-row"><b>전체 {scan.items.length}곳</b><span>{positionSummary(slots,rules)}</span></div>
           <div><button className="secondary" type="button" onClick={close}>전체 목록</button>
             <button type="button" className="primary" disabled={disabled} onClick={confirm}>위치 확정</button></div>
         </div>

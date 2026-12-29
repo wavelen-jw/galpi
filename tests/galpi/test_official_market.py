@@ -7,6 +7,9 @@ import pytest
 
 import galpi
 from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+from galpi.backend.runtime import Luna
+from galpi.core.inkling import Inkling
+from galpi.core.solar import _Provider as SolarProvider
 from galpi.models import LUNA, SOLAR, Model
 from galpi.website import private_models
 from tests.core.test_app import Recorder
@@ -23,7 +26,7 @@ from tests.galpi.test_tool_market import find, four, market, publish
 from tests.galpi.test_website import _thread, site, LUNA as API
 from tests.galpi.test_writing import compose
 
-EXAMPLE = Path(galpi.__file__).resolve().parents[1] / "examples" / "official-letter"
+EXAMPLES = Path(galpi.__file__).resolve().parents[1] / "examples"
 QUESTION = "교육 참석자 명단을 3월 5일까지 제출해 달라는 협조 요청 공문을 써 줘."
 ANSWER = "수신: 새봄구청장\n## 교육 참석자 명단 제출 요청\n\n교육 참석자 명단을 3월 5일까지 제출하여 주시기 바랍니다.  끝."
 
@@ -31,6 +34,15 @@ ANSWER = "수신: 새봄구청장\n## 교육 참석자 명단 제출 요청\n\n�
 @pytest.fixture(autouse=True)
 def recorders(monkeypatch):
     writers, edits = {}, []
+    providers = {"luna": Luna, "solar": SolarProvider, "inkling": Inkling}
+    stream = Recorder.stream
+
+    async def check_limit(self, inputs, tools, final, cap):
+        assert cap == 32_768
+        async for event in stream(self, inputs, tools, final, cap):
+            yield event
+
+    monkeypatch.setattr(Recorder, "stream", check_limit)
     ink = Model("inkling", "Inkling", "OpenRouter", "fixture/inkling",
                 scoped_writing=True, accounts=frozenset({EMAIL, SECOND}))
 
@@ -39,6 +51,7 @@ def recorders(monkeypatch):
         for spec, model in zip((LUNA, SOLAR, ink), (first, second, Recorder())):
             model.key = spec.destination + ("fixture" if spec.destination.endswith("/") else "")
             model.instructions = COMMON_INSTRUCTIONS
+            model.output_cap = providers[spec.id].capabilities.output
             writers[spec.id] = model
             bindings.append((spec, model))
         return private_models(root, bindings, editor=editor(edits))
@@ -48,10 +61,10 @@ def recorders(monkeypatch):
     assert not edits
 
 
-def form(c, agency, sender):
-    builder = run_path(str(EXAMPLE / "build_template.py"))
-    raw = builder["build"](agency, sender)
-    source = c.post(API + "/files", content=raw, headers={"x-filename": "official-letter.hwpx"}).json()["id"]
+def form(c, example, *args):
+    builder = run_path(str(example / "build_template.py"))
+    raw = builder["build"](*args)
+    source = c.post(API + "/files", content=raw, headers={"x-filename": example.name + ".hwpx"}).json()["id"]
     handle = call(c, "template-add", source=source, method="document", workspace="").json()["handle"]
     layout = dict(builder["mapping"](raw), handle=handle)
     scan = call(c, "template-scan", handle=handle).json()
@@ -82,22 +95,30 @@ def save(c, spec, layout):
     return item
 
 
-def test_market_skill_lifecycle_and_profile_isolation(four, recorders):
+@pytest.mark.parametrize("example_name,args,question,answer", [
+    ("official-letter", ("해  솔  시", "해 솔 시 장"), QUESTION, ANSWER),
+    ("assembly-qa", (), "국회 예산심사 예상질의와 답변을 작성해 줘.",
+     "| 질문요지 | 답변요지 |\n|---|---|\n| 증액 사유는? | ▪ 신청 증가에 따른 것입니다. |"),
+    ("meeting-results", (), "회의자료와 녹취록으로 회의결과를 정리해 줘.",
+     "## 운영회의 결과\n### 회의 개요\n3월 5일\n### 논의 결과\n개방 보류\n### 후속 조치\n별도 후속 조치 없음"),
+], ids=["official-letter", "assembly-qa", "meeting-results"])
+def test_market_skill_lifecycle_and_profile_isolation(four, recorders, example_name, args, question, answer):
+    example = EXAMPLES / example_name
     owner, reader, outside, _ = four
-    spec = json.loads((EXAMPLE / "skill.json").read_text())
+    spec = json.loads((example / "skill.json").read_text())
     assert all(x["title"] != spec["title"] for x in act(owner, "list").json()["items"])
     existing = act(reader, "save", title=spec["title"], prompt="기존 개인 문안은 그대로").json()
-    layout = form(owner, "해  솔  시", "해 솔 시 장")
-    payload = request(text=QUESTION)
+    layout = form(owner, example, *args)
+    payload = request(text=question)
     payload["onedit"] = compose(studio="test", prompt=spec["prompt"])
-    recorders["luna"].replies = [ANSWER]
+    recorders["luna"].replies = [answer]
     trial = completed(owner, payload)
-    assert trial["answer"] == ANSWER and sum("usage" in r for r in trial["receipts"]) == 1
+    assert trial["answer"] == answer and sum("usage" in r for r in trial["receipts"]) == 1
     assert len(recorders["luna"].inputs) == 1
     item = save(owner, spec, layout)
     key = item["key"]
     assert item["audience"] == "private" and not find(reader, key)
-    publish(owner, find(owner, key), field="보고서·문서작성", tags=spec["tags"], example=QUESTION)
+    publish(owner, find(owner, key), field="보고서·문서작성", tags=spec["tags"], example=question)
     assert not find(outside, key) and not find(reader, key)["installed"]
     market(reader, "skillRegistration", find(reader, key), enabled=True)
     assert find(reader, key)["installed"]
@@ -115,11 +136,11 @@ def test_market_skill_lifecycle_and_profile_isolation(four, recorders):
         for mode in ("manual", "auto", "ordinary"):
             counts = {k: len(model.inputs) for k, model in recorders.items()}
             path = _thread(reader, "/work/" + name + "/api")
-            question = "1시간은 몇 분이야?" if mode == "ordinary" else QUESTION
+            message = "1시간은 몇 분이야?" if mode == "ordinary" else question
             opts = dict(onedit=compose(**pin(installed))) if mode == "manual" else dict(writing_mode="auto")
-            expected = "60분입니다." if mode == "ordinary" else ANSWER
+            expected = "60분입니다." if mode == "ordinary" else answer
             writer.replies = ([action("writing_method", "pick", method=key)] if mode == "auto" else []) + [expected]
-            say(reader, path, name, question, **opts)
+            say(reader, path, name, message, **opts)
             current = reader.get(path).json()["turns"][-1]
             calls = 2 if mode == "auto" else 1
             assert current["answer"] == expected and current["model"] == name

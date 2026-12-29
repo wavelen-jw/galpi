@@ -1,4 +1,22 @@
-import {options,type Rule} from "./layoutProposal";
+import {options,repeatRule,type Position,type Rule} from "./layoutProposal";
+
+export function RepeatTableOption({item,rule,change,disabled,toggle}:{
+  item:Position;rule?:Rule;change:(r:Rule)=>void;disabled:boolean;toggle:(item:Position)=>void;
+}){
+  const table=item.repeatTable;
+  if(!table)return null;
+  const active=rule?.tableRows==="repeat";
+  return <div className="position-repeat">
+    <label><input type="checkbox" checked={active} disabled={disabled} onChange={()=>toggle(item)}/>원고 표에 맞춰 행 반복</label>
+    <small>머리글 유지 · {table.headers.join(" / ")}</small>
+    <small>기존 데이터 {table.rows}행을 모두 원고의 마크다운(GFM) 표로 교체합니다. 머리글 이름이 모두 같은 표가 한 개 있어야 합니다. 띄어쓰기와 열 순서는 달라도 됩니다.</small>
+    {active&&<>
+      <label><input type="checkbox" checked={rule.rowNumber==="circled"} disabled={disabled}
+        onChange={e=>change(repeatRule(e.target.checked))}/>첫 열에 순번 자동 부여</label>
+      <small>①, ②, … 순서로 번호를 붙이고 맨 앞에 중복된 머리행을 제외합니다.</small>
+    </>}
+  </div>;
+}
 
 const titles={repeated:"제목 앞 같은 항목",indent:"항목 정렬",label:"항목명",duplicate:"본문 중복",missing:"값이 없을 때",size:"영역 크기",next:"다음 영역"};
 export function PositionProperties({rule,change}:{rule:Rule;change:(r:Rule)=>void}){

@@ -1,5 +1,5 @@
 import {PositionReview} from "./PositionReview";
-import type {LayoutMap} from "./layoutProposal";
+import {positionSummary,type LayoutMap} from "./layoutProposal";
 import {useEffect, useState} from "react";
 import {explain, hostApi, type HostAccess, type TemplateFile} from "./onedit";
 import type {WritingFiles} from "./WritingSkills";
@@ -44,7 +44,7 @@ export function TemplateShelf({auth,files,locked,open,model,mapping,choose,editi
     <summary>내 HWPX 서식 · {items.length}개{mapping && " · 위치 연결됨"}</summary>
     <p>HWPX를 등록하고 AI가 제안한 위치를 확인하세요. 스킬마다 서식 하나를 연결할 수 있습니다. 위치 확정 후 스킬을 저장하세요.</p>
     {mapping && <div className="studio-line">
-      <b>{items.find(f=>f.handle===mapping.handle)?.name??"등록한 서식 확인 필요"} · {Object.keys(mapping.slots).length}곳</b>
+      <b>{items.find(f=>f.handle===mapping.handle)?.name??"등록한 서식 확인 필요"} · {positionSummary(mapping.slots,mapping.properties)}</b>
       <button className="secondary" type="button" disabled={locked||!!editing} onClick={()=>choose()}>연결 해제</button>
     </div>}
     <details><summary>직접 표시한 양식 사용법</summary><p>한/글에서 문단이나 표 셀에 {"{{제목}}, {{본문}}, {{전체}}"}를 넣으세요. 답변의 ‘항목명: 값’과 장 제목도 {"{{항목명}}"}으로 연결합니다.</p>

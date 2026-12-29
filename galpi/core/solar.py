@@ -20,7 +20,7 @@ import time
 
 import httpx2
 
-from galpi.backend.compaction import Capabilities
+from galpi.backend.compaction import AUTHOR_OUTPUT_TOKENS, Capabilities
 from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, SOLAR_ADDITION
 from galpi.backend.store import dump
 from .solar_stream import ToolTextFilter, clean_tool_text
@@ -45,7 +45,7 @@ SOLAR_HINT = "\n" + SOLAR_ADDITION
 PUBLIC_GUIDE = COMMON_INSTRUCTIONS + SOLAR_HINT
 PUBLIC_SUMMARY = _V1_SUMMARY
 UPSTAGE = "https://api.upstage.ai/v1"
-OUTPUT = 16384
+OUTPUT = AUTHOR_OUTPUT_TOKENS
 FUN_FIELDS = ("name", "description", "parameters")
 
 
@@ -346,8 +346,8 @@ class _Provider:
     instructions = PUBLIC_GUIDE
     summary_instructions = PUBLIC_SUMMARY
     capabilities = Capabilities(profile.window, OUTPUT)
-    # Only a bounded, text-only retry of a measured truncation can use this cap.
-    length_recovery_cap = 32768
+    # A smaller first call may recover up to the normal single-call limit.
+    length_recovery_cap = OUTPUT
     timed_empty_recovery = True
     summary_settings = {"api": "chat.completions", "effort": effort, "route": profile.route}
 
@@ -372,8 +372,7 @@ class _Provider:
         return chat_usage(raw, self.profile.prices)
 
     async def request(self, messages, tools, final, cap, *, effort=None) -> AsyncGenerator[tuple, None]:
-        if type(cap) is not int or not (0 < cap <= OUTPUT or
-                                        (cap == self.length_recovery_cap and final and not tools)):
+        if type(cap) is not int or not 0 < cap <= OUTPUT:
             raise ProviderProblem("invalid_output_cap")
         body = {
             "model": self.profile.model, "messages": messages, "stream": True,

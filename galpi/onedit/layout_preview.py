@@ -53,7 +53,7 @@ def prepare(raw, root):
                     check(total <= layout_map.LIMIT, "editor_size", 413)
                     addr = address(xml, p)
                     if addr is not None:
-                        text = "".join(t.text or "" for t in p.findall("{*}run/{*}t"))
+                        text = layout_map.paragraph_text(p)
                         positions.append([[section, *addr], item["id"], text])
             dst.writestr(info, data)
     (root/"positions.json").write_text(json.dumps(positions, ensure_ascii=False), encoding="utf8")

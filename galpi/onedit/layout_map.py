@@ -9,6 +9,7 @@ import lxml.etree as etree
 from ..backend.store import digest
 from .policy import check, ident, record
 from .templates import LIST
+from . import repeat_rows
 
 LIMIT = 256
 LABELS = set("보도자료 보도시점 배포일 배포일시 담당부서 담당자 연락처 책임자 기관명 부서명 성명 직위 직급 제목 부제 기간 장소 일시 사업명 대상 내용 비고 주소 전화 신청기간".split())
@@ -36,7 +37,21 @@ def _pair(text):
             return text[0], text[-1]
 
 
+def paragraph_text(p):
+    return "".join((t.text or "") + "".join(" " + (c.tail or "") for c in t)
+                   for t in p.findall("{*}run/{*}t"))
+
+
 def targets(root, section):
+    positions = []
+    for pair in _positions(root, section):
+        check(len(positions) < LIMIT, "editor_size", 413)
+        positions.append(pair)
+    repeat_rows.describe(root, positions)
+    yield from positions
+
+
+def _positions(root, section):
     tables = {t: n for n, t in enumerate(root.iter("{*}tbl"), 1)}
     for index, p in enumerate(root.iter("{*}p")):
         runs = p.findall("{*}run")
@@ -47,7 +62,7 @@ def targets(root, section):
             continue
         def safe(x):
             if etree.QName(x).localname == "t":
-                return not len(x)
+                return all(etree.QName(child).localname in ("fwSpace", "nbSpace") and not len(child) for child in x)
             if etree.QName(x).localname != "ctrl" or len(x) != 1:
                 return False
             c = x[0]
@@ -56,7 +71,7 @@ def targets(root, section):
                      and c.get("editable") == "1"))
         if not all(safe(x) for run in runs for x in run):
             continue
-        text = "".join(t.text or "" for t in p.findall("{*}run/{*}t"))
+        text = paragraph_text(p)
         if cell is None and not text.strip():
             continue
         anchor = p
@@ -129,9 +144,10 @@ def validate(store, db, owner, mapping):
                 value in OPTIONS.get(key, ()) or
                 (key in ("prefix", "suffix", "headings", "listLabel", "endMark") and len(value) <= (80 if key=="headings" else 32)
                  and value.isprintable())), "editor_input", 422)
+    repeat_rows.validate(scan["items"], slots, properties)
 
 
-OPTIONS = dict(repeated=("original","join"), indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
+OPTIONS = dict(tableRows=("repeat",), rowNumber=("circled",), repeated=("original","join"), indent=("original","outline"), label=("auto","hide","show"), duplicate=("exclude","keep"),
                missing=("blank","remove","original"), size=("auto","fixed"),
                next=("auto","link","split"))
 
@@ -318,7 +334,11 @@ def _decorate(key, info, rule, text):
 def apply(root, section, slots, values, used, pending, remaining, properties=None, links=None, retained=None, body=None):
     properties = properties or {}
     groups = {}
-    for p, info in targets(root, section):
+    positions = list(targets(root, section))
+    repeated = repeat_rows.apply(positions, section, slots, properties, values, remaining, used)
+    for p, info in positions:
+        if properties.get(info["id"], {}).get("tableRows"):
+            continue
         key = slots.get(info["id"])
         if key:
             groups.setdefault(key, []).append((p,info))
@@ -330,6 +350,8 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
     for key, nodes in groups.items():
         name = _compact(key)
         value = fields.get(name, "")
+        if name == "본문" and repeated:
+            value = repeat_rows.exclude_bound_tables(value, repeated)
         if name not in _STRUCTURAL_FIELDS and all(
             properties.get(info["id"], {}).get("repeated") == "join" for _, info in nodes
         ):
@@ -395,6 +417,7 @@ def apply(root, section, slots, values, used, pending, remaining, properties=Non
             if not texts:
                 texts = [etree.SubElement(runs[0], runs[0].tag[:-3]+"t")]
             for t in texts:
+                t[:] = []
                 t.text = ""
             prefix, content = _decorate(key, info, rule, parts[0])
             texts[0].text = prefix

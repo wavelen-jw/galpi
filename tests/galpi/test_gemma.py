@@ -46,6 +46,7 @@ def test_editor_cannot_be_registered_as_an_author():
     assert callable(author.stream) and callable(author.summarize)
     second = editor([])
     assert callable(second.format_stream)
+    assert second.capabilities.output == 16384
     assert second.stream is None and second.summarize is None
     spec = Model("gemma", "Gemma", "OpenRouter", second.key)
     with pytest.raises(ValueError, match="invalid_work_destination"):

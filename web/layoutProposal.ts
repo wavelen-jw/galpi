@@ -1,4 +1,5 @@
-export type Position={id:string;location:string;sample:string;length:number;hint:string;style:string;shape?:string};
+export type Position={id:string;location:string;sample:string;length:number;hint:string;style:string;shape?:string;
+  repeatTable?:{headers:string[];rows:number;members:string[]}};
 export type Scan={handle:string;sha256:string;items:Position[]};
 export const options={
   label:{auto:"원고대로",hide:"생략",show:"표시"},
@@ -9,9 +10,45 @@ export const options={
   indent:{original:"원본 문단 유지",outline:"항목별 내어쓰기"},
   next:{auto:"자동",link:"함께 배치",split:"연결 해제"}
 };
-export type Rule={[K in keyof typeof options]?:keyof typeof options[K]} & {prefix?:string;suffix?:string;headings?:string;listLabel?:string;endMark?:string};
+// Table replacement is a manual choice. Keep it out of AI and per-position options.
+export type Rule={[K in keyof typeof options]?:keyof typeof options[K]} & {prefix?:string;suffix?:string;headings?:string;listLabel?:string;endMark?:string;tableRows?:"repeat";rowNumber?:"circled"};
 export type Rules=Record<string,Rule>;
 export type LayoutMap=Omit<Scan,"items">&{slots:Record<string,string>;properties?:Rules};
+export function previewPositions(items:Position[],ids:Set<string>){
+  // A blank anchor may have no text rectangle. Let a visible member lead to it.
+  return items.filter(x=>ids.has(x.id)||x.repeatTable?.members.some(id=>ids.has(id)));
+}
+export function repeatCoverage(items:Position[],rules:Rules){
+  const members=new Set(items.flatMap(x=>rules[x.id]?.tableRows==="repeat"?x.repeatTable?.members??[]:[]));
+  const labels=new Map<string,string>();
+  for(const x of items)if(members.has(x.id))labels.set(x.id,x.location.includes(" · 1행 ")?"머리글 유지":"행 반복");
+  return labels;
+}
+export function positionSummary(slots:LayoutMap["slots"],rules:Rules={}){
+  const ids=Object.keys(slots).filter(id=>slots[id].trim());
+  const tables=ids.filter(id=>rules[id]?.tableRows==="repeat").length;
+  const direct=ids.length-tables;
+  return [direct||!tables?"연결·비우기 "+direct+"곳":"",tables?"행 반복 표 "+tables+"개":""].filter(Boolean).join(" · ");
+}
+export function repeatRule(numbered=false):Rule{
+  return numbered?{tableRows:"repeat",rowNumber:"circled"}:{tableRows:"repeat"};
+}
+export function toggleRepeat(anchor:Position,slots:LayoutMap["slots"],rules:Rules){
+  if(!anchor.repeatTable)throw Error("editor_table_rows");
+  const next={...slots},properties={...rules};
+  const enable=rules[anchor.id]?.tableRows!=="repeat";
+  let removed=0;
+  for(const id of anchor.repeatTable.members){
+    if(next[id]?.trim())removed++;
+    delete next[id];
+    delete properties[id];
+  }
+  if(enable){
+    next[anchor.id]="전체";
+    properties[anchor.id]=repeatRule();
+  }
+  return {slots:next,properties,removed:enable?removed:0};
+}
 export const keys=["제목","부제","본문","전체","발표 기관","보도시점","온라인시점","지면시점","배포일","담당부서","담당자","연락처","실국","책임자","책임자 직위","책임자 연락처","담당자 직위","일시","장소","사업명","기간","대상","주소","신청기간","비우기"];
 export function proposalRequest(items:Position[],slots:Record<string,string>={}){
   // Free-form field names, preview text and filenames stay local.
