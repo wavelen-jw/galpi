@@ -16,7 +16,9 @@ export {
   findPageSize, memoOptions, supportsMemos, memoPayload, MemoBatch, selectMemo, readMemos,
   type Pin, type Port, type WorkingEdit, type MemoChoice, type MemoPage,
 } from "./editorTargets";
-import {fetchDraft} from "./draftRetry";
+import {checkResponse, hostApi, type HostAccess} from "./editorHost";
+export {checkResponse, hostApi, type HostAccess} from "./editorHost";
+import {putCheckpoint, startCheckpoint} from "./editorCheckpoint";
 import {answerView,documentBody} from "./citations";
 import {documentTitle} from "./documentName";
 import { explain, friendly } from "./editorErrors";
@@ -33,7 +35,7 @@ import type {
   State,
   TargetWindow,
 } from "onedit-ai-host-sdk";
-import { DraftError, errorCode, exportState, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
+import { errorCode, exportState, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type FormContext, type FormScope, type FormValue } from "./forms";
 
@@ -82,33 +84,6 @@ export type ModelSelection =
 export type Saved = { hostVersion: string; sha256: string; proof: string; name: string; version: number };
 type UnknownOperation = { id: string; check: Check };
 type ExportRef = Pick<Export, "exportId" | "binding" | "sha256" | "exportRevision">;
-export async function checkResponse(r: Response) {
-  if (!r.ok) {
-    if (r.status===401) throw Error("login_required");
-    const data = await r.json().catch(() => ({}));
-    throw Error(typeof data.detail === "string" ? data.detail : "온편집 연결을 확인하세요.");
-  }
-  return r;
-}
-// The editor session stays bound to the document's storage route even when
-// another model answers a question about the same working copy.
-export type HostAccess = { memoAuthor?:string; apiRoot: string; headers: Record<string, string> };
-export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: string, p: unknown, signal?: AbortSignal): Promise<T> {
-  const body=JSON.stringify(p);
-  return (
-    await checkResponse(
-      await fetch(apiRoot + "/onedit/" + method, {
-        method: "POST",
-        signal,
-        headers: { ...headers, "Content-Type": "application/json" },
-        body,
-        keepalive: method==="studio-checkpoint" && new TextEncoder().encode(body).length<=60_000,
-        cache: "no-store",
-        redirect: "error",
-      }),
-    )
-  ).json();
-}
 export class Editor {
   selection?:SelectionGate;
   client!: OneditHostClient;
@@ -224,27 +199,18 @@ export class Editor {
     });
   }
   private async putDraft(draft:DraftWrite,signal:AbortSignal) {
-    const {bytes, ...claims}=draft;
     const context=this.draftLocation;
     const unchanged=this.versionBase && !this.needsSave && !!this.source &&
       draft.binding.hostVersion===this.source && draft.sha256===this.sourceHash;
-    const response=await fetchDraft(this.auth.apiRoot+"/onedit/checkpoint",{
-      method:"POST", body:bytes, cache:"no-store", redirect:"error", signal,
-      headers:{ ...this.auth.headers, "Content-Type":"application/octet-stream",
-        "X-Onedit-Export":JSON.stringify({sessionId:this.session.sessionId,...claims,context,...(unchanged?{unchanged:true}:{})})
-          .replace(/[^\x20-\x7e]/g,c=>"\\u"+c.charCodeAt(0).toString(16).padStart(4,"0")) },
-    },()=>!this.closed&&!this.paused);
-    if (response.status===409) {
-      const detail=(await response.json().catch(()=>null))?.detail;
-      if(detail==="editor_changed")throw new DraftError("REVISION_REJECTED");
-      if(detail==="editor_live_conflict")this.draftIssue=friendly.editor_live_conflict;
-      if(detail==="editor_draft_conflict"||detail==="editor_live_conflict")
-        throw new DraftError("DRAFT_CONFLICT");
+    try {
+      const ack=await putCheckpoint(this.auth,this.session.sessionId,draft,context,unchanged,signal,
+        ()=>!this.closed&&!this.paused);
+      if(!signal.aborted)this.recordedScope=context?.scope;
+      return ack;
+    } catch (error) {
+      if(error instanceof Error && error.cause==="editor_live_conflict")this.draftIssue=friendly.editor_live_conflict;
+      throw error;
     }
-    const ack=await (await checkResponse(response)).json();
-    if(ack?.unchanged && !unchanged)throw new DraftError("DRAFT_ACK_MISMATCH");
-    if(!signal.aborted)this.recordedScope=context?.scope;
-    return ack;
   }
   private async pause() {
     const old=this.writer;
@@ -257,12 +223,7 @@ export class Editor {
     try {
       this.paused=false;
       const binding=(await this.sync()).binding;
-      const response=await fetchDraft(this.auth.apiRoot+"/onedit/checkpoint-start",{
-        method:"POST", cache:"no-store", redirect:"error",
-        headers:{...this.auth.headers,"Content-Type":"application/json"},
-        body:JSON.stringify({sessionId:this.session.sessionId,binding}),
-      },()=>!this.closed&&!this.paused);
-      const head:{slot:string;version:string|null}=await (await checkResponse(response)).json();
+      const head=await startCheckpoint(this.auth,this.session.sessionId,binding,()=>!this.closed&&!this.paused);
       if (this.closed || this.paused) return;
       this.draftSlot=head.slot;
       this.recordedScope=this.draftLocation?.scope;
