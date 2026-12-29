@@ -10,7 +10,7 @@ from .backend.store import digest, dump, uid
 from .collection_messages import clean
 from .collection_roster import EMAIL
 from .collection_works import WorksError
-from .teams import require
+from .team_access import require
 
 
 def pages(session, path, field, **filters):

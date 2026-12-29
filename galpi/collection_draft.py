@@ -2,10 +2,10 @@
 
 import asyncio
 
-from . import teams
 from .collection import managed
 from .collection_close import ensure_open
-from .teams import require
+from .team_access import document, original, require, source_row
+from .team_versions import save
 
 
 async def continue_writing(app, user, job, target, change, login):
@@ -22,18 +22,18 @@ async def continue_writing(app, user, job, target, change, login):
         ).fetchone()
         require(item)
         team, doc = item["team"], item["doc"]
-        draft = teams.document(db, team, doc)
+        draft = document(db, team, doc)
         base = draft["head"]
         require(base == change.base and item["applied"] == change.previous, 409)
         room = db.execute("SELECT * FROM team_rooms WHERE doc=?", (doc,)).fetchone()
         if room:
             require(room["room"] and change.stamp, 409)
-            sha = teams.source_row(db, doc, room["base"])["hash"]
+            sha = source_row(db, doc, room["base"])["hash"]
         elif change.stamp:
             require(False, 409)
-        elif teams.source_row(db, doc, base)["hash"] == item["hash"]:
+        elif source_row(db, doc, base)["hash"] == item["hash"]:
             return
-    data = await asyncio.to_thread(teams.original, store, item)
+    data = await asyncio.to_thread(original, store, item)
     if room:
         # Onedit rejects a late edit between checkpoint and finish. No source
         # is replaced without a successful save and a matching document head.
@@ -42,7 +42,7 @@ async def continue_writing(app, user, job, target, change, login):
         )
         base = snapshot["source"]
     await asyncio.to_thread(
-        teams.save,
+        save,
         store,
         user,
         team,

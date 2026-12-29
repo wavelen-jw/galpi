@@ -166,3 +166,87 @@ test("readable extraction warnings in saved answers and search preserve literal 
   assert.match(answerNotices("ocr_failed"),/문자 인식/);
   assert.equal(noticeExcerpt("…incomplete_body_used 경고"),"… 경고");
 });
+
+import {draftMode, encodeDraft, outgoingDraft, resolveDraftSkill} from "../web/composerDraft.ts";
+
+test("only an explicit return restores choices; refresh, studio and regeneration remain distinct",()=>{
+  assert.equal(draftMode(true,false,false,false),"restore");
+  assert.equal(draftMode(true,false,true,false),"submitted");
+  assert.equal(draftMode(true,false,true,true),"keep");
+  assert.equal(draftMode(true,true,false,true),"clear");
+  assert.equal(draftMode(false,false,false,false),"clear");
+});
+
+test("account-local pending questions preserve exact versions and a failed rebind leaves the original",()=>{
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage");
+  const storage={
+    setItem(key,text){this[key]=text;},
+    getItem(key){return this[key]??null;},
+    removeItem(key){delete this[key];},
+  };
+  Object.defineProperty(globalThis,"sessionStorage",{configurable:true,value:storage});
+  try {
+    const a=composerDrafts("a"), b=composerDrafts("b");
+    const draft=outgoingDraft("검토",{workspace:"가상",model:"luna",
+      files:[{id:"D0123456789abcdef",name:"교육.hwpx",version:2}],
+      skill:{key:"planning",sha256:"a".repeat(64)},review:"selection"},true,false);
+    const record=encodeDraft(draft.text,draft.context);
+    assert.ok(a.save("",record));
+    const original=storage.setItem;
+    storage.setItem=()=>{throw Error("QuotaExceededError");};
+    assert.equal(a.bindDocument("bound",record),false);
+    assert.equal(a.restore("").text,"검토");
+    a.stash("bound",draft);
+    assert.equal(b.restore("bound").text,"");
+    const later=outgoingDraft("추가 질문",draft.context,false,false);
+    a.stash("bound",later);
+    a.consumed("bound",draft);
+    assert.equal(a.restore("bound"),later);
+    a.consumed("bound",later);
+    assert.equal(a.restore("bound").text,"");
+    storage.setItem=original;
+    assert.ok(a.bindDocument("bound",record));
+    assert.equal(a.restore("").text,"");
+    const saved=composerDrafts("a").restore("bound");
+    assert.equal(saved.context.files[0].version,2);
+    assert.deepEqual(saved.context.skill,draft.context.skill);
+    assert.equal(saved.context.review,"selection");
+    assert.equal(saved.correction,undefined);
+    const next=outgoingDraft("다음 질문",draft.context,true,true);
+    assert.deepEqual(next,{text:"다음 질문",context:{model:"luna",workspace:"",files:[]}});
+    a.stash("bound",next);
+    assert.equal(a.restore("bound"),next);
+    a.clear();
+    assert.equal(a.restore("bound").text,"");
+    assert.equal(encodeDraft("",next.context),"");
+  } finally {
+    if(previous)Object.defineProperty(globalThis,"sessionStorage",previous);
+    else delete globalThis.sessionStorage;
+  }
+});
+
+test("removed or changed skills require confirmation and never switch silently",async()=>{
+  const pin={key:"test",sha256:"b".repeat(64)};
+  const resolve=async(key,sha)=>{assert.equal(key,pin.key);assert.equal(sha,pin.sha256);return "approved";};
+  assert.deepEqual(await resolveDraftSkill(pin,resolve),{choice:"approved",lost:false});
+  assert.deepEqual(await resolveDraftSkill("off",resolve),{choice:"off",lost:false});
+  assert.equal((await resolveDraftSkill("reselect",resolve)).lost,true);
+  assert.equal((await resolveDraftSkill(pin)).lost,true);
+  assert.equal((await resolveDraftSkill(pin,async()=>{throw Error("revoked");})).lost,true);
+});
+
+import {draftFiles, unavailableFile} from "../web/composerDraft.ts";
+
+test("saved labels never replace authorization or follow a new file edition",()=>{
+  const pin={id:"D0123456789abcdef",name:"교육.hwpx",version:2};
+  const current={...pin,version:3,approved:1};
+  const other={...pin,id:"D0123456789abcdee",approved:1};
+  const allow=()=>"";
+  assert.deepEqual(draftFiles([pin.id],new Map([[pin.id,pin]]),new Map([[pin.id,current]])),[pin]);
+  for(const file of [undefined,current,other,{...pin,approved:0}])
+    assert.ok(unavailableFile(file,pin,true,allow));
+  const file={...pin,approved:1};
+  assert.equal(unavailableFile(file,pin,true,allow),false);
+  assert.ok(unavailableFile(file,pin,true,()=>"다른 공간"));
+  assert.ok(unavailableFile({...pin,approved:0,pending:true},pin,false,allow));
+});

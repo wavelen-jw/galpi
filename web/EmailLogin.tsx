@@ -1,3 +1,4 @@
+import {accountClient, LoginRequired, recoveryWorkspace} from "./accountRequest";
 import {localTime} from "./versionLabel";
 import {useEffect,useRef,useState} from "react";
 import {Brand,Icon,Modal} from "./ui";
@@ -15,15 +16,8 @@ const errors:Record<string,string>={
   enrollment:"가입 조건이 변경되었습니다. 다시 인증하세요.",
   email:"이메일 주소 또는 도메인을 확인하세요.",
 };
-class LoginRequired extends Error {}
-async function post(path:string,data:object,workspace=""){
-  const r=await fetch("/work/account/"+path,{method:"POST",headers:{"X-Galpi-Workspace":workspace,"Content-Type":"application/json"},
-    body:JSON.stringify(data),cache:"no-store",redirect:"error"});
-  if(path==="manage"&&(r.status===401||r.status===403))throw new LoginRequired("로그인 상태나 권한이 변경되었습니다. 다시 로그인하세요.");
-  const v=await r.json();
-  if(!r.ok)throw Error(errors[v.detail]||"요청을 처리할 수 없습니다. 입력 내용과 로그인 상태를 확인하세요.");
-  return v;
-}
+const post = accountClient(errors, "요청을 처리할 수 없습니다. 입력 내용과 로그인 상태를 확인하세요.", "");
+
 type LoginMode="id"|"backup"|"password"|"email"|"signup"|"recover";
 export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string;signup:boolean;connected:()=>Promise<void>;initial?:string}){
   const allowId=idSignup==="open"||idSignup==="code";
@@ -50,9 +44,8 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
   async function getBackup(){
     lock(true);warn("");
     try{
-      const session=await (await fetch("/work/session",{cache:"no-store",redirect:"error"})).json();
-      if(!session.workspace||session.email!==email)throw Error("로그인한 계정을 확인하세요.");
-      const r=await post("recovery-code",{method:"id",email,workspace:session.workspace});
+      const workspace = await recoveryWorkspace(email, "로그인한 계정을 확인하세요.");
+      const r=await post("recovery-code",{method:"id",email,workspace});
       setBackup(r.recovery);
     }catch(e){warn(String(e).replace(/^Error: /,""));}finally{lock(false);}
   }

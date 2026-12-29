@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import edition_pages, sharing, teams, workspace
+from . import edition_pages, sharing, team_access, workspace
 from .backend.store import digest, dump, uid
 
 
@@ -30,7 +30,7 @@ def access(db, owner, op):
     if bool(op.team) == bool(op.space):
         raise HTTPException(422)
     if op.team:
-        membership = teams.member(db, op.team, owner.removeprefix("@account-"))
+        membership = team_access.member(db, op.team, owner.removeprefix("@account-"))
         link = sharing.binding(db, op.team)
         if not link or link["series"] or link["doc"] or not link["space"]:
             raise HTTPException(404)

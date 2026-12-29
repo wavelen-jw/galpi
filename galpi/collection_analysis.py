@@ -13,7 +13,7 @@ from .collection_text import MASK, TEXT_VERSION, paragraphs, private_label, reda
 from .collection_validation import text, grid, entry, EXAMPLE, OPTIONAL, REQUIRED
 from .collection_context import from_form
 from .collection_messages import clean
-from .teams import original
+from .team_access import original
 
 KST = timezone(timedelta(hours=9))
 UNITS = r"명|건|개소|개|곳|회|시간|분|억원|만원|천원|원|일|대|가구"

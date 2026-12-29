@@ -15,12 +15,12 @@ from pydantic import BaseModel, Field
 from starlette.datastructures import UploadFile
 
 from . import collection_close as closing
-from . import guest_edit, sharing, teams, collection_mail, collection_messages, collection_receipts
+from . import guest_edit, sharing, collection_mail, collection_messages, collection_receipts
 from . import collection_roster, collection_compile, collection_review, collection_report
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
 from .backend.materials import ingest
 from .backend.store import digest, dump, now, uid
-from .teams import require
+from .team_access import original, require
 
 log = logging.getLogger(__name__)
 
@@ -387,7 +387,7 @@ def install(app, routes, user_auth):
                                      ("@account-" + user, str(form["source"]))).fetchone()
                     require(row)
                     require(row["name"].lower().endswith(".hwpx"), 422)
-                data = await asyncio.to_thread(teams.original, store, row)
+                data = await asyncio.to_thread(original, store, row)
             else:
                 data = str(form.get("text", ""))
             require(len(data)<=MAX_UPLOAD, 413)
@@ -428,7 +428,7 @@ def install(app, routes, user_auth):
                 with store.db() as db:
                     row = template(db, user, str(form["previous"]))
                 name = row["name"]
-                data = await asyncio.to_thread(teams.original, store, row)
+                data = await asyncio.to_thread(original, store, row)
             elif attachment:
                 if file or source or not spec or sent_name is None or sent_data is None:
                     raise HTTPException(422)
@@ -444,7 +444,7 @@ def install(app, routes, user_auth):
                     ).fetchone()
                     require(row)
                 name = row["name"]
-                data = await asyncio.to_thread(teams.original, store, row)
+                data = await asyncio.to_thread(original, store, row)
             require(len(data) <= MAX_UPLOAD, 413)
             require(name.lower().endswith(".hwpx"), 422)
             job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None)

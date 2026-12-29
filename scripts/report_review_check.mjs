@@ -4,7 +4,7 @@ import {build} from "esbuild";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 const result=await build({
-  stdin:{contents:'export {Editor} from "./web/onedit"; export {Review} from "./web/DocumentPanels"; export {publicReport} from "./web/publicReport";',resolveDir:process.cwd()},
+  stdin:{contents:'export {Editor} from "./web/onedit"; export {creationProblem} from "./web/editorReview"; export {Review} from "./web/DocumentPanels"; export {publicReport} from "./web/publicReport";',resolveDir:process.cwd()},
   platform:"node",format:"esm",loader:{".css":"empty"},jsx:"automatic",bundle:true,write:false,
   define:{"import.meta.url":JSON.stringify(import.meta.url),"import.meta.env":"{}","__ONEDIT_REPORT__":"true","__ONEDIT_FIT__":"true","__ONEDIT_210__":"true"},
   plugins:[{name:"offline",setup(builder){
@@ -12,7 +12,7 @@ const result=await build({
     builder.onResolve({filter:/^react(-dom)?(\/jsx-runtime)?$/},({path})=>({path:import.meta.resolve(path),external:true}));
   }}]
 });
-const {Editor,Review,publicReport}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"));
+const {Editor,Review,publicReport,creationProblem}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"));
 const planning=[{operation:"policy_format",result:"completed"}];
 async function preview(body,{receipts=planning,question="",lineCount=1,overflow=false,direct=true,
     fitCap=false,pageFit,pageCount=1,problem,fitError,requests=[],ordinary=false,alignmentError,copies=[],summary=false}={}) {
@@ -40,7 +40,7 @@ async function preview(body,{receipts=planning,question="",lineCount=1,overflow=
   assert.equal(report.answer,turn.answer);
   if (opened) return "direct";
   assert.equal(e.review.kind,"create");
-  assert.equal(e.creationProblem(e.review),problem ?? (overflow ? "report_fit" : undefined));
+  assert.equal(creationProblem(e.review,e.canFitPage),problem ?? (overflow ? "report_fit" : undefined));
   const html=renderToStaticMarkup(createElement(Review,{d:{turn:()=>turn},e}));
   assert.equal(/class="primary" disabled/.test(html),overflow || !!problem);
   if (!overflow && !problem) {

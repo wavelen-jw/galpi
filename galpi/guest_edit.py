@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, Response
 
 from .accounts import _matches, _verifier
 from .backend.store import digest, now
-from .teams import document, member, panel_hint, require, source_row
+from .team_access import document, member, panel_hint, require, source_row
 from .web_access import identify
 
 _slots = BoundedSemaphore(2)

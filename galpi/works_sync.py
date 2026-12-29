@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from . import collection_messages as messages, collection_receipts as receipts
 from .backend.store import digest, dump, now
 from .collection_works import Works, WorksError
-from .teams import require
+from .team_access import require
 from .works_auth import Interrupted, Session
 
 MISMATCH = "연결한 계정이나 환경이 다릅니다. 요청을 보낸 네이버웍스 계정으로 다시 연결하세요."

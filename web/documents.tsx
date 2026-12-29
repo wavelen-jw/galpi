@@ -1,7 +1,7 @@
 import {pressDraft, pressLayoutRequested} from "./pressRelease";
 import {localTime} from "./versionLabel";
 import {editorFeatures,editorSandbox} from "./editorFrame";
-import {canPrepareEditor} from "./editorResources";
+import {useDocumentWindow, narrow, type WindowOptions} from "./useDocumentWindow";
 import {liveInAnotherTab} from "./liveTab";
 import {traceId} from "./operations";
 import {EditorHistory} from "./Versions";
@@ -25,8 +25,8 @@ import {useEditorFocus,useHostSave} from "./useHostSave";
 import { Review } from "./DocumentPanels";
 export { DocumentActions } from "./DocumentPanels";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { Chat, Doc, Turn } from "./chatTypes";
-import { Editor, same, findPageSize, explain, hostApi, type HostAccess, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
+import type { Doc, Turn } from "./chatTypes";
+import { Editor, same, findPageSize, explain, hostApi, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
 import {weeklyBundle} from "./WeeklyCompilation";
 import { Icon, Modal, useAction } from "./ui";
 import { parseScope } from "./forms";
@@ -40,65 +40,32 @@ declare const __ONEDIT_REPORT__: boolean;
 
 type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice | null;
 type Send = { automatic?:boolean; context?: ModelSelection; pin?: Pin; exactReplacement?:string; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
-type WarmEditor = {
-  frame?:Editor;
-  ready:Promise<Editor>;
-  begin:()=>void;
-  attach:(element:HTMLIFrameElement)=>void;
-  cancel:()=>void;
-};
-type Options = {
-  saveSpace:string;
+type Options = WindowOptions & {
   restoreScope:(scope:string)=>void;
   importLocal:(file:File,space:string)=>Promise<string>;
   read:Parameters<typeof useLibraryPages>[0];
   remember:(files:Doc[])=>void;
   leftTeam:(target:import("./Teams").TeamLink)=>void;
   spaces?:Space[];
-  enabled: boolean;
-  chatVisible: boolean;
-  signingOut: boolean;
-  common?: boolean;
-  chat: Chat | null;
-  auth: HostAccess;
   docs: Doc[];
   writingFiles: WritingFiles;
   suggestMemo: (batch?:boolean) => void;
   suggestShorter: () => void;
-  issue: (s: string) => void;
   source: (turn: string, id: number) => void;
   focus: () => void;
-  prepare: () => void;
   refresh: () => Promise<void>;
-  ensureChat: (standalone?:boolean, resume?:string,space?:string) => Promise<string>;
   download: (b: Blob, name: string) => void;
 };
-const narrow = () => matchMedia("(max-width:960px)").matches;
 export const weeklyProof = (t?:Turn) => t?.receipts?.find(r=>r.writingSkill?.key==="weekly-compilation")?.writingSkill;
 export const weeklyParts = (t?:Turn) => weeklyProof(t)?.submissions;
 const isFile = (name: string) => /\.hwpx?$/i.test(name);
 export function useDocuments(o: Options) {
-  const [editor, setEditor] = useState<Editor | null>(null);
-  const [candidate,setCandidate]=useState<SharedEditor>();
-  const [shared, setShared] = useState<SharedEditor>();
-  const [visible, show] = useState(false);
-  const [solo, setSolo] = useState(false);
-  useEffect(()=>{
-    if (!solo) return;
-    const screen = matchMedia("(max-width:960px)");
-    const restore = () => { if (screen.matches) setSolo(false); };
-    restore();
-    screen.addEventListener("change",restore);
-    return ()=>screen.removeEventListener("change",restore);
-  },[solo]);
   const [dialog, choose] = useState<false|"skill"|"weekly"|"open"|"library"|"studio"|"newSkill"|{skill:string}|File>(false);
   const chooser=dialog instanceof File?"open":dialog;
   // Retain only the return address. Re-read the current skill and the
   // private draft after leaving the editor, including any changed grants.
   const [trialOrigin,rememberTrial]=useState<{chat:string;key:string}>();
   const [off, setOff] = useState(false);
-  const [starting, start] = useState(false);
-  const [, redraw] = useReducer((v: number) => v + 1, 0);
   const [unapplied,markUnapplied]=useState<string>();
   const [dismissed,dismiss] = useState<ReadonlySet<string>>(new Set());
   const [intent, setIntent] = useState<Intent>(null);
@@ -112,109 +79,24 @@ export function useDocuments(o: Options) {
   const detached=useRef("");
   const requestedMode=useRef<Pin["mode"] | undefined>(undefined);
   const [composed, mark] = useState("");
-  const waiting = useRef<Choice | "blank" | null>(null);
-  const [failedOpen,setFailedOpen]=useState<{editor:Editor;id:string;name:string}>();
-  const [standby, setStandby] = useState<Editor|null>(null);
-  const warm = useRef<WarmEditor|null>(null);
-  const opening=useRef(false);
   const available = o.enabled;
-  const e = editor;
-  const owner=o.auth.headers["X-Galpi-Workspace"]??o.auth.headers.Authorization;
-  useEffect(()=>{
-    if(!shared)return;
-    const warn=(event:BeforeUnloadEvent)=>{
-      if(shared.pending||shared.unknown||shared.busy){event.preventDefault();event.returnValue=true;}
-    };
-    window.addEventListener("beforeunload",warn);
-    return ()=>{window.removeEventListener("beforeunload",warn); void shared.close();};
-  },[shared]);
-  useEffect(()=>{
-    if(shared && (!available || shared.closing || shared.account!==owner)){
-      setShared(undefined);
-      show(false);
-    }
-  },[available,owner,shared]);
-  useEffect(()=>{
-    if(!available||!shared||shared.account!==owner||shared.live?.status!=="revoked"||shared.busy)return;
-    let active=true;
-    void shared.asViewer().then(next=>{
-      if(active&&next&&!shared.closing)setShared(prev=>prev===shared?next:prev);
-    });
-    return ()=>{active=false;};
-  },[shared,shared?.live?.status,shared?.busy,available,owner]);
-  // Load the real frame only after the chat has painted. Keep it unbound until
-  // the user opens it. No empty thread, file or draft is created at sign-in.
-  // When switching directly to live, keep an already downloading, empty
-  // standby alive just long enough for the shared engine cache to settle.
-  // Never wait for it on the live path, or retain it across account changes.
-  const blockWarm=!!shared && (!standby || standby.connected || shared.blankFinished || !canPrepareEditor());
-  useEffect(()=>{
-    if (!available || e || blockWarm || opening.current || o.signingOut) return;
-    let stopped=false,begun=false,connecting=false;
-    const startRequest=new AbortController();
-    let resolveReady!:(frame:Editor)=>void, rejectReady!:(err:unknown)=>void;
-    const ready=new Promise<Editor>((resolve,reject)=>{resolveReady=resolve;rejectReady=reject;});
-    // Observe background failures even when the user never opens the editor.
-    void ready.catch(()=>{});
-    const fail=(err:unknown)=>{
-      stopped=true;
-      slot.frame?.close();
-      rejectReady(err);
-      if(warm.current===slot){warm.current=null;setStandby(null);}
-    };
-    const slot:WarmEditor={
-      ready,
-      begin:()=>{
-        if(stopped||begun)return;
-        begun=true;
-        void Editor.start(o.auth,"",redraw,startRequest.signal).then(frame=>{
-          if(stopped)return frame.close();
-          slot.frame=frame;
-          setStandby(frame);
-        }).catch(fail);
-      },
-      attach:element=>{
-        const frame=slot.frame;
-        if(stopped||connecting||!frame)return;
-        connecting=true;
-        void frame.connect(element).then(()=>resolveReady(frame)).catch(fail);
-      },
-      cancel:()=>{
-        startRequest.abort();
-        fail(Error("편집 연결이 취소됐습니다."));
-      },
-    };
-    warm.current=slot;
-    return ()=>{
-      if(warm.current===slot)slot.cancel();
-    };
-  },[available,e,blockWarm,o.auth.apiRoot,owner,o.signingOut]);
-  useEffect(()=>{
-    const slot=warm.current;
-    if(!shared || !slot?.frame || slot.frame!==standby)return;
-    // Match the verified Core loader's maximum wait for an existing fetch.
-    const timer=window.setTimeout(()=>{if(warm.current===slot)slot.cancel();},12000);
-    void slot.ready.then(()=>{if(warm.current===slot)redraw();},()=>{});
-    return ()=>window.clearTimeout(timer);
-  },[shared,standby]);
-  // A new tab used only for the library need not download an unused editor.
-  // Keep an existing warm frame, and let an explicit open bypass the timer.
-  useEffect(()=>{
-    const slot=warm.current;
-    if (!slot || shared || !o.chatVisible || o.signingOut) return;
-    let timer:number|undefined;
-    const schedule=()=>{
-      window.clearTimeout(timer);
-      if (!document.hidden) timer=window.setTimeout(()=>{if(canPrepareEditor())slot.begin();},350);
-    };
-    schedule();
-    document.addEventListener("visibilitychange",schedule);
-    return ()=>{
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange",schedule);
-    };
-  },[available,e,shared,o.auth.apiRoot,owner,o.chatVisible,o.signingOut]);
   const scope=o.writingFiles.workspace;
+  const pane=useDocumentWindow(o,{
+    scope,refreshDesk,dismissChooser:()=>choose(false),
+    // An editor can finish opening after the chat has restored its own
+    // draft. Keep that skill, never a previous document's layout binding.
+    resetDocumentIntent(){
+      setIntent(current=>current && typeof current==="object" && !current.layoutPin ? current : null);
+    },
+    onLeave(keepWriting){
+      requestedMode.current=undefined;
+      // Preserve the outgoing draft until navigation installs the next validated skill.
+      if(!keepWriting)setOff(false);
+      if(!keepWriting || typeof intent!=="object")setIntent(null);
+    },
+  });
+  const {e, shared, candidate, standby, owner, starting, opening, redraw,
+    visible, solo, show, setSolo, reveal, departure, startEditor, retryOpen}=pane;
   // A scope change alone is not an HWPX edit. Never export or switch locations for it.
   useEffect(()=>{
     if (!e || e.closed || e.working || e.review || e.operation || e.chat!==o.chat?.id ||
@@ -266,15 +148,6 @@ export function useDocuments(o: Options) {
     };
   }, [o.chat?.id, available, o.docs, o.common, deskRevision,owner]);
   useEffect(()=>{
-    if (!e || !o.common || !o.chat) return;
-    const hidden=()=>{
-      if (document.visibilityState==="hidden" && e.unsaved && e.canBackUp && !e.working)
-        void e.flushDraft().catch(()=>{});
-    };
-    document.addEventListener("visibilitychange",hidden);
-    return ()=>document.removeEventListener("visibilitychange",hidden);
-  },[e,o.common,o.chat?.id]);
-  useEffect(()=>{
     if (!o.common || !o.chat || e) return;
     const recheck=()=>{ if (document.visibilityState==="visible") refreshDesk(); };
     document.addEventListener("visibilitychange",recheck);
@@ -283,68 +156,6 @@ export function useDocuments(o: Options) {
   useEffect(()=>{
     if (e && !e.connected && !starting && o.common && o.chat) refreshDesk();
   },[e,e?.connected,starting,o.common,o.chat?.id]);
-  useEffect(() => {
-    if (!e) return;
-    const warn = (event: BeforeUnloadEvent) => {
-      if ((e.unsaved && !e.unchanged) || e.working || e.operation || e.pendingSave || e.state?.composition) {
-        event.preventDefault();
-        event.returnValue = true;
-      }
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => {
-      window.removeEventListener("beforeunload", warn);
-      e.close();
-    };
-  }, [e]);
-  async function departure(keepWriting=false) {
-    if (shared) {
-      if(!await shared.leave()){
-        if(shared.leaveBlocked)show(true);
-        return false;
-      }
-      setShared(undefined);
-    }
-    if (starting || e?.working) {
-      o.issue("문서 작업이 끝난 뒤 이동하세요.");
-      return false;
-    }
-    if (e?.operation || e?.pendingSave) {
-      if (
-        !window.confirm(
-          "작업 결과가 확인되지 않았습니다. 닫으면 저장하지 않은 편집 내용을 잃을 수 있습니다. 그래도 닫을까요?",
-        )
-      )
-        return false;
-    } else if (e?.unsaved) {
-      if(e.canBackUp) {
-        const matched=e.unchanged;
-        try {
-          // Undo may still be waiting for the automatic checkpoint to compare the saved edition.
-          await e.run(()=>e.flushDraft());
-          if(matched && !e.unchanged){
-            o.issue("문서 상태가 바뀌었습니다. 변경 내용을 확인한 뒤 다시 닫으세요.");
-            return false;
-          }
-        }
-        catch (err) { o.issue(explain(err)); return false; }
-        if(!e.unchanged && !window.confirm("변경 내용을 계정 임시본으로 남기고 닫을까요? 정식 저장은 문서에서 저장을 눌러 주세요.")) return false;
-      } else if (!window.confirm("마지막으로 보관한 이후의 변경 내용은 사라집니다. 별도 다운로드 없이 닫을까요?")) return false;
-    }
-    if (e) refreshDesk();
-    e?.close();
-    setFailedOpen(undefined);
-    requestedMode.current=undefined;
-    setEditor(null);
-    setSolo(false);
-    show(false);
-    // Keep the outgoing draft intact until navigation installs the next
-    // composer's validated skill. Clearing it here can trigger a tab autosave.
-    if(!keepWriting)setOff(false);
-    if(!keepWriting || typeof intent!=="object")setIntent(null);
-    choose(false);
-    return true;
-  }
   async function work(action: () => Promise<unknown>) {
     if (!e || e.working) return;
     try {
@@ -356,17 +167,6 @@ export function useDocuments(o: Options) {
       if (!visible && !e.saveError) o.issue(explain(err));
     }
   }
-  function reveal() {
-    o.prepare();
-    show(true);
-    choose(false);
-  }
-  useEffect(()=>{
-    if(candidate&&(!available||candidate.account!==owner||!e)){
-      void candidate.close();
-      setCandidate(undefined);
-    }
-  },[available,owner,candidate,e]);
   const [otherTab,setOtherTab]=useState<{account:string;doc:SharingTarget;number:number}>();
   const openPanel=useAction(async (target:PanelTarget,clickedAt:number=performance.now())=>{
     if(!available||!o.common||starting||opening.current)return;
@@ -383,37 +183,28 @@ export function useDocuments(o: Options) {
       const next=new SharedEditor(target,o.auth,redraw,clickedAt);
       opening.current=true;
       try{
-        await e.run(()=>next.transferView(e,()=>flushSync(()=>setCandidate(next))));
+        await e.run(()=>next.transferView(e,()=>flushSync(()=>pane.setCandidate(next))));
         flushSync(()=>{
-          setCandidate(undefined);
-          setEditor(null);
-          setShared(next);
-          setSolo(false);
           setIntent(null);
           setOff(false);
           requestedMode.current=undefined;
-          reveal();
+          pane.activateShared(next);
         });
       }catch{
-        setCandidate(undefined);
+        pane.setCandidate(undefined);
         void next.close();
         throw Error("공동편집으로 전환하지 못해 개인 문서를 유지했습니다. 저장 상태와 연결을 확인해 주세요.");
       }finally{opening.current=false;}
       return;
     }
     if(!await departure())return;
-    setSolo(false);
-    setShared(new SharedEditor(target,o.auth,redraw,clickedAt));
-    reveal();
+    pane.activateShared(new SharedEditor(target,o.auth,redraw,clickedAt));
   });
   const drafts=useMemo<ReviewDrafts>(()=>new Map(),[o.auth.headers]);
   const teamClient=useMemo(()=>({...o.auth,drafts,openPanel:available?openPanel:undefined}),[o.auth,drafts,openPanel,available]);
-  const returning=useRef<{editor:Editor; mount:(frame:HTMLIFrameElement)=>void;
-    decide?:(location?:import("./onedit").DraftLocation)=>void}|undefined>(undefined);
-  useEffect(()=>()=>{returning.current?.decide?.();returning.current?.editor.close();},[owner,shared,available]);
   async function switchToPersonal(live:SharedEditor|undefined,choice:Choice,backup?:DeskItem){
     opening.current=true;
-    start(true);
+    pane.start(true);
     let fresh:Editor|undefined;
     let locked=false;
     try{
@@ -424,26 +215,17 @@ export function useDocuments(o: Options) {
       const chat=backup?current!.chat:o.chat?.id || await o.ensureChat();
       const personal=fresh=await Editor.start(o.auth,chat,redraw);
       if(live?.closing||current?.closed)throw Error();
-      await new Promise<void>((resolve,reject)=>{
-        returning.current={editor:personal,mount:frame=>{void personal.connect(frame).then(resolve,reject);}};
-        setStandby(personal);
-      });
+      await pane.mountReplacement(personal);
       await personal.run(()=>personal.prepare(choice));
       if(backup){
         // Keep the original editor alive until the server and the second
         // frame have both accepted the exact, explicitly reviewed backup.
-        const stage=returning.current;
-        if(!stage || stage.editor!==personal || personal.review?.kind!=="open" ||
-           personal.review.plan.recovered?.version!==backup.version)throw Error("editor_draft_conflict");
-        const location=await new Promise<import("./onedit").DraftLocation|undefined>(resolve=>{
-          stage.decide=resolve;
-          redraw();
-        });
-        stage.decide=undefined;
+        if(personal.review?.kind!=="open" || personal.review.plan.recovered?.version!==backup.version)
+          throw Error("editor_draft_conflict");
+        const location=await pane.requestRecovery(personal);
         if(!location){
-          returning.current=undefined;
+          pane.clearReplacement();
           personal.close();
-          setStandby(null);
           return;
         }
         if(!current || current.closed || current.privateRecovery!==backup)throw Error("UNSAVED_CHANGES");
@@ -461,25 +243,19 @@ export function useDocuments(o: Options) {
         if(personal.source!==choice.id)throw Error();
         await live.verifyReturn(binding);
       }
-      returning.current=undefined;
       flushSync(()=>{
-        setShared(undefined);
-        setStandby(null);
-        setEditor(personal);
-        setSolo(false);
         setIntent(null);
-        reveal();
+        pane.activatePersonal(personal);
       });
       if(backup&&personal.draftLocation)restoreScope(personal,personal.draftLocation.scope);
     }catch(err){
-      returning.current=undefined;
+      pane.clearReplacement();
       fresh?.close();
-      setStandby(null);
       if(live&&locked){live.checkingExit=false;live.refresh();}
       const message=live?"문서를 열지 못해 공동편집을 유지했습니다. 동기화와 파일을 확인해 주세요.":explain(err);
       if(e){e.invalid=message;redraw();}
       else o.issue(message);
-    }finally{opening.current=false;start(false);}
+    }finally{opening.current=false;pane.start(false);}
   }
   const pluginDocument=useAction(async(action:"create"|"edit",title:string,markdown:string,run:string)=>{
     if(!available||!o.common||shared||candidate||starting||opening.current||e?.working||e?.pendingSave||
@@ -497,39 +273,31 @@ export function useDocuments(o: Options) {
     if(action!=="create"||e)throw Error("현재 문서를 저장하고 닫은 뒤 새 초안을 여세요.");
     // Never close or replace an existing working copy on a plugin's behalf.
     opening.current=true;
-    start(true);
+    pane.start(true);
     let fresh:Editor|undefined;
     try{
       const chat=o.chat?.id || await o.ensureChat();
-      const slot=warm.current;
-      if(slot){
-        slot.begin();
-        fresh=await slot.ready;
-        warm.current=null;
+      const ready=pane.claimPreloaded();
+      if(ready){
+        fresh=await ready;
         await fresh.bindChat(chat);
       }else{
         const frame=fresh=await Editor.start(o.auth,chat,redraw);
-        await new Promise<void>((resolve,reject)=>{
-          returning.current={editor:frame,mount:element=>{void frame.connect(element).then(resolve,reject);}};
-          setStandby(frame);
-        });
+        await pane.mountReplacement(frame);
       }
       const personal=fresh;
       personal.draftLocation={place:o.saveSpace,scope};
       await personal.run(()=>personal.prepare({id:"",answer:markdown,fileTitle:title},undefined,run));
       if(personal.closed||personal.review?.kind!=="create")throw Error("PREVIEW_EXPIRED");
-      setEditor(personal);
-      setSolo(false);
       setIntent(null);
-      reveal();
+      pane.activatePersonal(personal);
     }catch(err){
       fresh?.close();
       throw Error(explain(err),{cause:err});
     }finally{
-      returning.current=undefined;
-      setStandby(null);
+      pane.clearReplacement();
       opening.current=false;
-      start(false);
+      pane.start(false);
     }
   });
   const openPicked=useAction(async(file:{id:string;name:string},origin:SharedEditor|Editor|null)=>{
@@ -607,15 +375,13 @@ export function useDocuments(o: Options) {
         return;
       }
       if (!window.confirm("마지막 자동 저장본을 다시 열까요? 자동 저장 이후의 변경은 복구되지 않을 수 있습니다.")) return;
-      e.close();
-      setEditor(null);
+      pane.releaseEditor();
     }
     if (e?.connected && e.untouched && choice!=="blank" && !e.pendingSave && !e.review) {
       try {
         await e.sync();
         if (!e.untouched) throw Error("UNSAVED_CHANGES");
-        e.close();
-        setEditor(null);
+        pane.releaseEditor();
       } catch (err) { o.issue(explain(err)); return; }
     } else if (e?.connected) {
       reveal();
@@ -637,116 +403,6 @@ export function useDocuments(o: Options) {
       return;
     }
     return startEditor(choice,false);
-  }
-  const openingAt=useRef(0);
-  async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string,space?:string) {
-    // An editor can finish opening after the chat has restored its own
-    // draft. Keep that skill, never a previous document's layout binding.
-    function resetDocumentIntent() {
-      setIntent(current=>current && typeof current==="object" && !current.layoutPin ? current : null);
-    }
-    setFailedOpen(undefined);
-    openingAt.current=performance.now();
-    setSolo(false);
-    opening.current=true;
-    start(true);
-    try {
-      const id = standalone && o.common ? await o.ensureChat(true,resumeChat,space) : o.chat?.id || await o.ensureChat();
-      const location=standalone ? {place:space??"",scope:space??""} : {place:o.saveSpace,scope};
-      const cached=warm.current;
-      if (cached) {
-        try {
-          // If the click arrives before the handshake, reuse the same work in
-          // progress instead of requesting a second editor session and frame.
-          cached.begin();
-          const frame=await cached.ready;
-          if (frame.connected && !frame.closed) {
-            await frame.bindChat(id);
-            frame.draftLocation=location;
-            warm.current=null;
-            setEditor(frame);
-            setStandby(null);
-            resetDocumentIntent();
-            reveal();
-            await initialize(frame,choice);
-            return;
-          }
-        } catch (err) {
-          // Do not retry an admission denial or repeat the asset retry.
-          if(err instanceof Error && ["editor_admission_denied","editor_asset_unavailable"].includes(err.message))throw err;
-          // Otherwise fall back to a fresh authenticated session.
-        }
-        cached.cancel();
-      }
-      const fresh = await Editor.start(o.auth, id, redraw);
-      fresh.draftLocation=location;
-      waiting.current = choice;
-      resetDocumentIntent();
-      reveal();
-      setEditor(fresh);
-    } catch (err) {
-      opening.current=false;
-      start(false);
-      o.issue(explain(err));
-    }
-  }
-  async function initialize(current:Editor, choice:Choice|"blank") {
-    try {
-      if (!current.closed) {
-        await current.run(()=>choice==="blank" ? current.useBlank() : current.prepare(choice));
-        if(openingAt.current && current.connected) {
-          current.opened(performance.now()-openingAt.current);
-          performance.measure("문서 · 열기 완료",{start:openingAt.current});
-        }
-      }
-    } catch (err) {
-      if (choice==="blank") {
-        current.close();
-        setEditor(null);
-        show(false);
-        o.issue(explain(err));
-      } else {
-        const code=(err as {code?:string})?.code || (err as Error).message;
-        if(!("answer" in choice) && choice.openDirect && !choice.change && !choice.resume &&
-           !choice.template && current.canRestartOpen &&
-           (err instanceof TypeError || ["PERMISSION_DENIED","TIMEOUT","editor_session"].includes(code))){
-          // A failed first open has no document to restore. Keep only the
-          // requested version, never an approval, grant or downloaded bytes.
-          current.invalid=err instanceof TypeError ? "문서 전송이 중단되어 열지 못했습니다." :
-            "문서를 열지 못했습니다. 다시 연결해 로그인과 문서 권한을 확인하세요.";
-          setFailedOpen({editor:current,id:choice.id,name:choice.name});
-        }else if(narrow()&&!current.staleDraft)o.issue(explain(err));
-      }
-    } finally { opening.current=false;start(false); }
-  }
-  const retryOpen=failedOpen && e && e===failedOpen.editor && e.chat===o.chat?.id &&
-    e.canRestartOpen && !shared ? async()=>{
-      if(opening.current || starting || !e.canRestartOpen)return;
-      e.close();
-      setEditor(null);
-      o.issue("");
-      await startEditor({id:failedOpen.id,name:failedOpen.name,openDirect:true},false);
-    }:undefined;
-  function attach(frame: HTMLIFrameElement, mounted:Editor) {
-    if(returning.current?.editor===mounted)return returning.current.mount(frame);
-    if (!e) {
-      const slot=warm.current;
-      if (slot && slot.frame===standby)slot.attach(frame);
-      return;
-    }
-    if (e.closed || !waiting.current) return;
-    const choice = waiting.current;
-    waiting.current = null;
-    e.connect(frame).then(()=>initialize(e,choice)).catch((err) => {
-      opening.current=false;
-      start(false);
-      if (!e.closed) {
-        o.issue(explain(err));
-        e.close();
-        setEditor(null);
-        show(false);
-      }
-    });
   }
   const restoreScope=useAction((current:Editor,scope:string)=>{
     if(e===current && !e.closed && o.chat?.id===e.chat && !o.chat.head)o.restoreScope(scope);
@@ -1223,21 +879,11 @@ export function useDocuments(o: Options) {
     leaveTeam:async()=>{
       if(shared && await departure())o.leftTeam({team:shared.target.team,doc:shared.target.doc.id,source:""});
     },
-    attach,
+    attach:pane.attach,
     work,
     approve,cancelRestore,openNewest,openRecovery,
-    decideRecovery:(frame:Editor,location?:import("./onedit").DraftLocation)=>{
-      if(returning.current?.editor===frame)returning.current.decide?.(location);
-    },
-    toggle: () => {
-      setSolo(false);
-      if (visible) return show(false);
-      if (shared) return reveal();
-      if (!e) return void open("blank");
-      o.prepare();
-      show(true);
-      choose(false);
-    },
+    decideRecovery:pane.decideRecovery,
+    toggle:()=>pane.toggle(()=>void open("blank")),
     beforeSend,
     afterSend,
     composed,

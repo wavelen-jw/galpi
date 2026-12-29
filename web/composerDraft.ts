@@ -5,7 +5,58 @@ export type DraftGap={name:string;at:number};
 export type NeedsReview="selection"|"source"|"invalid";
 export type DraftContext={model?:string;review?:NeedsReview;files:DraftFile[];gaps?:DraftGap[];skill?:DraftSkill;workspace:string};
 
-export function decodeDraft(raw:string,text=""):{text:string;context?:DraftContext} {
+export type ComposerDraft={text:string;context?:DraftContext;correction?:boolean};
+
+export function draftFiles(ids:string[],restored:ReadonlyMap<string,DraftFile>,catalog:ReadonlyMap<string,DraftFile>) {
+  return ids.map(id=>{
+    const file=restored.get(id) ?? catalog.get(id);
+    return {id,name:file?.name ?? "첨부 자료",version:file?.version ?? 0};
+  });
+}
+
+export function unavailableFile<T extends DraftFile & {approved:number;pending?:boolean}>(
+  file:T|undefined, prior:DraftFile|undefined, direct:boolean, scopeIssue:(file:T)=>string,
+) {
+  return !file || !!prior && (prior.id!==file.id || prior.version!==file.version) ||
+    !file.approved && !(direct && file.pending) || !!scopeIssue(file);
+}
+
+function hasContents(text:string,context:DraftContext) {
+  return !!(text || context.files.length || context.gaps?.length || context.skill || context.review);
+}
+
+export function encodeDraft(text:string, context:DraftContext) {
+  return hasContents(text,context)
+    ? JSON.stringify({...context,text}) : "";
+}
+
+// When sending a new question the submitted choices belong to that question.
+// During regeneration the existing draft is unrelated to the turn being retried.
+export function outgoingDraft(text:string,context:DraftContext,correction:boolean,submitted:boolean):ComposerDraft {
+  if(submitted)return {text,context:{model:context.model,files:[],workspace:""}};
+  return {text,context,correction};
+}
+
+export function draftMode(direct:boolean,studio:boolean,submitted:boolean,keep:boolean) {
+  if(studio)return "clear";
+  if(keep)return "keep";
+  if(!direct)return "clear";
+  return submitted ? "submitted" : "restore";
+}
+
+export async function resolveDraftSkill<T>(skill:DraftSkill|undefined,
+  resolve?: (key:string,sha256:string)=>Promise<T|undefined>) {
+  if(!skill || skill==="off")return {choice:skill,lost:false};
+  if(typeof skill==="object" && resolve){
+    try {
+      const choice=await resolve(skill.key,skill.sha256);
+      if(choice)return {choice,lost:false};
+    }catch{ /* Unavailable or changed. Don't silently send with a different skill. */ }
+  }
+  return {choice:undefined,lost:true};
+}
+
+export function decodeDraft(raw:string,text=""):ComposerDraft {
   if(!raw)return {text};
   try{
     const data=JSON.parse(raw);
@@ -39,6 +90,7 @@ export function fileScopeIssue(file:{workspace?:string|null}, scope:string,
 }
 
 export function composerDrafts(account?:string|null) {
+  const pending=new Map<string,ComposerDraft>();
   const prefix = "galpi:unsent:" + account + ":";
   const last = prefix+"active/chat";
   function read(id:string){
@@ -53,16 +105,32 @@ export function composerDrafts(account?:string|null) {
       return true;
     } catch { return false; }
   }
+  // Preserve the last complete record on a quota error, including the legacy
+  // text key. In-memory corrections never become reusable approvals on reload.
+  function save(id:string,record:string) {
+    if(!write("context/"+id,record))return false;
+    return write(id,"");
+  }
+  function discard(id:string){
+    pending.delete(id);
+    return save(id,"");
+  }
   return {
-    read,write,
-    // A single storage write keeps the last complete question with its own
-    // references even on a quota error. Read the earlier split format once.
-    restore(id:string) {
-      return decodeDraft(read("context/"+id),read(id));
+    read,write,save,discard,
+    stash(id:string,draft:ComposerDraft) {
+      // A cleared composer must not fall back to an older non-empty disk copy.
+      if (draft.context && hasContents(draft.text,draft.context)) pending.set(id,draft);
+      else discard(id);
     },
-    save(id:string,record:string) {
-      if(!write("context/"+id,record))return false;
-      return write(id,"");
+    restore(id:string):ComposerDraft {
+      return pending.get(id) ?? decodeDraft(read("context/"+id),read(id));
+    },
+    consumed(id:string,draft:ComposerDraft) {
+      if(pending.get(id)===draft)pending.delete(id);
+    },
+    bindDocument(id:string,record:string) {
+      // Copy first. Failure must leave the original unbound question recoverable.
+      return save(id,record) && discard("");
     },
     remember(id:string|undefined, home:string) {
       if (!account) return;
@@ -80,6 +148,7 @@ export function composerDrafts(account?:string|null) {
       } catch { /* Ignore unavailable or malformed tab state. */ }
     },
     clear() {
+      pending.clear();
       if (!account) return;
       try {
         for (const key of Object.keys(sessionStorage))

@@ -24,7 +24,7 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from .backend.store import digest, now
 from .ops_log import emit
-from .teams import document, end_authority, member, original, panel_member, require, source_row
+from .team_access import document, end_authority, member, original, panel_member, require, source_row
 from .web_access import identify
 from .web_assets import editor_response, packed_editor_code, packed_engine
 

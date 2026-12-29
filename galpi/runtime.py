@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import re
 import time
 from copy import copy
 from functools import cached_property, partial
@@ -13,11 +12,12 @@ from galpi.core.context import BOUNDARY
 from galpi.backend.request_models import input_limit
 from galpi.backend.embeddings import EmbeddingError
 from galpi.backend.store import digest, dump
-from galpi.backend.runtime import (schema, solar_nullable_search_source, limits,
+from galpi.backend.runtime import (solar_nullable_search_source, limits,
                               DENSE_SEARCH_SECONDS, LEXICAL_SEARCH_SECONDS)
 from .models import SOLAR, Model, features
 from . import collection_plan, search_web
 from .tool_menu import ToolMenu, menu_reserve
+from .turn_tools import SEARCH_DESCRIPTION, UNREAD, menu as menu, prepare_tools
 from .backend.edit_guidance import COMMON_INSTRUCTIONS
 from . import instruction_settings
 from . import personal as memory
@@ -29,57 +29,11 @@ from .sources import Library
 from .writing.lookup import Lookup, check_selection
 from .writing import stages, catalog
 from .writing.editor import edit_draft
-from .writing.profiles import REPORT, REVISION, ATTACHMENT, draft_key, author_guide
+from .writing.profiles import REPORT, REVISION, draft_key, author_guide
 
 
-# A selected aggregate already has an immutable source. External research
-# remains available when the user explicitly asks for it alongside the data.
-_WEB_REQUEST = re.compile(
-    r"웹|인터넷|온라인|외부\s*(?:자료|출처|검색|조사)|뉴스|검색해|찾아봐|\b(?:web|internet|online|search)\b", re.I)
-
-
-_UNREAD = (" For whole-file review, read(source='unread',start=1,count=30) batches remaining "
-           "blocks of current attachments across files. Follow next_read for gaps. "
-           "Disclose incomplete coverage.")
 _COMPLETE = (" All extracted text blocks of the current attachments are already present. "
              "Use the supplied passages and their refs directly.")
-_SEARCH = ("Find relevant originals across files, past chats and local collections "
-           "by keyword and meaning, even when the user gives no filename. "
-           "Results are original passages grouped by source, not decisions. ")
-
-
-def menu(web, personal, collections):
-    if web:
-        return tools.available(True, False, ())
-    options = [memory.MEMORY] if personal else []
-    if not collections:
-        return options
-    text = {"type": "string"}
-    kinds = list(collections)
-    if "documents" in kinds:
-        kinds.append("outline")
-    search = schema(
-        "search", _SEARCH + " ".join(f"{k}: {desc}." for k, desc in collections.items()),
-        {"query": text})
-    scoped = schema(
-        "search_in", "Narrow a search to one collection. Use outline for file sections "
-        "and editions. Empty query lists conversations or a source's outline.",
-        {"query": text, "collection": {"type": "string", "enum": kinds},
-         "source": {"type": ["string", "null"], "description":
-                    "Exact file, section or turn ID. Use JSON null for the whole collection."}})
-    reader = tools.available(False, False)[1]
-    if "documents" in kinds:
-        scoped["parameters"]["properties"]["source"]["description"] = (
-            "Copy the file source (D...), file header ref, section source or turn ID. "
-            "Never use a passage ref. JSON null only for the whole collection.")
-        reader["description"] += (" For file blocks use source D... or a file header ref, count 1..30. "
-                                  "Copy next_read to continue.")
-    reader["description"] += " A passage ref (S number) reads only that passage at start=1,count=1."
-    links = schema(
-        "related", "Use an exact source ID to look up adjacent turns by role and branch, "
-        "attached files, same-name editions, or a confirmed record's origin. "
-        "Links alone imply neither acceptance nor precedence.", {"source": text})
-    return [search, scoped, reader, links] + options
 
 
 def _complete_dialogue(store, items):
@@ -113,7 +67,7 @@ def _solar_skill_tools(menu, *, complete, delivered, selected_last=False):
             # verbatim. Skill materials remain available via writing_method.
             continue
         if name == "search":
-            tool = dict(tool, description=hint + tool["description"].removeprefix(_SEARCH))
+            tool = dict(tool, description=hint + tool["description"].removeprefix(SEARCH_DESCRIPTION))
         elif name == "search_in":
             tool = dict(tool, description="일반 자료 한 곳 검색. outline은 목차·판본. 빈 검색어로 대화나 목차를 나열합니다.")
         if name == "writing_method":
@@ -130,7 +84,7 @@ def _solar_skill_tools(menu, *, complete, delivered, selected_last=False):
 class Access(tools.Access):
     public_only = False
     gateway = False
-    writing = None
+    writing: Lookup | None = None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -414,6 +368,7 @@ def _completed_lookup(items):
 
 class Run(engine.Run):
     access: Access
+    writing: Lookup | None
     evidence: Library
     managed: bool
     config: dict[str, str]
@@ -432,15 +387,28 @@ class Run(engine.Run):
         # Skip discovery before the restricted tool menu is built.
         return self.limit is not None
 
+    def _prepare_tools(self, web, personal, collections):
+        # engine.Run has opened the admitted view. Pin instructions for this turn only.
+        model = features(self.store, self.provider)
+        guide = getattr(self.provider, "instructions", None)
+        self.instruction_suffix = getattr(self.provider, "instruction_suffix", "")
+        self.managed = bool(model and model.compact_first and guide == COMMON_INSTRUCTIONS + self.instruction_suffix)
+        self.config = instruction_settings.load(self.store)[0] if self.managed else {}
+        prepared = prepare_tools(store=self.store, owner=self.owner, row=self.row, params=self.params,
+                                 evidence=self.evidence, model=model, config=self.config, limit=self.limit,
+                                 web=web, personal=personal, collections=collections)
+        self.writing = prepared.writing
+        self.collection_choices = prepared.choices
+        self.light_menu = prepared.light
+        self.custom_sources = prepared.custom_sources
+        self.local_collections_only = prepared.local_only
+        self.only_conversations = prepared.conversations_only
+        self.native_web = prepared.native_web
+        return prepared.tools
+
     def __init__(self, *args, skills=()):
         self.conditional_citations = False
         self.original_author_guide = None
-        self.local_collections_only = False
-        self.only_conversations = False
-        self.native_web = False
-        self.writing: Lookup | None = None
-        self.light_menu = False
-        self.custom_sources = False
         self.deferred_files = False
         self.menu_saving = 0
         self.drafting = False
@@ -452,142 +420,10 @@ class Run(engine.Run):
         self.weekly_excerpts = None
         self.source_comparison = None
 
-        choices = None
-
-        def active_menu(web, personal, collections):
-            nonlocal choices
-            # Pin admin settings before building any tool descriptions.
-            model = features(self.store, self.provider)
-            guide = getattr(self.provider, "instructions", None)
-            self.instruction_suffix = getattr(self.provider, "instruction_suffix", "")
-            self.managed = bool(model and model.compact_first and guide == COMMON_INSTRUCTIONS + self.instruction_suffix)
-            self.config = instruction_settings.load(self.store)[0] if self.managed else {}
-            self.evidence.current_files = tuple(json.loads(self.row["attachments"]))
-            self.evidence.readable_files = getattr(self.store, "branch_files", ()) or self.evidence.current_files
-            if self.limit:
-                if self.limit.mode == "conversation" and hasattr(self.store, "files"):
-                    self.evidence.readable_files = tuple(sorted(self.store.files))
-                self.evidence.attachments_only = self.limit.mode == "current"
-                self.evidence.conversation_only = not self.evidence.attachments_only
-                self.evidence.personal = self.evidence.history = False
-                limited = []
-                if self.evidence.readable_files:
-                    reader = tools.available(False, False)[1]
-                    reader["description"] = "Read only the supplied attachment IDs or passage references."
-                    if self.evidence.current_files or self.limit.mode == "files":
-                        reader["description"] += _UNREAD
-                    limited.append(reader)
-                if getattr(self.params,"writing_mode",None)=="auto":
-                    self.writing = Lookup.for_model(model)
-                    self.writing.config = self.config
-                    option = self.writing.offer(self.store, None, None, preference_owner=self.owner)
-                    if option:
-                        limited.append(option)
-                return limited
-            doc = getattr(self.params, "onedit", None)
-            self.light_menu = bool(not web and model and model.compact_first and getattr(self.store, "auto_tools", False)
-                                   and (getattr(self.params, "writing_mode", None) in ("auto", "off")
-                                        or (doc and doc.get("mode") == "compose")))
-            if self.light_menu and collections is not None:
-                collections = self.evidence.on_demand_collections(collections)
-                self.custom_sources = any(s.name in collections for s in self.evidence.skills)
-            self.local_collections_only = bool(collections) and set(collections) <= {"memory", "conversations"}
-            self.only_conversations = bool(collections) and set(collections) == {"conversations"}
-            tracking = getattr(self.store, "auto_memory", True)
-            available = menu(web, personal and tracking, collections)
-            if getattr(self.store, "common", False) and personal and tracking and not web:
-                available = [memory.ACCOUNT_MEMORY if t is memory.MEMORY else t for t in available]
-            if (not web and getattr(self.params, "writing_mode", None) == "auto"
-                    and not self.params.correction and
-                    (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
-                # A visiting provider has a branch grant only, not an account library.
-                self.writing = Lookup.for_model(model)
-                target = self.params.target or (doc or {}).get("_writing_turn")
-                self.writing.config = self.config
-                owner = None if getattr(self.store, 'thread_only', False) else self.owner
-                option = self.writing.offer(self.store, self.row, target, owner=owner, preference_owner=self.owner)
-                if option:
-                    available.append(option)
-            if doc and doc.get("mode") == "working" and not web:
-                reader = next((t for t in available if t["name"] == "read"), None)
-                if reader is None:
-                    reader = tools.available(False, False)[1]
-                    available.append(reader)
-                reader["description"] += " For this working copy use source 'working', start = F number."
-            if not web and json.loads(self.row["attachments"]):
-                for tool in available:
-                    if tool.get("name") == "read":
-                        tool["description"] += (
-                            _UNREAD + " " + self.config.get("attachment", ATTACHMENT))
-            if not web and getattr(self.store, "collection_enabled", False) and not getattr(self.store, "connector_records", None):
-                retry = self.params.retry_of
-                choices = collection_plan.Choices(self.store, retry or self.row["parent"], exact=bool(retry))
-                available.append(collection_plan.offer(choices))
-            if (not web and any("statistics" in r for r in getattr(self.store, "connector_records", ()))
-                    and not _WEB_REQUEST.search(self.params.text)):
-                return available
-            if web or (getattr(self.store, "auto_tools", False) and model):
-                if search_web.configured():
-                    # The legacy web-only mode must also stay inside the gateway.
-                    return [search_web.TOOL] if web else [*available, search_web.TOOL]
-                if not web and model and model.public_web:
-                    self.native_web = True
-                    return [*available, {"type": "web_search"}]
-            return available
-
-        super().__init__(*args, sources=partial(Library, skills=skills), menu=active_menu, access=Access)
-        profile = features(self.store, self.provider)
-        guide = getattr(self.provider, "instructions", None)
+        super().__init__(*args, sources=partial(Library, skills=skills), menu=self._prepare_tools, access=Access)
         context = getattr(self.params, "onedit", None)
-        automatic = (getattr(self.store, "auto_tools", False)
-                     and getattr(self.params, "writing_mode", None) in ("auto", "off")
-                     and not (context or {}).get("writing"))
-        managed = self.managed
-        self.system_draft = bool(managed and (self.writing or (context or {}).get("mode") == "compose"))
-        config = self.config or instruction_settings.DEFAULTS
-        self.base_guide = config["base"]
-        self.common_guide = self.base_guide + "\n" + config["citation"]
-        if managed:
-            extra = config[cast(Model, profile).id]
-            self.instruction_suffix = "\n" + extra if extra else ""
-        compact = profile and profile.compact_first and guide and automatic and (self.light_menu or self.limit)
-        if managed or compact:
-            self.provider = copy(self.provider)
-            if not managed:
-                self.original_author_guide = guide
-            self.provider.instructions = self.common_guide + self.instruction_suffix
-            self.overhead += limits(self.provider.instructions) - limits(guide)
-            self.conditional_citations = self.light_menu
-        # The base constructor ran active_menu, which may have populated the lookup.
-        writing = cast(Lookup | None, self.writing)
-        if writing:
-            writing.system_draft = self.system_draft
-            if self.system_draft and writing.methods:
-                if "press-release" in writing.methods:
-                    press = writing.methods["press-release"]
-                    size = limits(config.get("draft_press-release", author_guide(press))) + limits(config.get("format_press-release", press["principles"]))
-                    writing.reserve = max(writing.reserve, 1024 + size)
-                for key in [*(draft_key(k) for k in writing.methods), "revision_guide"]:
-                    if key in config:
-                        writing.reserve = max(writing.reserve, 1024 + limits(config[key]))
-        self.access.writing = self.writing
-        self.access.collection_choices = choices
-        self.access.collection_enabled = any(t.get("name") == "prepare_collection" for t in self.tools)
-        self.access.gateway = search_web.TOOL in self.tools
-        if self.light_menu:
-            self.access.tool_menu = ToolMenu(custom_sources=self.custom_sources, config=self.config,
-                                             compact=bool(self.evidence.lookup_store))
-            if getattr(self.params, "web_first", False):
-                self.access.tool_menu.opened.add("web")
-        if self.writing and self.writing.methods:
-            # The full menu and the retrieved guide never travel together. The
-            # largest follow-up menu still lists every method (revision only).
-            # Keep policy validation inside execute(), where failures are finalized.
-            capabilities = getattr(self.provider, "capabilities", None)
-            if not getattr(capabilities, "exact_count", False):
-                followup = self.writing.remaining(self.tools)
-                self.menu_saving = max(0, limits(self.tools) - limits(followup))
-            self.tool_reserve = max(0, self.writing.reserve - self.menu_saving)
+        self._prepare_guidance(context)
+        self._configure_access()
         self.evidence.document_only = self.evidence.conversation_only or bool(context and context.get("mode") in ("working", "ask", "edit"))
         from .recall import reuse_draft, terms
         scope = getattr(self.store, "references", None)
@@ -612,6 +448,60 @@ class Run(engine.Run):
                 if event != "delta":
                     await emit(event, value)
             self.emit = progress
+
+    def _prepare_guidance(self, context):
+        profile = features(self.store, self.provider)
+        guide = getattr(self.provider, "instructions", None)
+        automatic = (getattr(self.store, "auto_tools", False)
+                     and getattr(self.params, "writing_mode", None) in ("auto", "off")
+                     and not (context or {}).get("writing"))
+        managed = self.managed
+        self.system_draft = bool(managed and (self.writing or (context or {}).get("mode") == "compose"))
+        config = self.config or instruction_settings.DEFAULTS
+        self.base_guide = config["base"]
+        self.common_guide = self.base_guide + "\n" + config["citation"]
+        if managed:
+            extra = config[cast(Model, profile).id]
+            self.instruction_suffix = "\n" + extra if extra else ""
+        compact = profile and profile.compact_first and guide and automatic and (self.light_menu or self.limit)
+        if managed or compact:
+            self.provider = copy(self.provider)
+            if not managed:
+                self.original_author_guide = guide
+            self.provider.instructions = self.common_guide + self.instruction_suffix
+            self.overhead += limits(self.provider.instructions) - limits(guide)
+            self.conditional_citations = self.light_menu
+        writing = self.writing
+        if writing:
+            writing.system_draft = self.system_draft
+            if self.system_draft and writing.methods:
+                if "press-release" in writing.methods:
+                    press = writing.methods["press-release"]
+                    size = limits(config.get("draft_press-release", author_guide(press))) + limits(config.get("format_press-release", press["principles"]))
+                    writing.reserve = max(writing.reserve, 1024 + size)
+                for key in [*(draft_key(k) for k in writing.methods), "revision_guide"]:
+                    if key in config:
+                        writing.reserve = max(writing.reserve, 1024 + limits(config[key]))
+
+    def _configure_access(self):
+        self.access.writing = self.writing
+        self.access.collection_choices = self.collection_choices
+        self.access.collection_enabled = any(t.get("name") == "prepare_collection" for t in self.tools)
+        self.access.gateway = search_web.TOOL in self.tools
+        if self.light_menu:
+            self.access.tool_menu = ToolMenu(custom_sources=self.custom_sources, config=self.config,
+                                             compact=bool(self.evidence.lookup_store))
+            if getattr(self.params, "web_first", False):
+                self.access.tool_menu.opened.add("web")
+        if self.writing and self.writing.methods:
+            # The full menu and the retrieved guide never travel together. The
+            # largest follow-up menu still lists every method (revision only).
+            # Keep policy validation inside execute(), where failures are finalized.
+            capabilities = getattr(self.provider, "capabilities", None)
+            if not getattr(capabilities, "exact_count", False):
+                followup = self.writing.remaining(self.tools)
+                self.menu_saving = max(0, limits(self.tools) - limits(followup))
+            self.tool_reserve = max(0, self.writing.reserve - self.menu_saving)
 
     def _tool_settings(self):
         super()._tool_settings()
@@ -739,7 +629,7 @@ class Run(engine.Run):
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
         reading = getattr(self.evidence, "reading", None)
         if reading and reading.docs and not reading.summary():
-            menu = [dict(tool, description=tool["description"].replace(_UNREAD, _COMPLETE))
+            menu = [dict(tool, description=tool["description"].replace(UNREAD, _COMPLETE))
                     if tool.get("name") == "read" else tool for tool in menu]
         if self.writing and self.writing.delivered:
             menu = self.writing.remaining(menu)

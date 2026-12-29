@@ -407,3 +407,28 @@ def test_installed_skills_share_one_function_with_collection_enabled(manager, si
     assert set(schema["method"]["enum"]) == {
         "policy-report", "press-release", "speaking-notes", item["key"]}
     assert manager.get(JOBS).json() == []
+
+
+def test_market_removal_does_not_change_collection_offer(manager, site, monkeypatch):
+    """A shortcut preference cannot create, close, or change a collection job."""
+    from tests.galpi.test_tool_market import find, market
+
+    model = site.models[0]
+    stream = model.stream
+    offers = []
+
+    async def record(items, tools, final, cap):
+        offers.append([t["name"] for t in tools if t.get("name") == "prepare_collection"])
+        async for event in stream(items, tools, final, cap):
+            yield event
+
+    monkeypatch.setattr(model, "stream", record)
+    model.replies = ["가상 기관 목록을 확인하세요."] * 3
+    for enabled in (True, False, True):
+        item = find(manager, "collection")
+        if item["installed"] != enabled:
+            market(manager, "agentRegistration", item, enabled=enabled)
+        assert find(manager, "collection")["installed"] is enabled
+        say(manager, _thread(manager, LUNA), "luna", "기관별 자료 취합 절차를 설명해 줘")
+    assert offers == [["prepare_collection"]] * 3
+    assert manager.get(JOBS).json() == []

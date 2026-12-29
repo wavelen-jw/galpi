@@ -16,7 +16,8 @@ from .backend.store import digest, now, dump
 from .onedit.assets import LIVE_KITS
 from .onedit.policy import ms
 from .team_link import COOKIE, Link
-from .teams import document, end_authority, original, panel_member, require, save, source_row, verify_original
+from .team_access import document, end_authority, original, panel_member, require, source_row, verify_original
+from .team_versions import save
 from .web_access import identify, session_owner
 
 # Keyed by the exact app + runtime inventory. No generic iframe switch.
@@ -707,6 +708,9 @@ class Panel(Link):
             )["source"]
             del copy
         with self.store.db() as db:
+            # Read the applied submission and any duplicate receipt at one snapshot.
+            # Recheck the current grants and version under the final write lock below.
+            db.execute("BEGIN")
             check(db, sid)
             saved = source_row(db, doc, sid)
             require(not exported or saved["hash"] == exported, 409)

@@ -6,7 +6,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel
 
 from .backend.store import dump, now, uid
-from .teams import require
+from .team_access import require
 
 
 class Change(BaseModel):

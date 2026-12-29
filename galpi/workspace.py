@@ -358,8 +358,18 @@ def install(app):
     store.next_edition_number = editions.next_number
     authenticated = Depends(app.state.identity)
     routes = APIRouter(prefix="/api", dependency_overrides_provider=app)
-    from . import teams
-    teams.install(app, routes)
+    from . import collection, team_access, teams, work_review
+    teams.prepare(store)
+
+    def team_account(o: Annotated[str, authenticated]):
+        team_access.require(isinstance(o, accounts.Member) and o.startswith("@account-"), 403)
+        return o.removeprefix("@account-")
+
+    # Static collection and review paths must precede the dynamic /teams/{team} routes.
+    user_auth = Depends(team_account)
+    collection.install(app, routes, user_auth)
+    work_review.install(routes, store, user_auth)
+    teams.install(app, routes, authenticated, team_account)
     from . import work_bin
     work_bin.install(routes,store,authenticated)
     from . import work_hub

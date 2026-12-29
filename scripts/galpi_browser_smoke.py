@@ -141,7 +141,7 @@ def check_editor_http(context):
     print("PASS library defers preload, logout cancels startup before DELETE and failed logout restores preload", flush=True)
 
 
-def save_doc(page, name=None):
+def save_doc(page, name=None, before_confirm=None):
     if btn(page,"저장 옵션").count():
         if not name:
             btn(page,"저장").click()
@@ -155,6 +155,8 @@ def save_doc(page, name=None):
     expect(dialog).to_be_visible()
     if name is not None:
         dialog.get_by_label("파일명").fill(name)
+    if before_confirm:
+        before_confirm()
     btn(dialog,"저장").click()
     expect(dialog).to_have_count(0)
 
@@ -262,7 +264,7 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
     combo.select_option("solar")
     report = "## 독서 모임 운영 계획\n\n### 추진 방향\n\n○ **(운영)** 12월 시범 적용\n\n### 추진일정\n\n| 시기 | 주요 내용 |\n| --- | --- |\n| 12월 | 모임 접수 |"
     manuscript = "12월 시범 운영을 위해 독서 모임 신청을 받습니다."
-    start = len(solar.inputs)
+    start, edits = len(solar.inputs), len(editor.inputs)
     solar.replies = [manuscript]
     editor.replies = [report]
     if manual:
@@ -280,6 +282,7 @@ def check_formatted_manuscript(p, solar, editor, manual=False):
     expect(p.locator("article .applied-writing")).to_have_count(0)
     expect(p.locator("article .author").last).to_have_text("모행AI · Gemma 4 편집")
     assert len(solar.inputs)-start == (1 if manual else 2)
+    assert len(editor.inputs) == edits + 1
     assert POLICY_SHAPE.splitlines()[0] not in str(solar.inputs[-1])
     assert POLICY_SHAPE in editor.inputs[-1][-1]["content"]
     assert [item["role"] for item in editor.inputs[-1]]==["user","assistant","user"]
@@ -339,15 +342,18 @@ def check_press_release(p, luna, editor):
     p.locator("#chat-sidebar .new-chat").click()
     combo.select_option("luna")
     press="## 지역 도서관, 주말 독서 프로그램 확대\n\n- 시민의 독서 기회 확대\n\n시립도서관은 12월부터 주말 독서 프로그램을 확대한다. 시민 누구나 참여할 수 있다."
-    luna.replies=[action("writing_method","press-opening",method="press-release"),
-                  "12월부터 누구나 참여할 수 있는 도서관 프로그램을 확대합니다."]
-    editor.replies = [press]
+    start, edits = len(luna.inputs), len(editor.inputs)
+    luna.replies = [action("writing_method", "press-opening", method="press-release"), press]
+    editor.replies = []
     count_before = p.locator(".doc-card").count()
     msg.fill("도서관 프로그램 확대 보도자료 작성")
     btn(p,"전송").click()
     expect(p.locator(".doc-card")).to_have_count(count_before+1)
     expect(p.locator("article .applied-writing")).to_have_count(0)
     expect(btn(p,"보도자료 서식")).to_have_count(0)
+    assert len(luna.inputs) == start + 2 and len(editor.inputs) == edits and not luna.replies
+    assert "## 출력 서식" in str(luna.inputs[-1])
+    expect(btn(p, "최초 원고 보기")).to_have_count(0)
     watch_document_previews(p)
     p.locator(".doc-card").last.click()
     expect(p.locator(".editor-status")).to_contain_text("새 문서를 만들었습니다",timeout=60000)
@@ -416,6 +422,40 @@ def check_delivery(page, model, directory):
         expect(page.locator("iframe:visible")).to_have_count(0)
     page.context.unroute_all(behavior="wait")
     page.context.close()
+
+
+def check_download_edit(p, faults, held_download):
+    blank=p.frame_locator("iframe").locator("#pages svg").first
+    blank.click(position={"x":140,"y":130},force=True)
+    p.keyboard.type("Galpi memo")
+    expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
+    assert "Galpi" in "".join(blank.locator("text").all_text_contents())
+    expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+    faults.add("watch_export")
+    with p.expect_download() as earlier:
+        btn(p,"한글 파일 받기").click()
+    for _ in range(100):
+        if held_download:
+            break
+        p.wait_for_timeout(20)
+    assert held_download
+    blank.click(position={"x":140,"y":130},force=True)
+    p.keyboard.press("Home")
+    p.keyboard.type("RaceMarker ")
+    held_download.pop()()
+    expect(btn(p,"한글 파일 받기")).to_be_enabled()
+    expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
+    expect(p.locator(".editor-status")).not_to_contain_text("권한")
+    with p.expect_download() as later:
+        btn(p,"한글 파일 받기").click()
+    for download, changed in ((earlier, False), (later, True)):
+        with ZipFile(download.value.path()) as z:
+            assert z.testzip() is None
+            section = z.read("Contents/section0.xml")
+            assert b"Galpi" in section and (b"RaceMarker" in section) == changed
+    expect(btn(p,"한글 파일 받기")).to_be_enabled()
+    print("PASS typing during download cleanup preserves both snapshots and draft saving",flush=True)
+    return blank
 
 
 def check_saved_selection(page, model):
@@ -515,6 +555,34 @@ def check_saved_selection(page, model):
     expect(percentages).to_have_text(["90%", "105%"])
     btn(page, "한글 문서로 열기").last.click()
     expect(status).to_contain_text("저장 전", timeout=60000)
+    if os.getenv("CHECK_SELECTION_STAGES"):
+        for step in ("저장 전", "저장 직후", "재열기"):
+            before = snapshot()
+            select(original, "수정")
+            request(f"선택한 부분을 ‘{replacement}’으로 교체해 줘.", replacement)
+            expect(page.locator(".edit-compare.after p")).to_have_text(replacement)
+            assert original in "".join(glyphs.all_text_contents())
+            btn(page, "문서에 반영").click()
+            expect(page.get_by_text("문서에 반영했습니다", exact=True).last).to_be_visible()
+            expect(status).to_contain_text("임시 저장됨",timeout=20000)
+            assert snapshot() == [(k,t.replace(original, replacement) if t else t,a) for k,t,a in before]
+            if step == "재열기":
+                save_doc(page)
+                expect(status).to_contain_text("v2 저장됨")
+                reopen(2)
+                assert replacement in "".join(glyphs.all_text_contents())
+                break
+            btn(page, "실행 취소").last.click()
+            expect(page.get_by_text("실행 취소됨", exact=True).last).to_be_visible()
+            assert snapshot() == before
+            if step == "저장 전":
+                save_doc(page, name)
+                expect(status).to_contain_text("v1 저장됨")
+            else:
+                expect(status).to_contain_text("변경 없음", timeout=20000)
+                reopen(1)
+        print("PASS selected edits before save, immediately after save and on reopen")
+        return
     save_doc(page, name)
     expect(status).to_contain_text("v1 저장됨")
     glyphs.filter(has_text="민").first.click(force=True)
@@ -1441,7 +1509,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     # A different test model can hand a completed answer to the actual editor.
     btn(page, "만들기에서 편집").click()
     studio.get_by_label("시험 모델").select_option("luna")
-    studio.locator(".studio-setup > summary").click()
+    studio.locator(".studio-setup > summary").filter(has_text="초안 자료").click()
     select = studio.locator(".studio-materials select[aria-label='자료 선택']")
     manual_id = select.locator("option").filter(has_text="manual.txt").get_attribute("value")
     select.select_option(manual_id)
@@ -1555,12 +1623,15 @@ def check_press_fields(p, luna, editor):
     body="새봄시는 3월 공무원 실습교육을 1차 41명, 2차 46명 등 총 87명을 대상으로 누리관에서 진행한다. 총예산은 261만원이다."
     answer=f"**{title}**\n\n- {sub}\n\n{body}"
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
-    luna.replies=[action("writing_method","press-opening",method="press-release"),body]
-    editor.replies = [answer]
+    start, edits = len(luna.inputs), len(editor.inputs)
+    luna.replies = [action("writing_method", "press-opening", method="press-release"), answer]
+    editor.replies = []
     p.get_by_label("메시지",exact=True).fill("공무원 실습교육 보도자료 작성")
     btn(p,"전송").click()
     card=p.locator(".doc-card").last
     expect(card).to_contain_text("새봄시 공무원 87명",timeout=15000)
+    assert len(luna.inputs) == start + 2 and len(editor.inputs) == edits and not luna.replies
+    assert "## 출력 서식" in str(luna.inputs[-1])
     card.click()
     panel=p.get_by_role("dialog",name="보도자료 서식")
     expect(panel).to_be_visible(timeout=55000)
@@ -1690,6 +1761,10 @@ def run(root, browser):
     mock_editor = Recorder()
     mock_editor.key = "fixture/editor"
     site = create_site(editor=mock_editor, bindings=[(LUNA, luna), (SOLAR, solar), (private_inkling, inkling)])
+    institution = None
+    if os.getenv("CHECK_INSTITUTION"):
+        from scripts.galpi_institution_browser import InstitutionCheck
+        institution = InstitutionCheck(site, SITE, invite_code, root)
     if os.getenv("CHECK_EMAIL_PASSWORD"):
         from tests.galpi.test_email_login import Mail
         from tests.galpi.test_accounts import register
@@ -1714,7 +1789,7 @@ def run(root, browser):
     sends = []
     increments = []
     visits = []
-    with TestClient(site, base_url=SITE) as client:
+    with TestClient(institution or site, base_url=SITE) as client:
 
         def dispatch(route):
             req = route.request
@@ -1816,6 +1891,11 @@ def run(root, browser):
             return page
 
         p = visit()
+        if institution:
+            institution.check(p)
+            close_profile(p)
+            assert not issues and not sends, issues
+            return
         name = "별빛 시험자"
         expect(p).to_have_title("모두의 행정AI")
         expect(p.locator(".intro-nav .wordmark")).to_have_text("모두의 행정AI")
@@ -1865,6 +1945,10 @@ def run(root, browser):
                 logged = visit(True)
                 logged.get_by_role("link",name="로그인",exact=True).click()
                 logged.get_by_label("아이디 또는 이메일",exact=True).fill(identifier)
+                logged.get_by_label("비밀번호", exact=True).fill("invalid-local-credential")
+                btn(logged, "로그인").click()
+                expect(logged.get_by_role("alert")).to_have_text("아이디 또는 이메일과 발급 비밀번호를 확인하세요.")
+                assert not workspace(logged)
                 logged.get_by_label("비밀번호",exact=True).fill(secret)
                 btn(logged,"로그인").click()
                 expect(logged.get_by_label("메시지",exact=True)).to_be_visible()
@@ -1973,6 +2057,12 @@ def run(root, browser):
             other.context.close()
             print("PASS email-only signup")
             return
+        if timings := os.getenv("CHECK_SIGNIN_TIMINGS"):
+            from scripts.galpi_signin_browser import benchmark
+            benchmark(p, invite_code, timings)
+            close_profile(p)
+            assert not issues and not sends, issues
+            return
         if os.getenv("CHECK_LOCAL_ID"):
             p.get_by_label("이름",exact=True).fill(name)
             p.get_by_label("아이디 또는 이메일",exact=True).fill("Trial_26")
@@ -1988,6 +2078,9 @@ def run(root, browser):
                 mobile = visit(True)
                 mobile.get_by_role("link", name="로그인", exact=True).click()
                 mobile.locator("#account-email").fill("trial_26")
+                mobile.locator("#account-password").fill("invalid-local-credential")
+                btn(mobile, "로그인").click()
+                expect(mobile.get_by_role("alert")).to_have_text("계정과 비밀번호를 확인해 주세요.")
                 mobile.locator("#account-password").fill(secret)
                 btn(mobile,"로그인").click()
                 expect(mobile.get_by_label("메시지",exact=True)).to_be_enabled()
@@ -2116,6 +2209,37 @@ def run(root, browser):
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
         expect(p.locator(".start-examples")).to_have_count(0)
         composer=p.get_by_label("메시지",exact=True)
+        if os.getenv("CHECK_DOWNLOAD_EDIT"):
+            btn(p,"온편집 열기").click()
+            expect(btn(p,"저장")).to_be_enabled(timeout=45000)
+            check_download_edit(p, faults, held_download)
+            close_profile(p)
+            assert not issues, issues
+            return
+        if os.getenv("CHECK_MEMO_EDIT"):
+            from scripts.galpi_memo_edit_browser import check_memo_edit
+            check_memo_edit(p, luna)
+            close_profile(p)
+            assert not issues, issues
+            return
+        if os.getenv("CHECK_TURN_NAVIGATION"):
+            from scripts.galpi_chat_browser import check_turn_navigation
+            check_turn_navigation(p, luna, faults, sends)
+            close_profile(p)
+            assert not issues, issues
+            return
+        if timings := os.getenv("CHECK_MARKET_TIMINGS"):
+            from scripts.galpi_chat_browser import benchmark
+            benchmark(p, luna, sends, visits, timings, market=True)
+            close_profile(p)
+            assert not issues, issues
+            return
+        if timings := os.getenv("CHECK_EDITOR_TIMINGS") or os.getenv("CHECK_CHAT_TIMINGS"):
+            from scripts.galpi_chat_browser import benchmark
+            benchmark(p, luna, sends, visits, timings, save=save_doc if os.getenv("CHECK_EDITOR_TIMINGS") else None)
+            close_profile(p)
+            assert not issues, issues
+            return
         if os.getenv("CHECK_TOOL_FLOW"):
             offset = len(visits)
             check_tool_flow(p)
@@ -2377,7 +2501,7 @@ def run(root, browser):
         if dest:=os.getenv("CHECK_DELIVERY_FLOW"):
             p.get_by_role("combobox",name="대화 모델").select_option("solar")
             return check_delivery(p,solar,Path(dest))
-        if os.getenv("CHECK_SAVED_SELECTION"):
+        if os.getenv("CHECK_SAVED_SELECTION") or os.getenv("CHECK_SELECTION_STAGES"):
             check_saved_selection(p, luna)
             close_profile(p)
             assert not issues, issues
@@ -2451,36 +2575,7 @@ def run(root, browser):
         expect(btn(p,"저장")).to_be_enabled()
         save_doc(p,"한글 파일명 시험")
         expect(p.locator(".editor-status")).to_contain_text("저장했습니다")
-        blank=p.frame_locator("iframe").locator("#pages svg").first
-        blank.click(position={"x":140,"y":130},force=True)
-        p.keyboard.type("Galpi memo")
-        expect(blank.locator("text").filter(has_text="G").first).to_be_visible()
-        assert "Galpi" in "".join(blank.locator("text").all_text_contents())
-        expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
-        faults.add("watch_export")
-        with p.expect_download() as earlier:
-            btn(p,"한글 파일 받기").click()
-        for _ in range(100):
-            if held_download:
-                break
-            p.wait_for_timeout(20)
-        assert held_download
-        blank.click(position={"x":140,"y":130},force=True)
-        p.keyboard.press("Home")
-        p.keyboard.type("RaceMarker ")
-        held_download.pop()()
-        expect(btn(p,"한글 파일 받기")).to_be_enabled()
-        expect(p.locator(".editor-status")).to_contain_text("임시 저장됨")
-        expect(p.locator(".editor-status")).not_to_contain_text("권한")
-        with p.expect_download() as later:
-            btn(p,"한글 파일 받기").click()
-        for download, changed in ((earlier, False), (later, True)):
-            with ZipFile(download.value.path()) as z:
-                assert z.testzip() is None
-                section = z.read("Contents/section0.xml")
-                assert b"Galpi" in section and (b"RaceMarker" in section) == changed
-        expect(btn(p,"한글 파일 받기")).to_be_enabled()
-        print("PASS typing during download cleanup preserves both snapshots and draft saving",flush=True)
+        blank = check_download_edit(p, faults, held_download)
         combo = p.get_by_role("combobox", name="대화 모델")
         combo.select_option("luna")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)

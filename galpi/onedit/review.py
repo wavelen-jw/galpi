@@ -395,7 +395,7 @@ def approval(s, data):
     if len(s.operations)>=128:
         s.operations.pop(next(iter(s.operations)))
     s.operations[op]=(grant['method'],s.current)
-    s.permit=dict(grant, proof=digest(proof.encode()),until=min(grant['until'],ms()+60000))
+    s.permit=dict(grant, unusedReview=r['handle'], proof=digest(proof.encode()),until=min(grant['until'],ms()+60000))
     return {**grant['claims'],'proof':proof}
 
 def allow_target(s,data):
