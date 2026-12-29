@@ -82,12 +82,16 @@ def _layout(header, section):
         tables.insert(anchor, values, ["LEFT"] * len(widths))
         t = anchor.find(".//{*}tbl")
         t.attrib.update(dict(borderFillIDRef=grid, numberingType="TABLE", zOrder="0" if inline else "1"))
+        if not inline:
+            # TABLE keeps a question and its answer in the same row fragment.
+            # A positive vertical offset disables this rule for paragraph-anchored tables.
+            t.set("pageBreak", "TABLE")
         t.find("{*}sz").attrib.update(dict(width=str(sum(widths)), height=str(sum(heights))))
         t.find("{*}pos").attrib.update(
             dict(
                 treatAsChar=str(int(inline)),
                 horzRelTo="PARA" if inline else "COLUMN",
-                vertOffset="0" if inline else "224",
+                vertOffset="0",
             )
         )
         outer = "283" if inline else "141"
