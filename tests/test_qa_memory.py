@@ -94,7 +94,7 @@ def test_collection_browser_reserves_its_own_peak(monkeypatch, suffix):
     mode = "--collection" + suffix
     assert qa.scope_limits([*runner, mode]) == (2560, 2816)
     assert qa.scope_limits([*runner, mode, "--group"]) == (3840, 5120)
-    assert qa.scope_limits([*runner, "--coauthor"]) == (768, 1024)
+    assert qa.scope_limits([*runner, "--coauthor"]) == (1792, 2048)
     assert qa.scope_limits(["pytest", mode]) == (768, 1024)
 
 
@@ -158,3 +158,34 @@ def test_guard_stops_only_its_own_child_after_consecutive_samples(
         send.assert_called_once_with(child.pid, qa.signal.SIGTERM)
     else:
         send.assert_not_called()
+
+
+def test_idle_clean_cache_credit_keeps_all_hard_and_pressure_guards():
+    # Measurements from a real browser launch and counterexamples at each bound.
+    idle = qa.Budget(890, 0.42, 1893, 2938, 4380)
+    assert idle.cache_credit(2560) == 2048 and not idle.busy(2560)
+    assert idle.busy(3328)
+    assert not qa.Budget(512, 0, 512, 2560, 4096).busy(2560)
+    for case in (
+        qa.Budget(511, 0, 512, 2560, 8192),
+        qa.Budget(512, 0, 512, 2559, 8192),
+        qa.Budget(512, 0.5, 512, 2560, 8192),
+        qa.Budget(512, 0, 511, 2560, 8192),
+        qa.Budget(512, 0, None, 2560, 8192),
+        qa.Budget(512, 0, 512, 2560, 4095),
+    ):
+        assert case.busy(2560)
+    assert qa.Budget(1431, 19.58, 1660, 3479, 1717).stalled()
+
+
+@pytest.mark.parametrize("args", [
+    ["python", "-m", "scripts.galpi_browser_smoke"],
+    ["python", "scripts/galpi_teams_browser.py", "--personal"],
+    ["python", "-m", "scripts.galpi_teams_browser", "--coauthor"],
+    ["python", "scripts/galpi_editor_drop.py"],
+])
+def test_editor_browser_is_not_throttled_by_light_mode(monkeypatch, args):
+    monkeypatch.setenv("GALPI_QA_LIGHT", "1")
+    assert qa.scope_limits(["bash", "scripts/isolated_postgres.sh", *args]) == (1792, 2048)
+    assert qa.scope_limits([*args, "--group", "sequential"]) == (3840, 5120)
+    assert qa.scope_limits(["python", "-m", "pytest"]) == (768, 1024)
