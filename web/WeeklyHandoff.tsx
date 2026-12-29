@@ -263,7 +263,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel,items,preferredRoute,
         <button type="button" className="collection-more" onClick={()=>change(routes.length<2)}>다른 제출처에 보내기</button>
       </div>:<>
         <small>이 한글 파일만 전달합니다. 총괄자는 AI로 {label} 계획을 작성할 때 사용할 수 있습니다.</small>
-        {!!preview.issues.length?<small>보완 필요로 접수합니다.{preview.previous&&" 이전에 반영한 문서는 유지합니다."}</small>:
+        {preview.issues.length > 0?<small>보완 필요로 접수합니다.{preview.previous&&" 이전에 반영한 문서는 유지합니다."}</small>:
           preview.previous&&<small>수정 제출하면 이 파일로 바뀌며 이전 제출본도 남습니다.</small>}
         {!route&&<div className="handoff-repeat">
           <label className="plan-remember">
