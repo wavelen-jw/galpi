@@ -24,7 +24,7 @@ _EXAMPLES = {
 }
 
 
-def registration_guide(templates):
+def registration_guide(templates, *, internet=False):
     """Produce one safe, downloadable manifest and the per-form trial hints."""
     routes = []
     connectors = []
@@ -33,14 +33,22 @@ def registration_guide(templates):
         if template not in templates:
             continue
         group, address, ip = _SERVERS[server]
-        route = dict(endpoint=address, ip=ip)
-        if route not in routes:
-            routes.append(route)
         spec = templates[template]
-        connectors.append(dict(key=key, kind="mcp", template=template, read_only=True, name=spec["name"],
+        if internet:
+            address = spec["endpoint"]
+            if template == "law-cases":
+                values = dict(values, query="부당해고")
+                note = "사건명을 검색해 판결문을 조회합니다. 본문을 제공하지 않는 판례는 목록에서 제외됩니다."
+            elif template == "public-data":
+                note = "공공데이터포털의 공개 목록과 상세 설명을 확인합니다. 실제 데이터 행이나 파일은 받지 않습니다."
+        else:
+            route = dict(endpoint=address, ip=ip)
+            if route not in routes:
+                routes.append(route)
+        connectors.append(dict(key=key, kind=spec["kind"] if internet else "mcp", template=template, read_only=True, name=spec["name"],
                                endpoint=address, auth="none", audience="selected", orgs=["가상기관"], models=["luna"]))
         examples[template] = dict(group=group, note=note, values=values, read_values=read)
-    return dict(examples=examples, manifest=dict(allow_public=False, routes=routes, connectors=connectors))
+    return dict(examples=examples, manifest=dict(allow_public=internet, routes=routes, connectors=connectors))
 
 
 GUIDE_CSS = """
@@ -62,10 +70,9 @@ GUIDE_HTML = """
 <summary>등록 안내와 예시</summary>
 <p id="guideDescription"></p>
 <ol>
-<li>연결할 MCP 서버에서 아래 도구를 읽기 전용으로 제공하는지 확인하세요.
+<li id="guideNetwork">연결할 MCP 서버에서 아래 도구를 읽기 전용으로 제공하는지 확인하세요.
 내부망에서는 서버 관리자가 허용한 HTTPS 주소를 선택하세요.</li>
-<li>서버에 맞는 인증 방식을 지정하고 허용할 모델과 이용 대상을 선택한 뒤 저장하세요.
-인증값은 주소나 설명에 넣지 마세요.</li>
+<li id="guideScope"></li>
 <li>저장 후 <b>시험 예시 채우기</b>로 조건을 확인하고 <b>연결 시험</b>을 누르세요.
 결과와 출처를 확인한 뒤 <b>활성화</b>하면 허용된 회원이 사용할 수 있습니다.</li>
 </ol>
@@ -75,22 +82,36 @@ GUIDE_HTML = """
 <small id="guideNote"></small>
 </div>
 <div id="configExample"></div>
-<p>예시의 주소·IP·기관·모델·인증 방식은 설치 환경에 맞게 바꾸세요.
+<p><span id="guideSettings">예시의 주소·IP·기관·모델·인증 방식은 설치 환경에 맞게 바꾸세요.</span>
 기존 설정이 있으면 필요한 항목만 추가하고 공개 연결 정책을 유지하세요.</p>
 <button type="button" id="downloadExample" class="secondary">3대 자료원 전체 설정 예시 다운로드 (JSON)</button>
 </details>
 """
 
 GUIDE_SCRIPT = r"""
-const guide=data.guide;
+const guide=data.guide, internetGuide=data.internetGuide;
+const isPublic=(key,address)=>!!(address && internetGuide && templates[key]?.endpoint===address && !data.routes?.includes(address));
+const selectedGuide=(key,address)=>isPublic(key,address)?internetGuide:guide;
 function showGuide(key) {
-  const sample=guide?.examples[key];
+  const selected=selectedGuide(key,el('endpoint').value.trim());
+  const sample=selected?.examples[key];
   el('registrationGuide').hidden=!sample;
   if(!sample) return;
-  const manifest=guide.manifest;
+  const manifest=selected.manifest;
+  const online=manifest.allow_public;
+  const spec=online?templates[key]:(data.internalTemplates||templates)[key];
+  el('templateSummary').textContent=spec.name+' · '+spec.tools.join(' → ');
+  el('guideNetwork').textContent=online?
+    '인터넷 공개 주소가 입력됐습니다. 연결 시험과 조회 시 이 서버로 조회 조건을 보냅니다. 별도 인증은 필요 없습니다.':
+    '기관 MCP 서버가 표시된 도구를 읽기 전용으로 제공하는지 확인하세요. 내부망에서는 허용된 HTTPS 주소를 선택하세요.';
+  el('guideScope').textContent=online?
+    '읽기 전용 작업을 확인하고 허용할 모델과 이용 대상을 선택한 뒤 저장하세요.':
+    '서버에 맞는 인증 방식과 허용할 모델, 이용 대상을 지정한 뒤 저장하세요. 인증값을 주소나 설명에 넣지 마세요.';
+  el('guideSettings').textContent=online?'예시의 기관과 모델을 설치 환경에 맞게 바꾸세요.':'예시의 주소·IP·기관·모델·인증 방식을 설치 환경에 맞게 바꾸세요.';
+  el('downloadExample').textContent='3대 자료원 '+(online?'인터넷망':'내부망')+' 전체 설정 예시 다운로드 (JSON)';
   const item=manifest.connectors.find(c=>c.template===key);
   const routes=manifest.routes.filter(r=>r.endpoint===item.endpoint);
-  el('guideDescription').textContent=templates[key].description;
+  el('guideDescription').textContent=spec.description;
   el('guideNote').textContent=sample.note;
   const fields=el('guideFields');
   fields.replaceChildren();
@@ -99,22 +120,23 @@ function showGuide(key) {
     objL1:'분류 1 코드',prdSe:'주기',startPrdDe:'시작 시점',endPrdDe:'종료 시점'};
   for (const [name,value] of Object.entries({...sample.values,...sample.read_values}))
     fields.append(node('dt',labels[name]||name),node('dd',name==='prdSe' && value==='Y'?'Y (연간)':value));
-  const view=inspect('선택한 기능의 내부망 설정 예시 (JSON)',{allow_public:false,routes,connectors:[item]});
-  view.querySelector('pre').before(node('p','서버의 GALPI_CONNECTORS_FILE에 쓸 예시입니다. 실제 서버 주소와 사설 IP를 routes에 함께 지정하세요. 기관 인증서를 쓰면 ca_file도 지정하세요.'));
+  const view=inspect('선택한 기능의 '+(online?'인터넷망':'내부망')+' 설정 예시 (JSON)',{allow_public:online,routes,connectors:[item]});
+  view.querySelector('pre').before(node('p',online?'공개 인터넷 연결을 허용하는 서버에서만 사용하세요. 등록 후 기관과 모델을 확인하고 시험하세요.':'서버의 GALPI_CONNECTORS_FILE에 쓸 예시입니다. 실제 서버 주소와 사설 IP를 routes에 함께 지정하세요. 기관 인증서를 쓰면 ca_file도 지정하세요.'));
   el('configExample').replaceChildren(view);
 }
 el('downloadExample').onclick=()=>{
-  if(!guide) return;
-  const content=JSON.stringify(guide.manifest,null,2)+'\n';
+  const selected=selectedGuide(current.template,el('endpoint').value.trim());
+  if(!selected) return;
+  const content=JSON.stringify(selected.manifest,null,2)+'\n';
   const url=URL.createObjectURL(new Blob([content],{type:'application/json'}));
   const link=node('a');
   link.href=url;
-  link.download='connectors.administration.example.json';
+  link.download=selected.manifest.allow_public?'connectors.internet.example.json':'connectors.administration.example.json';
   link.click();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 el('fillExample').onclick=()=>{
-  const sample=guide?.examples[current.template];
+  const sample=selectedGuide(current.template,current.endpoint)?.examples[current.template];
   if(!sample || current.blocked || busy) return;
   const controls=el('conditions').querySelectorAll('[data-operation]');
   if([...controls].some(c=>c.value && c.value!==c.dataset.initialValue) &&

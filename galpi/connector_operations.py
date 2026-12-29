@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from . import connector_evidence, connector_kosis, connector_law
+from . import connector_datagokr, connector_evidence, connector_kosis, connector_law, connector_openlaw
 from .connector_adapter import (
     MAX_RESULTS, _number, _row, _safe_url, format_columns, numeric_body, request_bytes, tool_output,
 )
@@ -33,19 +33,30 @@ STATISTICS_KEYS = {"subject", "period", "value", "indicator", "unit", "source", 
 _TEMPLATES = {**connector_law.templates(), **connector_evidence.templates(), **connector_kosis.templates()}
 
 
+KOSIS_ENDPOINT = "https://kosismcp2026.vercel.app/api/mcp"
+
+
+_INTERNET = {
+    **{key: (connector_openlaw.ENDPOINT, spec) for key, spec in connector_openlaw.templates().items()},
+    "public-data": (connector_datagokr.ENDPOINT, connector_datagokr.template()),
+    **{key: (KOSIS_ENDPOINT, _TEMPLATES[key]) for key in ("kosis-search", "kosis-data")},
+}
+
+
 def supported_template(key):
     return isinstance(key, str) and key in _TEMPLATES
 
 
 def template_options(allow_public):
     options = {}
-    for key, spec in _TEMPLATES.items():
+    internet = _INTERNET if allow_public else {}
+    for key, internal in _TEMPLATES.items():
+        endpoint, spec = internet.get(key, ("", internal))
         operations = spec["operations"]
-        public_kosis = allow_public and key.startswith("kosis-")
         options[key] = dict(name=spec["name"], description=spec["description"],
-                            kind="mcp",
-                            endpoint="https://kosismcp2026.vercel.app/api/mcp" if public_kosis else "",
-                            tools=[op["tool"] for op in operations.values()],
+                            kind="mcp" if operations["search"]["method"] == "MCP" else "openapi",
+                            endpoint=endpoint,
+                            tools=[op.get("tool") or op["name"] for op in operations.values()],
                             guidance=key in connector_evidence.DETAILS)
     return options
 
@@ -208,10 +219,21 @@ def validate(config, raw, network):
                 or any(raw.get(k) for k in ("search_tool", "read_tool", "search_param", "read_param"))):
             raise InvalidInput("행정자료 서식과 직접 입력한 작업은 함께 사용할 수 없습니다.")
         config["template"] = key
-        config["description"] = config.get("description") or _TEMPLATES[key]["description"]
+        spec = _TEMPLATES[key]
+        # Only the exact public endpoint uses the internet adapter. A private
+        # registration retains its own MCP contract, even on mixed networks.
+        if network.allow_public and not network.internal(config["endpoint"]):
+            official, public_spec = _INTERNET[key]
+            if httpx.URL(config["endpoint"]).host.rstrip(".") == httpx.URL(official).host:
+                if config["endpoint"] != official:
+                    raise InvalidInput("공개 자료원의 기본 연결 주소를 확인하세요.")
+                if config.get("auth", "none") != "none":
+                    raise InvalidInput("이 공개 자료원은 인증 없이 이용합니다. 기관 인증값은 전송할 수 없습니다.")
+                spec = public_spec
+        config["description"] = config.get("description") or spec["description"]
         ops = {}
-        for role, operation in _TEMPLATES[key]["operations"].items():
-            op = dict(operation, endpoint=config["endpoint"])
+        for role, operation in spec["operations"].items():
+            op = {"endpoint":config["endpoint"], **operation}
             profiles[role] = op.pop("profile")
             ops[role] = op
     if (not isinstance(ops, dict) or ops.keys() - {"search","read"} or "search" not in ops
@@ -239,10 +261,18 @@ def validate(config, raw, network):
                     or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", op["tool"]) or write_operation(op["tool"])):
                 raise InvalidInput("읽기 전용 MCP 도구 이름과 서버 주소를 확인하세요.")
             out["tool"] = op["tool"]
+        elif profiles.get(role) == "datagokr-search":
+            # The portal calls its read-only list selectDataSetList. Use the
+            # exact reviewed GET here. Generic write checks stay unchanged.
+            if method != "GET" or ep != connector_datagokr.ENDPOINT:
+                raise ValueError
         elif method not in ("GET", "POST") or write_operation(url.path):
             raise InvalidInput("조회 전용 GET 또는 POST 작업을 선택하세요.")
         inputs = out["inputs"] = _inputs(op["inputs"], method, url)
-        operation_url(ep, {i["name"]:"sample" for i in inputs if i["in"]=="path"})
+        segments = {i["name"]:"sample" for i in inputs if i["in"]=="path"}
+        if profiles.get(role) == "datagokr-detail":
+            segments["resource"] = "fileData.json"
+        operation_url(ep, segments)
         if role == "read":
             if not any(i["name"] == op.get("id_input") and "structure" not in i for i in inputs):
                 raise InvalidInput("검색 결과의 식별자를 전달할 원문 입력 항목을 지정하세요.")
@@ -310,6 +340,11 @@ def values(op, raw, *, locator=None):
             connector_kosis.validate_args(result)
         except ValueError:
             raise InvalidInput("통계표·분류 코드와 조회 주기, 시작·종료 시점을 확인하세요.") from None
+    if op.get("profile", "").startswith("openlaw-"):
+        try:
+            connector_openlaw.arguments(op["profile"], result)
+        except (ValueError, TypeError, KeyError):
+            raise InvalidInput("법령 검색어와 조회할 조문 번호를 확인하세요.") from None
     if op.get("profile", "").startswith("law-") and len(result.get("query", "")) > 200:
         raise InvalidInput("법령 검색어는 200자까지 입력하세요.")
     return result
@@ -402,7 +437,14 @@ def _map(data, op, address, locator, need_id, *, selected=None):
         raw_url = get("url","url","contentUrl")
         # A citation URL is display-only. Never pass it to operation_url or
         # reuse it as a read locator, even if the official source is recognized.
-        url = connector_evidence.citation(op.get("profile"), raw_url) or _safe_url(raw_url,host) or _safe_url(locator,host)
+        profile = op.get("profile", "")
+        if profile.startswith(("openlaw-", "datagokr-")):
+            url = (connector_openlaw.citation(profile, raw_url) if profile.startswith("openlaw-")
+                   else connector_evidence.citation("data-v1", raw_url))
+            if not url:
+                raise ValueError("remote_format")
+        else:
+            url = connector_evidence.citation(profile, raw_url) or _safe_url(raw_url,host) or _safe_url(locator,host)
         body = _body(data,record,op,get("body","body","content","text",default=record))
         if not body.strip():
             raise ValueError("mapping")
@@ -477,8 +519,15 @@ class Original:
 def response(op, args, headers, transport, *, parse_float=None, document_list=False):
     """Run one approved operation. Statistics retain decimal literals before mapping."""
     address = httpx.URL(op["endpoint"])
+    profile = op.get("profile", "")
+    if profile.startswith("datagokr-"):
+        result, address = connector_datagokr.response(op, args, headers, transport)
+        return _scrub(result, headers), address
     if op["method"] == "MCP":
-        data = tool_output(op["endpoint"],op["tool"],args,headers,transport,
+        arguments = args
+        if profile.startswith("openlaw-"):
+            arguments = connector_openlaw.arguments(profile,args)
+        data = tool_output(op["endpoint"],op["tool"],arguments,headers,transport,
                            parse_float=parse_float, document_list=document_list)
     else:
         def group(place):
@@ -515,8 +564,10 @@ def response(op, args, headers, transport, *, parse_float=None, document_list=Fa
         else:
             data = json.loads(raw,parse_float=parse_float)
     data = _scrub(data, headers)
-    if profile := op.get("profile"):
-        if profile.startswith("law-"):
+    if profile:
+        if profile.startswith("openlaw-"):
+            data = connector_openlaw.normalize(profile, data, args)
+        elif profile.startswith("law-"):
             data = connector_law.normalize(profile, data, args)
         elif profile.startswith("kosis-"):
             data = connector_kosis.normalize(profile, data, args, aggregate=parse_float is not None)

@@ -1,0 +1,102 @@
+{
+  "allow_public": true,
+  "routes": [],
+  "connectors": [
+    {
+      "key": "law",
+      "kind": "mcp",
+      "template": "law",
+      "read_only": true,
+      "name": "국가법령정보 · 법령",
+      "endpoint": "https://www.law.go.kr/lawmcp",
+      "auth": "none",
+      "audience": "selected",
+      "orgs": [
+        "가상기관"
+      ],
+      "models": [
+        "luna"
+      ]
+    },
+    {
+      "key": "cases",
+      "kind": "mcp",
+      "template": "law-cases",
+      "read_only": true,
+      "name": "국가법령정보 · 판례",
+      "endpoint": "https://www.law.go.kr/lawmcp",
+      "auth": "none",
+      "audience": "selected",
+      "orgs": [
+        "가상기관"
+      ],
+      "models": [
+        "luna"
+      ]
+    },
+    {
+      "key": "interpretations",
+      "kind": "mcp",
+      "template": "law-interpretations",
+      "read_only": true,
+      "name": "국가법령정보 · 법령해석례",
+      "endpoint": "https://www.law.go.kr/lawmcp",
+      "auth": "none",
+      "audience": "selected",
+      "orgs": [
+        "가상기관"
+      ],
+      "models": [
+        "luna"
+      ]
+    },
+    {
+      "key": "data",
+      "kind": "openapi",
+      "template": "public-data",
+      "read_only": true,
+      "name": "공공데이터",
+      "endpoint": "https://www.data.go.kr/tcs/dss/selectDataSetList.do",
+      "auth": "none",
+      "audience": "selected",
+      "orgs": [
+        "가상기관"
+      ],
+      "models": [
+        "luna"
+      ]
+    },
+    {
+      "key": "kosis-search",
+      "kind": "mcp",
+      "template": "kosis-search",
+      "read_only": true,
+      "name": "국가통계 · 통계표 찾기",
+      "endpoint": "https://kosismcp2026.vercel.app/api/mcp",
+      "auth": "none",
+      "audience": "selected",
+      "orgs": [
+        "가상기관"
+      ],
+      "models": [
+        "luna"
+      ]
+    },
+    {
+      "key": "kosis-data",
+      "kind": "mcp",
+      "template": "kosis-data",
+      "read_only": true,
+      "name": "국가통계 · 통계값 조회",
+      "endpoint": "https://kosismcp2026.vercel.app/api/mcp",
+      "auth": "none",
+      "audience": "selected",
+      "orgs": [
+        "가상기관"
+      ],
+      "models": [
+        "luna"
+      ]
+    }
+  ]
+}

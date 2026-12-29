@@ -6,7 +6,7 @@ import json
 
 from .connector_editor import EDITOR_CSS, EDITOR_HTML, EDITOR_SCRIPT
 from .connector_guide import GUIDE_CSS, GUIDE_HTML, GUIDE_SCRIPT, registration_guide
-from .connector_operations import STATISTICS_KEYS
+from .connector_operations import STATISTICS_KEYS, template_options
 from .market_dashboard import MARKET_CSS, market_panel, MARKET_SCRIPT
 from .ops_log import STYLE
 from .plugin_dashboard import WEB_CSS, WEB_PANEL, WEB_SCRIPT
@@ -96,6 +96,10 @@ function status(item) {
   if (item.enabled) return node('span', '활성', 'badge ok');
   return node('span', item.tested ? '중지' : '시험 대기', 'badge');
 }
+function connectionType(item) {
+  if (item.template==='public-data' && item.kind==='openapi') return '공개 목록 · HTTPS';
+  return labels[item.kind];
+}
 function features(item) {
   const read=item.operations ? item.operations.read :
     (item.kind!=='mcp' || item.read_tool) && (item.kind!=='get' || item.read_param);
@@ -113,7 +117,7 @@ function list() {
     const row = node('div','','line split');
     row.append(node('b',item.name), status(item));
     if(item.expiringLogins)row.append(node('small','개인 연결 만료 예정 '+item.expiringLogins+'건'));
-    button.append(row, node('small',labels[item.kind]+' · '+features(item)+(item.managed?' · 서버 설정':'')));
+    button.append(row, node('small',connectionType(item)+' · '+features(item)+(item.managed?' · 서버 설정':'')));
     if (item.id === current?.id) button.setAttribute('aria-current','true');
     button.onclick = () => change(() => show(item));
     target.append(button);
@@ -157,7 +161,7 @@ function show(item, trial={}) {
   function line(title, value) {
     if (value) summary.append(node('dt',title), node('dd',value));
   }
-  line('연결 방식', labels[item.kind]);
+  line('연결 방식', connectionType(item));
   line('행정자료 서식', templates[item.template]?.name);
   line('제공 기능', features(item));
   if(item.expiringLogins)line('개인 연결 만료 예정','15분 이내 '+item.expiringLogins+'건 · 사용자에게 재인증이 필요할 수 있습니다.');
@@ -273,7 +277,6 @@ function edit(item=null, kind='', template='') {
   el('heading').textContent = item ? '커넥터 수정' : '새 커넥터 등록';
   el('cancel').hidden = !item && !data.items.length;
   el('presets').hidden = Boolean(item || source.template);
-  showGuide(source.template);
   el('templateBox').hidden=!!item || !Object.keys(templates).length;
   el('template').value=current.template||'';
   el('typeText').textContent = item ? labels[item.kind] : '';
@@ -295,10 +298,7 @@ function edit(item=null, kind='', template='') {
   el('templateReview').hidden=!source.template;
   el('templateConsent').required=!!source.template;
   el('templateConsent').checked=!!source.template && !!source.read_only;
-  if(source.template){
-    const spec=templates[source.template];
-    el('templateSummary').textContent=spec.name+' · '+spec.tools.join(' → ');
-  }
+  updateTemplate();
   el('methodHint').hidden=!!source.template;
   el('methodHint').textContent = source.template ? '' : {
     openapi:'명세 파일 또는 주소를 불러오고 검색·원문 조회에 사용할 작업을 고르세요.',
@@ -328,6 +328,7 @@ function config() {
   c.orgs = c.audience === 'all' ? [] : checked('orgs');
   if(current.template){
     c.template=current.template;
+    c.kind=isPublic(c.template,c.endpoint)?templates[c.template].kind:'mcp';
     c.read_only=el('templateConsent').checked;
   } else collectOperations(c);
   return c;
@@ -472,10 +473,37 @@ for (const address of routes) {
   el('route').append(new Option(address, address));
   el('routeHints').append(new Option(address, address));
 }
+function updateTemplate() {
+  const address=el('endpoint').value.trim(), key=current.template;
+  const online=isPublic(key,address);
+  el('restorePublic').hidden=!key || !internetGuide || online || data.routes?.includes(templates[key].endpoint);
+  el('auth').disabled=online;
+  el('addressHint').textContent=online?'공개 주소는 인증 없이 연결합니다. 기관 MCP를 사용하려면 주소를 바꾸세요.':
+    'HTTPS 주소를 사용하세요. 인증정보는 주소에 넣지 말고 아래 인증 항목에 입력하세요.';
+  if (online) {
+    el('auth').value='none';
+    el('personal').checked=false;
+    el('secret').value='';
+  }
+  if(key) {
+    const spec=(online?templates:data.internalTemplates||templates)[key];
+    if (el('description').value===templates[key].description ||
+        el('description').value===data.internalTemplates?.[key]?.description)
+      el('description').value=spec.description;
+    el('typeText').textContent=online?(spec.kind==='mcp'?'인터넷 · MCP':'인터넷 · 공개 목록'):'기관 MCP';
+  }
+  showGuide(key);
+}
+el('restorePublic').onclick=()=>{
+  el('endpoint').value=templates[current.template].endpoint;
+  el('endpoint').dispatchEvent(new Event('input',{bubbles:true}));
+  dirty=true;
+};
 function sourceChanged() {
   el('secret').value='';
   el('readOnly').checked=false;
   el('templateConsent').checked=false;
+  updateTemplate();
   if (current.kind==='openapi' && catalog.length) {
     selectOperations([]);
     notice('명세가 바뀌어 작업 선택과 인증값을 초기화했습니다. 명세를 다시 불러오세요.');
@@ -637,6 +665,9 @@ def dashboard(uid: str, data: dict) -> str:
         state["templates"] = {name: {k: spec[k] for k in ("kind", "name", "description", "endpoint", "tools", "guidance")}
                               for name, spec in data["templates"].items()}
         state["guide"] = registration_guide(state["templates"])
+        if data.get("allow_public"):
+            state["internalTemplates"] = template_options(False)
+            state["internetGuide"] = registration_guide(state["templates"], internet=True)
     if data.get("oauthProfiles"):
         state["oauthProfiles"] = data["oauthProfiles"]
     if data.get("marketOnly"):
@@ -711,7 +742,8 @@ def dashboard(uid: str, data: dict) -> str:
 <button type="button" class="secondary" id="clearSpec" hidden>파일 해제</button></div></div>
 <datalist id="routeHints"></datalist>
 <label class="span"><span id="endpointLabel">연결 주소</span><input id="endpoint" type="url" required pattern="https://.+" maxlength="2048" placeholder="https://">
-<small>HTTPS 주소를 사용하세요. 인증정보는 주소에 넣지 말고 아래 인증 항목에 입력하세요.</small></label>
+<small id="addressHint"></small></label>
+<button type="button" id="restorePublic" hidden class="secondary">인터넷 공개 주소로 복원</button>
 <div class="span fields" id="tools">
 <label>검색 도구<input id="search_tool" maxlength="80"></label><label>원문 조회 도구 (선택)<input id="read_tool" maxlength="80"></label>
 </div>
