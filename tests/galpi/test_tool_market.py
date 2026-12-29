@@ -682,3 +682,35 @@ def test_older_pins_resolve_without_bypassing_current_registration(four):
     market(a, "skillRegistration", report, enabled=False)
     with a.web.db() as db, pytest.raises(HTTPException):
         personal.check(db, member(a), starters.resolve(db, pin(item)), "manual")
+
+
+def test_only_installed_unchanged_spoken_v6_follows_service_upgrade(four):
+    from galpi.writing import starters, preferences
+    from galpi.backend.store import dump
+    from tests.galpi.test_personal_skills import member
+    a,b = four[:2]
+    cards = publications(a)
+    key = cards["말씀자료"]["id"]
+    current = cards["말씀자료"]["version"]
+    old = starters._SPOKEN_V6
+    with a.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        previous = starters._value(db, starters.MIGRATION)
+        previous["speaking-notes"]["sha256"] = old
+        db.execute("UPDATE settings SET value=? WHERE name=?", (dump(previous), starters.MIGRATION))
+        db.execute("DELETE FROM settings WHERE name=?", (starters._SPOKEN_UPGRADE,))
+        db.execute("UPDATE settings SET value=? WHERE name=?", (dump({key:old}), starters.SELECTION))
+        db.execute("UPDATE galpi_writing_skills SET pin=?,prompt='old' WHERE id=?", (old,key))
+        db.execute("UPDATE galpi_market SET version=? WHERE source=?", (old,key))
+        db.execute("UPDATE galpi_market_skills SET version=?,prompt='old' WHERE skill=?", (old,key))
+        db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=?", (old,key))
+        preferences.automatic(db,member(a),key,False)
+        preferences.register(db,member(b),key,False,shared_pin=old)
+        starters.ensure(db,member(a))
+        starters.ensure(db,member(b))
+        assert starters._value(db, starters.SELECTION)=={key:current}
+    upgraded = publications(a)
+    assert upgraded["말씀자료"]["version"]==current and upgraded["말씀자료"]["installed"]
+    assert not upgraded["말씀자료"]["automatic"] and not publications(b)["말씀자료"]["installed"]
+    assert "실제로 읽을 말만" in act(a, "get", key=key).json()["prompt"]
+    assert all(upgraded[t]["version"]==cards[t]["version"] for t in ("보도자료","보고서"))

@@ -738,5 +738,5 @@ def bind(db, owner, spec, query, selection, *, original="", matches=None, includ
     proof = dict(kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
                  selection=selection, deliveredSha256=digest(guide.encode()))
     if style:
-        proof.update(style=style, singlePass=style=="press")
+        proof.update(style=style, singlePass=style in ("press", "spoken"))
     return guide, proof

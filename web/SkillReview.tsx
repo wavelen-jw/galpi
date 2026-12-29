@@ -66,7 +66,7 @@ export function SkillReview({auth,draft,fields,original,available,baseline,chang
         change({rules:rules.map((v,n)=>i===n?next:v),sources:extra?{...sources,...extra}:sources})}/>}
     </div>;})}
     <div className="studio-line">
-      {fields.documentStyle!=="public-report"&&fields.documentStyle!=="spoken"&&<button className="secondary" type="button" onClick={()=>change({rules:[...rules,rule()]})}>지침 추가</button>}
+      {fields.documentStyle!=="public-report"&&<button className="secondary" type="button" onClick={()=>change({rules:[...rules,rule()]})}>지침 추가</button>}
       <small>{fields.prompt.length>4000?"본문을 줄여 주세요. ":""}{fields.prompt.length.toLocaleString()} / 4,000</small>
     </div>
     {original && <div className="studio-changes">

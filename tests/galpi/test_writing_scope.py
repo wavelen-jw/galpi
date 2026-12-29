@@ -42,7 +42,7 @@ def test_partial_guidance_and_same_turn_upgrade(key):
     assert whole["guidance"] == obj.plans[key].writing and guide.startswith(obj.methods[key]["shared"])
     assert obj.plans[key].method == obj.methods[key]["principles"]
     assert obj.methods[key]["method"] in whole["guidance"]
-    assert (obj.plans[key].method in whole["guidance"]) == (key == "press-release")
+    assert (obj.plans[key].method in whole["guidance"]) == (key in ("press-release", "speaking-notes"))
     obj.plans[key].record(proof)
     obj.observe([dict(type="function_call_output", output=dump(whole))])
     assert obj.delivered == {key: dict(proof, delivery="document")}
@@ -146,10 +146,10 @@ def test_full_document_can_switch_method(luna):
 def test_short_new_speech_gets_its_own_guide_and_revision_stays_local():
     method = lookup()
     offer = method.offer(None, {}, None)
-    assert '개회사' in offer['description']
+    assert '청중 앞에서 바로 읽을 원고' in offer['description']
     assert "새 원고" in offer['parameters']['properties']['scope']['description']
     draft = method.read(dict(method='speaking-notes', scope='document'))
-    assert "말씀자료" in draft["guidance"] and draft["guidance"] != REVISION
+    assert "실제로 읽을 말만" in draft["guidance"] and "행사의 취지" in draft["guidance"]
     method.observe([dict(type="function_call_output", output=dump(draft))])
     assert method.delivered['speaking-notes'].get('delivery') != 'revision'
     assert lookup().read(dict(method='speaking-notes', scope='revision'))["guidance"] == REVISION
@@ -241,8 +241,8 @@ def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
     assert item["method"] not in str(menu) and item["method"] not in author.method
     assert author.method == writing.POLICY_SHAPE == obj.plans[item["key"]].method
     for key, other in obj.methods.items():
-        if key not in (item["key"], "press-release"):
-            assert other["shared"] == SHARED
+        if key != item["key"]:
+            assert other["singlePass"] and other["shared"] != SHARED
 
 
 def test_old_planning_report_is_recognized_only_as_admitted_history():

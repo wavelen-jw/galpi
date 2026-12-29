@@ -13,13 +13,13 @@ FINISH = _policy["2차 편집"]
 PAGE = _policy["한 쪽 분량"]
 PRESS_CONTENT = _press["기본 원칙"]
 PRESS = "## 출력 서식\n\n" + _press["출력 서식"]
-SHARED = _spoken["기본 원칙"]
+SHARED = "목적과 독자에 맞춰 핵심 쟁점과 판단 근거를 분명히 하고 실행할 방안을 구체화한다. " + SOURCE_RULES
 SPOKEN = _spoken["출력 서식"]
 REPORT = SHARED + "\n" + REPORT_SHAPE
 
 
 def author_guide(item):
-    if item.get("key") == "press-release":
+    if item.get("singlePass"):
         return item["shared"] + "\n\n" + item["method"]
     return "\n".join(part for part in (item.get("shared", SHARED), item["title"], item.get("inputs"), item.get("method")) if part)
 

@@ -100,7 +100,7 @@ class Plan:
 
     @property
     def writing(self):
-        return self.content + "\n" + self.method if self.single_pass else self.content
+        return self.content + "\n" + self.method if self.single_pass and self.method else self.content
 
     def serialize(self):
         if self.single_pass:
@@ -199,17 +199,21 @@ def from_prompt(prompt, style):
     """Parse only the author's saved text, never the content of connected sources."""
     from fastapi import HTTPException
     from .definition import STEPS
-    if style == "press":
+    if style in ("press", "spoken"):
+        if style == "spoken" and prompt.startswith("## 1차 집필\n"):
+            # Existing copies keep their writing and delivery rules, without the old editor.
+            parts = re.split(r"^## (1차 집필|2차 편집|출력 서식)[ \t]*$", prompt, flags=re.M)
+            if tuple(parts[1::2]) == STEPS[:3]:
+                prompt = parts[2].strip() + "\n## 출력 서식\n" + parts[6].strip()
         content, sep, layout = prompt.partition("\n## 출력 서식")
-        return Plan("press-release", content, sep.lstrip("\n")+layout, compression="", single_pass=True) if sep else None
-    if style not in ("public-report", "spoken"):
+        if not sep and style == "press":
+            return None
+        key = "press-release" if style == "press" else "speaking-notes"
+        return Plan(key, content, sep.lstrip("\n")+layout, compression="", single_pass=True)
+    if style != "public-report":
         return None
     fields = re.split(r"^## (1차 집필|2차 편집|출력 서식|한 쪽 분량)[ \t]*$", prompt, flags=re.M)
-    expected = STEPS[:3] if style == "spoken" else STEPS
-    if fields[0].strip() or tuple(fields[1::2]) != expected or not all(x.strip() for x in fields[2::2]):
+    if fields[0].strip() or tuple(fields[1::2]) != STEPS or not all(x.strip() for x in fields[2::2]):
         raise HTTPException(422, "editor_writing_selection")
-    if style == "spoken":
-        content, finish, method = (v.strip() for v in fields[2::2])
-        return Plan("speaking-notes", content, method, finish, "")
     content, finish, method, page = (v.strip() for v in fields[2::2])
     return Plan("policy-report", content, method, finish, page)

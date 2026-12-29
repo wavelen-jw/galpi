@@ -60,7 +60,7 @@ def catalog(*, operations_only=False):
                             method="## 작성 방법\n\n"+parts["작성 방법"], shared=parts["기본 원칙"],
                             principles="## 출력 서식\n\n"+parts["출력 서식"] if meta["steps"]=="1" else parts["출력 서식"],
                             methodSha256=expected, version=int(meta["version"]), singlePass=meta["steps"]=="1")
-                if style in ("public-report","press"):
+                if style == "public-report" or item["singlePass"]:
                     item["starterPrompt"] = plan(item, "", system_draft=True).serialize()
                     item["starterDescription"] = meta["purpose"]
                 item["sha256"] = digest(_guide(item).encode())

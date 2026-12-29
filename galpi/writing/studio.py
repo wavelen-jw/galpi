@@ -167,7 +167,7 @@ def bind(db, owner, spec, params, store, destination, workspace):
         from .stages import from_prompt
         plan = from_prompt(request.prompt, request.documentStyle)
         if request.documentStyle:
-            receipt.update(style=request.documentStyle, singlePass=request.documentStyle=="press")
+            receipt.update(style=request.documentStyle, singlePass=request.documentStyle in ("press", "spoken"))
         if plan:
             context["_skillPlan"] = plan
         if request.connection:

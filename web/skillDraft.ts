@@ -13,13 +13,17 @@ export const rule=(text=""):Rule=>({text,refs:[]});
 
 export const sections=(text:string)=>text.split(/\n(?=## )/).map(t=>rule(t));
 
-export function validReport(text:string,spoken=false){
+export function validReport(text:string){
   const parts=text.split(/^## (1차 집필|2차 편집|출력 서식|한 쪽 분량)[ \t]*$/m);
-  return parts.length===(spoken?7:9)&&!parts[0].trim()&&["1차 집필","2차 편집","출력 서식","한 쪽 분량"].slice(0,spoken?3:4)
+  return parts.length===9&&!parts[0].trim()&&["1차 집필","2차 편집","출력 서식","한 쪽 분량"]
     .every((name,i)=>parts[2*i+1]===name&&parts[2*i+2].trim());
 }
 
 export function initial(item?:Skill):Draft {
+  if(item?.documentStyle==="spoken" && item.prompt.startsWith("## 1차 집필\n")){
+    const prompt=item.prompt.replace(/^## 1차 집필\n/,"").replace(/^## 2차 편집\s[\s\S]*?(?=^## 출력 서식$)/m,"");
+    return {title:item.title,description:item.description,rules:sections(prompt),sources:{}};
+  }
   if(item?.documentStyle==="public-report" || item?.documentStyle==="press" || item?.documentStyle==="spoken")
     return {title:item.title,description:item.description,rules:sections(item.prompt),sources:{}};
   const rules=(item?.prompt??"").split("\n").map(t=>t.startsWith("- ")?{...rule(t.slice(2)),bullet:true}:rule(t));

@@ -20,6 +20,50 @@ def _claim(db, key):
                       (key,)).fetchone()
 
 
+def _edition(item, config):
+    key = "personal-" + digest(("migration:" + item["key"]).encode())[:16]
+    prompt = stages.plan(item, "", system_draft=True, config=config).serialize().strip()
+    meta = dict(documentStyle=item["style"], tags=item["aliases"], outputType=item["title"])
+    description = config.get("purpose_" + item["key"], item["description"])
+    pin = digest(dump([key, item["title"], description, prompt, meta]).encode())
+    return key, prompt, meta, description, pin
+
+
+# Only the unmodified public edition imported by 89ddc96. Do not overwrite
+# edited guides, withdrawn publications, private copies or different pins.
+_SPOKEN_V6 = "c673e8696730eac1aa5f246c25f72c6472fa8fa3eee725561f942a8b9fe7cd32"
+_SPOKEN_UPGRADE = "galpi.skills.spoken.v7"
+
+
+def _upgrade_spoken(db):
+    mapping = _value(db, MIGRATION)
+    prev = mapping.get("speaking-notes", {})
+    if prev.get("sha256") != _SPOKEN_V6:
+        return
+    item = next(i for i in directory.entries() if i["key"] == "speaking-notes")
+    key, prompt, meta, description, pin = _edition(item, {})
+    if key != prev["key"] or not db.execute("""SELECT 1 FROM galpi_market m
+        JOIN galpi_writing_skills w ON w.id=m.source AND w.pin=m.version
+        WHERE m.kind='skill' AND m.source=? AND m.version=? AND m.owner=? AND w.owner=?
+        AND m.status='public' AND m.scope='all' AND cardinality(m.assets)=0 AND m.skill_review IS NULL
+        FOR UPDATE OF m,w""", (key, _SPOKEN_V6, PUBLISHER, "@account-"+PUBLISHER)).fetchone():
+        return
+    db.execute("""UPDATE galpi_writing_skills SET description=?,prompt=?,pin=?,cost=?,updated=? WHERE id=?""",
+               (description, prompt, pin, personal.guide_cost(prompt, False), now(), key))
+    db.execute("UPDATE settings SET value=? WHERE name=?", (dump(meta), "galpi.skill.market."+key))
+    market_editions.capture(db, PUBLISHER, key, pin, [])
+    db.execute("""UPDATE galpi_market SET version=?,tags=?,revision=revision+1
+        WHERE kind='skill' AND source=?""", (pin, item["aliases"], key))
+    db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=? AND pin=?", (pin, key, _SPOKEN_V6))
+    prev["sha256"] = pin
+    db.execute("UPDATE settings SET value=? WHERE name=?", (dump(mapping), MIGRATION))
+    picks = _value(db, SELECTION)
+    if picks.get(key) == _SPOKEN_V6:
+        db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
+                   (dump({**picks, key: pin}), SELECTION, dump(picks)))
+    market_editions.prune(db, key)
+
+
 def _publish(db):
     config = _value(db, "galpi.instructions.v1").get("overrides", {})
     db.execute("""INSERT INTO galpi_accounts(email,workspace,display_name,verifier,created,signup_browser,first_login)
@@ -29,12 +73,7 @@ def _publish(db):
         if item.get("operation"):
             continue
         old = item["key"]
-        key = "personal-" + digest(("migration:" + old).encode())[:16]
-        plan = stages.plan(item, "", system_draft=True, config=config)
-        prompt = plan.serialize().strip()
-        meta = dict(documentStyle=item["style"], tags=item["aliases"], outputType=item["title"])
-        description = config.get("purpose_" + old, item["description"])
-        pin = digest(dump([key, item["title"], description, prompt, meta]).encode())
+        key, prompt, meta, description, pin = _edition(item, config)
         db.execute("""INSERT INTO galpi_writing_skills(id,owner,title,description,prompt,audience,team,pin,cost,updated)
             VALUES(?,?,?,?,?,'private','',?,?,?)""", (key, "@account-"+PUBLISHER, item["title"], description,
             prompt, pin, personal.guide_cost(prompt, False), now()))
@@ -64,7 +103,8 @@ def eligible(db):
 
 
 def ensure(db, home):
-    if not market_editions.ready(db) or db.execute("SELECT 1 FROM settings WHERE name=?", (SEEN+home,)).fetchone():
+    if not market_editions.ready(db) or db.execute(
+            "SELECT 1 FROM settings WHERE name IN (?,?) HAVING count(*)=2", (SEEN+home, _SPOKEN_UPGRADE)).fetchone():
         return
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
@@ -87,6 +127,8 @@ def ensure(db, home):
             db.execute("DELETE FROM galpi_market_pins WHERE kind='skill' AND source=?", (old,))
         db.execute("""INSERT INTO settings(name,value) SELECT ?||id,'1' FROM users
             WHERE id LIKE '@account-%' ON CONFLICT DO NOTHING""", (SEEN,))
+    if _claim(db, _SPOKEN_UPGRADE):
+        _upgrade_spoken(db)
     if _claim(db, SEEN+home):
         picks = _value(db, SELECTION)
         for key, (pin, _, _) in eligible(db).items():

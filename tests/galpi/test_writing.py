@@ -32,8 +32,9 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 22, "press-release": 10}.get(item["key"], 6)
-        assert item["shared"] in guide and "결정 상태" in item["shared"]
+        assert item["version"] == receipt["version"] == {"policy-report": 22, "press-release": 10, "speaking-notes": 7}[item["key"]]
+        assert item["shared"] in guide
+        assert ("확정된 일과 검토 중인 일" if item["style"]=="spoken" else "결정 상태") in guide
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
         assert (report_shape(item) in item["principles"]) == (item["style"] == "public-report")
         assert writing.builtin(item,"auto")[0] == guide
@@ -227,7 +228,7 @@ def test_studio_starters_match_reviewed_editions():
     from fastapi import HTTPException
     from galpi.writing import stages
     starters = [m for m in writing.catalog() if m.get("starterPrompt")]
-    assert {m["style"] for m in starters} == {"public-report", "press"}
+    assert {m["style"] for m in starters} == {"public-report", "press", "spoken"}
     for item in starters:
         prompt = item["starterPrompt"]
         saved = stages.from_prompt(prompt, item["style"])

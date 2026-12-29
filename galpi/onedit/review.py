@@ -24,7 +24,7 @@ def _suggestion(value):
     return name
 
 
-def answer(store, db, s, tid, *, for_edit=False):
+def answer(store, db, s, tid, *, for_edit=False, reading=False):
     row = db.execute("SELECT head FROM active_chats WHERE id=? AND owner=?", (s.chat,s.owner)).fetchone()
     check(row and tid, 'editor_no_answer',404)
     turn = next((t for t in store.history(db,s.owner,row[0]) if t['id']==tid),None)
@@ -36,6 +36,13 @@ def answer(store, db, s, tid, *, for_edit=False):
     if turn["epoch"] == -2:
         from ..file_access import editor_allowed
         check(editor_allowed(db,s.owner,tid), "editor_reference_changed")
+    if reading:
+        receipts = json.loads(turn["receipts"] or "[]")
+        methods = [r["writingSkill"] for r in receipts if r.get("writingSkill")]
+        check(len(methods) == 1 and methods[0].get("style") == "spoken"
+              and methods[0].get("delivery") not in ("multiple", "revision")
+              and not any(r.get("writingSkills") or r.get("writingUnavailable") for r in receipts),
+              "editor_writing_selection", 422)
     if for_edit:
         check(not any(r.get('documentMode') == 'ask' and not r.get('memoReview')
                       for r in json.loads(turn['receipts'] or '[]')), 'editor_selection', 409)
@@ -111,6 +118,17 @@ def plan(store, db, s, data, plugins=None):
         if not title:
             chat=db.execute("SELECT title FROM active_chats WHERE id=? AND owner=?",(s.chat,s.owner)).fetchone()
             title=(_suggestion(chat[0]) if chat and chat[0] and chat[0]!="새 대화" else "") or "새 문서"
+    elif data.get("reading") is True:
+        from .reading import build
+        exact(data, "sessionId binding kind reading turn hash title")
+        check(type(data["title"]) is str and len(data["title"]) <= 128, "editor_filename", 422)
+        title = _suggestion(data["title"]) or "말씀자료"
+        p.update(reading=True, turn=ident(data["turn"]), hash=sha(data["hash"]))
+        raw = build(store, db, s, p)
+        out["file"] = p["file"] = dict(format="hwpx", scope="edit", sha256=digest(raw),
+                                         byteLength=len(raw), destination=dest)
+        out["reading"] = True
+        out["expiresAt"] = p["expiresAt"] = ms()+180_000
     else:
         row=record(db,s.owner,ident(data['source']))
         ext=Path(row['name']).suffix.lower().lstrip('.')
@@ -176,6 +194,8 @@ def plan(store, db, s, data, plugins=None):
         if db.execute("SELECT 1 FROM sources WHERE owner=? AND name=?",(s.owner,name)).fetchone():
             name=f"{title} - {op[2:9]}.hwpx"
         p['name']=name
+    if p.get("reading"):
+        p["file"]["fileName"] = p["name"]
     out['name']=p['name']
     s.clear_form()
     s.draft=p
@@ -365,7 +385,9 @@ def review(store, db, s, data):
                 templates.validate(db,s,d)
                 if d["turn"]:
                     check(digest(answer(store,db,s,d["turn"]).encode())==d["hash"],"editor_changed",409)
-            if d.get("head"):
+            if d.get("reading"):
+                check(digest(answer(store,db,s,d["turn"],reading=True).encode())==d["hash"],"editor_changed",409)
+            elif d.get("head"):
                 from . import checkpoints
                 checkpoints.restore_check(db,s,d)
             else:

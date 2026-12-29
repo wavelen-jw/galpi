@@ -42,7 +42,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
   const [trialModel,chooseTrial]=useState(()=>models.find(m=>m.id==="luna")?.id??model);
   const starters=catalog.filter(s=>(s.added||s.owned)&&s.documentStyle&&!s.attached&&!s.connection);
-  const emptyStages=(spoken:boolean)=>sections("## 1차 집필\n\n## 2차 편집\n\n## 출력 서식\n"+(spoken?"":"\n## 한 쪽 분량\n"));
+  const emptyStages=()=>sections("## 1차 집필\n\n## 2차 편집\n\n## 출력 서식\n\n## 한 쪽 분량\n");
   const [request,describe]=useState("");
   const [turns,select]=useState<SelectedTurn[]>([]);
   const [skills,include]=useState<SkillPin[]>(original?[pin(original)]:[]);
@@ -85,8 +85,8 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const initialPrompt=original?.prompt??"";
   const fields={...market,title:draft.title,description:draft.description,
     prompt:draft.rules.map(ruleText).join("\n").trim()};
-  const staged=market.documentStyle==="public-report"||market.documentStyle==="spoken";
-  const invalidReport=staged&&!validReport(fields.prompt,market.documentStyle==="spoken");
+  const staged=market.documentStyle==="public-report";
+  const invalidReport=staged&&!validReport(fields.prompt);
   const retained=original?.attachments??[];
   const additions=materials.filter(m=>!retained.some(a=>a.original===m.source));
   const linked=[...retained,...additions.filter(m=>m.linked)];
@@ -126,7 +126,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
       const next=parseDraft(result.turn.answer,sources,original);
       if(staged){
         const start=draft.rules.findIndex(r=>r.text.startsWith("## 2차 편집\n"));
-        const rest=start>=0?draft.rules.slice(start):emptyStages(market.documentStyle==="spoken").slice(1);
+        const rest=start>=0?draft.rules.slice(start):emptyStages().slice(1);
         next.rules=[{text:"## 1차 집필",refs:[]},...next.rules,...rest];
       }
       edit(next);
@@ -293,20 +293,20 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
               setExpand(false);
               setMarket(metadata(skill));changed();
             })}><b>{s.title} 지침으로 시작</b>
-              <small>{s.documentStyle==="press"?"선택 모델로 한 번에 집필":"집필 후 Gemma 4 편집"}</small>
+              <small>{s.documentStyle==="public-report"?"집필 후 Gemma 4 편집":"선택 모델로 한 번에 집필"}</small>
             </button>)}
           </div>}
           <label>한/글 서식
             <select aria-label="한/글 서식" value={market.documentStyle??""} onChange={e=>{
               const style=e.target.value;
-              const two=style==="spoken"||style==="public-report";
+              const two=style==="public-report";
               let text=fields.prompt;
               if(staged){
                 if(!confirm("1차 집필 지침만 남기고 편집과 서식 지침을 뺄까요?"))return;
                 text=text.replace(/^## 1차 집필\n?/,"").split("\n## 2차 편집")[0].trim();
               }
-              if(two||staged) edit({...draft,rules:two?[{text:"## 1차 집필\n"+text,refs:[]},...emptyStages(style==="spoken").slice(1)]:sections(text)});
-              setMarket({...market,documentStyle:style==="press"||two?style:undefined});changed();
+              if(two||staged) edit({...draft,rules:two?[{text:"## 1차 집필\n"+text,refs:[]},...emptyStages().slice(1)]:sections(text)});
+              setMarket({...market,documentStyle:style==="press"||style==="spoken"||two?style:undefined});changed();
             }}>
               <option value="">일반 문서</option><option value="press">보도자료</option>
               <option value="public-report">보고서</option><option value="spoken">말씀자료</option>
@@ -314,11 +314,12 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
           </label>
           {market.documentStyle && <div className="studio-flow">
             <b>{staged?"선택 모델로 집필 → Gemma 4로 편집":"선택 모델로 한 번에 집필"}</b>
+            {market.documentStyle==="spoken"&&<small>낭독할 원고를 작성하고 온편집에서 본문을 18pt로 엽니다.</small>}
             {market.documentStyle==="public-report"&&<small>한 쪽 분량 지침은 한 쪽을 요청할 때만 적용합니다. 부분 수정은 지정한 범위만 고칩니다.</small>}
           </div>}
           <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
             change={patch=>{edit({...draft,...patch});changed();}}/>
-          {invalidReport&&<small role="alert">{market.documentStyle==="spoken"?"말씀자료의 1차 집필, 2차 편집, 출력 서식을 모두 입력하세요.":"보고서의 1차 집필, 2차 편집, 출력 서식, 한 쪽 분량을 모두 입력하세요."}</small>}
+          {invalidReport&&<small role="alert">보고서의 1차 집필, 2차 편집, 출력 서식, 한 쪽 분량을 모두 입력하세요.</small>}
           <MarketEditor auth={auth} value={market} model={trialModel} workspace={files.workspace} onChange={value=>{
             if(value.connection?.id!==market.connection?.id)setSelection(undefined);
             setMarket(value);changed();

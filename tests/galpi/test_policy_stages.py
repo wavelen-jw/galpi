@@ -274,7 +274,7 @@ def test_private_draft_and_final_are_distinct(luna, key, automatic):
         options = {"writing_mode": "auto"}
     observed = events(luna, question, files=[source], **options)
     turn = last(luna)
-    if key == "press-release":
+    if key in ("press-release", "speaking-notes"):
         assert len(luna.model.inputs) == 1 + automatic
         assert turn["answer"] == draft and not turn.get("initialDraft")
         assert turn["receipts"][-1]["writingSkill"]["singlePass"]
@@ -614,7 +614,7 @@ def test_luna_report_draft_keeps_skill_pin_and_records_actual_delivery(key):
     guide, proof = writing.builtin(item, "manual")
     luna = plan(item, guide, system_draft=True)
     default = plan(item, guide)
-    assert default.content == author_guide(item) + ("" if key=="press-release" else "\n"+DRAFT_ROLE)
+    assert default.content == author_guide(item) + ("" if item.get("singlePass") else "\n"+DRAFT_ROLE)
     assert luna.content == (REPORT_DRAFT if key == "policy-report" else author_guide(item))
     assert luna.method == default.method == item["principles"]
     luna.record(proof)
@@ -643,7 +643,7 @@ def test_retired_admin_fields_migrate_into_distinct_editions():
         config = {draft: "원고 " + key, layout: "서식 " + key, "page": "한 쪽", "finish": "완성"}
         updated = plan(item, guide, system_draft=True, config=config)
         updated.record(proof)
-        assert proof["deliveredSha256"] == digest((config[draft]+"\n"+config[layout] if key=="press-release" else config[draft]).encode())
+        assert proof["deliveredSha256"] == digest((config[draft]+"\n"+config[layout] if item.get("singlePass") else config[draft]).encode())
         assert proof["formatSha256"] == digest(config[layout].encode())
         assert updated.compression == ("한 쪽" if original.method in (REPORT_SHAPE, writing.POLICY_SHAPE) else "")
         assert updated.finish == "완성"
