@@ -151,6 +151,7 @@ class Lookup:
         self.delivered = {}
         self.reserve = 0
         self.target = None
+        self.previous = None
         self.pool = {}
         self.query_vector = None
         self.personal_source = None
