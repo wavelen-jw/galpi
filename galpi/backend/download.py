@@ -1,22 +1,21 @@
 """Build a download on the endpoint worker, after releasing the database lease."""
 
 from contextlib import asynccontextmanager
-import os
 from pathlib import Path
 
 import anyio
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
-from .objects import open_verified
+from .objects import verified_attachment
 
 
 class _CheckedFileResponse(FileResponse):
     """Serve ranges and large files from the descriptor checked before sending headers."""
 
-    def __init__(self, path, name, stream):
+    def __init__(self, path, name, stream, info):
         super().__init__(path, filename=name, media_type="application/octet-stream",
-                         stat_result=os.fstat(stream.fileno()))
+                         stat_result=info)
         self.stream = stream
 
     @asynccontextmanager
@@ -38,18 +37,16 @@ def attachment_response(request: Request, path: Path, name: str, expected: str) 
     # Never return 200 or 206 for those, even if the requested range is intact.
     stream = None
     try:
-        stream = open_verified(path, expected)
-        response = _CheckedFileResponse(path, name, stream)
+        inline = (request.method == "GET" and "range" not in request.headers
+                  and "if-range" not in request.headers
+                  and "http.response.pathsend" not in request.scope.get("extensions", {}))
+        stream, info, content = verified_attachment(
+            path, expected, inline_limit=FileResponse.chunk_size if inline else -1)
+        response = _CheckedFileResponse(path, name, stream, info)
         response.headers["X-Galpi-SHA256"] = expected
-        size = os.fstat(stream.fileno()).st_size
-        if (request.method != "GET" or "range" in request.headers or "if-range" in request.headers
-                or "http.response.pathsend" in request.scope.get("extensions", {})
-                or size > response.chunk_size):
+        if content is None:
             stream = None  # the response owns it through disconnects and errors
             return response
-        content = stream.read(size + 1)
-        if len(content) != size:
-            raise OSError("size_changed")
     except OSError:
         return Response(status_code=503, headers={"Cache-Control": "no-store"})
     finally:

@@ -259,3 +259,20 @@ test("same-length changed download is never saved and the next GET still checks 
   assert.equal(requests,2);
   assert.equal(await (await downloadBlob(new Response(bytes,{headers}))).text(),"sample");
 });
+
+test("verified downloads consume the response once and retain binary bytes, length and type",async t=>{
+  for(const bytes of [new Uint8Array(0),new Uint8Array([0,255,10,13,254]),new Uint8Array(65537)]) {
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),
+      n=>n.toString(16).padStart(2,"0")).join("");
+    const headers={"Content-Length":String(bytes.length),"X-Galpi-SHA256":hash,"Content-Type":"application/octet-stream"};
+    const response=new Response(bytes,{headers});
+    t.mock.method(response,"blob",()=>{throw Error("unexpected conversion before verification");});
+    const result=await downloadBlob(response);
+    assert.equal(result.type,headers["Content-Type"]);
+    assert.deepEqual(new Uint8Array(await result.arrayBuffer()),bytes);
+    headers["Content-Length"]=String(bytes.length+1);
+    await assert.rejects(downloadBlob(new Response(bytes,{headers})),/incomplete_download/);
+    const decoded=await downloadBlob(new Response(bytes,{headers:{...headers,"Content-Encoding":"gzip"}}));
+    assert.equal(decoded.size,bytes.length);
+  }
+});

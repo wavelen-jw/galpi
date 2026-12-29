@@ -207,18 +207,26 @@ export function downloadFile<T>(url:string, headers:Record<string,string>, read:
 export async function downloadBlob(r:Response) {
   if([502,503,504].includes(r.status)) throw Error("지금은 파일을 받을 수 없습니다. 잠시 후 원본 다운로드를 다시 누르세요.");
   if(r.status!==200) throw Error("원본을 열 수 없습니다");
-  const data=await r.blob();
   const size=r.headers.get("Content-Length");
-  if(size!==null && !r.headers.has("Content-Encoding") && Number(size)!==data.size)
-    throw new TypeError("incomplete_download");
+  const checkSize=(length:number)=>{
+    if(size!==null && !r.headers.has("Content-Encoding") && Number(size)!==length)
+      throw new TypeError("incomplete_download");
+  };
   const expected=r.headers.get("X-Galpi-SHA256");
-  if(expected!==null) {
-    if(!crypto.subtle)throw Error("원본 확인을 위해 보안 연결에서 다시 다운로드하세요.");
-    const bytes=await crypto.subtle.digest("SHA-256",await data.arrayBuffer());
-    const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
-    if(hash!==expected)throw new TypeError("changed_download");
+  if(expected===null) {
+    const data=await r.blob();
+    checkSize(data.size);
+    return data;
   }
-  return data;
+  // Digest the received buffer directly. Avoid a browser Blob round trip
+  // before verification and only create the download after it succeeds.
+  const data=await r.arrayBuffer();
+  checkSize(data.byteLength);
+  if(!crypto.subtle)throw Error("원본 확인을 위해 보안 연결에서 다시 다운로드하세요.");
+  const bytes=await crypto.subtle.digest("SHA-256",data);
+  const hash=Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+  if(hash!==expected)throw new TypeError("changed_download");
+  return new Blob([data],{type:r.headers.get("Content-Type") ?? ""});
 }
 
 function newRequestId() {

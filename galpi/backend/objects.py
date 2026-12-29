@@ -70,14 +70,25 @@ class InvalidOriginal(OSError):
 
 def open_verified(path, expected):
     """Return the checked, rewound descriptor. Never open another path after verification."""
+    return verified_attachment(path, expected)[0]
+
+
+def verified_attachment(path, expected, *, inline_limit=-1):
+    """Check the exact bytes sent inline, or rewind the pinned file for streaming."""
     if path.parent.is_symlink() or path.parent.parent.is_symlink():
         raise OSError("object_storage_unavailable")
     stream = open(path, "rb", opener=_regular)
     try:
+        info = os.fstat(stream.fileno())
+        if info.st_size <= inline_limit:
+            data = stream.read(info.st_size + 1)
+            if len(data) != info.st_size or sha256(data).hexdigest() != expected:
+                raise InvalidOriginal("invalid_original")
+            return stream, info, data
         if file_digest(stream, "sha256").hexdigest() != expected:
             raise InvalidOriginal("invalid_original")
         stream.seek(0)
-        return stream
+        return stream, info, None
     except BaseException:
         stream.close()
         raise

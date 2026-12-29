@@ -293,6 +293,30 @@ def test_rapid_download_retains_headers_and_streaming(tmp_path):
         response.stream.close()
 
 
+def test_inline_download_returns_only_the_bytes_it_hashed(tmp_path, monkeypatch):
+    from hashlib import sha256
+    from starlette.requests import Request
+    from galpi.backend import objects
+    from galpi.backend.download import attachment_response
+
+    file = tmp_path / "original"
+    file.write_bytes(b"verified")
+    expected = sha256(b"verified").hexdigest()
+    request = Request(dict(type="http", method="GET", headers=[]))
+
+    def change_after_digest(data):
+        checked = sha256(data)
+        file.write_bytes(b"tampered")
+        return checked
+
+    with monkeypatch.context() as patch:
+        patch.setattr(objects, "sha256", change_after_digest)
+        response = attachment_response(request, file, "a.bin", expected)
+        assert file.read_bytes() == b"tampered" and response.body == b"verified"
+        assert response.headers["X-Galpi-SHA256"] == expected
+    assert attachment_response(request, file, "a.bin", expected).status_code == 503
+
+
 def test_download_rechecks_library_session_and_ranges(browsers):
     a, b = browsers(), browsers()
     register(a)
