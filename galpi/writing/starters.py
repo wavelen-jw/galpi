@@ -35,14 +35,15 @@ _SPOKEN_V6 = "c673e8696730eac1aa5f246c25f72c6472fa8fa3eee725561f942a8b9fe7cd32"
 _SPOKEN_V7 = "e78c9a645e5ea9eb0f0621ea5b46aba9f85c0679381a35391ae36ad03f93900f"
 _SPOKEN_V8 = "a9ab55aeefbab803c6cfbedf4c834e424d931377ff3b3e43327c5b45f9ca5e68"
 _SPOKEN_V9 = "dcb49019b7ae096ec46564f2bd4c7317809f0b95fa5844b20a4d93e99bc2fafd"
-_SPOKEN_UPGRADE = "galpi.skills.spoken.v10"
+_SPOKEN_V10 = "fa4fa027ea05e4c5c7ec4b37e7715b35a20283ed2fbfc270ff409565b61c5036"
+_SPOKEN_UPGRADE = "galpi.skills.spoken.v11"
 
 
 def _upgrade_spoken(db):
     mapping = _value(db, MIGRATION)
     prev = mapping.get("speaking-notes", {})
     old = prev.get("sha256")
-    if old not in (_SPOKEN_V6, _SPOKEN_V7, _SPOKEN_V8, _SPOKEN_V9):
+    if old not in (_SPOKEN_V6, _SPOKEN_V7, _SPOKEN_V8, _SPOKEN_V9, _SPOKEN_V10):
         return
     item = next(i for i in directory.entries() if i["key"] == "speaking-notes")
     key, prompt, meta, description, pin = _edition(item, {})
