@@ -67,7 +67,7 @@ class ChainTrialModel(WeeklyTrialModel):
     @staticmethod
     def mock_answer(data):
         tasks = []
-        count = "80명" if "today" in data else "90명"
+        count = "80명" if "80명" in dump(data["documents"]) else "90명"
         for name, term, text in (
             ("마을버스 노선 개편안", "결재", "1월 11일 마을버스 노선 개편안 시장 결재"),
             ("마을버스 노선 개편 주민 설명회", count, f"1월 13일 시청 대회의실에서 주민 {count} 대상 설명회 개최"),
@@ -155,6 +155,17 @@ def _download(page, result, out, bridge, label, *, expected=None):
     return raw, dict(sha256=sha256(raw).hexdigest(), pages=len(pages), lines=lines)
 
 
+def _point_at(page, glyph, value):
+    glyph.scroll_into_view_if_needed()
+    point = glyph.evaluate("""(el, value) => {
+      const r=el.getExtentOfChar(el.textContent.indexOf(value));
+      const p=new DOMPoint(r.x+r.width*.18,r.y+r.height*.5).matrixTransform(el.getScreenCTM());
+      return [p.x,p.y]
+    }""", value)
+    frame_box = page.locator('iframe[title="온편집"]').bounding_box()
+    page.mouse.click(frame_box["x"] + point[0], frame_box["y"] + point[1])
+
+
 def _open(page, result, out, label, *, edit=False, count=None, station="솔빛역"):
     btn(result, "온편집에서 열기").click()
     pane = page.locator(".onedit-pane")
@@ -171,15 +182,7 @@ def _open(page, result, out, label, *, edit=False, count=None, station="솔빛�
         frame.locator("#status-fit-width").click()
         expect(frame.locator("#view-status")).to_have_attribute("data-view-mode", "width")
         # Change the headcount with the pointer and keyboard, just as the reviewer would.
-        digit = frame.locator("#pages .page svg text").filter(has_text="8").first
-        digit.scroll_into_view_if_needed()
-        point = digit.evaluate("""el => {
-          const r=el.getExtentOfChar(el.textContent.indexOf('8'));
-          const p=new DOMPoint(r.x+r.width*.18,r.y+r.height*.5).matrixTransform(el.getScreenCTM());
-          return [p.x,p.y]
-        }""")
-        frame_box = page.locator('iframe[title="온편집"]').bounding_box()
-        page.mouse.click(frame_box["x"] + point[0], frame_box["y"] + point[1])
+        _point_at(page, frame.locator("#pages .page svg text").filter(has_text="8").first, "8")
         page.keyboard.press("Delete")
         page.keyboard.insert_text("9")
         _rendered(frame, "90명")
@@ -251,7 +254,8 @@ def _sent(site, step, week="2027-01-04"):
     return [r["hash"] for r in rows]
 
 
-def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, week="2027-01-04", repeat=False):
+def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, week="2027-01-04", repeat=False,
+            edition=None):
     label = STEPS[step] + ("-v2" if previous else "")
     target = LABELS[step+1]
     box = page.locator(".plan-handoff")
@@ -284,7 +288,7 @@ def _submit(page, result, site, step, link, previous, out, *, period=PERIOD, wee
         preview = send(target + "에 제출", result)
         expect(invitation).to_have_count(0)
     assert preview["name"] == UNITS[step] and preview["level"] == STEPS[step+1]
-    assert preview["manager"] == NAMES[step+1] and preview["number"] == (2 if previous else 1)
+    assert preview["manager"] == NAMES[step+1] and preview["number"] == (edition or (2 if previous else 1))
     assert preview["start"] == period["start"] and preview["end"] == period["end"]
     assert not preview["issues"] and not preview["sent"] and bool(preview["previous"]) == bool(previous)
     assert _sent(site, step, week) == previous

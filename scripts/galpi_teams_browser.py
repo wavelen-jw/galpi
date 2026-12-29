@@ -32,6 +32,7 @@ REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
 CHAIN = "--weekly-chain" in sys.argv
 REPEAT = "--weekly-repeat" in sys.argv
+REVISION = "--weekly-revision" in sys.argv
 PLAN = "--weekly-plan" in sys.argv
 PLAN_LEVEL = next((level for level in ("department", "bureau", "agency") if "--weekly-" + level in sys.argv), None)
 COMPARE = "--weekly-compare" in sys.argv
@@ -69,6 +70,7 @@ if "--live-synthetic" in sys.argv:
         or flags == {"--open", "--weekly-plan", "--live-synthetic"}
         or flags == {"--open", "--weekly-chain", "--live-synthetic"}
         or flags == {"--open", "--weekly-repeat", "--live-synthetic"}
+        or flags == {"--open", "--weekly-revision", "--live-synthetic"}
         or flags == {"--open", "--weekly-department", "--live-synthetic"}
         or flags == {"--open", "--weekly-bureau", "--live-synthetic"}
         or flags == {"--open", "--weekly-agency", "--live-synthetic"}
@@ -191,7 +193,11 @@ process.exit(0);""")
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if REPEAT:
+        if REVISION:
+            from galpi_weekly_revision_browser import RevisionTrialModel
+
+            one = RevisionTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif REPEAT:
             from galpi_weekly_repeat_browser import RepeatTrialModel
 
             one = RepeatTrialModel(OUT, live="--live-synthetic" in sys.argv)
@@ -414,6 +420,12 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if REVISION:
+        from galpi_weekly_revision_browser import verify_revision
+
+        verify_revision(browser, host, code, site, OUT)
         return
 
     if REPEAT:

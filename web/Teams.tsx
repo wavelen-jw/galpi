@@ -57,9 +57,10 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
       const code=(await r.json().catch(()=>null))?.detail;
       throw new HandoffError(r.status===429?"limited":typeof code==="string"?code:"");
     }
-    if(path==="/weekly/plan"||path.split("?")[0]==="/weekly/department"){
+    if(path==="/weekly/plan"||path.split("?")[0]==="/weekly/department"||path.startsWith("/weekly/department/revision")){
       const reasons:Record<string,string>={
         weekly_plan_changed:"자료나 작성 기간이 달라졌습니다. 새로고침한 뒤 전송할 자료를 확인하세요.",
+        weekly_plan_revision:"변경할 위치를 확인할 수 없어 저장본을 그대로 두었습니다. 제출 자료와 저장본을 확인하거나 전체 계획을 다시 작성하세요.",
         weekly_plan_permission:"자료 사용 권한이 바뀌었습니다. 업무공간에서 AI 사용 권한을 확인하세요.",
         weekly_plan_material:"선택한 자료에서 읽을 수 있는 본문이 없습니다. 다른 자료를 선택하세요.",
         weekly_plan_unit:"연락처를 빼고 과나 국 이름만 한 줄로 입력해 주세요.",

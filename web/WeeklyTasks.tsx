@@ -4,7 +4,7 @@ import {Icon} from "./ui";
 import type {PlanLevel} from "./DepartmentPlan";
 import {destinations} from "./WeeklyHandoff";
 
-export type PlanEntry={level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string};
+export type PlanEntry={level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string;reviewChanges?:boolean};
 type Role={id:string;title:string;name:string;level:PlanLevel};
 type Route=Role&{
   manager:string;deadline:string|null;state:keyof typeof states;submitted?:boolean;review?:boolean;
@@ -66,12 +66,12 @@ function ManageTask({item,visit,write}:{item:Managed;visit:Props["visit"];write:
         {!!item.plans&&" · 계획 "+item.plans+"건 작성"}</small>
       {!!changed.length&&<div className="weekly-changes">
         <b>자료 변경 · {changed.join(", ")}</b>
-        <small>최근 계획을 작성한 뒤 반영본이 바뀌었습니다. 다시 작성할 자료를 확인하세요.</small>
+        <small>저장한 계획에 바뀐 내용을 반영할지 확인하세요.</small>
       </div>}
     </div>
     <div className="weekly-task-action">
-      {write&&level&&item.applied>0&&<button className="secondary" type="button" onClick={()=>write({level,job})}>
-        {destinations[level]} 계획 작성
+      {write&&level&&item.applied>0&&<button className="secondary" type="button" onClick={()=>write({level,job,reviewChanges:!!changed.length})}>
+        {changed.length?"변경 내용 확인":destinations[level]+" 계획 작성"}
       </button>}
       <button className="collection-more" type="button" onClick={()=>visit(job)}>제출 현황</button>
     </div>

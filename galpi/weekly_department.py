@@ -247,6 +247,11 @@ def history(db, user, job, space, page, request=None):
             continue
         plan = weekly_plan.present(row, record, available)
         before = plan.pop("inputs")
+        # The draft's pending, version-bound proposal and paragraph anchors
+        # are server-only. Never return stale citations after a revocation.
+        plan.pop("_revision", None)
+        if plan.get("keptEdits"):
+            plan["edited"] = True
         changed = [f["name"] for key, f in before.items() if after.get(key) != f]
         if job:
             changed.extend(f["name"] for key, f in after.items() if key not in before)
@@ -409,8 +414,10 @@ async def generate(store, bridge, user, draft, request):
 
 
 def install(app, routes, user_auth):
+    from . import weekly_revision
     store = app.state.store
     path = "/teams/weekly/department"
+    weekly_revision.install(app, routes, user_auth, path)
 
     @routes.get(path)
     def choices(user: Annotated[str, user_auth], job: str = "", workspace: str = "", level: Level = "department"):
@@ -419,6 +426,9 @@ def install(app, routes, user_auth):
             if not job and not workspace:
                 return options(store, db, user)
             page, _, _ = snapshot(store, db, user, job, workspace, level)
-            return dict(**page, plans=history(db, user, job, workspace, page))
+            plans = history(db, user, job, workspace, page)
+            if job and plans and plans[0]["changed"]:
+                weekly_revision.offer(store, db, user, job, page, plans[0])
+            return dict(**page, plans=plans)
 
     weekly_plan.install_writer(app, routes, user_auth, path, Draft, saved_plan, generate)

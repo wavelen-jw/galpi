@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {request} from "./Teams";
 import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
+import {WeeklyUpdate,type Revision} from "./WeeklyUpdate";
 import {period,PlanResult,PlanQuestions,type Controls,type Plan} from "./WeeklyPlan";
 
 const levels={
@@ -12,11 +13,11 @@ const levels={
 export type PlanLevel=keyof typeof levels;
 type Options={spaces:{id:string;title:string}[];rounds:{id:string;title:string;week:string;level?:PlanLevel}[]};
 type Material={id:string;target:string;name:string;unit?:string;allowed:boolean;reason:string;time:number;applied:string};
-type Draft=Plan&{title:string;units?:Record<string,string>;current:boolean;names:string[];changed:string[]};
+export type Draft=Plan&{revision?:Revision;title:string;units?:Record<string,string>;current:boolean;names:string[];changed:string[]};
 type Scope={model:string;start:string;end:string;title:string;version:string;files:Material[];plans:Draft[]};
 type Props=Controls&{
   level:PlanLevel;home:()=>void;job?:string;editions?:string;
-  initialSpace?:string;initialPlan?:string;fromHome?:boolean;
+  initialSpace?:string;initialPlan?:string;fromHome?:boolean;reviewChanges?:boolean;
 };
 const path="/weekly/department";
 
@@ -38,15 +39,17 @@ export function DepartmentStart({open,busy,preferred}:{open:(level:PlanLevel)=>v
   </div>:options;
 }
 
-export function DepartmentPlan({home,job,editions,level,initialSpace,initialPlan,fromHome,...controls}:Props){
+export function DepartmentPlan({home,job,editions,level,initialSpace,initialPlan,fromHome,reviewChanges,...controls}:Props){
   const {label,unit}=levels[level];
   const {client,busy,actions}=controls;
   const [options,list]=useState<Options>();
   const [choice,choose]=useState(job?"job="+job:initialSpace?"workspace="+initialSpace:"");
   const [scope,setScope]=useState<Scope>();
   const [source,open]=useState(initialPlan??"");
+  const [reviewing,review]=useState(!!reviewChanges);
+  const [notice,say]=useState("");
   const [error,fail]=useState("");
-  const [revision,reload]=useState(0);
+  const [refreshId,reload]=useState(0);
   const body=useRef<HTMLDivElement>(null);
   const workspace=choice.startsWith("workspace=")?choice.slice(10):"";
   const round=choice.startsWith("job=")?choice.slice(4):"";
@@ -66,7 +69,7 @@ export function DepartmentPlan({home,job,editions,level,initialSpace,initialPlan
       }
     }).catch(e=>{if(active)fail(failure(e));});
     return ()=>{active=false;};
-  },[client,job,optionsPath,revision]);
+  },[client,job,optionsPath,refreshId]);
   useEffect(()=>{
     if(!query||busy)return;
     let active=true,pending=false;
@@ -84,26 +87,49 @@ export function DepartmentPlan({home,job,editions,level,initialSpace,initialPlan
     const timer=window.setInterval(load,15000);
     document.addEventListener("visibilitychange",load);
     return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",load);};
-  },[client,query,job,editions,revision,busy]);
+  },[client,query,job,editions,refreshId,busy]);
 
   const plan=scope?.plans.find(p=>p.source===source);
+  const latest=scope?.plans[0];
+  const revision=round&&latest?.revision;
+  const updating=!!revision&&reviewing;
+  function compare(){
+    review(true);say("");
+    body.current?.scrollTo(0,0);
+  }
   function view(item?:Draft){
+    review(false);say("");
     open(item?.source??"");
     body.current?.scrollTo(0,0);
   }
   function select(value:string){
     setScope(undefined);choose(value);fail("");view();
   }
+  function created(item:Draft){
+    if(!scope)return;
+    setScope({...scope,plans:[item,...scope.plans.filter(p=>p.source!==item.source)]});
+    view(item);controls.refresh();
+  }
   return <div className="panel-body weekly-reports weekly-plan department-plan" ref={body}>
     <div className="weekly-line">
-      <button type="button" className="collection-back" disabled={busy} onClick={plan?()=>view():home}>
-        <Icon name="right" size={16}/>{plan?"작성 자료와 이력":job&&!fromHome?"제출 현황":"주간업무보고"}
+      <button type="button" className="collection-back" disabled={busy} onClick={updating?()=>view(plan):plan?()=>view():home}>
+        <Icon name="right" size={16}/>{updating&&plan?"저장본 보기":plan||updating?"작성 자료와 이력":job&&!fromHome?"제출 현황":"주간업무보고"}
       </button>
-      {!plan&&<button className="collection-more" disabled={busy} onClick={()=>{select(choice);reload(n=>n+1);}}>
+      {!plan&&!updating&&<button className="collection-more" disabled={busy} onClick={()=>{select(choice);reload(n=>n+1);}}>
         <Icon name="refresh" size={15}/>새로고침</button>}
     </div>
     {error&&<div role="alert">{error}</div>}
-    {plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,label,unit}} next={levels[level].next}/>:<>
+    {notice&&<div className="collection-notice" role="status">{notice}</div>}
+    {scope&&latest&&revision&&updating?<WeeklyUpdate key={latest.source+scope.version+scope.model}
+      {...controls} unavailable={!!error} draft={latest} revision={revision}
+      job={round} level={level} label={label} model={scope.model} version={scope.version}
+      saved={item=>{
+        created(item);
+        say(item.source===latest.source?"문서를 그대로 두고 최신 제출 자료를 확인한 것으로 표시했습니다.":
+          "변경안을 새 한글 파일로 저장했습니다. 기존 저장본과 제출본은 유지됩니다.");
+      }}/>:
+      plan?<PlanResult key={plan.source} plan={plan} {...controls} department={{...plan,label,unit}} next={levels[level].next}
+        reviewChanges={revision&&plan===latest?compare:undefined}/>:<>
       <div className="weekly-line plan-heading"><h3>{label} 주간계획 작성</h3>{scope&&<span>{period(scope)}</span>}</div>
       <fieldset disabled={busy}>
         {options&&<label className="plan-select">자료 선택
@@ -119,9 +145,13 @@ export function DepartmentPlan({home,job,editions,level,initialSpace,initialPlan
         </label>}
         {!choice&&options?<p>주간보고 회차나 {unit||"담당자"}별 계획을 한글 파일(HWPX)로 모아 둔 업무공간을 선택하세요.</p>:
           !scope&&!error&&<p role="status">작성 자료를 확인하고 있습니다…</p>}
+        {latest&&revision?<div className="weekly-line weekly-time">
+          <div><b>자료 변경 · {latest.changed.join(", ")}</b><small>저장본에서 바뀐 부분만 검토할 수 있습니다.</small></div>
+          <button type="button" className="primary" disabled={!!error} onClick={compare}>변경 내용 확인</button>
+        </div>:round&&!!latest?.changed.length&&<small>변경된 제출 자료를 확인하고 전체 계획을 다시 작성하세요.</small>}
         {scope&&<Composer {...controls} key={level+choice+scope.version+scope.model} scope={scope} level={level}
           job={round} workspace={workspace} view={view} unavailable={!!error}
-          created={item=>{setScope({...scope,plans:[item,...scope.plans]});view(item);controls.refresh();}}/>}
+          created={created}/>}
         {!job&&(!choice||workspace)&&<button type="button" className="collection-more" onClick={()=>actions.library(workspace||undefined)}>
           <Icon name="folder" size={16}/>업무공간에서 자료 관리
         </button>}
@@ -175,11 +205,12 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
       <h4>{label} 주간계획 이력</h4>
       {plans.map(item=><button type="button" key={item.source} className="collection-job" onClick={()=>view(item)}>
         <Icon name="file" size={17}/><span>{item.name}
-          <small>{item.edited?"수정한 저장본":"초안"} · {stamp(item.time)} · 자료 {item.names.length}개</small>
+          <small>{item.revised?"변경본":item.edited?"수정한 저장본":"초안"} · {stamp(item.time)} · 자료 {item.names.length}개</small>
           {!item.current&&<small>{item.changed.length?"자료 변경 · "+item.changed.join(", "):"이전 주간계획"}</small>}
         </span><Icon name="right" size={16}/>
       </button>)}
     </section>}
+    {previous?.revision&&<h4>전체 계획 다시 작성</h4>}
     <label className="plan-select">문서 제목
       <input aria-label="문서 제목" value={title} onChange={e=>{reset();name(e.target.value);}}/>
     </label>
@@ -215,7 +246,7 @@ function Composer({client,busy,lock,scope,job,workspace,view,created,unavailable
         <small>작성 기간과 본문·표 텍스트 전체를 보냅니다. 문서에 적힌 이름 등 개인정보가 포함될 수 있습니다.</small>
         <div className="weekly-line">
           <label><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>제출 자료 전문 전송에 동의합니다.</label>
-          <button type="button" className="primary" disabled={!consent||!title.trim()||busy||unavailable} onClick={()=>void write()}>
+          <button type="button" className={previous?.revision?"secondary":"primary"} disabled={!consent||!title.trim()||busy||unavailable} onClick={()=>void write()}>
             <Icon name="memoEdit" size={17}/>{plans.length?"다시 작성":"초안 작성"}
           </button>
         </div>

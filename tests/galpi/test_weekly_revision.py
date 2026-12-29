@@ -1,0 +1,268 @@
+"""Review changes against two immutable receipts and the current, privately edited HWPX."""
+
+import json
+from urllib.parse import quote
+from uuid import uuid4
+
+import pytest
+
+from galpi import weekly_revision as revision
+from galpi.onedit import weekly_plan as writer
+from tests.galpi.test_accounts import LUNA, SECOND, register
+from tests.galpi.test_collection import browsers, manager, site
+from tests.galpi.test_collection_weekly import clock
+from tests.galpi.test_editions import files
+from tests.galpi.test_weekly_comparison import create, document, submit
+from tests.galpi.test_weekly_department import PATH, detail, download, draft, reply, view, write
+from tests.galpi.test_weekly_plan_hwpx import bridge
+
+CHECK = PATH + "/revision"
+SAVE = CHECK + "/apply"
+BEFORE = "3월 17일 시민 40명 대상 민원창구 합동 점검"
+OTHER = "3월 18일 민원실 현장 교육"
+TITLE = "민원창구 점검"
+
+
+def correction(after="55명", before="40명", **kw):
+    op = dict(line="P2", before=before, after=after, oldRefs=["D1:8"], refs=["D1:8"])
+    return json.dumps(dict(changes=[dict(op, **kw)], notices=[]))
+
+
+def record(client, board, number, text, note=OTHER):
+    return submit(client, board, document(project=TITLE, plan=text, note=note), number=number)
+
+
+def command(client, board):
+    job = board["id"]
+    scope = view(client, job=job)
+    first = scope["plans"][0]
+    return dict(job=job, level="department", model=scope["model"], version=scope["version"],
+                base=first["source"], fullText=True, requestId=uuid4().hex)
+
+
+def post(client, path, payload):
+    response = client.post(path, json=payload)
+    assert response.is_success, response.text
+    return response.json()
+
+
+@pytest.fixture
+def case(manager, bridge, clock, monkeypatch):
+    monkeypatch.setattr(manager.web.work.state, "onedit", bridge, raising=False)
+    model = manager.web.models.allowed["luna"]
+    board = create(manager, names=("담당",))
+    record(manager, board, 1, BEFORE)
+    model.replies = [reply(detail(BEFORE, "D1:8"), detail(OTHER, "D1:12"))]
+    scope = dict(job=board["id"])
+    page = view(manager, **scope)
+    plan = write(manager, draft(page, **scope))
+    assert "revision" not in view(manager, **scope)["plans"][0]
+    record(manager, board, 2, BEFORE.replace("40명", "55명"))
+    return model, board, plan
+
+
+def edit(client, plan, bridge, replacement):
+    doc = files(client)[plan["source"]]
+    raw = client.get(download(doc["id"])).content
+    lines = writer.paragraphs(raw)
+    idx = next(i for i, s in enumerate(lines) if "40명" in s)
+    changed = writer.revise(bridge, raw, {idx: lines[idx].replace("40명", replacement)})
+    result = client.post(LUNA + "/files", params=dict(workspace=plan["workspace"]), content=changed, headers={
+        "x-filename": quote(doc["name"]), "x-version-base": doc["id"], "x-version-token": doc["historyToken"]})
+    assert result.is_success, result.text
+    return changed
+
+
+def test_partial_revision_reuses_preview_records_review_and_preserves_same_line_edits(manager, case, bridge):
+    model, board, plan = case
+    raw = edit(manager, plan, bridge, "40명(별도 차량 준비)")
+    body = command(manager, board)
+    model.replies = [correction()]
+    result = post(manager, CHECK, body)
+    assert result == post(manager, CHECK, body)
+    assert len(model.inputs) == 2
+    text = model.inputs[-1][0]["content"]
+    assert "별도 차량" not in text and "synthetic@example" not in text
+    assert "40명" in text and "55명" in text
+    proposal, = result["changes"]
+    assert not proposal["conflict"] and "55명(별도 차량 준비)" in proposal["after"]
+    assert "55명" in proposal["evidence"][0]["text"]
+    stale = view(manager, job=body["job"])["plans"][0]
+    assert not stale["current"] and "_revision" not in stale
+    fields = dict(body, key=result["key"], accept=["P2"])
+    for bad in (dict(accept=[]), dict(accept=["P5"]), dict(key="another"), dict(requestId="other")):
+        assert manager.post(SAVE, json={**fields, **bad}).status_code == 409
+    fresh = post(manager, SAVE, fields)
+    assert fresh == post(manager, SAVE, fields) and len(model.inputs) == 2
+    assert fresh["current"] and fresh["edited"] and fresh["revised"]
+    assert fresh["source"] != body["base"]
+    updated = manager.get(download(fresh["source"])).content
+    assert writer.paragraphs(updated) == [s.replace("40명", "55명") for s in writer.paragraphs(raw)]
+    assert manager.get(download(body["base"])).content == raw
+    assert len(view(manager, job=body["job"])["plans"]) == 2
+    # Update the same sentence a second time, retaining the user's addition.
+    record(manager, board, 3, BEFORE.replace("40명", "62명"))
+    model.replies = [correction("62명", "55명")]
+    second = command(manager, board)
+    change = post(manager, CHECK, second)
+    assert "62명(별도 차량 준비)" in change["changes"][0]["after"]
+    assert "별도 차량" not in model.inputs[-1][0]["content"]
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_conflicting_user_choice_and_repeated_correction(manager, case, bridge, keep):
+    model, board, plan = case
+    mine = edit(manager, plan, bridge, "43명")
+    model.replies = [correction()]
+    body = command(manager, board)
+    preview = post(manager, CHECK, body)
+    item, = preview["changes"]
+    assert item["conflict"] and "43명" in item["before"] and "55명" in item["after"]
+    fields = dict(body, key=preview["key"], accept=[] if keep else ["P2"], keep=["P2"] if keep else [])
+    assert manager.post(SAVE, json=dict(fields, accept=[], keep=[])).status_code == 409
+    assert manager.post(SAVE, json=dict(fields, accept=["P2"], keep=["P2"])).status_code == 409
+    result = post(manager, SAVE, fields)
+    assert result == post(manager, SAVE, fields)
+    assert result["current"] and (result["source"] == body["base"]) == keep
+    raw = manager.get(download(result["source"])).content
+    assert (raw == mine) == keep
+    record(manager, board, 3, BEFORE.replace("40명", "79명"))
+    model.replies = [correction("79명", "55명")]
+    another, = post(manager, CHECK, command(manager, board))["changes"]
+    assert another["conflict"] == keep
+    assert "79명" in another["after"]
+
+
+def test_no_impact_no_file_and_fresh_data_checked(manager, case):
+    model, board, plan = case
+    record(manager, board, 3, BEFORE, note=OTHER + " (내부 준비물은 별도 안내)")
+    body = command(manager, board)
+    original = manager.get(download(plan["source"])).content
+    model.replies = ['{"changes":[],"notices":[]}']
+    preview = post(manager, CHECK, body)
+    assert not preview["changes"]
+    fields = dict(body, key=preview["key"], accept=[])
+    result = post(manager, SAVE, fields)
+    assert result == post(manager, SAVE, fields) and result["current"]
+    assert len(view(manager, job=board["id"])["plans"]) == 1
+    assert result["source"] == plan["source"] and manager.get(download(result["source"])).content == original
+
+
+def test_deny_stale_preview_wrong_period_unknown_source_and_unverified_claim(manager, case, browsers):
+    model, board, plan = case
+    body = command(manager, board)
+    other = browsers()
+    register(other, SECOND)
+    assert manager.post(CHECK, json=dict(body, fullText=False)).status_code == 403
+    assert other.post(CHECK, json=body).status_code in (403, 404)
+    for bad in (dict(version="wrong"), dict(base="wrong"), dict(level="bureau"), dict(model="wrong")):
+        assert manager.post(CHECK, json={**body, **bad}).status_code in (403, 404, 409, 503)
+    assert len(model.inputs) == 1
+    model.replies = [correction("700명"), correction(refs=["D2:8"]), correction("4월 17일", "3월 17일"),
+                     correction(oldRefs=["D1:12"]), correction()]
+    for _ in range(4):
+        assert manager.post(CHECK, json=body).status_code == 422
+    preview = post(manager, CHECK, body)
+    fields = dict(body, key=preview["key"], accept=["P2"])
+    assert other.post(SAVE, json=fields).status_code in (403, 404)
+    record(manager, board, 3, BEFORE.replace("40명", "79명"))
+    assert manager.post(SAVE, json=fields).status_code == 409
+    assert not view(manager, job=body["job"])["plans"][0]["current"]
+
+
+def test_new_editor_head_and_old_consent_revocation_cancel_review(manager, case, bridge):
+    model, board, plan = case
+    body = command(manager, board)
+    model.replies = [correction()]
+    result = post(manager, CHECK, body)
+    edit(manager, plan, bridge, "담당자가 정한 50명")
+    assert manager.post(SAVE, json=dict(body, key=result["key"], accept=["P2"])).status_code == 409
+    old = plan["tasks"][0]["evidence"][0]["source"]
+    assert manager.put(LUNA + "/files/" + old + "/permission", json=dict(enabled=False)).is_success
+    scope = view(manager, job=body["job"])
+    assert scope["plans"][0]["revision"]["blocked"]
+    assert manager.post(CHECK, json=command(manager, board)).status_code == 403
+    assert len(model.inputs) == 2
+
+
+@pytest.mark.parametrize("user_text, expected, conflict", [
+    ("주민 85명", "주민 90명", True),
+    ("주민 180명", "주민 90명", True),
+    ("주민 90명", "주민 90명", False),
+    ("참석 주민 80명 (현장 접수)", "참석 주민 90명 (현장 접수)", False),
+    ("주민 85명 (추가 확인)", "주민 90명 (추가 확인)", True),
+])
+def test_overlapping_edits_never_construct_a_third_number(user_text, expected, conflict):
+    assert revision._merge("주민 80명", user_text, "주민 90명") == (expected, conflict)
+
+
+def test_date_and_venue_changed_but_another_task_is_untouched(manager, case, bridge):
+    model, board, plan = case
+    record(manager, board, 3, BEFORE.replace("17일", "20일").replace("민원창구", "이동창구"))
+    model.replies = [json.dumps(dict(changes=[
+        dict(line="P2", before=a, after=b, oldRefs=["D1:8"], refs=["D1:8"])
+        for a, b in [("17일", "20일"), ("민원창구", "이동창구")]], notices=[]))]
+    body = command(manager, board)
+    preview = post(manager, CHECK, body)
+    update, = preview["changes"]
+    assert not update["conflict"]
+    result = post(manager, SAVE, dict(body, key=preview["key"], accept=["P2"]))
+    raw = manager.get(download(result["source"])).content
+    assert result["tasks"][0]["details"] == ["3월 20일 시민 40명 대상 이동창구 합동 점검", OTHER]
+    assert OTHER in "\n".join(writer.paragraphs(raw))
+    assert writer.paragraphs(raw) == [s.replace("17일", "20일").replace("민원창구 합동", "이동창구 합동")
+                                      for s in writer.paragraphs(manager.get(download(plan["source"])).content)]
+
+
+def test_newer_submission_during_call_discards_preview(manager, case, monkeypatch):
+    model, board, plan = case
+
+    async def delayed(provider, items, check):
+        record(manager, board, 3, BEFORE.replace("40명", "76명"))
+        return correction()
+
+    monkeypatch.setattr(revision.insight, "complete", delayed)
+    assert manager.post(CHECK, json=command(manager, board)).status_code == 409
+    old, = view(manager, job=board["id"])["plans"]
+    assert old["source"] == plan["source"] and not old["current"]
+
+
+def test_equal_counts_in_different_submissions_are_not_interchangeable(manager, bridge, clock, monkeypatch):
+    monkeypatch.setattr(manager.web.work.state, "onedit", bridge, raising=False)
+    model = manager.web.models.allowed["luna"]
+    board = create(manager, names=("가람 주무관", "다온 주무관"))
+    record(manager, board, 1, BEFORE)
+    example = "3월 19일 안내 교육 40명 참석"
+    submit(manager, board, document(project="교육", plan=example), index=1)
+    model.replies = [json.dumps(dict(tasks=[
+        dict(title=TITLE, details=[detail(BEFORE, "D1:8")]),
+        dict(title="현장 교육", details=[detail(example, "D2:8")]),
+    ], questions=[]))]
+    scope = dict(job=board["id"])
+    write(manager, draft(view(manager, **scope), **scope))
+    submit(manager, board, document(project="교육", plan=example.replace("40명", "25명")), number=2, index=1)
+    body = command(manager, board)
+    trace = dict(oldRefs=["D2:8"], refs=["D2:8"])
+    model.replies = [correction("25명", **trace), correction("25명", line="P4", **trace)]
+    assert manager.post(CHECK, json=body).status_code == 422
+    response = post(manager, CHECK, body)
+    update, = response["changes"]
+    assert update["id"] == "P4"
+    assert [q["name"] for q in update["evidence"]] == ["현재 · 다온 주무관", "이전 · 다온 주무관"]
+    result = post(manager, SAVE, dict(body, key=response["key"], accept=["P4"]))
+    assert [task["details"][0] for task in result["tasks"]] == [BEFORE, example.replace("40명", "25명")]
+    sent = json.loads(model.inputs[-1][0]["content"].split(revision.PROMPT)[1])
+    assert set(sent["previous"]) == {"D2"} and set(sent["documents"]) == {"D1", "D2"}
+
+
+def test_temporary_wording_change_does_not_erase_link_to_original_task(manager, case):
+    model, board, _ = case
+    record(manager, board, 3, BEFORE + " (준비사항 별도)")
+    model.replies = ['{"changes":[],"notices":[]}', correction("78명")]
+    body = command(manager, board)
+    preview = post(manager, CHECK, body)
+    unchanged = post(manager, SAVE, dict(body, key=preview["key"], accept=[]))
+    assert unchanged["current"] and unchanged["source"] == body["base"]
+    record(manager, board, 4, BEFORE.replace("40명", "78명"))
+    changed = post(manager, CHECK, command(manager, board))
+    assert "78명" in changed["changes"][0]["after"]

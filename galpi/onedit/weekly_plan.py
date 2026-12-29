@@ -1,12 +1,15 @@
-"""Compose an editable personal plan in the same local Onedit runtime as weekly compilation."""
+"""Compose or revise an editable plan in the same local Onedit runtime as weekly compilation."""
+from difflib import SequenceMatcher
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree.ElementTree import ParseError
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 import json
 
 from fastapi import HTTPException
 
+from ..backend.extraction import _tag, _xml
 from . import weekly
 from .policy import check
 
@@ -46,5 +49,92 @@ def render(bridge, previous: bytes | None, title: str, period: str, tasks: list[
             output = (root / "result.hwpx").read_bytes()
             check(0 < len(output) <= weekly.MAX_UPLOAD, "editor_weekly_size", 413)
             return output, result["reused"]
+    finally:
+        weekly._SLOTS.release()
+
+
+def _run_text(node):
+    # The editor represents a typed tab or Shift+Enter as an inline element.
+    # Preserve both its offset and the text following it.
+    controls = {"tab": "\t", "lineBreak": "\n"}
+    parts = [node.text or ""]
+    for child in node:
+        check(_tag(child) in controls and not child.text and len(child) == 0, "editor_weekly_file", 422)
+        parts.extend((controls[_tag(child)], child.tail or ""))
+    return "".join(parts)
+
+
+def _outline(raw):
+    """Read the same nonblank body and cell paragraphs as the native worker."""
+    check(0 < len(raw) <= weekly.MAX_UPLOAD, "editor_weekly_size", 413)
+    try:
+        # Use the compilation guard for archive bounds and unsupported objects.
+        weekly._content(raw)
+        with ZipFile(BytesIO(raw)) as archive:
+            section = _xml(archive, "Contents/section0.xml")
+        lines, shape = [], []
+        for node in section.iter():
+            tag = _tag(node)
+            if tag in {"tbl", "tc", "tr", "cellAddr", "cellSpan"}:
+                shape.append((tag, node.attrib if tag in {"cellAddr", "cellSpan"} else None))
+            elif tag == "p":
+                style = None
+                shape.append((tag, node.get("paraPrIDRef"), node.get("styleIDRef"),
+                              node.get("pageBreak"), node.get("columnBreak")))
+                lines.append([])
+            elif tag == "run":
+                style = node.get("charPrIDRef")
+            elif tag == "t":
+                check(lines, "editor_weekly_file", 422)
+                if text := _run_text(node):
+                    lines[-1].append((style, text))
+    except (BadZipFile, ParseError, ValueError, KeyError, NotImplementedError):
+        raise HTTPException(422, "editor_weekly_file") from None
+    visible = [(i, spans) for i, spans in enumerate(lines) if any(s.strip() for _, s in spans)]
+    return ["".join(text for _, text in spans) for _, spans in visible], visible, shape
+
+
+def paragraphs(raw: bytes) -> list[str]:
+    """Exact local text for alignment with reviewed edits. Never use as a model payload."""
+    return _outline(raw)[0]
+
+
+def revise(bridge, raw: bytes, changes: dict[int, str]) -> bytes:
+    """Edit only accepted spans of the reviewed HWPX. Preserve private edits and styles."""
+    before, runs, shape = _outline(raw)
+    expected = before.copy()
+    patches = {}
+    for i, replacement in changes.items():
+        check(type(i) is int and 0 <= i < len(before) and isinstance(replacement, str) and replacement.strip(),
+              "editor_weekly_file", 422)
+        if before[i] == replacement:
+            continue
+        # Native text offsets use Unicode code points. Work backwards so earlier
+        # positions remain valid, even for multiple disjoint changes to one line.
+        diff = SequenceMatcher(None, before[i], replacement)
+        patches[i] = [(a, b, replacement[x:y]) for op, a, b, x, y in reversed(diff.get_opcodes())
+                      if op != "equal"]
+        check(all(ord(c) >= 32 for a, b, text in patches[i] for c in before[i][a:b] + text),
+              "editor_weekly_file", 422)
+        expected[i] = replacement
+    if not patches:
+        return raw
+    check(weekly._SLOTS.acquire(blocking=False), "editor_weekly_busy", 429)
+    try:
+        with TemporaryDirectory(prefix="galpi-weekly-revision-") as tmp:
+            root = Path(tmp)
+            weekly._engine(bridge.assets, root)
+            worker = Path(__file__).with_name("weekly_revision.mjs")
+            (root / worker.name).write_bytes(worker.read_bytes())
+            (root / "review.hwpx").write_bytes(raw)
+            edits = dict(before=before, patches=patches, expected=expected)
+            (root / "changes.json").write_text(json.dumps(edits, ensure_ascii=False), encoding="utf-8")
+            weekly._worker(root, worker.name)
+            output = (root / "result.hwpx").read_bytes()
+        after, final, structure = _outline(output)
+        check(after == expected and structure == shape
+              and all(index == final[i][0] and (i in patches or spans == final[i][1])
+                      for i, (index, spans) in enumerate(runs)), "editor_weekly_integrity", 422)
+        return output
     finally:
         weekly._SLOTS.release()

@@ -8,7 +8,7 @@ import "./weeklyPlan.css";
 type Material={id:string;name:string;time:number;version:number;allowed:boolean;reason:string;hwpx:boolean;historical:boolean};
 type Evidence={source:string;name:string;location:string;text:string};
 export type Plan={
-  source:string;name:string;time:number;start:string;end:string;workspace:string;template:boolean;edited:boolean;
+  source:string;name:string;time:number;start:string;end:string;workspace:string;template:boolean;edited:boolean;revised?:boolean;
   tasks:{title:string;details:string[];evidence:Evidence[];mergedDetails?:number[]}[];questions:{text:string;evidence:Evidence[]}[];
 };
 type Space={id:string;title:string;version:string;files:Material[];previous:string;plans:Plan[];shared:boolean};
@@ -171,7 +171,8 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
   </>;
 }
 
-export function PlanResult({plan,actions,department,next,...controls}:Controls&{
+export function PlanResult({plan,actions,department,next,reviewChanges,...controls}:Controls&{
+  reviewChanges?:()=>void;
   plan:Plan;next?:keyof typeof destinations;department?:{label:string;unit:string;names:string[];changed:string[];current:boolean}
 }){
   const [saving,save]=useState(false);
@@ -188,16 +189,27 @@ export function PlanResult({plan,actions,department,next,...controls}:Controls&{
   const level=department?.label;
   const mergeLabel=department?.unit?"공동 업무":"중복 통합";
   const merged=plan.tasks.reduce((n,t)=>n+(t.mergedDetails?.length??0),0);
+  const outline=<>
+    <h4>{department?level+" 주간 업무":"다음 주 할 일"} {plan.tasks.reduce((n,t)=>n+t.details.length,0)}건{department&&" · "+mergeLabel+" "+merged+"건"}</h4>
+    {plan.tasks.map((task,i)=><article key={i}>
+      <b>{task.title}</b>
+      {task.details.length>0&&<ul>{task.details.map((text,j)=><li key={j}>
+        {task.mergedDetails?.includes(j)&&<span className="plan-merged">{mergeLabel}</span>}{text}
+      </li>)}</ul>}
+      <Quotes list={task.evidence}/>
+    </article>)}
+  </>;
   return <section className={"weekly-plan-result"+(department?" department-result":"")}>
     <div className="weekly-line plan-heading">
-      <h3>{department?(plan.edited?"수정한 "+level+" 주간계획":level+" 주간계획 초안"):
+      <h3>{department?(plan.revised?level+" 주간계획 변경본":plan.edited?"수정한 "+level+" 주간계획":level+" 주간계획 초안"):
         plan.edited?"수정한 주간업무계획":"주간업무계획 초안"}</h3><span>{period(plan)}</span>
     </div>
     {department&&!department.current&&<div className="collection-notice" role="status">
       <b>{department.changed.length?"자료 변경 · 이전 자료로 작성한 문서입니다.":"이전 주간계획입니다."}</b>
       {!!department.changed.length&&<small>{department.unit&&"변경된 "+department.unit+"별 자료 · "}{department.changed.join(", ")}</small>}
-      <small>‘작성 자료와 이력’에서 작성 기간과 자료를 확인하고 다시 작성하세요.</small>
+      {!reviewChanges&&<small>‘작성 자료와 이력’에서 최신 계획과 제출 자료를 확인하세요.</small>}
     </div>}
+    {reviewChanges&&<button type="button" className="secondary" disabled={busy} onClick={reviewChanges}>변경 내용 확인</button>}
     <div className="plan-document">
       <div><Icon name="file"/><b>{plan.name}</b></div>
       <small>{stamp(plan.time)} · {department?"자료 "+department.names.length+"개":plan.template?"지난주 계획 서식":"기본 서식"} · 내 문서로 저장</small>
@@ -216,16 +228,9 @@ export function PlanResult({plan,actions,department,next,...controls}:Controls&{
       <summary>작성에 쓴 {department.unit&&department.unit+"별 "}자료 {department.names.length}개</summary>
       <small>{department.names.join(", ")}</small>
     </details>}
-    {plan.edited&&<p>아래 내용은 AI가 처음 작성한 초안입니다. 수정한 내용은 저장한 한글 파일에서 확인하세요.</p>}
+    {plan.edited&&<p>{!plan.revised&&"아래 내용은 AI가 처음 작성한 초안입니다. "}직접 수정한 내용은 저장한 한글 파일에서 확인하세요.</p>}
     <PlanQuestions questions={plan.questions}/>
-    <h4>{department?level+" 주간 업무":"다음 주 할 일"} {plan.tasks.reduce((n,t)=>n+t.details.length,0)}건{department&&" · "+mergeLabel+" "+merged+"건"}</h4>
-    {plan.tasks.map((task,i)=><article key={i}>
-      <b>{task.title}</b>
-      {task.details.length>0&&<ul>{task.details.map((text,j)=><li key={j}>
-        {task.mergedDetails?.includes(j)&&<span className="plan-merged">{mergeLabel}</span>}{text}
-      </li>)}</ul>}
-      <Quotes list={task.evidence}/>
-    </article>)}
+    {plan.revised&&plan.edited?<details><summary>AI 변경안과 작성 근거 보기</summary>{outline}</details>:outline}
   </section>;
 }
 
@@ -236,7 +241,7 @@ export function PlanQuestions({questions}:{questions:Plan["questions"]}){
   </section>:null;
 }
 
-function Quotes({list}:{list:Evidence[]}){
+export function Quotes({list}:{list:Evidence[]}){
   return list.length?<details>
     <summary>작성 근거</summary>
     {list.map((item,i)=><blockquote key={i}><small>{item.name} · {item.location}</small>{item.text}</blockquote>)}

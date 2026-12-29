@@ -60,3 +60,17 @@
 .plan-handoff label.plan-remember {display:flex;align-items:center;gap:7px;font-size:14px}
 .plan-routes {display:grid;gap:8px}
 .plan-routes .secondary {display:block;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.weekly-update .plan-consent label {font-size:14px}
+.weekly-update .plan-consent details {margin-bottom:8px}
+.weekly-update-item {margin:10px 0;padding:12px 14px;border:1px solid var(--border);border-radius:12px;font-size:14px}
+.weekly-update-item>b {display:block;margin-bottom:8px;color:var(--bad)}
+.update-sentence {display:grid;grid-template-columns:4em minmax(0,1fr);padding:6px 0;white-space:pre-wrap}
+.update-sentence+.update-sentence {border-top:1px solid var(--line)}
+.update-sentence mark {color:var(--bad);background:var(--bad-bg);font-weight:600}
+.update-sentence+.update-sentence mark {color:var(--strong);background:var(--tint)}
+.weekly-update-item blockquote {margin:4px 0;padding:4px 12px;border-left:3px solid var(--border);white-space:pre-wrap}
+.update-choice {display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:8px}
+.update-choice label {display:flex;align-items:center;gap:6px;cursor:pointer}
+.update-choice input[type=radio] {width:16px;height:16px;margin:0;padding:0;accent-color:var(--brand)}
+.update-save {margin:16px 0}
+.update-save small {flex:1 1 225px}

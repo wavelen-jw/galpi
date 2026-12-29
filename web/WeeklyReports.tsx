@@ -163,7 +163,7 @@ export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActio
     const controls={client,actions:planActions,home:()=>write(undefined),busy,lock,refresh};
     const {level,workspace,job,source}=writing;
     return level==="mine"?<WeeklyPlan {...controls} initialSpace={workspace} initialPlan={source}/>:
-      <DepartmentPlan {...controls} level={level} job={job} initialSpace={workspace} initialPlan={source} fromHome/>;
+      <DepartmentPlan {...controls} level={level} job={job} initialSpace={workspace} initialPlan={source} reviewChanges={writing.reviewChanges} fromHome/>;
   }
   return <div className="panel-body weekly-reports">
     <button type="button" className="collection-back" disabled={busy} onClick={home}><Icon name="right" size={16}/>자료 취합 목록</button>

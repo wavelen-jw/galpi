@@ -1,0 +1,117 @@
+import {useRef,useState} from "react";
+import {request} from "./Teams";
+import {failure} from "./CollectionMail";
+import type {Draft,PlanLevel} from "./DepartmentPlan";
+import {period,Quotes,type Controls,type Plan} from "./WeeklyPlan";
+
+export type Revision={previous:string[];current:string[];blocked?:string};
+type Change={id:string;before:string;after:string;conflict:boolean;evidence:Plan["tasks"][number]["evidence"]};
+type Preview={key:string;changes:Change[];notices:string[]};
+type Props=Controls&{
+  job:string;level:PlanLevel;label:string;model:string;version:string;draft:Draft;revision:Revision;
+  saved:(item:Draft)=>void;unavailable:boolean;
+};
+const path="/weekly/department/revision";
+
+// Highlight differences only for display. Never rebuild either sentence from the diff.
+function sentence(text:string,other:string){
+  const tokens=(s:string)=>s.match(/\d+(?:[.,]\d+)*|./gsu)??[];
+  const a=tokens(text),b=tokens(other);
+  let i=0,j=0;
+  const min=Math.min(a.length,b.length);
+  while(i<min&&a[i]===b[i])i++;
+  while(j<min-i&&a[a.length-j-1]===b[b.length-j-1])j++;
+  const end=a.length-j;
+  if(i===end)return text;
+  return <>{a.slice(0,i).join("")}<mark>{a.slice(i,end).join("")}</mark>{a.slice(end).join("")}</>;
+}
+
+function Item({change,choice,choose}:{change:Change;choice?:boolean;choose:(value:boolean)=>void}){
+  const {id,before,after,conflict,evidence}=change;
+  return <div className="weekly-update-item">
+    {conflict&&<b>직접 수정한 문장과 겹칩니다. 반영할 문장을 선택하세요.</b>}
+    <div className="update-sentence"><small>저장본</small><span>{before?sentence(before,after):"문장 없음"}</span></div>
+    <div className="update-sentence"><small>변경안</small><span>{after?sentence(after,before):"문장 삭제"}</span></div>
+    <Quotes list={evidence}/>
+    {conflict&&<div className="update-choice">
+      <label><input type="radio" name={id} checked={choice===false} onChange={()=>choose(false)}/>내 문장 유지</label>
+      <label><input type="radio" name={id} checked={choice===true} onChange={()=>choose(true)}/>변경안 반영</label>
+    </div>}
+  </div>;
+}
+
+export function WeeklyUpdate({client,job,level,label,model,version,draft,revision,saved,unavailable,busy,lock}:Props){
+  const [preview,show]=useState<Preview>();
+  const [consent,agree]=useState(false);
+  const [error,fail]=useState("");
+  const [choices,pick]=useState(new Map<string,boolean>());
+  const requestId=useRef("");
+  const pending=useRef(false);
+  const {previous,current,blocked}=revision;
+  const changes=preview?.changes??[];
+  const conflicts=changes.filter(c=>c.conflict&&!choices.has(c.id)).length;
+  const accept=changes.filter(c=>!c.conflict||choices.get(c.id)).map(c=>c.id);
+  const keep=changes.filter(c=>c.conflict&&choices.get(c.id)===false).map(c=>c.id);
+  async function proceed(){
+    if(unavailable||pending.current||busy||!model||blocked||!consent||conflicts)return;
+    pending.current=true;lock(true);fail("");
+    const body={job,level,version,base:draft.source,model,fullText:true,requestId:requestId.current||=crypto.randomUUID()};
+    try{
+      if(preview){
+        const item:Draft=await request(client,path+"/apply","POST",{...body,key:preview.key,accept,keep});
+        saved(item);
+      }else{
+        const result:Preview=await request(client,path,"POST",body);
+        show(result);
+      }
+    }catch(e){
+      fail(failure(e));
+      if(!preview)agree(false);
+    }finally{
+      pending.current=false;lock(false);
+    }
+  }
+  return <section className="weekly-update">
+    <div className="weekly-line plan-heading">
+      <h3>{label} 주간계획 변경 내용</h3><span>{period(draft)}</span>
+    </div>
+    <b>{draft.changed.join(", ")} 제출 자료 변경</b>
+    <small>기준 문서 · {draft.name}</small>
+    {blocked||!model?<p role="alert">{blocked||"현재 AI를 사용할 수 없습니다. 기존 저장본은 그대로 유지됩니다."}</p>:
+      <fieldset disabled={unavailable||busy}>
+        {preview?<>
+          <h4>{changes.length?"변경할 문장 "+changes.length+"개":preview.notices.length?
+            "원문 확인이 필요합니다.":"이 계획에서 바꿀 문장이 없습니다."}</h4>
+          {changes.map(change=><Item key={change.id} change={change} choice={choices.get(change.id)}
+            choose={value=>pick(new Map(choices).set(change.id,value))}/>)}
+          {!!preview.notices.length&&<section className="plan-review">
+            <b>확인할 사항</b>
+            {preview.notices.map((note,i)=><p key={i}>{note}</p>)}
+          </section>}
+          <div className="weekly-line update-save">
+            <small>{conflicts?"직접 수정한 문장 "+conflicts+"개를 확인해 주세요.":accept.length?
+              "새 한글 파일로 저장합니다. 제출은 저장 후 직접 진행하세요.":
+              "기존 문서를 유지하고 최신 제출 자료를 확인한 것으로 표시합니다."}</small>
+            <button type="button" className="primary" disabled={!!conflicts} onClick={()=>void proceed()}>
+              {!changes.length?(preview.notices.length?"검토 후 기존 문서 유지":"변경 없음 확인"):!conflicts&&!accept.length?"기존 문장 유지 확인":"변경안 저장"}
+            </button>
+          </div>
+        </>:<section className="plan-consent">
+          <b>직접 고친 내용은 유지하고 달라진 문장만 제안합니다.</b>
+          <small>저장본과 겹치는 수정 사항은 직접 선택할 수 있습니다.</small>
+          <details>
+            <summary>전송할 자료 목록</summary>
+            <small>변경 전 제출본 {previous.length}개 · {previous.join(", ")}</small>
+            <small>현재 반영본 {current.length}개 · {current.join(", ")}</small>
+          </details>
+          <small>{model}에 변경 전 제출본 {previous.length}개와 현재 반영본 {current.length}개의 본문·표 전문, 계획 기간과 AI가 작성한 초안을 보냅니다. 자료에 개인정보가 포함될 수 있습니다. 이 계획에서 직접 고친 문장은 갈피 안에서만 대조합니다.</small>
+          <div className="weekly-line">
+            <label><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>변경안 작성에 필요한 자료 전송에 동의합니다.</label>
+            <button type="button" className="primary" disabled={!consent} onClick={()=>void proceed()}>변경안 확인</button>
+          </div>
+        </section>}
+      </fieldset>}
+    {busy&&<p role="status">{preview?"검토한 내용을 반영하고 있습니다…":"바뀐 자료가 계획에 미치는 영향을 확인하고 있습니다…"}</p>}
+    {error&&<div role="alert">{error}</div>}
+  </section>;
+}

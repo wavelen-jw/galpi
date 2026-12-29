@@ -345,8 +345,8 @@ def saved_plan(store, user, draft):
             raise HTTPException(409, "weekly_plan_changed")
 
 
-async def compose(bridge, request, provider, data, sources, template, recheck, *, prompt, parser, title, allow_review=False):
-    """Shared single-call path for the personal plan and the department manuscript."""
+async def ask(request, provider, data, recheck, prompt):
+    """One authorized model request for a draft or a reviewed correction."""
     items = reading.request(prompt + dump(data))
     require(reading.room(provider, items) >= 0, "size", 422)
 
@@ -359,6 +359,11 @@ async def compose(bridge, request, provider, data, sources, template, recheck, *
     except Exception as exc:
         log.warning("Weekly plan response unavailable (%s)", type(exc).__name__)
         raise HTTPException(503, "weekly_plan_model") from None
+    return answer
+
+
+async def compose(bridge, request, provider, data, sources, template, recheck, *, prompt, parser, title, allow_review=False):
+    answer = await ask(request, provider, data, recheck, prompt)
     try:
         output = parser(answer, sources, data)
     except json.JSONDecodeError:
