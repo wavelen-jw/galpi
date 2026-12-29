@@ -32,6 +32,7 @@ REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
 CHAIN = "--weekly-chain" in sys.argv
 REPEAT = "--weekly-repeat" in sys.argv
+WEEKLY_AUTO = "--weekly-auto" in sys.argv
 REVISION = "--weekly-revision" in sys.argv
 PLAN = "--weekly-plan" in sys.argv
 PLAN_LEVEL = next((level for level in ("department", "bureau", "agency") if "--weekly-" + level in sys.argv), None)
@@ -70,6 +71,7 @@ if "--live-synthetic" in sys.argv:
         or flags == {"--open", "--weekly-plan", "--live-synthetic"}
         or flags == {"--open", "--weekly-chain", "--live-synthetic"}
         or flags == {"--open", "--weekly-repeat", "--live-synthetic"}
+        or flags == {"--open", "--weekly-auto", "--live-synthetic"}
         or flags == {"--open", "--weekly-revision", "--live-synthetic"}
         or flags == {"--open", "--weekly-department", "--live-synthetic"}
         or flags == {"--open", "--weekly-bureau", "--live-synthetic"}
@@ -193,7 +195,11 @@ process.exit(0);""")
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if REVISION:
+        if WEEKLY_AUTO:
+            from galpi_weekly_auto_browser import AutoTrialModel
+
+            one = AutoTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif REVISION:
             from galpi_weekly_revision_browser import RevisionTrialModel
 
             one = RevisionTrialModel(OUT, live="--live-synthetic" in sys.argv)
@@ -260,7 +266,7 @@ process.exit(0);""")
             _workspace_ready(proc, b"resumed\n")
 
         site.restart = restart
-        if WEEKLY or REPEAT:
+        if WEEKLY or REPEAT or WEEKLY_AUTO:
             from galpi import collection_weekly
             collection_weekly.POLL_SECONDS = 1
 
@@ -274,7 +280,7 @@ process.exit(0);""")
                     log_level="warning",
                     ssl_keyfile="k.pem",
                     ssl_certfile="c.pem",
-                    lifespan="on" if WORKS or REPEAT or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
+                    lifespan="on" if WORKS or REPEAT or WEEKLY_AUTO or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
                     ws="websockets-sansio",
                 )
             )
@@ -292,7 +298,11 @@ process.exit(0);""")
         def restart_web(while_offline):
             nonlocal server, thr
             server.should_exit = True
-            thr.join(20)
+            thr.join(5)
+            if thr.is_alive():
+                print("Waiting for test server shutdown", len(server.server_state.connections),
+                      "connections", len(server.server_state.tasks), "tasks", flush=True)
+                thr.join(15)
             assert not thr.is_alive()
             while_offline()
             # Follow the initial boot order. Preview configuration belongs
@@ -312,7 +322,7 @@ process.exit(0);""")
             return reopened
 
         server, thr = launch(site)
-        if WEEKLY or REPEAT:
+        if WEEKLY or REPEAT or WEEKLY_AUTO:
             site.restart_web = restart_web
         try:
             yield kit, host, codes["invite"], site
@@ -420,6 +430,12 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if WEEKLY_AUTO:
+        from galpi_weekly_auto_browser import verify_auto
+
+        verify_auto(browser, host, code, site, OUT)
         return
 
     if REVISION:

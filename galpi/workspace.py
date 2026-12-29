@@ -245,6 +245,11 @@ def bucket(space):
 def release_chats(db, owner, space):
     # A deleted or archived folder name can be reused by a different assignment.
     if space and owner.startswith("@account-") and db.execute(
+        "SELECT 1 WHERE to_regclass('weekly_plan_schedules') IS NOT NULL"
+    ).fetchone():
+        db.execute("DELETE FROM weekly_plan_schedules WHERE manager=? AND space=?",
+                   (owner.removeprefix("@account-"), space))
+    if space and owner.startswith("@account-") and db.execute(
         "SELECT 1 WHERE to_regclass('weekly_routes') IS NOT NULL"
     ).fetchone():
         db.execute("DELETE FROM weekly_routes WHERE sender=? AND space=?",

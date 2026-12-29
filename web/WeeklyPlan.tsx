@@ -3,6 +3,7 @@ import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import {failure,stamp} from "./CollectionMail";
 import {WeeklyHandoff,destinations} from "./WeeklyHandoff";
+import {WeeklySchedule,type Schedule} from "./WeeklySchedule";
 import "./weeklyPlan.css";
 
 type Material={id:string;name:string;time:number;version:number;allowed:boolean;reason:string;hwpx:boolean;historical:boolean};
@@ -11,7 +12,7 @@ export type Plan={
   source:string;name:string;time:number;start:string;end:string;workspace:string;template:boolean;edited:boolean;revised?:boolean;
   tasks:{title:string;details:string[];evidence:Evidence[];mergedDetails?:number[]}[];questions:{text:string;evidence:Evidence[]}[];
 };
-type Space={id:string;title:string;version:string;files:Material[];previous:string;plans:Plan[];shared:boolean};
+export type Space={schedule?:Schedule;id:string;title:string;version:string;files:Material[];previous:string;plans:Plan[];shared:boolean};
 type Inputs={model:string;start:string;end:string;spaces:Space[]};
 export type PlanActions={
   edit?:(plan:Plan)=>Promise<void>;download:(doc:{id:string;name:string})=>Promise<void>;
@@ -28,6 +29,7 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
   const [error,fail]=useState("");
   const [revision,retry]=useState(0);
   const [choice,choose]=useState(initialSpace);
+  const [notice,say]=useState("");
   const pendingPlan=useRef(initialPlan);
   const [plan,view]=useState<Plan>();
   const body=useRef<HTMLDivElement>(null);
@@ -71,12 +73,13 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
       <div className="weekly-line plan-heading"><h3>다음 주 계획 작성</h3><span>{period(inputs)}</span></div>
       <fieldset disabled={busy}>
         {inputs.spaces.length>0&&<label className="plan-select">내 업무공간
-          <select aria-label="내 업무공간" value={choice??""} onChange={e=>choose(e.target.value)}>
+          <select aria-label="내 업무공간" value={choice??""} onChange={e=>{say("");choose(e.target.value);}}>
             <option value="" disabled>자료를 모아 둔 업무공간 선택</option>
             {inputs.spaces.map(s=><option key={s.id} value={s.id}>{s.title}</option>)}
           </select>
         </label>}
-        {space?<Sources key={space.id} {...props} inputs={inputs} space={space} result={result}/>:
+        {space?<Sources key={space.id} {...props} inputs={inputs} space={space} result={result}
+          notice={notice} saved={message=>{say(message);reload();}}/>:
           <p>{inputs.spaces.length?"지난주 계획과 최근 회의자료, 공문 등이 있는 업무공간을 선택하세요.":
             "먼저 업무공간을 만들고 지난주 계획, 회의자료, 공문 등을 넣어 주세요."}</p>}
         <button type="button" className="collection-more" onClick={()=>actions.library(space?.id)}>
@@ -87,7 +90,8 @@ export function WeeklyPlan({home,initialSpace,initialPlan,...props}:Controls&{ho
   </div>;
 }
 
-function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
+function Sources({client,space,inputs,busy,lock,refresh,result,notice,saved}:Controls&{
+  notice:string;saved:(message:string)=>void;
   space:Space;inputs:Inputs;result:(item:Plan)=>void;
 }){
   const {files}=space;
@@ -97,6 +101,21 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
   const [skipped,exclude]=useState(()=>new Set(files.filter(f=>f.historical).map(f=>f.id)));
   const [consent,agree]=useState(false);
   const [error,fail]=useState("");
+  const [editing,edit]=useState(false);
+  const manual=useRef({previous,skipped});
+  function changeMode(on:boolean){
+    reset();edit(on);
+    if(on){
+      manual.current={previous,skipped};
+      const item=space.schedule;
+      if(item){
+        pick(plans.find(f=>f.id===item.previous)?.id??"");
+        exclude(new Set(files.filter(f=>!item.sources.includes(f.id)).map(f=>f.id)));
+      }
+    }else{
+      pick(manual.current.previous);exclude(manual.current.skipped);
+    }
+  }
   const requestId=useRef("");
   const inflight=useRef(false);
   const others=files.filter(f=>f.id!==previous);
@@ -118,8 +137,11 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
     }catch(e){fail(failure(e));agree(false);}
     finally{lock(false);inflight.current=false;}
   }
+  const scheduler=<WeeklySchedule client={client} busy={busy} lock={lock} space={space} model={inputs.model}
+    previous={previous} sources={sources} editing={editing} edit={changeMode} notice={notice} saved={saved}/>;
   return <>
-    {!!space.plans.length&&<section className="weekly-plan-history">
+    {!editing&&scheduler}
+    {!editing&&!!space.plans.length&&<section className="weekly-plan-history">
       <h4>저장한 계획</h4>
       {space.plans.map(item=><button type="button" key={item.source} className="collection-job" onClick={()=>result(item)}>
         <Icon name="file" size={17}/><span>{item.name}
@@ -127,7 +149,7 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
         </span><Icon name="right" size={16}/>
       </button>)}
     </section>}
-    {files.length===0?<p>업무공간에 참고할 파일을 추가하세요.</p>:<>
+    {files.length===0&&!editing?<p>업무공간에 참고할 파일을 추가하세요.</p>:<>
       <label className="plan-select">지난주 계획
         <select aria-label="지난주 계획" value={previous} onChange={e=>{
           reset();pick(e.target.value);
@@ -152,7 +174,7 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
           <span>{f.name}<small>{f.historical&&"이전 계획 · "}{f.allowed?"v"+f.version+" · "+stamp(f.time):f.reason||"AI 사용 제외"}</small></span>
         </label>)}
       </details>}
-      {!inputs.model?<p>현재 AI를 사용할 수 없습니다. 저장한 계획은 열어볼 수 있습니다.</p>:
+      {editing?scheduler:!inputs.model?<p>현재 AI를 사용할 수 없습니다. 저장한 계획은 열어볼 수 있습니다.</p>:
         !sources.length?<p>AI 사용을 허용한 파일을 선택해 주세요.</p>:
         <section className="plan-consent">
           <b>{inputs.model}에 자료 {sources.length}개 전송</b>
@@ -165,7 +187,7 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
           </div>
         </section>}
       {error&&<div role="alert">{error}</div>}
-      {busy?<p role="status">다음 주 일정을 찾아 한글 초안을 작성하고 있습니다…</p>:
+      {busy&&inflight.current?<p role="status">다음 주 일정을 찾아 한글 초안을 작성하고 있습니다…</p>:
         <small className="plan-private"><Icon name="lock" size={14}/>{space.shared?"개인 문서함에":"이 업무공간에"} 새 파일로 저장합니다. 자동으로 공유하거나 제출하지 않습니다.</small>}
     </>}
   </>;

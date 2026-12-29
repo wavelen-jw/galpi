@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {request,type TeamClient} from "./Teams";
 import {Icon} from "./ui";
 import type {PlanLevel} from "./DepartmentPlan";
+import {ScheduleSummary,type Schedule} from "./WeeklySchedule";
 import {destinations} from "./WeeklyHandoff";
 
 export type PlanEntry={level:"mine"|PlanLevel;job?:string;workspace?:string;source?:string;reviewChanges?:boolean};
@@ -15,7 +16,7 @@ type Managed={
   total:number;applied:number;review:number;changed:string[];closed:boolean;plans:number;
 };
 type Connection=Role&{sender:string;email:string;active:boolean};
-type Tasks={start:string;end:string;outgoing:Route[];managed:Managed[];connections:Connection[]};
+type Tasks={schedules:Schedule[];start:string;end:string;outgoing:Route[];managed:Managed[];connections:Connection[]};
 type Props={
   client:TeamClient;visit:(id:string)=>void;write?:(entry:PlanEntry)=>void;
   busy:boolean;lock:(pending:boolean)=>void;
@@ -149,7 +150,7 @@ export function WeeklyTasks({client,busy,lock,write,visit}:Props){
       pending.current=false;lock(false);reload(n=>n+1);
     }
   }
-  const any=tasks&&(tasks.outgoing.length||tasks.managed.length||tasks.connections.length);
+  const any=tasks&&(tasks.schedules?.length||tasks.outgoing.length||tasks.managed.length||tasks.connections.length);
   // A coordinator often collects and sends the same plan. Keep the downstream
   // deadline next to its inputs and offer only one way to start that draft.
   const grouped=new Map(tasks?.managed.map(item=>[item.job,{item,routes:[] as Route[]}]));
@@ -171,6 +172,18 @@ export function WeeklyTasks({client,busy,lock,write,visit}:Props){
     {notice&&<div role="status">{notice}</div>}
     {tasks&&!!any&&<fieldset disabled={busy||!!error}>
       <small>계획 기간 {tasks.start} ~ {tasks.end}</small>
+      {tasks.schedules?.map(item=><article key={item.workspace} className="weekly-task" data-kind="schedule" data-state={item.state}>
+        <div>
+          <small>내 계획 자동 작성 · {item.title}</small>
+          <ScheduleSummary item={item}/>
+        </div>
+        {write&&<div className="weekly-task-action">
+          {item.source&&<button className="secondary" type="button"
+            onClick={()=>write({level:"mine",workspace:item.workspace,source:item.source})}>초안 열기</button>}
+          <button className="collection-more" type="button"
+            onClick={()=>write({level:"mine",workspace:item.workspace})}>예약 관리</button>
+        </div>}
+      </article>)}
       {[...grouped.values()].map(({item,routes})=><div className="weekly-assignment" key={item.job}>
         <ManageTask item={item} visit={visit} write={write}/>
         {routes.map(route=><SendTask key={route.id} paired item={route} write={write}/>)}

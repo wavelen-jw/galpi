@@ -105,6 +105,10 @@ def catalog(store, db, user, scope=None):
             histories.setdefault(saved["space"], []).append((current, saved))
         if where:
             folders.setdefault(where, []).append((group, saved))
+        elif saved and where == "" and saved["week"] <= current_week:
+            # A plan made from a shared folder stays private. Its owner may
+            # explicitly select it even when the first reservation is next week.
+            folders.setdefault(saved["space"], []).append((group, saved))
 
     result = []
     member = owner
@@ -314,9 +318,12 @@ def publish(store, user, title, start, raw, register, *, approval):
         index.submit_file(owner, sid)
 
 
-def save(store, user, draft, provider, raw, packet):
+def save(store, user, draft, provider, raw, packet, *, scheduled=None):
     def register(db, sid):
         page, _, member = selection(store, db, user, draft, provider)
+        if scheduled:
+            scheduled.verify(db, sid)
+            packet["automatic"] = True
         target = "" if page["spaces"][0]["shared"] else draft.workspace
         require(not db.execute("SELECT 1 FROM weekly_plans WHERE request=?", (token(user, draft),)).fetchone())
         workspace.connect(db, sid, target)
@@ -351,7 +358,7 @@ async def ask(request, provider, data, recheck, prompt):
     require(reading.room(provider, items) >= 0, "size", 422)
 
     await asyncio.to_thread(recheck)
-    require(not await request.is_disconnected())
+    require(request is None or not await request.is_disconnected())
     try:
         answer = await insight.complete(provider, items, recheck)
     except HTTPException:
@@ -372,7 +379,7 @@ async def compose(bridge, request, provider, data, sources, template, recheck, *
         raise HTTPException(422, "weekly_plan_evidence") from None
     if allow_review and not output["tasks"] and output["questions"]:
         await asyncio.to_thread(recheck)
-        require(not await request.is_disconnected())
+        require(request is None or not await request.is_disconnected())
         return None, output
     require(output["tasks"], "empty", 422)
     try:
@@ -380,12 +387,12 @@ async def compose(bridge, request, provider, data, sources, template, recheck, *
     except Exception as exc:
         log.warning("Weekly plan generation failed (%s)", type(exc).__name__)
         raise HTTPException(422, "weekly_plan_render") from None
-    require(not await request.is_disconnected())
+    require(request is None or not await request.is_disconnected())
     packet = dict(**output, template=used, start=data["start"], end=data["end"])
     return raw, packet
 
 
-async def generate(store, bridge, user, draft, request):
+async def generate(store, bridge, user, draft, request, *, scheduled=None):
     try:
         provider, data, sources, template = await asyncio.to_thread(material, store, user, draft)
     except HTTPException:
@@ -398,16 +405,20 @@ async def generate(store, bridge, user, draft, request):
         with store.db() as db:
             db.execute("BEGIN")
             selection(store, db, user, draft, provider)
+            if scheduled:
+                scheduled.verify(db)
 
     raw, packet = await compose(bridge, request, provider, data, sources, template, recheck,
                                 prompt=PROMPT + MARKER, parser=parse, title="주간업무계획")
-    await asyncio.to_thread(save, store, user, draft, provider, raw, packet)
+    await asyncio.to_thread(save, store, user, draft, provider, raw, packet, scheduled=scheduled)
     plan = await asyncio.to_thread(saved_plan, store, user, draft)
     require(plan)
     return plan
 
 
 def install(app, routes, user_auth):
+    from . import weekly_auto
+    weekly_auto.install(app, routes, user_auth)
     store = app.state.store
     path = "/teams/weekly/plan"
 
@@ -415,7 +426,12 @@ def install(app, routes, user_auth):
     def choices(user: Annotated[str, user_auth]):
         with store.db() as db:
             db.execute("BEGIN")
-            return catalog(store, db, user)[0]
+            page = catalog(store, db, user)[0]
+            schedules = {s["workspace"]: s for s in weekly_auto.overview(db, user)}
+            for space in page["spaces"]:
+                if item := schedules.get(space["id"]):
+                    space["schedule"] = item
+            return page
 
     install_writer(app, routes, user_auth, path, Draft, saved_plan, generate)
 

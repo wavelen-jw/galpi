@@ -122,6 +122,7 @@ def assignment(db, route, jobs, personal, plans, spaces):
 
 
 def overview(store, db, user):
+    from . import weekly_auto
     period = weekly_plan.period()
     week = weekly.monday(weekly.today()).isoformat()
     owned = current_rounds(db, user, week)
@@ -142,4 +143,4 @@ def overview(store, db, user):
 
     return dict(**period, outgoing=[assignment(db, r, jobs, heads, plans, spaces) for r in outgoing],
                 managed=[managed(db, user, row, plans) for row in owned],
-                connections=weekly_routes.connections(db, user))
+                schedules=weekly_auto.overview(db, user), connections=weekly_routes.connections(db, user))

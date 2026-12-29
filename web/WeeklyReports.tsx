@@ -171,7 +171,7 @@ export function WeeklyReports({client,jobs,busy,lock,home,visit,create,planActio
     <WeeklyTasks client={client} busy={busy} lock={lock} visit={visit} write={planActions?write:undefined}/>
     {planActions&&<button type="button" className="weekly-plan-start" aria-label="다음 주 계획 작성" disabled={busy} onClick={()=>write({level:"mine"})}>
       <Icon name="memoEdit" size={22}/>
-      <span>다음 주 계획 작성<small>지난주 계획과 내 업무자료로 한글 초안을 만듭니다.</small></span>
+      <span>다음 주 계획 작성<small>지난주 계획과 내 업무자료로 지금 작성하거나 매주 초안을 예약합니다.</small></span>
       <Icon name="right" size={18}/>
     </button>}
     {planActions&&<DepartmentStart busy={busy} open={level=>write({level})}/>}

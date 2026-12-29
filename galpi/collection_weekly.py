@@ -273,6 +273,8 @@ def tick(store):
 
 @asynccontextmanager
 async def attached(work):
+    from . import weekly_auto
+
     stop = asyncio.Event()
 
     async def poll():
@@ -288,11 +290,13 @@ async def attached(work):
                 pass
 
     task = asyncio.create_task(poll())
+    drafts = asyncio.create_task(weekly_auto.poll(work, stop))
     try:
         yield
     finally:
         stop.set()
-        await task
+        drafts.cancel()
+        await asyncio.gather(task, drafts, return_exceptions=True)
 
 
 def install(app, routes, user_auth):
