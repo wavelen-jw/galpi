@@ -95,7 +95,7 @@ def _authentication(c, raw):
         c["header"] = ""
 
 
-def _validate(raw, options, network):
+def _validate(raw, options, network, *, managed=False):
     c: dict = {key:_text(raw.get(key, ""), limit, required=key in ("name", "endpoint", "kind"))
          for key, limit in dict(name=60, description=180, endpoint=2048, kind=20, search_tool=80,
                                 read_tool=80, search_param=80, read_param=80, header=80).items()}
@@ -133,7 +133,8 @@ def _validate(raw, options, network):
         profile = options.get("oauthProfiles",{}).get(_text(raw["oauth"],64))
         targets = {c["endpoint"],_read_endpoint(c)}-{""}
         if (not profile or not c.get("personal") or c["auth"]!="bearer"
-                or not targets.issubset(profile["endpoints"])):
+                or not targets.issubset(profile["endpoints"])
+                or (profile.get("protocol") == "works-clovanote") != (managed and "clovanote_workspace" in raw)):
             raise Problem("기관 OAuth 설정에 허용된 검색·원문 주소와 인증 방식을 확인하세요.")
         c.update(oauth=raw["oauth"],_oauth=profile["stamp"])
     c["models"] = _selection(raw.get("models"), options["models"])
@@ -206,6 +207,8 @@ def _snapshot(record):
     # A private copy for citation resolution only. Keep _reference an explicit
     # allowlist for the model, even when selecting multiple aggregate snapshots.
     result = _reference(record)
+    if "_note" in record:
+        result["_note"] = record["_note"]
     if "statistics" in record:
         result["statistics"] = record["statistics"]
     return result
@@ -298,6 +301,8 @@ class Registry:
         sources = Sources(self.store.live_sources)
         self._live = [address for s in sources if isinstance(s, LiveSource)
                       and (address := s.bind_network(self.network))]
+        self.explicit_only = frozenset(k for k, d in self.configuration.declarations.items()
+                                       if d.item.get("_clovanote"))
         self._provision()
         if self.configuration.internet_defaults:
             self._provision_defaults()
@@ -371,7 +376,7 @@ class Registry:
                 if old.get("_managed") == binding.item["_managed"]:
                     continue  # Preserve operator pauses, errors and active editions.
                 item = dict(binding.item, revision=old.get("revision", 0)+1,
-                            enabled=False, tested=False, error="", checked_at=0)
+                            enabled=bool(binding.item.get("_clovanote")), tested=False, error="", checked_at=0)
                 _save(db, item)
                 db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (key,))
                 if binding.query is not None:
@@ -557,6 +562,11 @@ class Registry:
             return [], MESSAGES["busy"]
         try:
             self._require_route(item)
+            if item.get("_clovanote"):
+                if scope is None or "_grant" not in item or item["_expires"] <= now():
+                    raise Problem("클로바노트는 본인 계정으로만 조회할 수 있습니다.", 403)
+                from .clovanote_source import fetch as fetch_notes
+                return fetch_notes(self, item, scope, action, value, check), ""
             if scope is not None and item.get("personal"):
                 if "_grant" not in item or item["_expires"] <= now():
                     raise Problem("개인 인증을 다시 확인하세요.", 403)
@@ -588,6 +598,8 @@ class Registry:
                 code = "remote_timeout"
             if re.fullmatch("remote_http_[0-9]{3}", code):
                 return [], "자료원 응답 오류 (HTTP " + code[-3:] + ")"
+            if item.get("_clovanote") and code == "empty_transcript":
+                return [], "아직 확인할 수 있는 발언 기록이 없습니다."
             return [], MESSAGES.get(code, "자료원에 연결할 수 없습니다. 주소와 인증 설정을 확인하세요.")
         finally:
             _LIMIT.release()
@@ -701,7 +713,7 @@ class Registry:
                     retire_key = item.get("_secret")
                     message = "삭제했습니다."
                 else:
-                    if action == "enable" and (item["error"] or not (item["tested"] or item.get("_builtin"))):
+                    if action == "enable" and (item["error"] or not (item["tested"] or item.get("_builtin") or item.get("_clovanote"))):
                         raise Problem("연결 시험에 성공한 뒤 활성화하세요.")
                     item.update(enabled=action == "enable", revision=item["revision"]+1)
                     _save(db, item)
@@ -795,7 +807,7 @@ class Registry:
         model = _text(data.get("model"), 80)
         space = label(_text(data.get("workspace", ""), 200, required=False))
         action = data.get("action")
-        if self.provider and action in ("list","search","read","aggregate"):
+        if self.provider and action in ("list","search","read","aggregate","select"):
             with self.store.db() as db:
                 self._scope(db,name,uid,model,space)
                 if action!="list" and not self.allowed(_current(db,data),uid,model):
@@ -849,6 +861,20 @@ class Registry:
             item = self._source(db, data, uid, model)
             if action == "search":
                 value = (_arguments(item,action,data.get("values",{})) if "operations" in item else _query(data, item))
+                if item.get("_clovanote"):
+                    cursor = ""
+                    if data.get("cursor"):
+                        key, revision, page = self._result(db, data["cursor"], scope, model)
+                        if ((key, revision) != (item["id"], logins.claim(item)) or not page.get("page")
+                                or page["page"][0] != digest(value.encode())):
+                            raise Problem(EXPIRED, 409)
+                        cursor = page["page"][1]
+                    value = (value, cursor)
+            elif action == "select" and item.get("_clovanote"):
+                key, revision, hit = self._result(db, data.get("token"), scope, model)
+                if ((key, revision) != (item["id"], logins.claim(item)) or hit.get("stage") != "read"):
+                    raise Problem(EXPIRED, 409)
+                value = hit["locator"]
             elif action == "aggregate":
                 try:
                     value = aggregate.plan(item, self.network, data)
@@ -857,6 +883,8 @@ class Registry:
             elif action == "read":
                 key, revision, hit = self._result(db, data.get("token"), scope, model)
                 if (key,revision) != (item["id"],logins.claim(item)) or not self._can_read(item) or not hit.get("locator"):
+                    raise Problem(EXPIRED, 409)
+                if item.get("_clovanote") and hit.get("stage") != "search":
                     raise Problem(EXPIRED, 409)
                 value = (_arguments(item,action,data.get("values",{}),hit["locator"])
                          if "operations" in item else hit["locator"])
@@ -873,7 +901,7 @@ class Registry:
                     raise Problem(EXPIRED, 409)
 
         # Never hold a database transaction open over a network call.
-        records, error = self._remote(item, action, value, scope, check=recheck,
+        records, error = self._remote(item, "read" if action == "select" else action, value, scope, check=recheck,
                                       selected=hit if action=="read" else None)
         if cancelled and cancelled.is_set():
             raise Problem("조회가 취소되었습니다.", 409)
@@ -884,8 +912,10 @@ class Registry:
             current = self._source(db, data, uid, model)
             if logins.claim(current) != logins.claim(item):
                 raise Problem(EXPIRED, 409)
-            if action == "read":
+            if action in ("read", "select"):
                 self._result(db, data.get("token"), scope, model)
+                if action == "select" and not error and (not records or _reference(records[0]) != _reference(hit)):
+                    raise Problem("녹취록이 변경됐습니다. 다시 미리보기 후 선택하세요.", 409)
             if error == MESSAGES["public_offline"]:
                 # Built-ins retry on demand, without a background health check.
                 # A temporary outage must not turn into a failed operator test.
@@ -915,6 +945,8 @@ class Registry:
         raise Problem(error, 502)
 
     def _conditions(self,item):
+        if item.get("_clovanote"):
+            return dict(clovanote=True, cursorInput="cursor")
         info = {}
         if spec := aggregate.available(item, self.network):
             info["statistics"] = spec
@@ -948,6 +980,10 @@ class Registry:
             token = secrets.token_hex(16)
             readable = bool(action == "search" and self._can_read(item) and record.get("locator"))
             payload = dict(_snapshot(record), locator=record.get("locator") if readable else "")
+            if item.get("_clovanote"):
+                payload.update(stage=action, locator=record["locator"])
+                if record.get("page"):
+                    payload["page"] = record["page"]
             db.execute("""INSERT INTO galpi_connector_results
                        (token,connector,revision,owner,workspace,model,epoch,expires,payload)
                        VALUES(?,?,?,?,?,?,?,?,?)""",
@@ -962,35 +998,48 @@ class Registry:
         db.execute("""DELETE FROM galpi_connector_results WHERE token IN (
                       SELECT token FROM galpi_connector_results WHERE owner=?
                       ORDER BY expires DESC,ctid DESC OFFSET 200)""", (scope.owner,))
-        return dict(records=response)
+        result = dict(records=response)
+        if item.get("_clovanote") and records and records[0].get("page"):
+            result["nextCursor"] = response[0]["token"]
+        return result
 
     def _selections(self, db, scope, model, tokens, *, preview=False):
         """Check the whole set against one DB snapshot. Never refresh expired grants."""
         if not tokens or market_access.recovering(db):
             return {}
         uid = scope.owner.rsplit("-", 1)[-1]
-        rows = db.execute("""SELECT r.token, r.revision, c.config, CASE WHEN ?=1 THEN NULL ELSE r.payload END
+        rows = db.execute("""SELECT r.token, r.revision, c.config, CASE WHEN ?=1 THEN NULL ELSE r.payload END,
+                           CASE WHEN (c.config::jsonb->>'_clovanote') IS NOT NULL THEN r.payload::jsonb->>'stage' END
                     FROM galpi_connector_results r JOIN galpi_connectors c ON c.id=r.connector
                     WHERE r.owner=? AND r.workspace=? AND r.model=? AND r.epoch=? AND r.expires>?
                     AND r.token IN (SELECT value FROM json_each(?))""",
                           (preview, scope.owner, scope.workspace, model, scope.epoch, now(), dump(tokens)))
         allowed = {}
-        for token, revision, config, payload in rows:
+        for token, revision, config, payload, stage in rows:
             item = json.loads(config)
+            if item.get("_clovanote") and stage != "select":
+                continue
             bound = logins.current(self,db,uid,item)
             if bound and logins.claim(bound) == revision and self.allowed(item, uid, model):
                 allowed[token] = (bound, payload)
         return {t:allowed[t] for t in tokens if t in allowed}
 
-    def bind(self, db, view, tokens, model, *, question=""):
+    def bind(self, db, view, tokens, model, *, question="", verified=None):
         owner, _, epoch, destination, space = view.scope
         scope = Scope(owner, space, destination, epoch, False, False)
         selected = self._selections(db, scope, model, tokens)
         if any(token not in selected for token in tokens):
             raise HTTPException(409, "connector_selection_expired")
         records = {}
-        for item, payload in selected.values():
-            hit = _snapshot(json.loads(payload))
+        for token, (item, payload) in selected.items():
+            source = json.loads(payload)
+            hit = _snapshot(source)
+            if item.get("_clovanote"):
+                if self.provider is None or (verified or {}).get(token) != (item["_grant"], hit["version"]):
+                    raise HTTPException(409, "connector_selection_expired")
+                hit["_note"] = self.provider.seal(hit["version"], source["locator"])
+                view.private_transcript = True
+                view.auto_memory = False
             key, revision = item["id"], logins.claim(item)
             identity = _selection_id(key, revision, hit)
             if identity not in records:
@@ -1058,7 +1107,7 @@ def check(db, store, owner, destination, claims):
         raise PermissionError("source_changed")
 
 
-def citation(db, store, owner, turn, ref):
+def citation(db, store, owner, turn, ref, checks=None):
     provider = turn["provider"].partition("/history=")[0]
     try:
         check(db, store, owner, provider, {ref["source"].rsplit(".", 1)[0]})
@@ -1080,6 +1129,13 @@ def citation(db, store, owner, turn, ref):
         content = content.get(ref["source"])
         if not content:
             raise HTTPException(404, "reference_unavailable")
+    if "_note" in content:
+        if checks is None:
+            raise HTTPException(404, "reference_unavailable")
+        from .clovanote_source import verify_citation
+        from functools import partial
+        checks.append(partial(verify_citation, store.live_sources.registry, owner, key, int(revision),
+                              turn["workspace"], turn["epoch"], content))
     result = dict(ref, excerpt=content["body"], url=content.get("url"), version=content["version"],
                   updated=content["updated"])
     if "statistics" in content:

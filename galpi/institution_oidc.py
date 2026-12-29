@@ -34,6 +34,12 @@ def _text(value):
     return value
 
 
+def _scope(value):
+    if not isinstance(value, str):
+        raise Denied
+    return value.split()
+
+
 def _b64(value):
     return urlsafe_b64encode(value).rstrip(b"=").decode("ascii")
 
@@ -90,8 +96,15 @@ class Provider:
             [self.network.fingerprint(self.urls[k]) for k in ENDPOINTS]]).encode())
         self.resources = {}
         for name, row in cfg.get("resources", {}).items():
+            if row.get("protocol") == "works-clovanote":
+                if (row.get("scope") != "ainote.read" or any(
+                        self.urls[op] != self.issuer + "/oauth2/v2.0/" + op
+                        for op in ("authorize", "token", "revoke"))):
+                    raise ValueError
+            elif "protocol" in row:
+                raise ValueError
             if (not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",name)
-                    or set(row) != {"label","audience","scope","endpoints"}
+                    or set(row) - {"protocol"} != {"label","audience","scope","endpoints"}
                     or not isinstance(row["label"],str) or not 0 < len(row["label"]) <= 80
                     or not row["label"].isprintable() or not isinstance(row["endpoints"],list)
                     or not row["endpoints"] or not all(network.internal(s) for s in row["endpoints"])
@@ -113,12 +126,19 @@ class Provider:
             raise Denied
         return data
 
-    def request(self, operation, **fields):
+    def clovanote(self, resource):
+        return self.resources.get(resource, {}).get("protocol") == "works-clovanote"
+
+    def request(self, operation, *, works=False, **fields):
         url = self.urls[operation]
         read = operation == "jwks"
+        if works:
+            if operation not in ("token", "revoke"):
+                raise Denied
+            fields.update(client_id=self.client, client_secret=self.secret)
         try:
             with httpx.Client(transport=self.transport(url), follow_redirects=False, trust_env=False,
-                              timeout=5, auth=None if read else (self.client,self.secret)) as client:
+                              timeout=5, auth=None if read or works else (self.client,self.secret)) as client:
                 with client.stream("GET" if read else "POST", url, data=fields or None) as response:
                     if operation == "revoke" and response.status_code == 200:
                         return {}
@@ -146,6 +166,9 @@ class Provider:
                     nonce=flow["nonce"], code_challenge_method="S256",
                     code_challenge=_b64(sha256(flow["verifier"].encode()).digest()))
         scopes = ["openid"]
+        if self.clovanote(flow["resource"]):
+            # Separate consent from institution sign-in. No administrative or write scope.
+            return self.urls["authorize"] + "?" + urlencode(dict(args, scope="openid ainote.read"))
         if self.offline:
             scopes.append("offline_access")
         if flow["resource"]:
@@ -186,12 +209,20 @@ class Provider:
         args = (dict(grant_type="refresh_token",refresh_token=old["refresh"]) if old else
                 dict(grant_type="authorization_code", code=flow["code"], code_verifier=flow["verifier"],
                      redirect_uri=self.callback))
-        if flow["resource"]:
+        works = self.clovanote(flow["resource"])
+        if flow["resource"] and not works:
             args["resource"] = self.resources[flow["resource"]]["audience"]
-        token = self.request("token",**args)
+        token = self.request("token", works=works, **args)
         try:
             access = _text(token["access_token"])
             seconds = token["expires_in"]
+            if works:
+                if set(_scope(token.get("scope"))) not in ({"ainote.read"}, {"openid", "ainote.read"}):
+                    raise Denied
+                if isinstance(seconds, str) and re.fullmatch(r"[0-9]{1,6}", seconds):
+                    seconds = int(seconds)
+                if type(seconds) is not int or seconds > 86400:
+                    raise Denied
             if type(seconds) is not int or seconds <= 0 or token["token_type"].lower()!="bearer":
                 raise Denied
             refresh = (_text(token["refresh_token"]) if "refresh_token" in token
@@ -203,6 +234,10 @@ class Provider:
             raise Denied from None
 
     def inspect(self, grant):
+        if self.clovanote(grant["resource"]):
+            # WORKS has no assumed RFC 7662 service. This is only a local lease.
+            # Fresh source access is mandatory on lookup, selection and admission.
+            return min(now() + self.interval, grant["expiry"] - grant["lead"])
         status = self.request("introspect",token=grant["access"],token_type_hint="access_token")
         profile = self.resources.get(grant["resource"])
         audience = profile["audience"] if profile else self.client
@@ -223,4 +258,5 @@ class Provider:
     def revoke(self, grant):
         for key in ("refresh","access"):
             if grant.get(key):
-                self.request("revoke", token=grant[key],token_type_hint=key+"_token")
+                self.request("revoke", works=self.clovanote(grant["resource"]),
+                             token=grant[key], token_type_hint=key+"_token")

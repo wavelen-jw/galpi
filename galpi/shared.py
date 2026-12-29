@@ -132,7 +132,9 @@ def blocked_live(db, owner, readers, destination, workspace, *, managed_into=Non
     if managed and registry is not None:
         permitted = registry.permitted(db, owner, destination, managed)
         for claim, records in managed.items():
-            if claim not in permitted:
+            # Private meeting inputs and their derived answers require a fresh
+            # explicit attachment. Never replay them via automatic chat history.
+            if claim not in permitted or claim.split(".")[1] in registry.explicit_only:
                 blocked_records.update(records)
             elif managed_into is not None:
                 managed_into[claim] = records

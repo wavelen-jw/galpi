@@ -448,6 +448,16 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
     @app.get("/api/turns/{tid}/references/{number}")
     def resolve_reference(tid: str, number: int, o: Annotated[str, authenticated]):
+        checks = []
+        result = reference_details(tid, number, o, checks)
+        if not checks:
+            return result
+        # Do not hold a transaction across a private note permission check.
+        for verify in checks:
+            verify()
+        return reference_details(tid, number, o, [])
+
+    def reference_details(tid, number, o, checks):
         with store.db() as db:
             t = one(db, "turns", tid, o)
             epoch = db.execute("select epoch from users where id=?", (o,)).fetchone()[0]
@@ -462,7 +472,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 raise HTTPException(404, "reference_unavailable")
             if work and r["source"].startswith("C."):
                 from ..connectors import citation
-                return citation(db, store, o, t, r)
+                return citation(db, store, o, t, r, checks)
             if r["source"].startswith("M"):
                 m = one(db, "memories", r["source"], o)
                 if not m["active"] or not m["confirmed"]:
@@ -563,6 +573,13 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 raise HTTPException(409, "invalid_request_scope")
             opening = Opening.identify(request_id, o, policy.provider.key, original)
         checked = await asyncio.to_thread(checked_attachments, o, p.files, opening) if common and p.files else None
+        verified = None
+        if common and isinstance(p, DirectSend) and (p.connector or p.connectors):
+            registry = getattr(store.live_sources, "registry", None)
+            if registry and registry.explicit_only:
+                from ..clovanote_source import preflight
+                tokens = [p.connector] if p.connector else p.connectors
+                verified = await asyncio.to_thread(preflight, registry, o, p, tokens)
         with store.db() as db:
             db.execute("begin immediate")
             # Account-only first send. A rejected turn rolls back the chat too.
@@ -582,7 +599,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 raise HTTPException(409, "refresh_chat")
             turn_store, key, epoch, workspace = admit_sources(
                 db, store, app.state, o, p, parent, policy,
-                one=one, invalidate=invalidate, direct_chat=direct_chat, checked=checked)
+                one=one, invalidate=invalidate, direct_chat=direct_chat, checked=checked, verified=verified)
             if common and not (preview or studio or plugin) and getattr(p, "auto_tools", False):
                 from ..connector_auto import admit
                 admit(db, turn_store, o, p, cid, workspace, policy)
