@@ -1,3 +1,5 @@
+import {acknowledgeEdition, exportBoundDocument, submitEdition, type ExportRef, type Saved} from "./editorSave";
+export type {Saved} from "./editorSave";
 import {
   applyApproved, creationProblem, creationReview, previewEdit, requireApplicable, requireCommitted,
   type Check, type DeskItem, type DraftLocation, type Grant, type OpenPlan, type Plan, type Review,
@@ -35,7 +37,7 @@ import type {
   State,
   TargetWindow,
 } from "onedit-ai-host-sdk";
-import { errorCode, exportState, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
+import { errorCode, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
 import type { Press } from "./pressRelease";
 import { formProposal, retained, scanForm, type FormContext, type FormScope, type FormValue } from "./forms";
 
@@ -81,9 +83,7 @@ export type ModelSelection =
       transfer: true;
       adjacent?: { before: string; after: string };
     };
-export type Saved = { hostVersion: string; sha256: string; proof: string; name: string; version: number };
 type UnknownOperation = { id: string; check: Check };
-type ExportRef = Pick<Export, "exportId" | "binding" | "sha256" | "exportRevision">;
 export class Editor {
   selection?:SelectionGate;
   client!: OneditHostClient;
@@ -136,7 +136,7 @@ export class Editor {
       this.caps.methods.includes("releaseExport");
   }
   private get canName(){
-    return __ONEDIT_210__ && this.caps?.notes.includes("document-name-v1");
+    return __ONEDIT_210__ && !!this.caps?.notes.includes("document-name-v1");
   }
   private async compareSaved({binding,sha256,exportId}:Pick<Export,"binding"|"sha256"|"exportId">) {
     if (!navigator.onLine || !this.versionBase || this.needsSave || this.pendingSave || this.source!==binding.hostVersion ||
@@ -1384,35 +1384,7 @@ export class Editor {
     const previous=this.state?.binding;
     if (!previous) throw Error("STALE_DOCUMENT");
     if (this.unusedExport) await this.releaseExport(this.unusedExport);
-    const prepare = async (from:Binding) => {
-      const state=await exportState(from,()=>this.sync());
-      if(state.composition)throw Error("COMPOSITION_IN_PROGRESS");
-      return state.binding;
-    };
-    const request = (binding:Binding) => this.client.request("exportDocument", {format:"hwpx"}, {binding});
-    let binding=await prepare(previous);
-    let result:Export;
-    try {
-      result=await request(binding);
-    } catch (error) {
-      // No bytes were returned. Only a download can follow a newer local edit
-      // once. A save or approval must stay pinned to the original snapshot.
-      if (purpose!=="download" || errorCode(error)!=="STALE_DOCUMENT") throw error;
-      const next=await prepare(binding);
-      if (next.mutationRevision<=binding.mutationRevision) throw error;
-      binding=next;
-      result=await request(binding);
-    }
-    requireSame(binding, result.binding);
-    if (
-      result.exportRevision !== binding.mutationRevision ||
-      (await hash(result.bytes)) !== result.sha256 ||
-      result.bytes.byteLength !== result.byteLength
-    ) {
-      await this.releaseExport(result);
-      throw Error("editor_export");
-    }
-    return result;
+    return exportBoundDocument(this.client, previous, purpose, () => this.sync(), x => this.releaseExport(x));
   }
   async releaseExport({ exportId, binding: old, sha256, exportRevision }: ExportRef, delivered=false) {
     // Preserve the ticket only, never the file bytes. Retry BUSY on the next export.
@@ -1465,7 +1437,7 @@ export class Editor {
   private async saveEdition(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     if (this.pendingSave) return this.checkSave(this.pendingSave);
     const x = await this.export();
-    const { bytes, exportId, binding, sha256, exportRevision, byteLength } = x;
+    const { exportId, binding, sha256, exportRevision, byteLength } = x;
     if (byteLength > 30 * 1024 * 1024) {
       await this.releaseExport(x);
       throw Error("editor_size");
@@ -1474,35 +1446,10 @@ export class Editor {
       ...(this.canName?{namedReceipt:true}:{}),keepHistory:keepHistory||undefined,
       context:this.session.checkpoints ? this.draftLocation : undefined };
     this.pendingSave = { exportId, binding, sha256, exportRevision };
-    let response: Response;
-    try {
-      response = await fetch(this.auth.apiRoot + "/onedit/save", {
-        method: "POST",
-        body: bytes,
-        cache: "no-store",
-        redirect: "error",
-        headers: {
-          ...this.auth.headers,
-          "Content-Type": "application/octet-stream",
-          "X-Onedit-Export": JSON.stringify(meta).replace(/[\u0080-\uffff]/g, c => "\\u" + c.charCodeAt(0).toString(16).padStart(4,"0")),
-        },
-      });
-    } catch {
-      return this.checkSave(this.pendingSave);
-    }
-    if (!response.ok) {
-      // Only these app errors confirm rejection before commit. A gateway can
-      // return even a 4xx after persistence, so keep the ticket and look it up.
-      const problem=await response.json().catch(() => null);
-      const detail=problem?.detail;
-      const rejected =
-        ([409,422].includes(response.status)&&detail==="editor_destination") ||
-        (response.status === 409 && (detail === "editor_private_recovery" || detail === "editor_live_conflict" || detail === "editor_save_conflict" || detail === "editor_draft_conflict" || detail === "editor_changed" || detail === "editor_name_exists")) ||
-        (response.status === 413 && detail === "editor_size") ||
-        (response.status === 422 && (detail === "editor_export" || detail === "editor_filename")) ||
-        (response.status === 503 && detail === "editor_index_failed");
-      if (!rejected) return this.checkSave(this.pendingSave);
-      const recovery=problem?.recovery;
+    const result = await submitEdition(this.auth, meta, x.bytes);
+    if (result.kind==="unknown") return this.checkSave(this.pendingSave);
+    if (result.kind==="rejected") {
+      const {detail,recovery}=result;
       if(detail==="editor_private_recovery" && recovery?.chat===this.chat && recovery.originalName &&
          recovery.source===this.source && recovery.slot && recovery.version && !recovery.base)
         this.backup={item:recovery,binding};
@@ -1510,10 +1457,7 @@ export class Editor {
       await this.releaseExport(x);
       throw Error(detail);
     }
-    const saved: Saved | undefined = await response.json().catch(() => undefined);
-    if (response.status !== 200 || saved?.sha256 !== sha256 || !saved.hostVersion || !saved.proof)
-      return this.checkSave(this.pendingSave);
-    return this.ack(meta, saved);
+    return this.ack(meta, result.saved);
   }
   private async checkSave(ref: ExportRef) {
     const { exportId, binding, sha256 } = ref;
@@ -1534,34 +1478,11 @@ export class Editor {
           "저장 중 추가한 변경은 아직 저장되지 않았습니다.";
         return saved;
       }
-      const named=this.canName && same(live.binding,binding);
-      if (this.canName && !named) {
-        // Confirm the saved revision only. Never apply an old title to a
-        // later edit or reuse a proof that includes a different set of fields.
-        const verified=await this.call<Saved>("save-state",{exportId,binding,sha256,advanced:true});
-        if(verified.hostVersion!==saved.hostVersion || verified.sha256!==sha256 ||
-          verified.name!==saved.name || verified.version!==saved.version)throw Error("editor_export");
-        saved=verified;
-      }
-      try {
-        const ack = await this.client.request(
-          "acknowledgeSave",
-          { exportId, sha256, hostVersion: saved.hostVersion, proof: saved.proof,
-            ...(named?{fileName:saved.name}:{}) },
-          { binding: live.binding },
-        );
-        if (ack.savedRevision !== exportRevision) throw Error("STALE_DOCUMENT");
-      } catch (err) {
-        if ((err as { code?: string }).code !== "TIMEOUT") throw err;
-        // The iframe may have confirmed the save before its response was lost.
-      }
-      const after = await this.sync();
-      if (
-        after.binding.hostVersion !== saved.hostVersion ||
-        after.binding.documentInstanceId !== binding.documentInstanceId ||
-        after.binding.mutationRevision < exportRevision
-      )
-        throw Error("STALE_DOCUMENT");
+      const acknowledged = await acknowledgeEdition(this.client, {exportId,binding,sha256,exportRevision},
+        saved, live.binding, this.canName, () => this.sync(),
+        () => this.call<Saved>("save-state",{exportId,binding,sha256,advanced:true}));
+      saved = acknowledged.saved;
+      const {after}=acknowledged;
       this.pendingSave = undefined;
       this.source = saved.hostVersion;
       this.sourceHash = saved.sha256;
