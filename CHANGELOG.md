@@ -4,6 +4,7 @@
 
 ## 2.6.7
 
+- `1ccd3516b11e` `마켓 게시자 등록 후 회원 확인 검사와 플러그인 타입 및 첫 화면 점검 보완`
 - `f2e8f60df7d7` `자료 취합·공동편집·AI 보고서 시나리오로 첫 화면 개편 및 기본 제공 도구 게시자 표시 통일`
 - `c0cae8c2cc61` `첫 질문 재시도 시 자료원 선택과 검색 범위를 복원해 중복 접수 방지`
 - `3d3340c821a5` `Merge Galpi HA recovery into the local integration candidate for main 2820116`
