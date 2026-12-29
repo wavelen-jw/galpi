@@ -1,6 +1,16 @@
 import {traceId,measureOps,diagnostics} from "./operations";
-import {watchSelection,same,type SelectionGate,type SelectionStatus} from "./selectionStatus";
+import {watchSelection,same,type SelectionGate} from "./selectionStatus";
 export {same};
+import {hash,requireSame} from "./editorBinding";
+import {
+  TargetReader, literalMatches, readSnapshot, memoOptions, supportsMemos, memoPayload, selectMemo,
+  type MemoBatch, type MemoChoice, type MemoClient, type Candidate, type Pin, type Port,
+  type WorkingCopy, type WorkingEdit,
+} from "./editorTargets";
+export {
+  findPageSize, memoOptions, supportsMemos, memoPayload, MemoBatch, selectMemo, readMemos,
+  type Pin, type Port, type WorkingEdit, type MemoChoice, type MemoPage,
+} from "./editorTargets";
 import {fetchDraft} from "./draftRetry";
 import {answerView,documentBody} from "./citations";
 import {documentTitle} from "./documentName";
@@ -16,11 +26,9 @@ import type {
   OpenMetadata,
   Prepared,
   Proposal,
-  ReadSelection,
   Scope,
   Snapshot,
   State,
-  TargetEntry,
   TargetWindow,
 } from "onedit-ai-host-sdk";
 import { DraftError, errorCode, exportState, releaseHandle, unboundPlaceholder, watchWorkingCopy, type DraftWrite } from "./checkpoint";
@@ -60,17 +68,8 @@ type Grant = { plugin?:string; operationId: string; reviewId: string; digest: st
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { layoutMap?:import("./layoutProposal").LayoutMap; bindings?:Record<string,import("./layoutProposal").LayoutMap>; id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
-type Candidate = {kind:"body"|"cell";ordinal:number;offset:number;text:string};
 export type Source = { readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:import("./chatTypes").Ref[]; receipts?:import("./chatTypes").Turn["receipts"]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
-export type Pin = { automatic?:boolean; selection?:SelectionStatus; memoBatch?:Entry[]; memo?:string; place?:string; snapshot: Snapshot; read: ReadSelection; mode: "ask" | "edit" };
-type Position = {kind: TargetWindow["kind"]; ordinal: number; ref: string};
-export type WorkingEdit = {turn:string; target:Position};
-type Paragraphs = {start:number; more:boolean; entries:{
-  page:number|null; cell:TargetEntry["cell"]; text:string|null; bold:boolean;
-}[]};
-type WorkingCopy = {mode:"working"; binding:Binding; sessionId:string; transfer:true;
-  body:Paragraphs; cell:Paragraphs};
 export type WritingSpec = {key:string; sha256:string} | {reference:string};
 export type ModelSelection =
   | {mode:"edit"|"ask";panel:string;snapshot:Snapshot;text:string;transfer:true;adjacent?:{before:string;after:string}}
@@ -97,14 +96,6 @@ type Review = Check | (BlockedForm & {binding:Binding; grant?:never})
   | {kind:"pressDraft"; press:Press; turn:string; answer:string; binding:Binding; grant?:never; mergeRejected?:boolean}
   | {kind:"reportDraft"; report:Report; binding:Binding; grant?:never; focus?:string;
      previous?:Pick<Prepared,"candidateId"|"expiresAt">};
-export const findPageSize=32;
-export type Port = {
-  kind: "body" | "cell";
-  start: number;
-  binding: Binding;
-  more: boolean;
-  entries: TargetEntry[];
-};
 export type Saved = { hostVersion: string; sha256: string; proof: string; name: string; version: number };
 type UnknownOperation = { id: string; check: Check };
 type ExportRef = Pick<Export, "exportId" | "binding" | "sha256" | "exportRevision">;
@@ -134,86 +125,6 @@ export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: strin
       }),
     )
   ).json();
-}
-async function hash(data: ArrayBuffer) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", data)), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
-}
-function requireSame(a: Binding, b: Binding) {
-  if (!same(a, b)) throw Error("STALE_DOCUMENT");
-}
-declare const __ONEDIT_MEMOS__:boolean;
-export function memoOptions(author?:string){
-  return __ONEDIT_MEMOS__?{memos:true,...(author && author.length<=64?{memoAuthor:author}:{})}:{};
-}
-export function supportsMemos(caps?:Capabilities){
-  return __ONEDIT_MEMOS__ && !!caps && ["memo-v1","memo-range-edit-v1"].every(n=>caps.notes.includes(n))
-    && ["selectMemo","listMemos","captureSelection","previewEdits"].every(n=>caps.methods.some(m=>m===n));
-}
-
-type Entry={id:string;fieldId:number;section:number;paragraph:number;author:string|null;created?:string|null;quote:string|null;text:string;cell:boolean};
-export type MemoPage={binding:Binding;entries:Entry[];more:boolean};
-export type MemoChoice={entry:Entry;binding:Binding;batch?:Entry[]};
-export function memoPayload({fieldId,section,paragraph,cell,quote,text}:Entry){
-  return {fieldId,section,paragraph,cell,quote,text};
-}
-export class MemoBatch {
-  readonly proposals:string[];
-  readonly done=new Set<number>();
-  readonly excluded=new Set<number>();
-  active?:number;
-  constructor(readonly turn:string,public binding:Binding,readonly entries:Entry[],answer:string){
-    const lines=answer.split("\n").map(v=>v.trim()).filter(Boolean);
-    const matches=lines.map(v=>v.match(/^(\d+)[.)]\s+(.+)$/u));
-    this.proposals=matches.length===entries.length&&matches.every((m,i)=>m&&Number(m[1])===i+1)?
-      matches.map(m=>m![2].trim()):[];
-  }
-  async fresh(client:OneditHostClient,i:number){
-    const expected=JSON.stringify(memoPayload(this.entries[i]));
-    const page=await readMemos(client,0,this.binding);
-    let found=page.entries;
-    let more=page.more;
-    while(more && found.length<4096){
-      const next=await readMemos(client,found.length,this.binding);
-      if(!next.entries.length)throw Error("STALE_DOCUMENT");
-      found=found.concat(next.entries);more=next.more;
-    }
-    const match=found.filter(e=>JSON.stringify(memoPayload(e))===expected);
-    if(more||match.length!==1||this.done.has(i)||this.excluded.has(i))throw Error("메모나 원문이 바뀌었습니다. 다시 선택해 주세요.");
-    return {entry:match[0],binding:this.binding};
-  }
-  applied(turn:string,binding:Binding){
-    if(this.turn!==turn||this.active===undefined)return;
-    this.done.add(this.active);
-    this.active=undefined;
-    this.binding=binding;
-  }
-}
-// The default public SDK types predate these two optional methods.
-type MemoClient={
-  request(method:"editMemo",data:{action:"create",selectionRevision:number,text:string},opt:{binding:Binding}):Promise<unknown>;
-  request(method:"listMemos",data:{start:number},opt:{binding:Binding}):Promise<MemoPage>;
-  request(method:"selectMemo",data:{id:string},opt:{binding:Binding}):Promise<{state:State}>;
-};
-export async function selectMemo(client:OneditHostClient,choice:MemoChoice){
-  const {entry,binding}=choice;
-  if(!entry.quote||!same((await client.request("getState",{})).binding,binding))throw Error("STALE_DOCUMENT");
-  const {state}=await (client as unknown as MemoClient).request("selectMemo",{id:entry.id},{binding});
-  if(!same(state.binding,binding)||!state.hasSelection)throw Error("STALE_DOCUMENT");
-  return state.selectionRevision;
-}
-
-
-export async function readMemos(client:OneditHostClient,start:number,bound?:Binding) {
-  const binding=bound??(await client.request("getState",{})).binding;
-  const result=await (client as unknown as MemoClient).request("listMemos",{start},{binding});
-  requireSame(result.binding,binding);
-  return result;
-}
-
-function checkPin(snap: Snapshot) {
-  if (snap.expiresAt <= Date.now()) throw Error("PREVIEW_EXPIRED");
 }
 export class Editor {
   selection?:SelectionGate;
@@ -1071,7 +982,7 @@ export class Editor {
     const {pin,replacement,place}=item;
     try{
       requireSame(pin.snapshot.binding,(await this.sync()).binding);
-      const current=await this.read(pin.snapshot);
+      const current=await readSnapshot(this.client,pin.snapshot);
       if(item!==this.cancelled||current.text!==pin.read.text)throw Error("SOURCE_MISMATCH");
       this.cancelled=undefined;
       this.pin=pin;
@@ -1092,21 +1003,6 @@ export class Editor {
         .request("releaseSnapshot", { snapshotId: snap.snapshotId }, { binding: snap.binding })
         .catch(() => {});
   }
-  private async read(snapshot: Snapshot) {
-    checkPin(snapshot);
-    const read = await this.client.request(
-      "readSelection",
-      {
-        snapshotId: snapshot.snapshotId,
-        context: { before: 120, after: 120 },
-      },
-      { binding: snapshot.binding },
-    );
-    if ((read.context && read.context.readOnly !== true) ||
-        (await hash(new TextEncoder().encode(read.text).buffer)) !== snapshot.sourceSha256)
-      throw Error("SOURCE_MISMATCH");
-    return read;
-  }
   async capture(target?: string,memo?:MemoChoice,requested?:Pin["mode"]) {
     const old = this.pin;
     const gate=target||memo ? undefined : this.selection;
@@ -1125,7 +1021,8 @@ export class Editor {
       ? await this.client.request("pinTarget", { id: target }, { binding })
       : gate ? await gate.capture(mode) : await this.client.request("captureSelection", {}, { binding });
     try {
-      const read = await this.read(snap);
+      requireSame(binding,snap.binding);
+      const read = await readSnapshot(this.client,snap);
       requireSame(binding, (await this.sync()).binding);
       if(gate && !gate.matches(snap))throw Error("STALE_DOCUMENT");
       if(memo&&(selected!==snap.selectionRevision||memo.entry.quote!==read.text||!same(memo.binding,snap.binding)))
@@ -1155,15 +1052,7 @@ export class Editor {
     const binding = (await this.sync()).binding,
       query = { kind, start, count: 8 };
     if (expected) requireSame(expected,binding);
-    // Present a usable page even when most cells in an SDK window are empty.
-    const window = await this.targets(binding,query);
-    while(window.more && window.entries.length<findPageSize){
-      const next=await this.targets(binding,{...query,start:start+window.entries.length,
-        count:Math.min(8,findPageSize-window.entries.length)});
-      if(!next.entries.length&&next.more)throw Error("STALE_DOCUMENT");
-      window.entries.push(...next.entries);
-      window.more=next.more;
-    }
+    const window=await this.targets.page(binding,query);
     requireSame(binding,(await this.sync()).binding);
     this.window = window;
     this.changed();
@@ -1174,7 +1063,7 @@ export class Editor {
     if(!page||!shown?.supported)throw Error("STALE_DOCUMENT");
     requireSame(page.binding,(await this.sync()).binding);
     // Earlier pages' opaque handles expire on the next listTargets call.
-    const fresh=await this.targets(page.binding,{kind:page.kind,start:ordinal,count:1});
+    const fresh=await this.targets.list(page.binding,{kind:page.kind,start:ordinal,count:1});
     const entry=fresh.entries[0];
     if(this.window!==page||!entry?.supported||entry.text!==shown.text||
        JSON.stringify(entry.cellLocation)!==JSON.stringify(shown.cellLocation)||
@@ -1182,22 +1071,8 @@ export class Editor {
     this.window=fresh;
     return this.capture(entry.id);
   }
-  private async targets(binding:Binding,query:TargetWindow,exactText?:string) {
-    if (!this.caps?.methods.includes("listTargets") || !this.caps.methods.includes("pinTarget"))
-      throw Error("문단 조회가 지원되지 않습니다. 편집기에서 선택하세요.");
-    if(query.kind==="cell"&&this.caps.notes.includes("cell-info-v1"))query={...query,includeCellInfo:true};
-    // The host authorizes the same window without receiving the quoted text.
-    const grant = exactText === undefined ? query : {...query, exactTextOnly:true};
-    const params = exactText === undefined ? query : {...query, exactText};
-    await this.call("targets", { method: "listTargets", query:grant, binding });
-    const list = await this.client.request("listTargets", params, { binding });
-    requireSame(binding, list.binding);
-    if (exactText !== undefined) {
-      // Exact results are sparse. The runtime rejects duplicates, even in other cells.
-      if(list.entries.length>1 || list.entries.some(t=>!t.supported || t.text!==exactText ||
-         t.ordinal<query.start || t.ordinal>=query.start+query.count)) throw Error("SOURCE_MISMATCH");
-    } else if (list.entries.some((entry,i)=>entry.ordinal!==query.start+i)) throw Error("STALE_DOCUMENT");
-    return { ...list, kind:query.kind, start:query.start };
+  private get targets() {
+    return new TargetReader(this.client, this.caps, body=>this.call("targets",body));
   }
   private async workingRange(range:string,instance:string) {
     const state=await this.sync(), binding=state.binding;
@@ -1218,26 +1093,14 @@ export class Editor {
     const {binding}=scope;
     requireSame(expected,binding);
     try {
-      // Preserve the same per-lane limit and user-selected starts as workingContext.
-      for(const kind of ["body","cell"] as const) {
-        if (requestedKind && kind!==requestedKind) continue;
-        const stop=Math.min(100001,scope[kind]+64);
-        for(let start=scope[kind];start<stop;start+=8) {
-          const page=await this.targets(binding,{kind,start,count:Math.min(8,stop-start)},original);
-          const hit=page.entries[0];
-          if(hit?.supported) {
-            this.window=page;
-            const pin=await this.capture(hit.id,undefined,"edit");
-            if (!same(binding,pin.snapshot.binding) || pin.read.text!==original) {
-              if(this.pin===pin) await this.release();
-              throw Error("SOURCE_MISMATCH");
-            }
-            return pin;
-          }
-          if(!page.more)break;
-        }
+      const {page,targetId}=await this.targets.exact(scope,original,requestedKind);
+      this.window=page;
+      const pin=await this.capture(targetId,undefined,"edit");
+      if (!same(binding,pin.snapshot.binding) || pin.read.text!==original) {
+        if(this.pin===pin) await this.release();
+        throw Error("SOURCE_MISMATCH");
       }
-      throw Error("editor_unknown_target");
+      return pin;
     } catch(err) {
       if ((err as {code?:string}).code==="UNSUPPORTED_SELECTION")
         throw Error("editor_unknown_target",{cause:err});
@@ -1248,20 +1111,7 @@ export class Editor {
   }
   async workingContext(range:string,instance:string):Promise<WorkingCopy> {
     const {body,cell,binding}=await this.workingRange(range,instance);
-    // Native windows are at most 8 entries. Never send handles to the model or retain them in chat.
-    const lane=async (kind:TargetWindow["kind"],start:number):Promise<Paragraphs>=>{
-      const entries:Paragraphs["entries"]=[];
-      let more=true;
-      while (more && entries.length<64 && start+entries.length<=100000) {
-        const w=await this.targets(binding,{kind,start:start+entries.length,count:Math.min(8,100001-start-entries.length)});
-        if (!w.entries.length && w.more) throw Error("STALE_DOCUMENT");
-        entries.push(...w.entries.map(t=>({page:t.page,cell:t.cell,text:t.supported?t.text:null,
-                                            bold:t.supported&&t.format.bold})));
-        more=w.more;
-      }
-      return {start,entries,more};
-    };
-    const result={body:await lane("body",body),cell:await lane("cell",cell)};
+    const result=await this.targets.paragraphs(binding,body,cell);
     requireSame(binding,(await this.sync()).binding);
     if (!result.body.entries.length && !result.cell.entries.length)
       throw Error("해당 범위에 문단이 없습니다. 시작 번호를 낮춰 주세요.");
@@ -1271,19 +1121,7 @@ export class Editor {
   async findChange(change:LiteralEdit) {
     if (this.pin || this.review || this.pendingSave || !this.state) return;
     const doc=await this.workingContext("1",this.state.binding.documentInstanceId);
-    const matches:Candidate[]=[];
-    let partial=false;
-    for (const kind of ["body","cell"] as const) {
-      partial ||= doc[kind].more;
-      for (const [index,{text}] of doc[kind].entries.entries()) {
-        if (text===null) { partial=true; continue; }
-        for (let i=text.indexOf(change.before); i>=0; i=text.indexOf(change.before,i+change.before.length)) {
-          if (/[0-9.,]$/.test(text.slice(0,i)) || /^\d/.test(text.slice(i+change.before.length))) continue;
-          if (matches.length>=64) { partial=true; break; }
-          matches.push({kind,ordinal:index+1,offset:i,text});
-        }
-      }
-    }
+    const {matches,partial}=literalMatches(doc,change.before);
     if (!matches.length) {
       this.message="바꿀 위치를 찾지 못했습니다. 문장을 직접 선택한 뒤 ‘AI로 수정’을 누르세요.";
       return;
@@ -1298,7 +1136,7 @@ export class Editor {
     const {before,after}=list.change;
     this.candidates=undefined;
     requireSame(list.binding,(await this.sync()).binding);
-    const w=await this.targets(list.binding,{kind,start:ordinal,count:1});
+    const w=await this.targets.list(list.binding,{kind,start:ordinal,count:1});
     const target=w.entries[0];
     if (!target?.supported || target.text!==text || text.slice(offset,offset+before.length)!==before)
       throw Error("SOURCE_MISMATCH");
@@ -1318,7 +1156,7 @@ export class Editor {
     const {kind,ordinal}=target;
     requireSame(doc.binding,(await this.sync()).binding);
     const source=doc[kind].entries[ordinal-doc[kind].start];
-    const w=await this.targets(doc.binding,{kind,start:ordinal,count:1});
+    const w=await this.targets.list(doc.binding,{kind,start:ordinal,count:1});
     const t=w.entries[0];
     if (!source || !t?.supported || t.text!==source.text || JSON.stringify(t.cell)!==JSON.stringify(source.cell))
       throw Error("SOURCE_MISMATCH");
@@ -1346,7 +1184,7 @@ export class Editor {
     const binding = (await this.sync()).binding;
     if (pin !== this.pin) throw Error("STALE_DOCUMENT");
     requireSame(pin.snapshot.binding, binding);
-    const read = await this.read(pin.snapshot);
+    const read = await readSnapshot(this.client,pin.snapshot);
     const adjacent = read.context;
     if (
       read.text !== pin.read.text ||
