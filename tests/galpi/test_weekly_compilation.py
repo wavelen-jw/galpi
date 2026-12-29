@@ -234,3 +234,21 @@ def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(t
     (tmp_path/"0.hwpx").write_bytes(inputs[0])
     denied=weekly._run(tmp_path,4,True)
     assert denied["error"]=="spacing" and denied["failed"]==1 and "sha256" not in denied
+
+    # The two paths may ignore subpixel serialization noise only. A real
+    # shift on the reopened second page must still fail both comparisons.
+    with (tmp_path/"engine.mjs").open("a") as engine:
+        engine.write(r"""
+            HwpDocument.prototype.getParaPropertiesAt = originalProps;
+            const render = HwpDocument.prototype.renderPageSvg;
+            HwpDocument.prototype.renderPageSvg = function (i) {
+                const svg = render.call(this, i);
+                if (i !== 1 || this.pageCount() !== 5) return svg;
+                return svg.replace(/(<text\b[^>]*\sy=")(-?[0-9.]+)"/,
+                    (_, key, y) => key + (Number(y) + 0.5) + '"');
+            };
+        """)
+    for collection in (False, True):
+        denied = weekly._run(tmp_path, 4, False, collection=collection)
+        assert denied["error"] == "render" and denied["failed"] == 1 and "sha256" not in denied
+        assert denied["difference"]["shiftY"] == 0.5

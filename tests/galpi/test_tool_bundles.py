@@ -1,6 +1,7 @@
 """An account can group references, never transfer their grants, state, or identities."""
 import pytest
 
+from galpi.backend.store import dump
 from tests.core.test_app import send
 from tests.galpi.test_accounts import LUNA, SECOND, browsers, register
 from tests.galpi.test_connector_admin import FIRST, operator
@@ -10,7 +11,9 @@ from tests.galpi.test_personal_skills import act, pin, upload
 from tests.galpi.test_plugin_bridge import bridge, command
 from tests.galpi.test_plugin_saved_work import DRAFT, verify, work
 from tests.galpi.test_plugins import FRAME, URL, upload as app_upload
-from tests.galpi.test_tool_market import ORG, OTHER, SKILL, account, find, four, market, publish
+from tests.galpi.test_tool_market import (
+    ORG, OTHER, SKILL, account, find, four, key as edition, market, publications, publish,
+)
 from tests.galpi.test_website import site
 from tests.galpi.test_writing import compose
 
@@ -59,6 +62,48 @@ def test_only_visible_source_references_can_be_grouped(four):
     with owner.web.db() as db:
         row, = db.execute("SELECT members FROM galpi_market_bundles WHERE id=?", (bundle["id"],)).fetchone()
         assert row == [source]
+
+
+def test_legacy_compilation_reference_resolves_without_rewriting_bundle_or_installing_an_app(four):
+    owner, member, direct, admin = four
+    source = "weekly-compilation"
+    current = ref("plugin", source)
+    legacy = ref("skill", source)
+    bundle = share(owner, create(owner, [current]), orgs=[OTHER])
+    uid = bundle["id"]
+    publish(owner, bundle)
+    # Simulate a pre-upgrade draft and its separately approved snapshot.
+    with owner.web.db() as db:
+        db.execute("UPDATE galpi_market_bundles SET members=?::jsonb WHERE id=?", (dump([legacy]), uid))
+        db.execute("""UPDATE galpi_market SET bundle_edition=jsonb_set(bundle_edition,'{members}',?::jsonb)
+                      WHERE kind='bundle' AND source=?""", (dump([legacy]), uid))
+
+    assert find(owner, uid)["members"] == find(direct, uid)["members"] == [current]
+    listing = find(member, uid)
+    assert listing["members"] == [current]
+    review, = find(admin, uid, ops=True)["reviewMembers"]
+    assert review["kind"] == "plugin" and review["name"] == "파일 합치기"
+    original = market(member, "shortcuts", id=uid)
+    tool, = original["tools"]
+    assert tool["kind"] == "plugin" and tool["id"] == source and tool["builtin"] and tool["installed"]
+    market(member, "pluginRegistration", find(member, source), enabled=False)
+    removed = find(member, source)
+    assert removed["removed"] and not removed["installed"]
+    assert market(member, "shortcuts", id=uid)["tools"] == []
+    assert market(direct, "shortcuts", id=uid)["tools"] == [tool]
+    assert find(member, uid)["members"] == [current]
+
+    choice = dict(edition(removed), confirm=True, permissions=removed["permissions"])
+    market(member, "addSelected", listing, selected=[dict(choice, permissions=["unrelated"])], status=409)
+    assert not find(member, source)["installed"]
+    market(member, "addSelected", listing, selected=[choice])
+    assert find(member, source)["installed"]
+    assert market(member, "shortcuts", id=uid) == original
+    with owner.web.db() as db:
+        assert not db.execute("SELECT 1 FROM galpi_plugin_installs WHERE account=?", (account(member),)).fetchone()
+        draft, public = db.execute("""SELECT b.members,m.bundle_edition->'members' FROM galpi_market_bundles b
+            JOIN galpi_market m ON m.kind='bundle' AND m.source=b.id WHERE b.id=?""", (uid,)).fetchone()
+        assert draft == public == [legacy]
 
 
 def test_person_and_organization_sharing_never_expose_a_private_source(four):
@@ -272,8 +317,7 @@ def test_bundle_updates_pin_the_public_and_reviewed_editions_separately(four):
 
 def test_bundle_scope_reduction_and_stop_are_immediate_during_review(four):
     owner, inside, outside, admin = four
-    builtin = next(item for item in market(owner)["items"] if item.get("builtin"))
-    refs = [ref("skill", builtin["id"])]
+    refs = [ref("skill", publications(owner)["보고서"]["id"])]
     bundle = create(owner, refs)
     key = bundle["id"]
     publish(owner, bundle, scope="all")
@@ -308,10 +352,10 @@ def test_connector_members_apply_role_model_and_own_publication_on_every_read(op
     owner.web.connectors.organizations.update({account(owner): ORG, account(member): ORG, account(other): OTHER})
     source, calls = setup(owner, audience="selected", orgs=[ORG])
     publish(owner, find(owner, source["id"], ops=True), scope="all", ops=True)
-    builtin = next(item for item in market(owner)["items"] if item.get("builtin"))
+    report = publications(owner)["보고서"]
     app = app_upload(owner, "create").json()
     publish(owner, find(owner, app["id"]), scope="all")
-    refs = [ref("connector", source["id"]), ref("skill", builtin["id"]), ref("plugin", app["id"])]
+    refs = [ref("connector", source["id"]), ref("skill", report["id"]), ref("plugin", app["id"])]
     bundle = create(owner, refs)
     publish(owner, bundle, scope="all")
     assert find(member, bundle["id"])["members"] == refs

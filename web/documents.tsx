@@ -27,7 +27,7 @@ export { DocumentActions } from "./DocumentPanels";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Doc, Turn } from "./chatTypes";
 import { Editor, same, findPageSize, explain, hostApi, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
-import {weeklyBundle} from "./WeeklyCompilation";
+import {WeeklyCompilation,weeklyBundle} from "./WeeklyCompilation";
 import { Icon, Modal, useAction } from "./ui";
 import { parseScope } from "./forms";
 import { REPORT_STYLE } from "./publicReport";
@@ -1163,7 +1163,14 @@ function OpenDocument({d}:{d:Control}){
 }
 function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
-  if (skills || typeof d.chooser==="object" || d.chooser==="newSkill" || d.chooser==="skill" || d.chooser==="studio" || d.chooser==="weekly") return <SkillLibrary key={typeof d.chooser==="object"?d.chooser.skill:String(d.chooser)} auth={d.auth} pick={d.compose} files={d.writingFiles}
+  if (d.chooser==="weekly") return <Modal title="파일 합치기" variant="writing-panel" close={()=>d.choose(false)}>
+    <div className="panel-body">
+      <WeeklyCompilation auth={d.auth} files={d.writingFiles} pick={d.compose}
+        open={(id,name)=>void d.open({id,name})} download={d.saveMarkdown}
+        backToChat={()=>{d.chooseMode(false);d.choose(false);}}/>
+    </div>
+  </Modal>;
+  if (skills || typeof d.chooser==="object" || d.chooser==="newSkill" || d.chooser==="skill" || d.chooser==="studio") return <SkillLibrary key={typeof d.chooser==="object"?d.chooser.skill:String(d.chooser)} auth={d.auth} pick={d.compose} files={d.writingFiles}
     detailKey={typeof d.chooser==="object"?d.chooser.skill:undefined}
     resumeKey={d.chooser==="newSkill"?"new":d.chooser==="studio"?d.trialOrigin?.key:undefined}
     openTrial={({chat,turn,template},key)=>{
@@ -1173,7 +1180,6 @@ function DocumentChooser({ d }: { d: Control }) {
       if(template){void d.openWorkspace({id:template.id,name:template.name,template,from:turn},chat);return;}
       void d.openWorkspace({answer:turn.answer,id:turn.id,refs:turn.refs,press,openDirect:true},chat);
     }}
-    weekly={d.chooser==="weekly"} download={d.saveMarkdown} open={(id,name)=>void d.open({id,name})}
     back={skills?()=>showSkills(false):undefined} close={()=>{showSkills(false);d.choose(false);}}
     activeSkill={d.writing&&"key" in d.writing.spec?d.writing.spec.key:undefined} mode={d.writing ? "manual" : d.off ? "off" : "auto"} chooseMode={d.chooseMode}/>;
   const content=(
@@ -1200,8 +1206,11 @@ function DocumentChooser({ d }: { d: Control }) {
         </button>}
         <button className="doc-line writing-open" disabled={!d.canPick} onClick={()=>showSkills(true)}>
           <Icon name="book" />
-          <span><b>작성 스킬</b><small>문서에 맞는 작성법을 고르거나 부서별 주간업무보고를 합칩니다.</small></span>
+          <span><b>작성 스킬</b><small>문서의 목적에 맞는 작성법과 서식을 고릅니다.</small></span>
           <Icon name="arrow" size={16}/>
+        </button>
+        <button className="doc-line" disabled={!d.canPick} onClick={()=>d.choose("weekly")}>
+          <Icon name="copy"/><span><b>파일 합치기</b><small>HWPX 원본을 순서대로 합칩니다.</small></span><Icon name="arrow" size={16}/>
         </button>
         <button className="doc-line" onClick={()=>d.choose("open")}><Icon name="folder"/>불러오기</button>
       </div>
@@ -1432,7 +1441,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           {d.shrinkPages && !selected && !e.pin && !d.intent &&
             <button className="use-selection" disabled={locked} onClick={d.shorten}
               title="한 쪽 분량으로 다듬는 요청을 대화 입력창에 넣습니다">{d.shrinkPages}쪽 · 한 쪽으로 줄이기</button>}
-          {weekly && !selected && !e.pin && d.intent!=="working" && (
+          {/* Auto-linking the open document to chat does not change its saved submission binding. */}
+          {weekly && !selected && !e.pin && (
             <button className="use-selection" disabled={locked || state?.readonly || !!e.pendingSave}
               onClick={()=>void d.withSummary()} title="첫 장 요약을 저장하고 부서별 원본을 붙여 내려받습니다">
               <Icon name="download" size={15}/>{!e.unsaved && e.source?"요약 포함 취합":"요약 저장·취합"}

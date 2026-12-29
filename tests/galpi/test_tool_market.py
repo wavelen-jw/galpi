@@ -72,13 +72,10 @@ def test_ordinary_market_editions_keep_reviewed_guides(four):
     from galpi.writing import directory, stages
     c = four[0]
     cards = publications(c)
+    assert "파일 합치기" not in cards
     for item in directory.entries():
+        assert not item.get("operation")
         card = cards[item["title"]]
-        if item.get("operation"):
-            assert card["operation"] == "compile-hwpx"
-            market(c, "skillRegistration", card, enabled=False, status=400)
-            market(c, "skillAutomatic", card, enabled=True, status=400)
-            continue
         assert not card.get("builtin") and card["installed"] and card["automatic"]
         assert card["id"].startswith("personal-") and card["version"] != item["sha256"]
         for attr in ("description", "example", "field"):
@@ -719,3 +716,76 @@ def test_only_installed_unchanged_spoken_follows_service_upgrade(four, edition):
     assert "배정된 시간에 맞춰" in prompt and "확인된 성과와 기대효과를 구분" in prompt
     assert "작성자 설명" in prompt and "청중이 기억할 핵심 메시지" not in prompt
     assert all(upgraded[t]["version"]==cards[t]["version"] for t in ("보도자료","보고서"))
+
+
+def test_native_plugin_preserves_old_pins_and_usage_but_never_gets_a_frame(four):
+    from galpi import tool_market_store as store
+    a, b, *_ = four
+    uid, source = account(a), "weekly-compilation"
+    with a.web.db() as db:
+        db.execute("INSERT INTO galpi_market_pins VALUES(?, 'skill', ?)", (uid, source))
+        store.record_use(db, uid, "skill", source)
+        store.record_use(db, uid, "plugin", source)
+
+    plugin = find(a, source)
+    assert plugin["builtin"] and plugin["kind"] == "plugin" and plugin["installed"] and plugin["pinned"]
+    assert plugin["operation"] == "compile-hwpx"
+    market(a, "skillRegistration", plugin, enabled=False, status=400)
+    market(a, "skillAutomatic", plugin, enabled=True, status=400)
+    assert (plugin["users"], plugin["uses"], plugin["popularity"]) == (1, 2, 4)
+    assert not find(b, source)["pinned"]
+    for kind, expected in (("skill", []), ("plugin", [source])):
+        page = market(a, view=dict(term="주간업무보고 취합", type=kind, pinned=True, tab="내 도구"))
+        assert [t["id"] for t in page["items"]] == expected
+    assert not any(x["key"] == source for x in a.post(LUNA+"/onedit/writing-skills", json={}).json())
+
+    def native(c):
+        catalog = c.post(URL, json=dict(action="list")).json()
+        assert all(row["id"] != source for row in catalog["items"])
+        return [row["id"] for row in catalog["native"]]
+
+    assert native(a) == [source]
+    launch = dict(action="open-native", id=source, version=plugin["version"])
+    assert a.post(URL, json=dict(launch, version="old")).status_code == 409
+    assert a.post(URL, json=dict(launch, operation=plugin["operation"])).status_code == 400
+    assert a.post(URL, json=launch).json() == dict(id=source, operation="compile-hwpx", version=plugin["version"])
+    assert find(a, source)["uses"] == 3
+    for action in ("run", "preview-release", "add"):
+        response = a.post(URL, json=dict(action=action, id=source, version=1))
+        assert response.status_code == 400 and "src" not in response.json()
+    package = app_upload(a, "create").json()
+    ordinary = find(a, package["id"])
+    assert not ordinary.get("builtin") and not ordinary.get("operation")
+    assert a.post(URL, json=dict(launch, id=ordinary["id"], version=ordinary["version"])).status_code == 409
+    market(a, "pluginRegistration", ordinary, enabled=False, status=400)
+    market(a, "pluginRegistration", dict(plugin, version="old"), enabled=False, status=409)
+    market(a, "pluginRegistration", plugin, enabled=False)
+    removed = find(a, source)
+    assert removed["removed"] and not removed["pinned"] and not removed["installed"]
+    assert native(a) == [] and native(b) == [source]
+    assert a.post(URL, json=launch).status_code == 409
+    assert find(a, source)["uses"] == 3
+    market(a, "pin", removed, pinned=True, status=409)
+    market(a, "pluginRegistration", plugin, enabled=True, status=409)
+    market(a, "pluginRegistration", removed, enabled=True)
+    assert native(a) == [source] and not find(a, source)["pinned"]
+    market(a, "pin", find(a, source), pinned=True)
+    with a.web.db() as db:
+        assert [r[0] for r in db.execute("SELECT kind FROM galpi_market_pins WHERE account=? AND source=?",
+                                        (uid, source))] == ["plugin"]
+
+
+def test_host_operation_can_register_without_a_writing_guide(four, monkeypatch):
+    from galpi import native_plugins
+
+    a = four[0]
+    source = "fixture-tool"
+    monkeypatch.setitem(native_plugins.OPERATIONS, source, dict(
+        operation="fixture-view", version=lambda key, op: "v1", name="가상 보기", field="업무 자동화",
+        short="보기", description="격리 검사", example="보기", permissions=[], conditions=[], tags=[]))
+    entry = find(a, source)
+    assert entry["kind"] == "plugin" and entry["builtin"] and entry["installed"]
+    request = dict(action="open-native", id=source, version="v1")
+    assert a.post(URL, json=request).json() == dict(id=source, operation="fixture-view", version="v1")
+    market(a, "pluginRegistration", entry, enabled=False)
+    assert a.post(URL, json=request).status_code == 409

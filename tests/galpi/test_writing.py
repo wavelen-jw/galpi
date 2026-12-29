@@ -80,13 +80,15 @@ def test_catalog_only_by_explicit_selection(api):
     assert post(api, "writing-skills", path="/tmp").status_code == 422
     assert api.post("/api/onedit/writing-skills", json={}, headers={"Authorization": ""}).status_code == 401
     items = response.json()
-    assert len(items) == len({d["key"] for d in items}) == len(writing.catalog())
+    assert {d["key"] for d in items} == {i["key"] for i in writing.catalog() if not i.get("operation")}
+    plugin, = post(api, "native-plugins").json()
+    assert plugin["id"] == "weekly-compilation" and plugin["operation"] == "compile-hwpx"
+    assert plugin["installed"] and "method" not in plugin
+    r = api.post(api.chat+"/send", json=dict(text="취합", approve=True, parent=api.get(api.chat).json()["head"],
+                                             onedit=compose(key=plugin["id"], sha256=plugin["version"])))
+    assert r.status_code == 422
     for item in items:
         pair = {k: item[k] for k in ("key", "sha256")}
-        if item.get("operation") == "compile-hwpx":
-            r = api.post(api.chat+"/send", json=dict(text="취합", approve=True, parent=api.get(api.chat).json()["head"], onedit=compose(**pair)))
-            assert r.status_code == 422
-            continue
         send(api, api.chat, "자료로 작성해 줘", onedit=compose(**pair))
         start = -1
         content = api.model.inputs[start][-1]["content"]

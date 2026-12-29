@@ -1,7 +1,7 @@
 """Account registration, automatic selection and pins within the caller's transaction."""
 from starlette.exceptions import HTTPException
 
-from . import plugin_store, shared
+from . import native_plugins, plugin_store, shared
 from ._market_catalog import STALE, agent_setting, target
 from .connectors import Problem
 from .plugins import _Directory
@@ -41,6 +41,8 @@ def add_selected(registry, db, uid, model, payload, bundle, selected):
             key = tool["id"]
             if tool["kind"] == "skill":
                 _register_skill(db, owner, tool, True)
+            elif tool["kind"] == "plugin" and tool.get("builtin"):
+                plugin(db, uid, tool, True)
             elif tool["kind"] == "plugin":
                 plugin_store.add_offered(db, uid, registry.organizations,
                     dict(id=key, version=int(tool["version"]), permissions=tool["permissions"]), directory.allowed)
@@ -49,6 +51,18 @@ def add_selected(registry, db, uid, model, payload, bundle, selected):
                            (uid, "connector", key))
     except HTTPException as exc:
         raise Problem("도구를 추가하지 못했습니다. 이용 권한과 판본을 다시 확인하세요.", exc.status_code) from None
+
+
+def plugin(db, uid, item, enabled):
+    if (item["kind"] != "plugin" or not item.get("builtin") or type(enabled) is not bool
+            or item["id"] not in native_plugins.OPERATIONS):
+        raise Problem("갈피 플러그인 등록 설정을 확인하세요.")
+    setting = native_plugins.removed_setting(uid, item["id"])
+    if enabled:
+        db.execute("DELETE FROM settings WHERE name=?", (setting,))
+    else:
+        pin(db, uid, item, False)
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (setting, "1"))
 
 
 def agent(db, uid, item, enabled):
@@ -81,11 +95,14 @@ def skill(registry, db, uid, model, item, data):
 
 
 def pin(db, uid, item, pinned):
-    if item["kind"] == "agent" and item["removed"]:
+    if pinned and item.get("builtin") and item["kind"] in ("agent", "plugin") and item["removed"]:
         raise Problem("내 도구에 등록한 후 고정하세요.", 409)
     if type(pinned) is not bool:
         raise Problem("고정 여부를 확인하세요.")
     values = (uid, item["kind"], item["id"])
+    if item["kind"] == "plugin" and item["id"] in native_plugins.FORMER_SKILLS:
+        db.execute("DELETE FROM galpi_market_pins WHERE account=? AND kind='skill' AND source=?",
+                   (uid, item["id"]))
     if pinned:
         db.execute("INSERT INTO galpi_market_pins VALUES(?,?,?) ON CONFLICT DO NOTHING", values)
     else:

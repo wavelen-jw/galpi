@@ -16,7 +16,7 @@ from starlette.responses import JSONResponse, Response
 
 from .accounts import COOKIE as ACCOUNT_COOKIE
 from .plugin_service import Session, Service
-from . import plugin_admin, plugin_compat, plugin_examples, plugin_saved_work, tool_market_store
+from . import market_access, native_plugins, plugin_admin, plugin_compat, plugin_examples, plugin_saved_work, tool_market_store
 from . import plugin_package as package, plugin_store as store, web_access
 
 PREFIX = "/work/plugin-frame/"
@@ -384,9 +384,24 @@ class PluginHost:
                 item = self.permission(db, uid, data.get("run"), "storage", name)
                 return store.data(db, uid, self.orgs, item["id"], item["version"],
                                   data.get("method"), data.get("args"))
+            if action == "open-native":
+                # A host action only opens a named dialog. It receives no
+                # frame, ticket, storage grant, file IDs or model privileges.
+                if set(data) != {"action", "id", "version"}:
+                    raise HTTPException(400, "플러그인과 판본을 확인하세요.")
+                if market_access.recovering(db) or not hasattr(self.site.work.state, "onedit"):
+                    raise HTTPException(403, "현재 사용할 수 없는 플러그인입니다.")
+                app = next((p for p in native_plugins.registered(db, uid)
+                            if p["id"] == data["id"] and p["installed"]), None)
+                if not app or app["version"] != data["version"]:
+                    raise HTTPException(409, "플러그인 등록 상태나 판본이 변경됐습니다. 업무도구에서 다시 확인하세요.")
+                tool_market_store.record_use(db, uid, "plugin", app["id"])
+                return {k: app[k] for k in ("id", "operation", "version")}
             if action == "list":
                 directory = _Directory(self, db)
                 catalog = store.catalog(db, uid, self.orgs, allow_url=directory.allowed)
+                if hasattr(self.site.work.state, "onedit"):
+                    catalog["native"] = [p for p in native_plugins.registered(db, uid) if p["installed"]]
                 catalog["services"] = [dict(name=app.name, url=url, login=bool(app.login))
                                        for url, app in directory.apps.items() if directory.allowed(uid, url)]
                 return catalog

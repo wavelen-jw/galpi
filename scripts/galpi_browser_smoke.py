@@ -337,6 +337,25 @@ def check_recoverable_manuscript(p, solar, editor, sends):
     print("PASS incomplete formatting preserves a recoverable manuscript without resending",flush=True)
 
 
+def check_speaking_notes(p, luna, editor):
+    msg = p.get_by_label("메시지", exact=True)
+    p.locator("#chat-sidebar .new-chat").click()
+    p.get_by_role("combobox", name="대화 모델").select_option("luna")
+    msg.fill("/말씀자료")
+    p.get_by_role("listbox", name="스킬 바로가기").get_by_role("option", name="말씀자료", exact=True).click()
+    manuscript = "시민 여러분, 반갑습니다. 우리 도서관의 개관을 진심으로 축하합니다."
+    start, edits = len(luna.inputs), len(editor.inputs)
+    luna.replies = [manuscript]
+    msg.fill("개관식에서 낭독할 90초 축사를 작성해 줘.")
+    btn(p, "전송").click()
+    expect(p.locator(".speech-time").last).to_contain_text("배정 1분 30초")
+    expect(p.locator("article .markdown").last).to_have_text(manuscript)
+    assert len(luna.inputs) == start + 1 and len(editor.inputs) == edits
+    assert "375~412자" in str(luna.inputs[-1])
+    expect(btn(p, "최초 원고 보기")).to_have_count(0)
+    print("PASS speaking notes single author and separate speech time", flush=True)
+
+
 def check_press_release(p, luna, editor):
     msg = p.get_by_label("메시지", exact=True)
     combo = p.get_by_role("combobox", name="대화 모델")
@@ -910,6 +929,8 @@ def check_tool_flow(p):
     btn(p, "작성 스킬").click()
     picker = p.locator("dialog.writing-panel")
     search = picker.get_by_role("searchbox", name="스킬 검색")
+    expect(btn(picker, "보고서")).to_be_visible()
+    expect(btn(picker, "파일 합치기")).to_have_count(0)
     search.fill("현황 정리·분석·기획")
     category = picker.get_by_label("스킬 분류")
     category.select_option(label="추가한 공유 스킬")
@@ -975,12 +996,22 @@ def check_tool_flow(p):
     if market.is_visible():
         p.keyboard.press("Escape")
     btn(p, "업무도구").click()
+    btn(market, "스킬").click()
+    expect(btn(market.locator(".tm-grid"), "보고서")).to_be_visible()
+    expect(btn(market.locator(".tm-grid"), "파일 합치기")).to_have_count(0)
+    btn(market, "플러그인").click()
     btn(market.locator(".tm-grid"), "파일 합치기").click()
+    btn(market, "즐겨찾기 고정").click()
+    expect(btn(market, "고정 해제")).to_be_visible()
+    btn(market, "내 도구에서 제거").click()
+    expect(btn(market, "내 도구에 등록")).to_be_visible()
+    expect(btn(market.locator(".tm-actions"), "파일 합치기")).to_have_count(0)
+    btn(market, "내 도구에 등록").click()
     btn(market.locator(".tm-actions"), "파일 합치기").click()
-    expect(picker.locator(".weekly-compile")).to_be_visible()
-    expect(btn(picker, "서식·쪽 확인 및 취합")).to_be_disabled()
+    expect(p.locator(".weekly-compile")).to_be_visible()
+    expect(btn(p, "서식·쪽 확인 및 취합")).to_be_disabled()
     p.keyboard.press("Escape")
-    expect(picker).to_have_count(0)
+    expect(p.locator(".weekly-compile")).to_have_count(0)
     btn(p, "업무도구").click()
     btn(market, "에이전트").click()
     btn(market, "내 도구").click()
@@ -1824,6 +1855,13 @@ def run(root, browser):
                 for k, v in req.all_headers().items()
                 if k not in ("host", "content-length", "accept-encoding")
             }
+            # Interception happens before Chromium adds Fetch Metadata. Mirror
+            # the loopback HTTPS request only for the host's own child navigation.
+            if (u.path.startswith("/work/plugin-frame/") and req.is_navigation_request()
+                    and req.url.startswith(SITE + "/") and req.frame.parent_frame
+                    and req.frame.parent_frame.url.startswith(SITE + "/")):
+                headers.setdefault("sec-fetch-dest", "iframe")
+                headers.setdefault("sec-fetch-site", "same-origin")
             res = client.request(
                 req.method,
                 req.url,
@@ -2254,6 +2292,15 @@ def run(root, browser):
                            for method, path in visits[offset:])
             print("PASS quick skill search, market handoff, keyboard return, combine and collection without submission")
             return
+        if os.getenv("CHECK_WEEKLY_MERGE"):
+            from scripts.galpi_weekly_browser import check_weekly_merge
+
+            evidence = Path(os.getenv("WEEKLY_MERGE_CAPTURES") or root / "weekly")
+            check_weekly_merge(p, site.work.state.onedit, sends, luna, [solar, inkling, mock_editor], evidence)
+            close_profile(p)
+            assert not issues, issues
+            print("PASS local HWPX plugin merge, download, reopen and explicit summary on the saved submission set")
+            return
         if os.getenv("CHECK_ACCESS_HINTS"):
             def picker():
                 btn(p,"첨부").click()
@@ -2500,6 +2547,7 @@ def run(root, browser):
             check_formatted_manuscript(p, solar, mock_editor, manual=True)
             check_formatted_manuscript(p, solar, mock_editor)
             check_recoverable_manuscript(p, solar, mock_editor, sends)
+            check_speaking_notes(p, luna, mock_editor)
             check_press_release(p, luna, mock_editor)
             assert not issues, issues
             p.context.close()

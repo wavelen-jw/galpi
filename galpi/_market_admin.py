@@ -1,7 +1,7 @@
 """Operator catalog and moderation of the submitted edition, within the authorized scope."""
 from time import time_ns
 
-from . import market_access as access, market_inbox, market_review as review, plugin_store, shared, tool_market_store as store
+from . import market_access as access, market_inbox, market_review as review, native_plugins, plugin_store, shared, tool_market_store as store
 from ._market_catalog import FIELDS, STALE, connector, decorate, entry, records, skill_material, target, visible_tools
 from ._market_publication import publish, review_column, stop
 from .backend.store import now
@@ -119,7 +119,7 @@ def _dashboard(registry, db, uid):
                         author=tool["author"], permissions=permissions)
         for item in items:
             if (members := item.pop("_reviewMembers", None)) is not None:
-                item["reviewMembers"] = [visible.get((r["kind"], r["id"])) for r in members]
+                item["reviewMembers"] = [visible.get(native_plugins.reference(r["kind"], r["id"])) for r in members]
     # Counts only. No operator receives personal titles, files or tokens.
     usage = {}
     for account, size, count in db.execute("""SELECT account,sum(bytes),sum(n) FROM (

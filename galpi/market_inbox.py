@@ -22,7 +22,7 @@ def _updates(db, uid, items):
     updates = []
     for item in items:
         when = item.pop("_offerTime", 0)
-        if item["owned"]:
+        if item["owned"] or item.get("builtin"):
             continue
         if item["kind"] == "skill" and item.get("updatedEdition"):
             version = item["version"]

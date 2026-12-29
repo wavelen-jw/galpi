@@ -1,5 +1,6 @@
 import {useState, useEffect, useRef, type KeyboardEvent,type Dispatch,type SetStateAction} from "react";
 import {Icon, useAction} from "./ui";
+import {compilation,type NativePlugin} from "./nativePlugin";
 import {PluginLibrary, type PluginItem, type LibraryEntry} from "./PluginLibrary";
 import {blockedNotice,pluginRequest,usePluginLaunch,usePluginWatch,type PluginTicket} from "./PluginService";
 import {PluginBridge,type PluginContext} from "./PluginBridge";
@@ -27,12 +28,12 @@ export function usePluginTickets(account:string,active?:string,review?:string) {
   },[account,active,review]);
 }
 
-export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>,literal=false) {
+export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>,openCompilation:(()=>void)|undefined,literal=false) {
   const [library,open]=useState<boolean|LibraryEntry>(false);
   const [running,setRunning]=useState<Running>();
   const connection=usePluginLaunch(account,binding);
   const [dismissed,hide]=useState("");
-  const [items,setItems]=useState<PluginItem[]>();
+  const [items,setItems]=useState<(PluginItem|NativePlugin)[]>();
   const [index,move]=useState(0);
   const [epoch,refresh]=useState(0);
   const [pending,start]=useState(false);
@@ -57,11 +58,16 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   useEffect(()=>{
     let current=true;
     setItems(undefined);
-    if(matching) pluginRequest<{items:PluginItem[]}>(account,{action:"list"}).then(data=>{
-      if(current) setItems(data.items.filter(p=>p.installed&&!p.blocked));
+    if(matching) pluginRequest<{items:PluginItem[];native?:NativePlugin[]}>(account,{action:"list"}).then(data=>{
+      if(current) setItems([...(data.native??[]).filter(compilation),...data.items.filter(p=>p.installed&&!p.blocked)]);
     }).catch(()=>{if(current) setItems([]);});
     return ()=>{current=false;};
   },[account,matching,epoch]);
+  useEffect(()=>{
+    const changed=()=>refresh(v=>v+1);
+    window.addEventListener("galpi-plugins-changed",changed);
+    return ()=>window.removeEventListener("galpi-plugins-changed",changed);
+  },[]);
   useEffect(()=>{move(0); if(!text.startsWith("@"))hide("");},[text]);
   const choices=items?.filter(p=>p.name.toLocaleLowerCase().includes(term))
     .sort((a,b)=>Number(b.name.toLocaleLowerCase()===term)-Number(a.name.toLocaleLowerCase()===term)).slice(0,6);
@@ -72,7 +78,29 @@ export function usePlugins(account:string, binding:string, text:string, setText:
     generation.current++;
     setRunning(undefined); start(false); open(false);
   }
-  async function launch(item:PluginItem) {
+  // Native entries have no package ticket or frame. Recheck this account's
+  // current registration and pin before opening the existing document dialog.
+  async function launchNative(item:{id:string;operation?:string|null;version:string}) {
+    if(!account||pending)return;
+    if(!openCompilation||!compilation(item)){fail("현재 대화에서는 파일 합치기를 실행할 수 없습니다.");return;}
+    const current=++generation.current;
+    open(false);start(true);
+    try {
+      const entry=await pluginRequest<Pick<NativePlugin,"id"|"operation"|"version">>(account,
+        {action:"open-native",id:item.id,version:item.version});
+      if(current!==generation.current)return;
+      if(!compilation(entry)||entry.version!==item.version){
+        fail("플러그인 등록 상태나 판본이 변경됐습니다. 업무도구에서 다시 확인하세요.");
+        return;
+      }
+      if(matching&&latestText()===text)setText("");
+      openCompilation();
+    } catch(e) {
+      if(current===generation.current)fail(e instanceof Error?e.message:"플러그인 등록 상태를 확인하지 못했습니다. 다시 시도하세요.");
+    } finally {if(current===generation.current)start(false);}
+  }
+  async function launch(item:PluginItem|NativePlugin) {
+    if("operation" in item)return launchNative(item);
     if(!account||pending)return;
     const current=++generation.current;
     open(false); start(true);
@@ -130,14 +158,14 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   function bindDocument(next:string) {
     setRunning(prev=>prev?.binding===binding?{...prev,binding:next}:prev);
   }
-  return {key,select,close,expired,market,bindDocument,open:()=>open(true),active,pending,
+  return {key,select,close,expired,market,launchNative,bindDocument,open:()=>open(true),active,pending,
     dialog:connection.dialog||(account && library && <PluginLibrary account={account} entry={library===true?undefined:library} close={()=>open(false)} launch={launch}
       changed={()=>refresh(v=>v+1)}/>),
     menu:matching && !library && <div ref={shortcuts} className="plugin-shortcuts" aria-label="플러그인 바로 실행">
       <small>내 플러그인</small>
       {choices?.map((item,i)=><button type="button" key={item.id} aria-current={index===i}
         onClick={()=>launch(item)}><Icon name="panel" size={18}/><strong>{item.name}</strong>
-        <small>{item.author} · v{item.version}</small></button>)}
+        <small>{"operation" in item?"갈피 · 직접 실행":item.author+" · v"+item.version}</small></button>)}
       {!choices?.length && <span>{items?"일치하는 플러그인이 없습니다.":"플러그인을 찾고 있습니다."}</span>}
       <button type="button" onClick={()=>open(true)}><Icon name="search" size={17}/>플러그인 찾아보기</button>
     </div>,

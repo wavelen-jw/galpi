@@ -1,5 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from "react";
 import {Icon, Modal, useAction} from "./ui";
+import {compilation,type NativePlugin} from "./nativePlugin";
 import {recentWork} from "./pluginDraft";
 import {PluginData} from "./PluginData";
 import {PluginGuide} from "./PluginGuide";
@@ -19,9 +20,9 @@ export type PluginItem = Edition & {
   latest:number; versions:Version[]; direct:boolean; marketVersion?:number;
 };
 type ServiceChoice = {name:string;url:string;login:boolean};
-type Catalog = {directPolicy?:"org"|"market";items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
+type Catalog = {native?:NativePlugin[];directPolicy?:"org"|"market";items:PluginItem[]; accounts:Record<string,string>; orgs:string[];services?:ServiceChoice[]};
 export type LibraryEntry={action:"manage"|"register"|"preview"|"added";id?:string;version:number};
-type LibraryProps = {account:string;entry?:LibraryEntry; close:()=>void; launch:(item:PluginItem)=>void; changed:()=>void};
+type LibraryProps = {account:string;entry?:LibraryEntry; close:()=>void; launch:(item:PluginItem|NativePlugin)=>void; changed:()=>void};
 type Run = (work:()=>Promise<void>)=>Promise<void>;
 type Page = "list"|"register"|"detail"|"share"|"publish"|"versions"|"data";
 const updates = (item:PluginItem)=>item.installed&&item.latest>item.version&&item.versions.some(v=>v.version===item.latest&&!v.blocked);
@@ -318,7 +319,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
     pluginRequest<Catalog>(account,{action:"list"}).then(data=>{
       if(!active)return;
       setCatalog(data);
-      if(data.items.length&&!data.items.some(item=>item.installed))setMine(false);
+      if(data.items.length&&!data.native?.length&&!data.items.some(item=>item.installed))setMine(false);
       if(entry?.action==="register")setPage("register");
       else if(entry?.id){
         const app=data.items.find(item=>item.id===entry.id);
@@ -350,7 +351,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
     if(!item)return;
     void run(async()=>{
       const next=await pluginRequest<Catalog>(account,{action,id:item.id,version:item.version,latest:item.latest,...extra});
-      setCatalog({...next,services:next.services??catalog?.services});changed();
+      setCatalog({...next,native:catalog?.native,services:next.services??catalog?.services});changed();
       if(action==="delete"||action==="remove"){
         show("list");say(action==="delete"?"플러그인을 삭제했습니다.":"내 플러그인에서 제거했습니다.");
       } else {
@@ -363,6 +364,12 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
   }
   const words=normalize(query).split(/\s+/);
   const tabItems=catalog?.items.filter(it=>mine?it.installed:it.direct)??[];
+  const native=mine?catalog?.native?.filter(compilation)??[]:[];
+  const included=(label:string)=>label==="전체"||label==="추가한 앱";
+  const builtins=included(filter)?native.filter(it=>{
+    const text=normalize([it.name,it.description,"갈피",...it.tags].join(" "));
+    return words.every(word=>text.includes(word));
+  }):[];
   const items=tabItems.filter(it=>{
     if(filter==="이어서 작업"?!stamp(it):!filters[filter](it))return false;
     const latest=it.versions.find(v=>v.version===it.latest);
@@ -402,7 +409,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
                 aria-pressed={filter==="이어서 작업"} onClick={()=>setFilter("이어서 작업")}>
                 이어서 작업 <span>{tabItems.filter(stamp).length}</span></button>}
               {(mine?ownedFilters:sharedFilters).map(label=><button key={label} aria-label={label} aria-pressed={filter===label}
-                onClick={()=>setFilter(label)}>{label} <span>{tabItems.filter(filters[label]).length}</span></button>)}
+                onClick={()=>setFilter(label)}>{label} <span>{tabItems.filter(filters[label]).length+(included(label)?native.length:0)}</span></button>)}
             </div>
             <button className="icon-btn" aria-label="목록 새로고침" title="목록 새로고침" onClick={()=>void run(async()=>{
               setCatalog(await pluginRequest<Catalog>(account,{action:"list"}));changed();say("목록을 새로고침했습니다.");
@@ -410,13 +417,19 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
           </div>}
           {!catalog?error?<button className="secondary" onClick={()=>void run(async()=>setCatalog(await pluginRequest<Catalog>(account,{action:"list"})))}>다시 불러오기</button>:
             <p role="status">목록을 불러오고 있습니다.</p>:
-            !items.length?<div className="pl-empty">
+            !items.length&&!builtins.length?<div className="pl-empty">
               <Icon name={query?"search":"panel"} size={30}/>
               <b>{query||filter!=="전체"?"일치하는 플러그인이 없습니다.":mine?"내 플러그인이 아직 없습니다.":"공유받은 플러그인이 없습니다."}</b>
               {query||filter!=="전체"?<button className="pl-link" onClick={()=>{search("");setFilter("전체");}}>검색 조건 지우기</button>:mine?
                 <button className="pl-link" onClick={()=>setMine(false)}>공유 플러그인 둘러보기 <Icon name="right" size={15}/></button>:
                 <span>동료가 나 또는 소속 조직에 공유한 앱이 여기에 표시됩니다.</span>}
             </div>:<div className="pl-grid">
+              {builtins.map(it=><button className="pl-card" key={it.id} aria-label={it.name} onClick={()=>launch(it)}>
+                <Icon name="copy"/>
+                <span className="pl-summary"><b>{it.name}</b><small>갈피 · 직접 실행</small></span>
+                <Icon name="right" size={16}/>
+                <span className="pl-description">{it.description}</span>
+              </button>)}
               {items.map(it=><button className="pl-card" key={it.id} aria-label={it.name} onClick={()=>show("detail",it.id)}>
                 <PluginBadge kind={it.kind}/>
                 <span className="pl-summary"><b>{it.name}</b><small>{it.owned?"내가 등록":it.author} · {kinds[it.kind]} · v{it.version}</small></span>

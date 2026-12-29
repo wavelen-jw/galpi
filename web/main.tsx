@@ -1257,7 +1257,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     return ()=>{current=false;};
   },[choosingFiles,common,gate,loadWritingLibrary]);
   const slash=useSkillShortcuts(inputEl, canPickSkill && me && !blocked && !work.chooser ? work.auth : undefined,
-    input, I, work.compose, ()=>work.choose("weekly"));
+    input, I, work.compose);
   // Selection capture temporarily disables the composer. Wait for React to
   // commit the enabled field and dismiss the picker before moving focus.
   useEffect(() => {

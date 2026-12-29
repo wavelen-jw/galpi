@@ -7,7 +7,7 @@ export type MarketNotice={
 };
 export const statuses={private:"미게시",public:"게시 중",pending:"승인 대기",stopped:"게시 중지",rejected:"반려",outdated:"판본 변경"};
 export function version(it:{kind:Kind;version:string},v=it.version){
-  return it.kind==="skill"?"판본 "+(/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v):
+  return it.kind==="skill"||/^[a-f0-9]{64}$/.test(v)?"판본 "+(/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v):
     it.kind==="connector"?"판본 "+v:"v"+v;
 }
 const scopeName=(it:{scope?:string;org?:string})=>it.scope==="org"?it.org:"갈피 전체";

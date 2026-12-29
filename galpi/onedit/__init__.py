@@ -138,6 +138,10 @@ class Bridge(Policy):
             return notebook.action(db, owner, name, d, store=self.store)
         if name.startswith("personal-"):
             return personal_skills.action(db, owner, name, d)
+        if name == "native-plugins":
+            exact(d, "")
+            from ..native_plugins import registered
+            return list(registered(db, owner.removeprefix("@account-")))
         if name == "writing-skills":
             exact(d, "")
             from ..writing.directory import registered

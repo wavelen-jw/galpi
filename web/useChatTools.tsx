@@ -39,7 +39,8 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   const bindingFor=(id?:string)=>JSON.stringify([demo?.workspace,id,workspace,model,canConsult]);
   const binding=bindingFor(chat);
   const bundleLink=useChatBundle(store,bundleChat);
-  const plugins=usePlugins(canConsult?account:"",binding,input,setInput,fail,bundleLink.literal);
+  const plugins=usePlugins(canConsult?account:"",binding,input,setInput,fail,
+    canPickSkill&&!blocked?()=>work.choose("weekly"):undefined,bundleLink.literal);
   usePluginTickets(account,plugins.active?.run,work.editor?.review?.grant?.plugin);
   function bindDocument(id:string) {
     plugins.bindDocument(bindingFor(id));
@@ -98,6 +99,10 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     leaveMarket();
     pending.current?.abort();
     if(kind==="plugin"){
+      if(item?.builtin){
+        if(action==="run")void plugins.launchNative(item);
+        return;
+      }
       if(action!=="query"&&action!=="apply")void plugins.market(action,item?.id,item?.version,item?.permissions);
       return;
     }
@@ -116,8 +121,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
       const result=await marketSkill(work.auth,item.id,item.version,action==="add",request.signal);
       if(request.signal.aborted||current()!==scope)return;
       if(action==="add")work.choose({skill:item.id});
-      else if(result)work.compose(result);
-      else work.choose("weekly");
+      else work.compose(result);
     }catch(error){
       if(!request.signal.aborted&&current()===scope)fail(explain(error));
     }finally{

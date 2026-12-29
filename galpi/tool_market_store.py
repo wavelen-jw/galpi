@@ -3,6 +3,7 @@ import os
 from time import time_ns
 
 from .backend.store import now
+from . import native_plugins
 
 
 PUBLISHER = "galpi-publisher"  # No email address, login, personal workspace or direct grants.
@@ -50,22 +51,27 @@ def delivered_skills(db, owner, receipts):
             for s in [receipt.get("writingSkill"), *receipt.get("writingSkills", [])]
             if isinstance(s, dict) and s.get("kind") in ("personal", "builtin") and s.get("key")}
     for key in keys:
-        record_use(db, owner.removeprefix("@account-"), "skill", key)
+        # Opening the plugin already counted it. A cover is not a second launch.
+        if key not in native_plugins.FORMER_SKILLS:
+            record_use(db, owner.removeprefix("@account-"), "skill", key)
 
 
 def enrich(db, payload: dict, uid=None) -> dict:
     # At most five points per person, regardless of the number of button
     # presses. A return on a later day carries more weight than same-day reuse.
     ranks = {(r["kind"], r["source"]): r for r in db.execute("""
-        WITH by_account AS (
-          SELECT kind,source,account,count(*) AS days,sum(uses) AS uses
+        WITH activity AS (
+          SELECT CASE WHEN kind='skill' AND source=ANY(?::text[]) THEN 'plugin' ELSE kind END AS kind,
+                 source,account,day,uses
           FROM galpi_market_activity WHERE day BETWEEN ? AND ?
-          GROUP BY kind,source,account)
+        ), by_account AS (
+          SELECT kind,source,account,count(DISTINCT day) AS days,sum(uses) AS uses
+          FROM activity GROUP BY kind,source,account)
         SELECT kind,source,count(*) AS users,sum(uses)::bigint AS uses,
           count(*) FILTER (WHERE days>1) AS repeaters,
           3*count(*) + count(*) FILTER (WHERE uses>1) + count(*) FILTER (WHERE days>1) AS popularity
-        FROM by_account GROUP BY kind,source""", (day()-29, day()))}
-    pins = {(r[0], r[1]) for r in db.execute(
+        FROM by_account GROUP BY kind,source""", (list(native_plugins.FORMER_SKILLS), day()-29, day()))}
+    pins = {native_plugins.reference(r[0], r[1]) for r in db.execute(
         "SELECT kind,source FROM galpi_market_pins WHERE account=?", (uid,))} if uid else set()
     for item in payload["items"]:
         key = (item["kind"], item["id"])

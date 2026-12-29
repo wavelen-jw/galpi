@@ -1,5 +1,5 @@
 """Read the caller's visible editions and check submitted references against that view."""
-from . import market_access as access, market_inbox, plugin_store, shared, tool_bundles, tool_market_store as store
+from . import market_access as access, market_inbox, native_plugins, plugin_store, shared, tool_bundles, tool_market_store as store
 from .connectors import Problem, _all
 from .plugins import _Directory
 from .writing import directory, personal
@@ -92,8 +92,7 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
         yield entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
                      "갈피", field=skill["field"], builtin=True, installed=not skill.get("removed"),
                      removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
-                     short=skill["short"], operation=skill.get("operation"),
-                     conditions=["직접 실행"],
+                     short=skill["short"], conditions=["대화에 적용하면 선택한 작성 지침을 사용합니다."],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
     visible = list(personal._visible(db, owner, discovery=True))
     author = "사용자"
@@ -236,6 +235,13 @@ def visible_tools(registry, db, uid, model, rows, detail=None):
         row = rows.get(("connector", c["id"]))
         if row and _permitted(row, org) and row["version"] == str(c["revision"]):
             items.append(decorate(connector(registry, c), row, org))
+    if hasattr(registry.site.work.state, "onedit"):
+        for app in native_plugins.registered(db, uid):
+            removed = not app["installed"]
+            items.append(entry("plugin", app["id"], app["version"], app["name"], app["description"],
+                               "갈피", builtin=True, installed=not removed, removed=removed, revision=int(removed),
+                               **{k: app[k] for k in ("operation", "field", "tags", "short", "example",
+                                                      "permissions", "conditions")}))
     for item in (*_skills(db, owner, uid, rows, allowed, detail), *_plugins(registry, db, uid)):
         row = rows.get((item["kind"], item["id"]))
         items.append(decorate(item, row, org))

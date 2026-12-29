@@ -43,6 +43,8 @@ def user(registry, db, uid, model, data):
     item = catalog.target(payload, data)
     if action == "market.addSelected":
         registration.add_selected(registry, db, uid, model, payload, item, data.get("selected"))
+    elif action == "market.pluginRegistration":
+        registration.plugin(db, uid, item, data.get("enabled"))
     elif action == "market.agentRegistration":
         registration.agent(db, uid, item, data.get("enabled"))
     elif action in ("market.skillAutomatic", "market.skillRegistration"):

@@ -8,15 +8,13 @@ initSync({module: readFileSync("engine.wasm")});
 const open = bytes => HwpDocument.openExternalDocument(bytes, "hwpx");
 const hash = data => createHash("sha256").update(data).digest("hex");
 const layout = d => JSON.parse(d.getPageDef(0));
-// In long collections subtracting the preceding pages' heights can change the
+// In either merge path subtracting preceding page heights can change the
 // last bits of the serialized y coordinate. Compare vertical positions at SVG
 // float precision. Keep text, paths and every other attribute byte-exact.
-// Weekly reports retain the original exact SVG comparison.
 const preview = process.argv[3] === "collection-cover-preview";
 const separate = process.argv[3] === "collection-sections";
 const collection = preview || separate || process.argv[3] === "collection" || process.argv[3] === "collection-cover";
 function signature(svg) {
-  if (!collection) return hash(svg);
   return hash(svg.replace(/<[^>]+>/g, tag => tag.replace(/(\sy[12]?=")(-?[0-9.]+)"/g,
     (_, key, value) => key + Math.fround(Number(value)) + '"')));
 }

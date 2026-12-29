@@ -63,13 +63,20 @@ def test_only_selected_sides_and_skill_edition_cross_to_another_model(browsers, 
 
 
 def test_builtin_reference_is_pinned_and_does_not_execute(browsers, site):
+    from galpi.writing import directory, stages
+
     c = browsers()
     register(c)
     methods = studio.catalog()
     item = next(x for x in methods if x.get("styleTitle"))
     spec = dict(CREATE, skills=[pin(item)])
     result, _ = bind(c, spec)
-    assert result["data"]["S1"]["prompt"] == item["method"]
+    # An old reference resolves to the reviewed market edition, with all
+    # authored stages intact. Reading it must not run either of those stages.
+    published = act(c, "get", key=directory.published_key(item["key"])).json()
+    assert result["data"]["S1"]["prompt"] == published["prompt"]
+    assert published["prompt"] == stages.plan(item, "", system_draft=True).serialize().strip()
+    assert not any(m.inputs for m in site.models)
     assert result["writing"] == dict(kind="studio", studio="create")
     with pytest.raises(HTTPException):
         bind(c, dict(CREATE, skills=[dict(pin(item), sha256="0" * 64)]))
@@ -147,6 +154,8 @@ def test_trial_carries_no_create_sources_or_unreviewed_context():
 def test_studio_requests_are_independent_and_never_save_a_skill(browsers, site):
     c = browsers()
     register(c)
+    registered = act(c, "list").json()["items"]
+    assert registered and all(not row["owned"] for row in registered)
     c.put(LUNA + "/memories/new", json=dict(body="PRIVATE_MEMORY", scope="global", confirmed=True)).raise_for_status()
     luna, solar = site.models
     original = _thread(c)
@@ -191,7 +200,7 @@ def test_studio_requests_are_independent_and_never_save_a_skill(browsers, site):
         assert not any(x in payload for x in ("EXAMPLE_TEXT", "ORIGINAL_INPUT", "UNSELECTED_REQUEST",
                                               "ANSWER_KEY", "GENERATED", "PRIVATE_MEMORY", "CONTROL"))
     assert c.get(LUNA + "/memories").json() == original_memories
-    assert not act(c, "list").json()["items"]
+    assert act(c, "list").json()["items"] == registered
 
 
 def test_source_withdrawn_during_generation_cancels_and_retires_inputs(browsers, site):

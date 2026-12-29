@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from "react";
 import type {HostAccess} from "./onedit";
 import {explain, hostApi} from "./onedit";
 import type {WritingChoice, WritingFiles} from "./WritingSkills";
+import {compilation,type NativePlugin} from "./nativePlugin";
 import {Icon} from "./ui";
 
 export type Review = {
@@ -55,11 +56,23 @@ export async function weeklyBundle(auth:HostAccess, workspace:string, files:Part
   return {report,file};
 }
 
-export function WeeklyCompilation({files,auth,open,download,pick,method,backToChat}:{
+export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
   backToChat:()=>void;
   files:WritingFiles;auth:HostAccess;open:(id:string,name:string)=>void;download:(file:Blob,name:string)=>void;
-  pick:(choice:WritingChoice)=>void;method?:{key:string;sha256:string};
+  pick:(choice:WritingChoice)=>void;
 }) {
+  const [method,setMethod]=useState<NativePlugin>();
+  const [summaryError,warn]=useState("");
+  useEffect(()=>{
+    const request=new AbortController();
+    setMethod(undefined);warn("");
+    hostApi<NativePlugin[]>(auth,"native-plugins",{},request.signal).then(items=>{
+      const current=items.find(compilation);
+      if(!current)throw Error("editor_writing_changed");
+      if(!request.signal.aborted)setMethod(current);
+    }).catch(()=>{if(!request.signal.aborted)warn("첫 쪽 요약을 불러오지 못했습니다. 파일 합치기를 다시 열어 주세요.");});
+    return ()=>request.abort();
+  },[auth]);
   const picker=useRef<HTMLInputElement>(null);
   const alive=useRef(true);
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;};},[]);
@@ -180,10 +193,11 @@ export function WeeklyCompilation({files,auth,open,download,pick,method,backToCh
         <b>{review.pages}쪽 · 원문과 쪽별 조판 일치</b>
         {warnings ? warnings+"개 파일에서 확인할 항목이 있습니다. 쪽 수와 서식을 원본대로 유지했습니다." : "첫 파일 기준 서식과 부서별 한 쪽 확인"}
       </div>
+      {summaryError&&<p role="alert">{summaryError}</p>}
       <div className="weekly-actions" ref={actions}>
         <button className="primary" disabled={busy || !method || partial} onClick={()=>{
           if (!method || !files.prepareSummary(order)) return;
-          pick({spec:{key:method.key,sha256:method.sha256},title:"파일 합치기 · 첫 쪽 요약",weekly:true,
+          pick({spec:{key:method.id,sha256:method.version},title:"파일 합치기 · 첫 쪽 요약",weekly:true,
             files:order,hint:order.length+"개 제출본에서 전체 요약 한 쪽만 작성합니다. 원문은 그대로 뒤에 붙입니다."});
         }}>첫 쪽 요약 추가</button>
         <button className="secondary" disabled={busy} onClick={()=>download(output,output.name)}>취합본 받기</button>

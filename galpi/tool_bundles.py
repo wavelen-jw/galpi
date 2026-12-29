@@ -3,7 +3,7 @@ from secrets import token_hex
 
 from starlette.exceptions import HTTPException
 
-from . import plugin_store, tool_market_store
+from . import native_plugins, plugin_store, tool_market_store
 from .backend.store import dump
 from .connectors import Problem
 
@@ -45,8 +45,8 @@ def catalog(db, uid, org, items, *, key=""):
         # ever gets the approved snapshot, even when it has since been edited.
         latest = own or row["shared"]
         content = row if latest else row["bundle_edition"]
-        members = [dict(kind=ref["kind"], id=ref["id"]) if (ref["kind"], ref["id"]) in allowed else None
-                   for ref in content["members"]]
+        refs = (native_plugins.reference(ref["kind"], ref["id"]) for ref in content["members"])
+        members = [dict(kind=kind, id=source) if (kind, source) in allowed else None for kind, source in refs]
         entry = dict(key=row["id"], name=content["name"], description=content["description"],
                      questions=content["questions"], author=row["display_name"] or "사용자",
                      version=row["version"] if latest else row["published_version"], owned=own,
@@ -83,7 +83,7 @@ def shortcuts(db, uid, org, items, key):
         if tool.get("removed"):
             continue
         tools.append({k: tool[k] for k in ("id", "kind", "name", "version", "installed",
-                                          "requiresLogin", "builtin") if k in tool})
+                                          "requiresLogin", "builtin", "operation") if k in tool})
     return dict(name=bundle["name"], version=str(bundle["version"]), tools=tools,
                 unavailable=len(bundle["members"])-len(tools))
 
