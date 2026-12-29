@@ -32,8 +32,17 @@ class Counted(Recorder):
 
 def disrupt(app, flags, index):
     async def wrapped(scope, receive, send):
-        if not flags[ARMED] or b"x-soak" not in dict(scope["headers"]):
+        if b"x-soak" not in dict(scope["headers"]):
             return await app(scope, receive, send)
+        if not flags[ARMED]:
+            started = monotonic()
+
+            async def timed(message):
+                if message["type"] == "http.response.start":
+                    elapsed = f"{1000*(monotonic()-started):.3f}".encode()
+                    message["headers"].append((b"x-soak-server-ms", elapsed))
+                await send(message)
+            return await app(scope, receive, timed)
         if scope["method"] == "POST":
             if index == 1:  # second replacement, before admission
                 flags[WRITE] = 1
@@ -59,8 +68,28 @@ def disrupt(app, flags, index):
     return wrapped
 
 
+def timings(stats):
+    """Sanitized per-operation clocks. Never save receipts, IDs or request bodies."""
+    samples = {}
+    for mode, rows in stats.items():
+        samples[mode] = []
+        for row in rows:
+            sample = {k: row[k] for k in ("start", "ms", "attempts")}
+            if row["attempts"] == 1 and row["ok"]:
+                # Server clock ends at ASGI response.start, not at completion
+                # of the stream. Browser and server clocks need no common epoch.
+                sample.update(before=row["sent"]-row["start"], server=row["server"],
+                              fetch=row["received"]-row["sent"], after=row["ms"]+row["start"]-row["received"])
+                if mode == "read":
+                    sample["blob"] = row["verified"]-row["received"]
+                else:
+                    sample["first"] = row["first"]-row["start"]
+            samples[mode].append({k: round(v, 3) for k, v in sample.items()})
+    return samples
+
+
 class BrowserLoad:
-    def __init__(self, browser, host, account, sid, seconds, flags, counts):
+    def __init__(self, browser, host, account, sid, seconds, flags, counts, *, client=ROOT):
         self.flags, self.counts = flags, counts
         self.owner = "@account-" + account.headers["X-Galpi-Workspace"]
         self.context = browser.new_context(ignore_https_errors=True)
@@ -70,15 +99,23 @@ class BrowserLoad:
         self.tab.goto(host+"/soak")
         source = subprocess.check_output(["node", "-e",
             "const contents=\"export * from './web/turnStream.ts'; export {composerDrafts} from './web/composerDraft.ts'\";"
-            "process.stdout.write(require('esbuild').buildSync({stdin:{contents,resolveDir:process.cwd()},"
-            "bundle:true,globalName:'app',write:false}).outputFiles[0].text)"], cwd=ROOT, text=True)
+            "process.stdout.write(require('esbuild').buildSync({stdin:{contents,resolveDir:process.argv[1]},"
+            "bundle:true,globalName:'app',write:false}).outputFiles[0].text)",str(client)], cwd=ROOT, text=True)
         self.tab.add_script_tag(content=source)
+        self.params = dict(api=LUNA, sid=sid, workspace=account.headers["X-Galpi-Workspace"])
+        if seconds is not None:
+            self.begin(seconds)
+
+    def begin(self, seconds):
         self.started = monotonic()
-        self.tab.evaluate(Path(__file__).with_suffix(".js").read_text(), dict(
-            api=LUNA,sid=sid,workspace=account.headers["X-Galpi-Workspace"],seconds=seconds))
+        self.timed = bool(seconds)
+        self.tab.evaluate(Path(__file__).with_suffix(".js").read_text(), dict(self.params, seconds=seconds))
 
     def arm(self, stage, account):
         self.flags[:] = [1,0,0]
+        self.wait_for_cut(stage, account)
+
+    def wait_for_cut(self, stage, account):
         limit = monotonic()+12
         while not self.flags[READ] or not self.flags[WRITE]:
             assert monotonic()<limit, self.flags[:]
@@ -108,9 +145,13 @@ class BrowserLoad:
     def close(self):
         self.context.close()
 
-    def verify(self, account):
-        print("duration ms",self.tab.evaluate("finished"),flush=True)
+    def verify(self, account, *, paired=None):
+        if self.timed:
+            print("duration ms",self.tab.evaluate("finished"),flush=True)
         stats = self.tab.evaluate("stats")
+        samples = timings(stats)
+        name = "load-latency" if paired is None else "load-paired-" + paired
+        (ROOT/"output"/(name+".json")).write_text(json.dumps(samples, separators=(",", ":")))
         for mode, rows in stats.items():
             times = sorted(r["ms"] for r in rows)
             recovered = [r for r in rows if r["attempts"]>1]
@@ -118,7 +159,11 @@ class BrowserLoad:
                   "p95 ms",round(times[int(.95*len(times))],1),"retries",
                   [(r["attempts"],r["headers"],round(r["ms"])) for r in recovered],
                   "failed",sum(not r["ok"] for r in rows),flush=True)
-            assert len(recovered)>=2 and all(r["ok"] for r in rows)
+            assert (len(recovered)>=2 if self.timed else not recovered) and all(r["ok"] for r in rows)
+            stable = [s for s in samples[mode] if s["attempts"] == 1]
+            if stable:
+                print(mode, "single attempt p95 ms", {k: round(sorted(s[k] for s in stable)[int(.95*len(stable))], 1)
+                      for k in stable[0] if k not in ("start", "attempts")}, flush=True)
         n = len(stats["write"])
         for i, r in enumerate(stats["write"],1):
             turn, = account.get(LUNA+"/chats/"+r["chat"]).json()["turns"]
@@ -137,3 +182,4 @@ class BrowserLoad:
         assert self.counts[1:n+1]==[1]*n and sum(self.counts[:])==n
         inputs = 11*n + n*(n+1)//2
         assert tuple(usage) == (n, inputs, 3*n, inputs+3*n, 0)
+        return samples

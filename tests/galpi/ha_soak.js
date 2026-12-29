@@ -17,17 +17,25 @@
       if (!key || (op.key && key!==op.key)) throw Error("receipt changed");
       op.key=key;
     }
+    const sent = elapsed();
     const r = await native(url,init);
-    if(r.ok) op.headers++;
+    if(r.ok) {
+      op.headers++;
+      op.sent = sent;
+      op.received = elapsed();
+      op.server = Number(r.headers.get("X-Soak-Server-Ms"));
+    }
     return r;
   };
   async function loop(mode, pause) {
-    while (elapsed()<seconds*1000) {
+    while (!seconds || elapsed()<seconds*1000) {
       const op = active[mode] = {attempts:0,headers:0,ok:false};
       const t = elapsed();
+      op.start = t;
       try {
         if(mode==="read") {
           const blob = await app.downloadFile(api+"/files/"+sid+"/download",headers,app.downloadBlob);
+          op.verified = elapsed();
           if(await blob.text()!=="load fixture") throw Error("bad file");
         } else {
           const text = "load "+(stats.write.length+1);
@@ -36,7 +44,7 @@
           if(drafts.read("pending/opening")) throw Error("receipt not retired");
           op.chat = r.headers.get("X-Galpi-Chat");
           op.turn = r.headers.get("X-Galpi-Turn");
-          const done = await app.readReply(r.body,{start(){},progress(){},text(){}});
+          const done = await app.readReply(r.body,{start(){},progress(){},text(){ op.first ??= elapsed(); }});
           if(!op.chat || !op.turn || done.turn!==op.turn || done.status!=="completed")
             throw Error("bad receipt");
         }
@@ -47,9 +55,18 @@
       delete op.key;
       op.ms=elapsed()-t;
       stats[mode].push(op);
+      if (!seconds) return;
       await new Promise(resolve=>setTimeout(resolve,Math.min(pause,seconds*1000-elapsed())));
     }
   }
   window.stats=stats;
+  if (!seconds) {
+    window.round = async () => {
+      await loop("read");
+      await Promise.all([loop("write"), new Promise(r=>setTimeout(r,30)).then(()=>loop("read"))]);
+      await loop("read");
+    };
+    return;
+  }
   window.finished=Promise.all([loop("read",200),loop("write",5000)]).then(()=>elapsed());
 }

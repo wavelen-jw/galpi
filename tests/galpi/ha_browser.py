@@ -15,7 +15,7 @@ from time import monotonic, sleep
 
 import httpx
 from fastapi.testclient import TestClient
-from playwright.sync_api import sync_playwright, expect
+from playwright.sync_api import sync_playwright
 import uvicorn
 
 from galpi.backend.preview import new_access_codes
@@ -23,14 +23,12 @@ from scripts.galpi_eval_store import isolated_host, provision
 from scripts.galpi_pg_failover_check import clone, pair, control
 from tests.core.test_app import Recorder
 from tests.galpi.ha_lab import server
+from tests.galpi.ha_screen import PARTS, RecoveryScreen, member_page
 from tests.galpi.test_accounts import register
 from tests.galpi.test_sharing import upload
 from tests.galpi.test_website import LUNA
 
 ROOT = Path(__file__).resolve().parents[2]
-PROOF = ["tangerine", "blueberry", "pineapple"]
-PARTS = [" ".join(f"항목{i:03d}" for i in range(n, n+24)) for n in (1,25,49)]
-PARTS = [PARTS[0]+" [S", "2] "+PARTS[1]+" [S4] ", PARTS[2]+" [S6]"]
 
 
 def serve(port, index, calls, ready, delivery=None, soak=None, members=None, outage=None, storage=None):
@@ -277,12 +275,8 @@ def main():
             from tests.galpi.ha_members import run
             run(stack, browser, host, c, members, replace)
             return
-        context = browser.new_context(ignore_https_errors=True,viewport={"width":1360,"height":920})
-        context.add_cookies([dict(name=k,value=v,url=host,secure=True) for k,v in c.cookies.items()])
-        page = context.new_page()
-        page.set_default_timeout(12000)
-        page.on("dialog", lambda d: d.accept())
-        page.on("pageerror", lambda e: print("JS error", e.name, flush=True))
+        context, page = member_page(browser, host, c)
+        stack.callback(context.close)
         if delivery is not None:
             from tests.galpi.ha_delivery import run
             run(context, page, host, c, delivery, lambda phase: replace(phase, phase == 2))
@@ -299,30 +293,11 @@ def main():
             else:
                 load = Load(host, other, sid)
             stack.callback(load.close)
-        page.goto(host+"/work/")
-        message = page.get_by_label("메시지", exact=True)
-        live = page.locator(".transcript article .markdown").last
-        resume = page.get_by_role("button",name="이어서 작성",exact=True)
-        whole = page.get_by_role("button",name="이어 쓴 답변 전체 보기",exact=True).last
+        screen = RecoveryScreen(page, host, c, other, calls, ROOT/"output")
         try:
-            expect(message).to_be_enabled()
-            page.locator('input[type=file][multiple]').first.set_input_files([
-                dict(name=f"lab{i}.txt", mimeType="text/plain", buffer=value.encode())
-                for i,value in enumerate(PROOF)])
-            for i in range(3):
-                expect(page.locator(".uploads .upload").filter(has_text=f"lab{i}.txt")).to_be_visible()
-            message.fill("첨부 파일의 시험 항목 확인")
-            page.get_by_role("button",name="전송",exact=True).click()
+            screen.send()
             for i in range(2):
-                expect(live).to_have_text(PARTS[i],timeout=12000)
-                page.evaluate("() => new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r())))")
-                visible = live.inner_text()
-                chats = c.get(LUNA+"/chats").json()
-                path = LUNA+"/chats/"+chats[0]["id"]
-                saved = c.get(path).json()["turns"][-1]["answer"]
-                print("stage",i,"rendered",len(visible),"saved",len(saved),"calls",calls[:], flush=True)
-                assert saved == PARTS[i] and visible == saved.rstrip()
-                live.screenshot(path=ROOT/f"output/segment-{i}.png")
+                screen.checkpoint(i)
                 if soak:
                     load.arm(i, other)
                 start = monotonic()
@@ -333,55 +308,16 @@ def main():
                     control(replica,"promote")
                 proc = launch(i+1)
                 print("web ready",round(monotonic()-start,3),flush=True)
-                expect(page.locator(".transcript article .markdown")).to_have_count(i+1, timeout=18000)
-                expect(resume).to_be_enabled(timeout=18000)
-                rows = c.get(path).json()["turns"]
-                assert len(rows)==i+1 and rows[-1]["answer"]==saved
-                print("refs",len(rows[-1]["refs"]), "status", rows[-1]["status"], flush=True)
-                assert rows[-1]["status"]=="interrupted"
-                print("resume visible",round(monotonic()-start,3),flush=True)
-                resume.click()
-            whole.click()
-            combined = page.locator('dialog .markdown').last
-            print("combined",len(combined.inner_text()),"targets",combined.locator(".inline-citation").count(), flush=True)
-            rows = c.get(path).json()["turns"]
-            assert [r["answer"] for r in rows]==PARTS and calls[:]==[1,1,1]
-            expected = "".join(PARTS)
-            sources = rows[0]["attachments"]
-            assert len(sources)==3
-            lookup = {r["id"]:r["name"] for r in c.get(LUNA+"/files").json()}
-            assert combined.inner_text()==expected
-            combined.screenshot(path=ROOT/"output/combined.png")
-            def open_source(i, allowed):
-                endpoint = LUNA + "/turns/" + rows[i]["id"] + f"/references/{(i+1)*2}"
-                assert other.get(endpoint).status_code == 404
-                with page.expect_response(lambda r: r.url.endswith(endpoint)) as event:
-                    combined.locator(".inline-citation").nth(i).click()
-                assert event.value.status in ((200,) if allowed else (403,404))
-                dialog = page.get_by_role("dialog", name="출처 원문")
-                proof = PROOF[int(lookup[sources[i]][3])]
-                expect(dialog).to_contain_text(proof if allowed else "원문을 열 수 없습니다")
-                if not allowed:
-                    assert proof not in dialog.inner_text()
-                dialog.get_by_role("button",name="원문 닫기").click()
-                print("reference",i,event.value.status,flush=True)
-
-            for i in range(3):
-                open_source(i,True)
+                screen.resume(i, start)
+            screen.join()
             if seconds:
                 load.report()
                 while monotonic()-load.started < seconds:
                     page.wait_for_timeout(min(30000, max(1, int((seconds+load.started-monotonic())*1000))))
                     load.report()
-                    assert combined.inner_text()==expected
-                    open_source(1,True)
+                    screen.recheck()
                 load.verify(other)
-            for i in reversed(range(3)):
-                c.put(LUNA+"/files/"+sources[i]+"/permission",json={"enabled":False}).raise_for_status()
-                open_source(i,False)
-            assert combined.inner_text()==expected
-            assert [t["answer"] for t in c.get(path).json()["turns"]] == PARTS
-            print("PASS recovered, joined, rechecked and revoked", flush=True)
+            screen.revoke()
         except Exception:
             print("state", page.locator("article").count(), page.locator(".markdown").count(),
                   "calls", calls[:], flush=True)
