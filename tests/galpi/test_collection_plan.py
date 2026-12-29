@@ -384,6 +384,16 @@ def test_choice_boundaries_and_retry():
 
 
 def test_installed_skills_share_one_function_with_collection_enabled(manager, site, monkeypatch):
+    _check_installed_menu(manager, site, monkeypatch, "여권 창구 안내문", set())
+
+
+def test_matching_market_and_personal_skills_share_one_function(manager, site, monkeypatch):
+    from galpi.writing.directory import published_key
+
+    _check_installed_menu(manager, site, monkeypatch, "여권 창구 보고서", {published_key("policy-report")})
+
+
+def _check_installed_menu(manager, site, monkeypatch, question, starters):
     from tests.galpi.test_personal_skills import act
 
     item = act(manager, "save", title="여권 창구", prompt="근무 시간부터 알립니다.").json()
@@ -397,15 +407,14 @@ def test_installed_skills_share_one_function_with_collection_enabled(manager, si
             yield event
 
     monkeypatch.setattr(provider, "stream", record)
-    provider.replies = ["안내문입니다."]
-    say(manager, _thread(manager, LUNA), "luna", "여권 창구 안내문", writing_mode="auto")
+    provider.replies = ["작성했습니다."]
+    say(manager, _thread(manager, LUNA), "luna", question, writing_mode="auto")
     assert len(menus) == 1
     names = [t.get("name") for t in menus[0]]
     assert sorted(names) == ["prepare_collection", "request_tools", "writing_method"]
     schema = menus[0][names.index("writing_method")]["parameters"]["properties"]
     assert set(schema) == {"method"}
-    assert set(schema["method"]["enum"]) == {
-        "policy-report", "press-release", "speaking-notes", item["key"]}
+    assert set(schema["method"]["enum"]) == starters | {item["key"]}
     assert manager.get(JOBS).json() == []
 
 

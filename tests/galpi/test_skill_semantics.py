@@ -10,7 +10,7 @@ from galpi.backend.store import dump
 from galpi.core import nemotron
 from galpi.core.query_vectors import QueryVectors
 from galpi.writing import semantic
-from galpi.writing.lookup import shortlist
+from galpi.writing.lookup import Lookup, shortlist
 from tests.galpi.test_account_continuity import say
 from tests.galpi.test_accounts import SECOND, browsers, register
 from tests.galpi.test_application import action, result
@@ -26,6 +26,20 @@ def test_semantic_position_and_lexical_fallback():
     assert list(shortlist(items, "방문 1", None, {"x": .6, "3": .01})) == ["1", "x", "0"]
     assert list(shortlist(items, "방문 1", "2", {"x": .6, "3": .01})) == ["2", "1", "x", "0"]
     assert list(shortlist(items, "방문 1과 방문 2", None, {"x": .6, "3": .4})) == ["1", "2", "x"]
+
+
+def test_refine_respects_withdrawal_and_minimum_score(monkeypatch):
+    lookup = Lookup()
+    lookup.pool = {"x": dict(title="행정 상담", description="시민의 불편 신고")}
+    lookup.query = "어디로 찾아가야 할까요?"
+    lookup.failed = True
+    monkeypatch.setattr(semantic, "score", lambda *_: pytest.fail("withdrawn menu"))
+    assert lookup.refine(None) is None
+
+    lookup.failed = False
+    monkeypatch.setattr(semantic, "score", lambda *_: (None, {"x": semantic.MIN_SCORE - .01}))
+    assert lookup.refine(None) is None
+    assert not lookup.methods
 
 
 def test_reuse_question_and_versioned_metadata(monkeypatch):
@@ -83,7 +97,13 @@ def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy, 
     recorded = []
     def encode(texts, role):
         recorded.extend(texts)
-        return [np.ones(nemotron.CONTRACT.dim, np.float32) / np.sqrt(nemotron.CONTRACT.dim) for _ in texts]
+        # New members also have starter editions. Give unrelated titles an
+        # orthogonal vector so the top matches do not depend on registration order.
+        vectors = np.zeros((len(texts), nemotron.CONTRACT.dim), np.float32)
+        for i, text in enumerate(texts):
+            related = role == "query" or "행정 상담" in text or "서관" in text
+            vectors[i, 0 if related else 1] = 1
+        return list(vectors)
 
     monkeypatch.setattr(materials, "embed", encode)
     index = site.web.work.state.store.history_index
@@ -92,7 +112,7 @@ def test_semantic_share_and_independent_copy(browsers, site, monkeypatch, copy, 
     luna.replies = [action("writing_method", "pick", method=key), "서관"]
     q = "어디로 찾아가야 할까요?"
     say(b, path, "luna", q, writing_mode="auto")
-    assert key in dump(menus[0])
+    assert menus[0]["parameters"]["properties"]["method"]["enum"] == [key]
     assert "서관" not in dump(luna.inputs[0]) and "LOCATION_GUIDE" not in dump(luna.inputs[0])
     assert "서관" in result(luna, "pick")["guidance"]
     assert all(x not in dump(recorded) for x in ("UNPUBLISHED", "NOT_ADDED", "PRIVATE_PROMPT", "LOCATION_GUIDE"))

@@ -236,6 +236,7 @@ def test_covered_subrange_uses_only_accepted_refs(browsers, site):
 
 
 def test_solar_followup_uses_local_edit_and_single_pass(browsers, site):
+    from galpi.writing.directory import published_key
     from galpi.writing.profiles import EDIT_SCOPE, REPORT_SHAPE, REVISION
 
     c = browsers()
@@ -251,10 +252,13 @@ def test_solar_followup_uses_local_edit_and_single_pass(browsers, site):
             yield event
 
     p.stream = collect
+    key = published_key("policy-report")
     p.replies = ["## 방안\n\n○ 현장 운영",
-                 action("writing_method", "rev", method="policy-report"), "○ 본부 운영"]
-    say(c, path, "solar", "운영 방안", writing_mode="auto")
-    say(c, path, "solar", "현장만 본부로 바꿔줘", writing_mode="auto")
+                 action("writing_method", "rev", method=key), "○ 본부 운영"]
+    say(c, path, "solar", "운영 방안 보고서", writing_mode="auto")
+    say(c, path, "solar", "보고서의 현장만 본부로 바꿔줘", writing_mode="auto")
+    assert len(menus) >= 2
+    assert all(key in m["parameters"]["properties"]["method"]["enum"] for m in menus[:2])
     assert EDIT_SCOPE not in menus[0]["description"] and EDIT_SCOPE not in menus[1]["description"]
     assert menus[1]["parameters"]["required"] == ["method"]
     assert result(p,"rev")["guidance"] == REVISION

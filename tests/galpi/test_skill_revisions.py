@@ -19,6 +19,8 @@ def test_chat_never_turns_create_edit_or_save_text_into_studio_actions(browsers,
     luna, solar = site.models
     path = _thread(c)
     skill = act(c, "save", title="인계서", prompt="SAVED_METHOD").json()
+    registered = act(c, "list").json()["items"]
+    assert skill["key"] in {item["key"] for item in registered}
     luna.replies = ["WHOLE_DOCUMENT", "PARTIAL_FINAL"]
     say(c, path, "luna", "INITIAL_REQUEST")
     say(c, path, "luna", "ONLY_REVISE_SCHEDULE")
@@ -36,7 +38,7 @@ def test_chat_never_turns_create_edit_or_save_text_into_studio_actions(browsers,
     turns = c.get(path).json()["turns"]
     assert not any("writingSkill" in r or "requestedWriting" in r for t in turns for r in t["receipts"])
     assert act(c, "get", key=skill["key"]).json() == skill
-    assert len(act(c, "list").json()["items"]) == 1
+    assert act(c, "list").json()["items"] == registered
     say(c, path, "solar", COMMAND, onedit=compose(**pin(skill)))
     receipt = c.get(path).json()["turns"][-1]["receipts"][-1]
     assert receipt["writingSkill"]["key"] == skill["key"]

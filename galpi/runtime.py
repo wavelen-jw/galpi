@@ -589,7 +589,13 @@ class Run(engine.Run):
             from .partial import prepare
             prepare(frames[-1], partial_answer)
         if self.writing and (method := self.writing.refine(self.evidence)):
-            self.tools = [method if t.get("name") == "writing_method" else t for t in self.tools]
+            for index, tool in enumerate(self.tools):
+                if tool.get("name") == "writing_method":
+                    self.tools[index] = method
+                    break
+            else:
+                # A semantic match may be the first eligible writing method.
+                self.tools.append(method)
             self.tool_reserve = max(self.tool_reserve, self.writing.reserve)
             self.menu_saving = 0
             self._tool_settings()
