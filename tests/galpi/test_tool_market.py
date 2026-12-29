@@ -684,7 +684,8 @@ def test_older_pins_resolve_without_bypassing_current_registration(four):
         personal.check(db, member(a), starters.resolve(db, pin(item)), "manual")
 
 
-def test_only_installed_unchanged_spoken_v6_follows_service_upgrade(four):
+@pytest.mark.parametrize("edition", [6, 7])
+def test_only_installed_unchanged_spoken_follows_service_upgrade(four, edition):
     from galpi.writing import starters, preferences
     from galpi.backend.store import dump
     from tests.galpi.test_personal_skills import member
@@ -692,7 +693,7 @@ def test_only_installed_unchanged_spoken_v6_follows_service_upgrade(four):
     cards = publications(a)
     key = cards["말씀자료"]["id"]
     current = cards["말씀자료"]["version"]
-    old = starters._SPOKEN_V6
+    old = starters._SPOKEN_V6 if edition == 6 else starters._SPOKEN_V7
     with a.web.db() as db:
         db.execute("BEGIN IMMEDIATE")
         previous = starters._value(db, starters.MIGRATION)
@@ -712,5 +713,6 @@ def test_only_installed_unchanged_spoken_v6_follows_service_upgrade(four):
     upgraded = publications(a)
     assert upgraded["말씀자료"]["version"]==current and upgraded["말씀자료"]["installed"]
     assert not upgraded["말씀자료"]["automatic"] and not publications(b)["말씀자료"]["installed"]
-    assert "실제로 읽을 말만" in act(a, "get", key=key).json()["prompt"]
+    prompt = act(a, "get", key=key).json()["prompt"]
+    assert "청중이 기억할 핵심 메시지" in prompt and "작성자 설명" in prompt
     assert all(upgraded[t]["version"]==cards[t]["version"] for t in ("보도자료","보고서"))

@@ -29,16 +29,18 @@ def _edition(item, config):
     return key, prompt, meta, description, pin
 
 
-# Only the unmodified public edition imported by 89ddc96. Do not overwrite
+# Only the unmodified public editions of speaking notes. Do not overwrite
 # edited guides, withdrawn publications, private copies or different pins.
 _SPOKEN_V6 = "c673e8696730eac1aa5f246c25f72c6472fa8fa3eee725561f942a8b9fe7cd32"
-_SPOKEN_UPGRADE = "galpi.skills.spoken.v7"
+_SPOKEN_V7 = "e78c9a645e5ea9eb0f0621ea5b46aba9f85c0679381a35391ae36ad03f93900f"
+_SPOKEN_UPGRADE = "galpi.skills.spoken.v8"
 
 
 def _upgrade_spoken(db):
     mapping = _value(db, MIGRATION)
     prev = mapping.get("speaking-notes", {})
-    if prev.get("sha256") != _SPOKEN_V6:
+    old = prev.get("sha256")
+    if old not in (_SPOKEN_V6, _SPOKEN_V7):
         return
     item = next(i for i in directory.entries() if i["key"] == "speaking-notes")
     key, prompt, meta, description, pin = _edition(item, {})
@@ -46,7 +48,7 @@ def _upgrade_spoken(db):
         JOIN galpi_writing_skills w ON w.id=m.source AND w.pin=m.version
         WHERE m.kind='skill' AND m.source=? AND m.version=? AND m.owner=? AND w.owner=?
         AND m.status='public' AND m.scope='all' AND cardinality(m.assets)=0 AND m.skill_review IS NULL
-        FOR UPDATE OF m,w""", (key, _SPOKEN_V6, PUBLISHER, "@account-"+PUBLISHER)).fetchone():
+        FOR UPDATE OF m,w""", (key, old, PUBLISHER, "@account-"+PUBLISHER)).fetchone():
         return
     db.execute("""UPDATE galpi_writing_skills SET description=?,prompt=?,pin=?,cost=?,updated=? WHERE id=?""",
                (description, prompt, pin, personal.guide_cost(prompt, False), now(), key))
@@ -54,11 +56,11 @@ def _upgrade_spoken(db):
     market_editions.capture(db, PUBLISHER, key, pin, [])
     db.execute("""UPDATE galpi_market SET version=?,tags=?,revision=revision+1
         WHERE kind='skill' AND source=?""", (pin, item["aliases"], key))
-    db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=? AND pin=?", (pin, key, _SPOKEN_V6))
+    db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=? AND pin=?", (pin, key, old))
     prev["sha256"] = pin
     db.execute("UPDATE settings SET value=? WHERE name=?", (dump(mapping), MIGRATION))
     picks = _value(db, SELECTION)
-    if picks.get(key) == _SPOKEN_V6:
+    if picks.get(key) == old:
         db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
                    (dump({**picks, key: pin}), SELECTION, dump(picks)))
     market_editions.prune(db, key)
