@@ -220,8 +220,8 @@ def scope_limits(command):
     # checks alive together. Reserve their peak before launching Chromium.
     names = {Path(arg).name.removesuffix(".py").removeprefix("scripts.") for arg in command}
     if "galpi_teams_browser" in names and {
-        "--collection", "--collection-mail", "--collection-works",
-        "--collection-review", "--collection-report", "--collection-agent",
+        "--collection", "--collection-mail", "--collection-works", "--collection-weekly",
+        "--collection-review", "--collection-report", "--collection-agent", "--weekly-manager", "--weekly-manager-correction",
     }.intersection(command):
         return 2560, 2816
     # A preloaded editor alone can push a nominally light check past 1 GiB.

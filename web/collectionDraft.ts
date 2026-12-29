@@ -3,6 +3,7 @@ import type {Sent} from "./CollectionMail";
 
 export type Template = Pick<Doc,"id"|"name"|"version">;
 export type CollectionDraft = {
+  clock?:string;
   contacts?:Map<string,Set<string>>; prior?:{id:string;title:string;file:string}; editedRecipients?:Sent["recipients"];
   manual?:File|Template; choice:string; mail?:Sent; editedTitle?:string; editedDeadline?:string;
   text:string; openAi:boolean; requestId:string; reselect?:string;

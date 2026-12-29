@@ -52,6 +52,7 @@ def status(db, target):
 
 
 def admission(db, doc, room) -> dict | None:
+    from .collection_weekly import due_label
     row = db.execute(
         """SELECT t.id,t.name,c.title,c.deadline,c.id AS job FROM hwpx_targets t
            JOIN hwpx_collections c ON c.id=t.collection WHERE t.doc=?""",
@@ -60,7 +61,7 @@ def admission(db, doc, room) -> dict | None:
     if row:
         return dict(
             closed=bool(collection_close.receipt(db, row["job"])),
-            title=row["title"], name=row["name"], deadline=row["deadline"], room=room, **status(db, row["id"])
+            title=row["title"], name=row["name"], deadline=due_label(db, row["job"], row["deadline"]), room=room, **status(db, row["id"])
         )
 
 
@@ -170,11 +171,11 @@ class Submission:
 
     def record(self, db, saved, issues):
         data = self.data
-        # Reusing a mail original in Onedit adds provenance, not a second application.
+        # Reusing a submitted original in Onedit adds provenance, not a second application.
         review = collection_review.pending(db, self.target)
         prior = db.execute(
             """SELECT h.id FROM hwpx_submissions h JOIN sources s ON s.id=h.source
-               WHERE h.target=? AND (h.source=? OR (s.hash=? AND h.channel='mail' AND h.id IN (?,?)))
+               WHERE h.target=? AND (h.source=? OR (s.hash=? AND h.channel IN ('mail','weekly') AND h.id IN (?,?)))
                ORDER BY h.rowid DESC LIMIT 1""",
             (self.target, saved["id"], saved["hash"], data.previous, review["id"] if review else None),
         ).fetchone()

@@ -33,12 +33,20 @@ def collection_token(doc, seed):
     return digest(("collection/" + doc + "/" + seed).encode())
 
 
+def revoke(db, doc):
+    from . import weekly_routes
+    weekly_routes.revoke(db, doc)
+    db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest." + doc,))
+
+
 def issue(db, team, doc, account, verifier):
+    from . import weekly_routes
     owner = member(db, team, account, ("owner",))
     require(document(db, team, doc)["name"].lower().endswith(".hwpx"), 422)
     token = secrets.token_hex(32)
     # Only the collection manager can recover a link later. Rotating it in
     # either UI must replace both the manager's seed and the guest sessions.
+    weekly_routes.revoke(db, doc)
     if db.execute("UPDATE hwpx_targets SET link_seed=? WHERE doc=? AND team=?", (token, doc, team)).rowcount:
         token = collection_token(doc, token)
     record = dict(
@@ -122,12 +130,15 @@ def participants(db, doc):
 
 def exclude_participant(db, doc, grant):
     row = db.execute(
-        """SELECT r.room,r.owner_key,s.identity FROM team_rooms r
+        """SELECT r.room,r.owner_key,s.identity,a.account FROM team_rooms r
            JOIN team_room_access a ON a.room=r.room
            LEFT JOIN team_seats s ON s.room=r.room AND s.grant_id=a.grant_id
            WHERE r.doc=? AND a.grant_id=? AND a.kind='participant'""", (doc, grant)
     ).fetchone()
     require(row)
+    if row["account"]:
+        from . import weekly_routes
+        weekly_routes.revoke(db, doc, row["account"])
     db.execute("UPDATE team_room_access SET kind='removed' WHERE room=? AND grant_id=?",
                (row["room"], grant))
     db.execute("DELETE FROM team_seats WHERE room=? AND grant_id=?", (row["room"], grant))

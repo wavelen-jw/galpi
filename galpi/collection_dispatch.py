@@ -9,6 +9,7 @@ from pydantic import BaseModel
 
 from . import collection, collection_messages, works_auth as auth
 from .backend.store import digest, dump, now
+from .collection_messages import reference, unmarked
 from .collection_works import WorksError
 from .team_access import original, require
 
@@ -34,11 +35,6 @@ def addresses(db, job, names):
 
 def identifier(*parts):
     return digest(dump(parts).encode())
-
-
-def reference(job):
-    # Public round reference, independent of the private guest token.
-    return "취합-" + identifier("round",job)[:16]
 
 
 class DispatchRecord(TypedDict):
@@ -90,6 +86,7 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
         db.execute("BEGIN")
         item = collection.managed(db, user, job)
         collection.closing.ensure_open(db,job)
+        deadline = collection.collection_weekly.due_label(db, job, item["deadline"])
         rows = db.execute(collection.TARGETS, (user, job)).fetchall()
         book = addresses(db, job, {r["id"]: r["name"] for r in rows})
         submitted = {r[0] for r in db.execute(
@@ -132,7 +129,7 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
                                key=key, destination=destination,
                                link=host+"/#join="+row["doc"]+"."+token if token else ""))
     label = "제출 재안내" if mode == "remind" else "자료 제출 요청"
-    return DispatchPlan(subject=f"[{label}] {' '.join(item['title'].split())} [{reference(job)}]", deadline=item["deadline"], rows=result)
+    return DispatchPlan(subject=f"[{label}] {unmarked(item['title'])} [{reference(job)}]", deadline=deadline, rows=result)
 
 
 def claim(db, user, job, row, mode, session):

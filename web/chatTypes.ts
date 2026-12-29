@@ -4,6 +4,7 @@ import type { Space } from "./workspace";
 export type FileIndex={scan?:{remaining:number;failed:number;pages:number[]};id:string; newest:string; editions:number; origin:string|null; model:string|null; ready:number; total:number};
 export type Doc = {
   onlyModel?:string;
+  weeklyPlan?:"personal"|"department"|"bureau"|"office"|"agency";
   collectionRoles?: ("template"|"report"|"combined"|"submission"|"draft")[];
   id: string;
   name: string;

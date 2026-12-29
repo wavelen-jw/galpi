@@ -61,6 +61,8 @@ def decision(db, item, target, stamp, *, issues=()):
     if not item["correction"]:
         return "다른 내용의 회신입니다. 정정 대상이 명확하지 않습니다."
     authors = db.execute("SELECT 1 FROM collection_points WHERE submission=?", (current["id"],)).fetchone()
+    if current["channel"] == "weekly":
+        return "주간계획 제출본과 정정 메일의 내용이 다릅니다."
     if current["channel"] != "mail" or authors:
         return "공동편집 제출본과 정정 메일의 내용이 다릅니다."
     if (
@@ -117,11 +119,19 @@ def receive(store, user, job, item, name, data, origin, *, guard=None):
                WHERE t.collection=? AND t.id=?""",
             (job, item["target"]),
         ).fetchone()
-        prior = same(db, item["target"], sha) if target else None
+        # A request can become weekly while the mailbox scan is in progress.
+        # Check at registration, before even attributing an identical file to this round.
+        uncertain_week = not item["threaded"] and db.execute(
+            "SELECT 1 FROM weekly_rounds WHERE job=?", (job,)
+        ).fetchone()
+        prior = same(db, item["target"], sha) if target and not uncertain_week else None
         # Multiple message identifiers can attest to the same immutable file.
         if prior:
             raise Duplicate(prior)
-        reason = decision(db, item, target, item["stamp"], issues=issues) if target else item["reason"]
+        if uncertain_week:
+            reason = item["reason"] or "주간 요청과의 회신 관계가 불분명합니다. 해당 주의 자료인지 확인하세요."
+        else:
+            reason = decision(db, item, target, item["stamp"], issues=issues) if target else item["reason"]
         submission = None
         if not reason:
             submission = register(

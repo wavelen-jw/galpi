@@ -176,6 +176,32 @@ def test_restart_and_uid_reuse_do_not_skip_or_double_count(manager, inbox):
     assert manager.post(path + "/check").json()["mail"]["error"]
 
 
+def test_imap_weekly_attachment_needs_the_right_round(manager, inbox, monkeypatch):
+    from galpi import collection, collection_weekly
+
+    monkeypatch.setattr(collection_weekly, "today", collection.today)
+    lab, _, path, _ = inbox
+    job = path.split("/")[-1]
+    weekly = JOBS.removesuffix("/collections") + "/weekly"
+    assert manager.post(weekly, json=dict(job=job, time="16:00")).is_success
+    # Even a reply chained to the original request cannot override a different number.
+    lab.append("inbox", reply("foreign", table(2, "다음 주"), subject=SUBJECT + " [취합-abcdef0123456789]"))
+    unlinked = reply("ambiguous", table(2, "주차 미상"))
+    del unlinked["In-Reply-To"]
+    lab.append("inbox", unlinked)
+    board = manager.post(path + "/check").json()
+    assert not board["applied"] and board["mail"]["ignored"] == 1
+    candidate, = board["candidates"]
+    assert "해당 주" in candidate["reason"]
+
+    original = table(2, "교육 20명")
+    lab.append("inbox", reply("first", original, hours=4))
+    current = manager.post(path + "/check").json()
+    assert current["applied"] == 1
+    source = next(h["source"] for h in current["targets"][0]["history"] if h["state"] == "applied")
+    assert manager.get(path + "/files/" + source + "/download").content == original
+
+
 @pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="requires disposable PostgreSQL")
 def test_upgrade_existing_postgres_with_active_phase_one_collection():
     from galpi.pg_primary import SCHEMA_FILE
@@ -183,7 +209,12 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
 
     tables = SCHEMA_FILE.read_text(encoding="utf-8")
     upgrades = []
-    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql", "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql", "galpi_collection_report_upgrade.sql", "galpi_collection_contacts_upgrade.sql", "galpi_collection_dispatch_upgrade.sql"):
+    # Reconstruct the pre-collection schema without later tables that
+    # reference a receipt. Apply those only after the original upgrade.
+    for name in ("galpi_collections_upgrade.sql", "galpi_collection_mail_upgrade.sql",
+                 "galpi_collection_works_upgrade.sql", "galpi_collection_review_upgrade.sql",
+                 "galpi_collection_report_upgrade.sql", "galpi_collection_contacts_upgrade.sql",
+                 "galpi_collection_dispatch_upgrade.sql", "galpi_weekly_deliveries_upgrade.sql"):
         sql = (ROOT / "scripts" / name).read_text()
         ddl = sql.partition("BEGIN;\n")[2].partition("\nCOMMIT;")[0]
         assert ddl in tables and ddl
@@ -215,6 +246,8 @@ def test_upgrade_existing_postgres_with_active_phase_one_collection():
             pg.execute(upgrades[4])
             pg.execute(upgrades[5])
             pg.execute(upgrades[6])
+            pg.execute(upgrades[7])
+            assert pg.execute("SELECT count(*) FROM weekly_deliveries").fetchone() == (0,)
             assert pg.execute("SELECT count(*) FROM collection_contacts").fetchone()==(0,)
             assert pg.execute("SELECT generation,requested FROM collection_runs").fetchall() == [(1,42)]
             assert pg.execute("SELECT count(*) FROM collection_reports").fetchone()[0] == 0

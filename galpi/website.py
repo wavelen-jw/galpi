@@ -153,9 +153,11 @@ class Site:
                 with selected():
                     async with work.router.lifespan_context(work), self.ops.running(), live_proxy.attached(self.team_link):
                         if self.daily and self.connectors:
-                            from . import collection_compile, collection_report
+                            from . import collection_compile, collection_report, collection_weekly, weekly_comparison
                             async with (self.daily.attached(), self.connectors.monitor(),
                                         work.state.collection_mail.attached(),
+                                        collection_weekly.attached(work),
+                                        weekly_comparison.attached(work.state.store),
                                         collection_compile.attached(work.state.onedit),
                                         collection_report.attached(work.state.onedit)):
                                 yield

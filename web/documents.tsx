@@ -33,6 +33,7 @@ import { parseScope } from "./forms";
 import { REPORT_STYLE } from "./publicReport";
 import { SkillLibrary, type WritingChoice, type WritingFiles } from "./WritingSkills";
 import type { TemplateFile } from "./onedit";
+import {EditorHandoff} from "./WeeklyHandoff";
 import {SharedEditor,TeamPanel} from "./TeamPanel";
 import type {PanelTarget,ReviewDrafts} from "./Teams";
 
@@ -1542,6 +1543,9 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             </div>}
           </div>}
           </div>
+          {active&&d.current?.weeklyPlan&&!newer&&!e.review&&
+            <EditorHandoff key={d.current.id} doc={d.current} client={d.teamClient}
+              disabled={locked||!!(e.unsaved&&!e.unchanged||e.pendingSave||e.needsSave||e.saving||e.operation||warning)}/>}
           <DocumentControls d={d} closeDisabled={e.working || busy}/>
         </div>}
         {active&&d.transfer&&d.transfer.source===e.source&&!e.review&&<div className="organize-actions" style={{flexWrap:"wrap"}}>

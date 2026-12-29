@@ -42,6 +42,10 @@ const roles=<><option value="edit">편집자</option><option value="view">열람
 import {localTime,versionLabel} from "./versionLabel";
 const canEdit=(role:Role)=>role==="edit"||role==="owner";
 
+export class HandoffError extends Error {
+  constructor(readonly code:string){super(code);}
+}
+
 export async function request(client:TeamClient,path:string,method="GET",body?:unknown){
   const file=body instanceof File ? body : null;
   const form=body instanceof FormData?body:null;
@@ -57,6 +61,29 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
     body:form??file??JSON.stringify(body)});
   if(!r.ok){
     if(r.status===401)client.onExpired?.();
+    if(path==="/weekly/handoff"||path.startsWith("/weekly/destinations?")){
+      const code=(await r.json().catch(()=>null))?.detail;
+      throw new HandoffError(r.status===429?"limited":typeof code==="string"?code:"");
+    }
+    if(path==="/weekly/plan"||path==="/weekly/plan/schedule"||path==="/weekly/plan/update"||path.split("?")[0]==="/weekly/department"||path==="/weekly/department/automation"||path.startsWith("/weekly/department/revision")){
+      const reasons:Record<string,string>={
+        weekly_plan_changed:"자료나 작성 기간이 달라졌습니다. 새로고침한 뒤 전송할 자료를 확인하세요.",
+        weekly_plan_revision:"변경할 위치를 확인할 수 없어 저장본을 그대로 두었습니다. 제출 자료와 저장본을 확인하거나 전체 계획을 다시 작성하세요.",
+        weekly_plan_permission:"자료 사용 권한이 바뀌었습니다. 업무공간에서 AI 사용 권한을 확인하세요.",
+        weekly_plan_material:"선택한 자료에서 읽을 수 있는 본문이 없습니다. 다른 자료를 선택하세요.",
+        weekly_plan_unit:"연락처를 빼고 과·국·실 이름만 한 줄로 입력해 주세요.",
+        weekly_plan_size:"선택한 자료가 모델에 한 번에 보낼 수 있는 분량을 넘습니다. 참고 자료를 줄여 주세요.",
+        weekly_plan_format:"AI 응답 형식을 읽을 수 없어 새 초안을 저장하지 않았습니다. 다시 시도해 주세요.",
+        weekly_plan_evidence:"작성한 내용의 근거를 확인하지 못했습니다. 참고할 자료와 일정을 확인하고 다시 시도하세요.",
+        weekly_plan_busy:"이미 초안을 작성하고 있습니다. 잠시 후 새로고침해 보세요.",
+        weekly_plan_model:"AI를 사용할 수 없습니다. 잠시 후 다시 시도하세요.",
+        weekly_plan_render:"한글 문서를 만들지 못했습니다. 계획 파일을 확인하고 다시 시도하세요.",
+        weekly_plan_empty:"다음 주에 할 일을 찾지 못했습니다. 추진 일정이 담긴 자료를 더해 주세요."
+      };
+      const code=(await r.json().catch(()=>null))?.detail;
+      if(typeof code==="string"&&Object.hasOwn(reasons,code))throw Error(reasons[code]);
+      throw Error("주간업무계획을 처리하지 못했습니다. 새로고침해 저장 상태를 확인하세요.");
+    }
     if(path==="/redeem-link")throw Error(r.status===409?"이미 참여 중이거나 받은 초대가 있습니다.":"유효하지 않거나 이미 사용한 초대 링크입니다.");
     if(path==="/coauthor"||path==="/coauthor/upload"){
       if(r.status===413)throw Error("64MB 이하의 파일을 선택해 주세요.");

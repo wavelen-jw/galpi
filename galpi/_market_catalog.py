@@ -269,14 +269,25 @@ def _agents(registry, db, uid):
     # Account preferences control discovery only, never job ownership or dispatch.
     if not hasattr(registry.site.work.state, "onedit"):
         return []
-    key = "collection"
-    removed = db.execute("SELECT 1 FROM settings WHERE name=?", (agent_setting(uid, key),)).fetchone() is not None
-    return [entry("agent", key, 1, "자료 취합",
-                   "기관별 제출을 요청하고 진행 상황과 종합보고서를 확인합니다.", store.PUBLISHER_NAME,
-                   builtin=True, installed=not removed, removed=removed, revision=int(removed),
-                   field="업무 자동화", tags=["기관별 제출", "한글 서식", "자동 집계", "종합보고서"],
-                   example="교육 신청 서식을 선택하고 기관별 신청 인원과 예산을 취합합니다.",
-                   conditions=["기관에 요청을 보내거나 AI로 보고서를 작성할 때는 별도 확인이 필요합니다."])]
+
+    def agent(key, name, description, tags, example, condition):
+        removed = db.execute("SELECT 1 FROM settings WHERE name=?", (agent_setting(uid, key),)).fetchone() is not None
+        return entry("agent", key, 1, name, description, store.PUBLISHER_NAME, builtin=True,
+                      installed=not removed, removed=removed, revision=int(removed),
+                      field="업무 자동화", tags=tags, example=example, conditions=[condition])
+
+    return [
+        agent("collection", "자료 취합",
+              "기관별 제출을 요청하고 진행 상황과 종합보고서를 확인합니다.",
+              ["기관별 제출", "한글 서식", "자동 집계", "종합보고서"],
+              "교육 신청 서식을 선택하고 기관별 신청 인원과 예산을 취합합니다.",
+              "기관에 요청을 보내거나 AI로 보고서를 작성할 때는 별도 확인이 필요합니다."),
+        agent("weekly-report", "주간업무보고",
+              "개인 계획을 작성하고 매주 제출받은 업무를 과·국·실·기관 단위 한글 계획으로 정리합니다.",
+              ["주간보고", "정기 취합", "반복 일정", "부서별 제출", "주간업무계획"],
+              "매주 목요일까지 각 국의 계획을 받아 공동 업무와 기관장이 결정할 안건을 정리합니다.",
+              "매주 새 회차가 준비됩니다. AI 작성 자료와 요청 메일 발송, 마감은 담당자가 직접 확인합니다."),
+    ]
 
 
 def source_group(item):

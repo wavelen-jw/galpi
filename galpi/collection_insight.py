@@ -120,12 +120,10 @@ class OutputLimit(Unavailable):
         self.partial = partial
 
 
-def packet(store, db, task, facts):
-    from .collection_report import active, model
+def model_access(store, db, manager, destination, *, formatting=True, workspace=""):
+    """Check the same account, provider and source restrictions for every use."""
+    from .collection_report import model
 
-    if not active(db, task):
-        raise compilation.Superseded
-    manager = task["manager"]
     if not db.execute(
         """SELECT 1 FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM settings WHERE name=? AND value='1')""",
@@ -133,7 +131,7 @@ def packet(store, db, task, facts):
     ).fetchone():
         raise Unavailable
     _, pin, provider = model(store, db, manager)
-    if not provider or pin != task["destination"]:
+    if not provider or pin != destination:
         raise Unavailable
     models = store.model_health
     if models.pause_reason(provider.key):
@@ -143,9 +141,9 @@ def packet(store, db, task, facts):
     if provider.key not in owner.destinations or models.get(owner) is not provider:
         raise Unavailable
     blocked = shared.blocked(db, owner, model_id) | shared.blocked_live(
-        db, owner, getattr(store, "live_sources", ()), provider.key, ""
+        db, owner, getattr(store, "live_sources", ()), provider.key, workspace
     )
-    editor = getattr(store, "document_editor", None)
+    editor = getattr(store, "document_editor", None) if formatting else None
     if editor is not None:
         if not editor or models.pause_reason(editor.key):
             raise Unavailable
@@ -154,18 +152,36 @@ def packet(store, db, task, facts):
         blocked |= shared.blocked(db, owner, "gemma") | shared.blocked_live(
             db, owner, getattr(store, "live_sources", ()), editor.key, ""
         )
+    return provider, owner, blocked
+
+
+def authorized(store, db, manager, job, destination, *, formatting=True):
+    provider, owner, blocked = model_access(store, db, manager, destination, formatting=formatting)
+    return provider, permitted_submissions(db, owner, job, blocked)
+
+
+def permitted_submissions(db, owner, job, blocked):
     # The full-text grant is bound to the current application set and model.
     # It never grants general library access. Individual revocations take priority.
-    permitted = {
+    return {
         r[0]
         for r in db.execute(
             """SELECT s.id FROM sources s JOIN hwpx_submissions h ON h.source=s.id
                JOIN hwpx_targets t ON t.id=h.target
                LEFT JOIN settings g ON g.name='collection.extract.'||s.id
                WHERE t.collection=? AND s.owner=? AND (s.approved=1 OR coalesce(g.value,'')<>'revoked')""",
-            (task["job"], owner),
+            (job, owner),
         )
     } - blocked
+
+
+def packet(store, db, task, facts):
+    from .collection_report import active
+
+    if not active(db, task):
+        raise compilation.Superseded
+    manager = task["manager"]
+    provider, permitted = authorized(store, db, manager, task["job"], task["destination"])
     previous = None if task.get("once") else db.execute(
         """SELECT manifest,lines,ai_used FROM collection_reports WHERE job=? AND generation<?
            ORDER BY version DESC LIMIT 1""",
