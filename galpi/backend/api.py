@@ -13,7 +13,8 @@ from typing import Annotated, Any
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle, restricted_input, input_limit
+from .request_models import ArchiveCode, DirectSend, Fork, Memory, Send, Toggle
+from .turn_admission import admit_sources, check_request
 from .store import DEFAULT_DATA_DIR, match_excerpt, visible_answer, search_text, Store, uid, dump, digest, now, studio_turn
 from .materials import DEFAULT_UPLOAD_LIMIT, ingest, excerpt, passage_row
 from .extraction import ExtractionBusy, MAX_UPLOAD
@@ -532,85 +533,15 @@ def create_app(root=None, provider=None, *, direct_chat=False):
 
     async def send(cid: str, p: Send, o: str, *, studio=False, plugin=False):
         timing = ChatTiming(getattr(p, "model", None),len(p.files)) if direct_chat else None
-        default_provider = provider = app.state.provider_for_owner(o)
-        selected = getattr(p, "model", None)
-        models = getattr(app.state, "turn_models", None)
-        if selected is not None:
-            if models is None:
-                raise HTTPException(403, "model_unavailable")
-            provider = models.resolve(selected, o)
-        common = getattr(o, "destinations", {})
-        if common and provider.key not in common:
-            raise HTTPException(403, "model_unavailable")
-        thread_only = provider is not default_provider and not common
-        automatic = getattr(p, "auto_tools", False)
-        retry_of = getattr(p, "retry_of", None)
-        resume_of = getattr(p, "resume_of", None)
-        if resume_of and (not isinstance(p, DirectSend) or not common or studio or retry_of or p.target or p.web or p.correction
-                          or p.onedit or p.connector or p.connectors or restricted_input(p)):
-            raise HTTPException(409, "resume_unavailable")
-        if retry_of and (p.target or p.web or p.correction):
-            raise HTTPException(400, "incompatible_retry_options")
-        if isinstance(p, DirectSend) and p.web_first and (
-                not automatic or retry_of or models is None or not models.allows_web_first(provider)):
-            raise HTTPException(400, "incompatible_tool_options")
-        if automatic and (selected is None or p.web or p.history or p.correction):
-            raise HTTPException(400, "incompatible_tool_options")
-        if not p.approve:
-            raise HTTPException(403, "external_transfer_not_approved")
-        if not p.text.strip():
-            raise HTTPException(422, "empty_message")
-        limit = input_limit(p) if isinstance(p, DirectSend) else None
-        if isinstance(p, DirectSend) and limit:
-            p.current_only = limit.mode == "current"
-            if p.onedit and p.onedit.get("mode") == "working":
-                # The open editor can auto-link a working copy. A one-turn
-                # source restriction takes precedence over that default.
-                p.onedit = None
-                if automatic and p.writing_mode is None:
-                    p.writing_mode = "auto"
-        if getattr(p, "writing_mode", None) is not None and (
-            preview or not hasattr(app.state, "onedit") or p.web or p.correction
-            or (p.onedit is not None and p.onedit != {"mode": "compose"}
-                and p.onedit.get("mode") != "file")
-        ):
-            raise HTTPException(400, "incompatible_writing_options")
-        # Directly referencing a visible answer can accompany a writing guide.
-        # All target and attachment grants are still checked below.
-        writing_spec = p.onedit.get("writing") if p.onedit and p.onedit.get("mode") == "compose" else None
-        guide_target = isinstance(writing_spec, dict) and set(writing_spec) == {"key", "sha256"}
-        if plugin:
-            # A fresh explicit prompt using the same private-turn isolation.
-            # No tools, parent, account history, writing guide or attachment lookup.
-            if not common or not selected or not isinstance(p, DirectSend):
-                raise HTTPException(403, "plugin_unavailable")
-            p.current_only = True
-        elif studio:
-            # Only this endpoint may start an independent, non-personalized run.
-            if (not common or not isinstance(p, DirectSend) or not automatic or not p.use_attached
-                    or p.parent or retry_of or p.target or p.writing_mode
-                    or not isinstance(writing_spec, dict) or "studio" not in writing_spec):
-                raise HTTPException(400, "incompatible_writing_options")
-            p.current_only = True
-        elif isinstance(writing_spec, dict) and "studio" in writing_spec:
-            raise HTTPException(400, "incompatible_writing_options")
-        if plugin or studio:
-            limit = input_limit(p)
-        if p.onedit is not None and (preview or not hasattr(app.state, "onedit")
-                                     or p.web or (p.target and not guide_target) or p.correction):
-            raise HTTPException(403, "editor_unavailable")
-        if preview and (p.web or p.files or p.history or len(p.text) > 8000):
-            raise HTTPException(422, "preview_text_only")
-        if p.web and not (models.allows_web(provider) if models is not None else provider.key == Luna.key):
-            raise HTTPException(400, "local_web_disabled")
-        if p.web and (p.parent or p.files or p.history or p.target or p.workspace):
-            raise HTTPException(400, "web_requires_fresh_public_context")
+        policy = check_request(app.state, o, p, preview=preview, studio=studio, plugin=plugin)
+        common = policy.destinations
+        writing_spec = policy.writing_spec
         with store.db() as db:
             db.execute("begin immediate")
             # Account-only first send. A rejected turn rolls back the chat too.
             create = cid == "new" and common and not preview
             if create:
-                if p.parent or p.target or retry_of:
+                if p.parent or p.target or getattr(p, "retry_of", None):
                     raise HTTPException(409, "refresh_chat")
                 cid = uid("C")
                 db.execute("insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now()))
@@ -618,115 +549,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             parent = one(db, "turns", p.parent, o) if p.parent and c["head"] == p.parent else None
             if c["head"] != p.parent or (parent and parent["status"] == "running"):
                 raise HTTPException(409, "refresh_chat")
-            if retry_of:
-                turns = store.history(db, o, c["head"])
-                pos = next((i for i, t in enumerate(turns) if t["id"] == retry_of), None)
-                if pos is None or turns[pos]["question"] != p.text or studio_turn(db, retry_of):
-                    raise HTTPException(409, "retry_unavailable")
-                work = getattr(app.state, "work", None)
-                if isinstance(p, DirectSend):
-                    receipts = json.loads(turns[pos]["receipts"])
-                    p.current_only |= any(r.get("currentOnly") for r in receipts)
-                    p.conversation_only |= any(r.get("sourceLimit") == "conversation" for r in receipts)
-                    limit = input_limit(p)
-                if limit and set(p.files) != set(json.loads(turns[pos]["attachments"])):
-                    raise HTTPException(409, "retry_unavailable")
-                if work and (not limit or limit.mode == "conversation"):
-                    p.target = work.branch_target(db, turns[pos], turns[:pos])
-                if p.onedit is not None and p.target and not guide_target:
-                    raise HTTPException(403, "editor_unavailable")
-            # A branch-local target is checked against the filtered view below.
-            # Attached writing examples are independently verified by writing.bind.
-            if limit and (p.web or (p.onedit and p.onedit.get("mode") != "compose") or (
-                    limit.mode != "conversation" and (p.target or (p.onedit and "writing" in p.onedit and not guide_target and not studio)))):
-                raise HTTPException(400, "conflicting_source_scope")
-            workspace = (p.workspace or "").strip().casefold()
-            if p.parent:
-                parent_scope = one(db, "turns", p.parent, o)["workspace"]
-                if workspace and workspace != parent_scope:
-                    raise HTTPException(409, "workspace_requires_new_chat")
-                workspace = parent_scope
-            p.files = list(dict.fromkeys(p.files))
-            work = getattr(app.state, "work", None)
-            if (getattr(app.state, "local_file_access", False) and not p.web
-                    and "history" not in p.model_fields_set):
-                p.history = bool(db.execute(
-                    "select personalize from users where id=?", (o,)).fetchone()[0])
-            if work:
-                eligible = (db.execute("select personalize from users where id=?", (o,)).fetchone()[0]
-                            if automatic else p.history)
-                allowed = work.spaces(db, o, workspace, eligible and not thread_only)
-            resume_blocked = None
-            if common:
-                if work is None or not hasattr(store, "live_sources"):
-                    raise HTTPException(403, "model_unavailable")
-                masked = work.accounts.blocked(db, o, common[provider.key])
-                limited = work.accounts.blocked_live(db,o,store.live_sources,provider.key,workspace)
-                if limited.intersection(p.files) or p.target in limited or resume_of in limited:
-                    raise HTTPException(403, "connected_source_unavailable")
-                if masked.intersection(p.files) or p.target in masked or resume_of in masked:
-                    raise HTTPException(403, "previous_private")
-                if resume_of:
-                    resume_blocked = masked | limited
-            for sid in p.files:
-                access = one(db, "sources", sid, o)["approved"]
-                if work:
-                    work.attachment(db, sid, workspace, allowed, access is None)
-                if direct_chat and isinstance(p, DirectSend) and p.use_attached and access is None:
-                    # Only a new, unsent edition. Never override an explicit denial
-                    # (0). This grant rolls back with the turn if any check fails.
-                    if not thread_only:
-                        db.execute("update sources set approved=1 where owner=? and id=? and approved is null",
-                                   (o, sid))
-                elif not access:
-                    raise HTTPException(403, "file_transfer_not_approved")
-            if p.correction:
-                invalidate(db, o)
-            epoch, personal = db.execute("select epoch,personalize from users where id=?", (o,)).fetchone()
-            if automatic:
-                # The preference belongs to the chat's home. Visiting models
-                # get the same branch policy label but never other chats.
-                p.history = bool(personal)
-            key = provider.key + f"/history={int(p.history)}/web={int(p.web)}"
-            turn_store = store
-            if selected is not None or common:
-                if models is None:
-                    raise HTTPException(403, "model_unavailable")
-                turn_store = models.view(store, db, o, p, epoch, key, workspace, thread_only)
-                # Only the member chat with an installed collection service can offer the local form.
-                turn_store.collection_enabled = bool(
-                    common and automatic and not (resume_of or studio or plugin or p.target or writing_spec)
-                    and (not p.onedit or p.onedit.get("mode") == "file")
-                    and getattr(getattr(app.state, "team_link", None), "panel", None)
-                )
-                if resume_of:
-                    from ..partial import resume
-                    if resume_blocked is None:
-                        raise HTTPException(409, "resume_unavailable")
-                    turn_store.partial_answer = resume(db, o, parent, p, key, epoch, resume_blocked)
-                if studio:
-                    turn_store.auto_memory = False
-                    turn_store.studio = True
-            elif work:
-                turn_store = work.view(store, db, o, p, epoch, key, workspace)
-            if isinstance(p, DirectSend) and (p.connector is not None or p.connectors):
-                registry = getattr(getattr(store, "live_sources", None), "registry", None)
-                trial = (isinstance(writing_spec, dict) and writing_spec.get("studio") in ("test", "control"))
-                selections = [p.connector] if p.connector else p.connectors
-                if (not common or not registry or not selected or (studio and (not trial or len(selections) != 1))
-                        or (p.connector and p.connectors)
-                        or p.web or retry_of or p.correction):
-                    raise HTTPException(400, "incompatible_connector")
-                registry.bind(db, turn_store, selections, selected, question=p.text)
-            if p.target and (
-                p.correction
-                or not any(
-                    t["id"] == p.target
-                    and t["access"] in ("raw", "shared") and t["answer"] is not None
-                    for t in turn_store.admitted(db, o, p.parent, epoch, key, workspace)
-                )
-            ):
-                raise HTTPException(409, "target_unavailable")
+            turn_store, key, epoch, workspace = admit_sources(
+                db, store, app.state, o, p, parent, policy,
+                one=one, invalidate=invalidate, direct_chat=direct_chat)
             # Replace only the provisional title of an interrupted opening.
             # A later cancellation must not rename an established conversation.
             title = c["title"]
@@ -789,7 +614,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             timing.admit()
         async def run_generation():
             try:
-                await generate(turn_store, o, rid, p, provider, emit)
+                await generate(turn_store, o, rid, p, policy.provider, emit)
             except StorageUnavailable:
                 # The completion handler also covers cancellation before start.
                 return
