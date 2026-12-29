@@ -61,7 +61,7 @@ def some_pressure(path):
                 )
     except (OSError, ValueError, KeyError):
         pass
-    return 0.0
+    return None
 
 
 @dataclass(frozen=True)
@@ -71,6 +71,7 @@ class Budget:
     swap_free: int | None
     hard_free: int
     cold: int = 0
+    measured: bool = True
 
     def cache_credit(self, reserve):
         # On an idle machine repeated file reads can leave clean cache close
@@ -78,19 +79,25 @@ class Budget:
         # or in place of the 512 MiB of immediate headroom before starting.
         if self.free < RESERVE or self.psi >= 1:
             return 0
-        # Only the single-browser budget was measured with additional credit.
+        # Only the standard 2 GiB budget was measured with additional credit.
         # The host and cgroup hard bounds still have to fit the whole reservation.
-        idle = (reserve == STANDARD[1] + RESERVE and self.psi < 0.5
+        idle = (self.measured and reserve == STANDARD[1] + RESERVE and self.psi < 0.5
                 and self.swap_free is not None and self.swap_free >= RESERVE)
         return min(self.cold // 2, 2048 if idle else 1024)
 
+    def deferral(self, reserve):
+        if self.hard_free < reserve:
+            return "host or cgroup hard headroom"
+        if self.psi >= 10:
+            return "memory pressure"
+        if self.swap_free is not None and self.swap_free < 128 and self.psi >= 3:
+            return "swap and memory pressure"
+        if self.free + self.cache_credit(reserve) < reserve:
+            return "soft headroom after cache allowance"
+        return None
+
     def busy(self, reserve):
-        return (
-            self.hard_free < reserve
-            or self.free + self.cache_credit(reserve) < reserve
-            or self.psi >= 10
-            or (self.swap_free is not None and self.swap_free < 128 and self.psi >= 3)
-        )
+        return self.deferral(reserve) is not None
 
     def stalled(self):
         # A filesystem cache can reach memory.high with no material stalls.
@@ -104,18 +111,21 @@ def budget(group, proc=Path("/proc")):
     if current is None or not any(n is not None for n in limits):
         return None
     hard = limits[1] - current if limits[1] is not None else sys.maxsize
+    host_known = False
     try:
         for line in (proc / "meminfo").read_text().splitlines():
             if line.startswith("MemAvailable:"):
                 hard = min(hard, int(line.split()[1]) * 1024)
+                host_known = True
     except (OSError, ValueError, IndexError):
         pass
     swap = value(group / "memory.swap.max")
     used = value(group / "memory.swap.current")
-    psi = max(
+    readings = (
         some_pressure(group / "memory.pressure"),
         some_pressure(proc / "pressure/memory"),
     )
+    psi = max((n for n in readings if n is not None), default=0.0)
     remaining = min(hard, limits[0] - current) if limits[0] is not None else hard
     try:
         stats = dict(
@@ -132,6 +142,7 @@ def budget(group, proc=Path("/proc")):
         (swap - used) // MIB if swap and used is not None else None,
         hard // MIB,
         max(cold, 0) // MIB,
+        measured=host_known and None not in readings,
     )
 
 
@@ -140,6 +151,7 @@ def log(reason, sample, reserve=None):
         f"Galpi QA {reason}: headroom={sample.free}MiB, cold cache={sample.cold}MiB, "
         f"hard headroom={sample.hard_free}MiB, "
         f"memory PSI10={sample.psi:.2f}%, swap headroom={sample.swap_free}MiB",
+        "" if sample.measured else ", incomplete pressure or host readings",
         f", cache credit={sample.cache_credit(reserve)}MiB" if reserve else "",
         sep="", file=sys.stderr, flush=True,
     )
@@ -202,7 +214,7 @@ def interrupted(number, _frame):
 
 
 def scope_limits(command):
-    if "--group" in command:
+    if any(arg == "--group" or arg.startswith("--group=") for arg in command):
         return 3840, 5120
     # Collection labs keep the owner's dashboard, guest editor and document
     # checks alive together. Reserve their peak before launching Chromium.
@@ -215,7 +227,7 @@ def scope_limits(command):
     # A preloaded editor alone can push a nominally light check past 1 GiB.
     # Recognize both the Python module and file forms under isolated_postgres.
     if names.intersection({"galpi_teams_browser", "galpi_browser_smoke",
-                           "galpi_documents_browser", "galpi_editor_drop"}):
+                           "galpi_documents_browser", "galpi_editor_drop", "galpi_entry_browser"}):
         return STANDARD
     if os.getenv("GALPI_QA_LIGHT") == "1":
         return 768, 1024
@@ -237,8 +249,8 @@ def main(command):
 
     high, maximum = scope_limits(command)
     reserve = maximum + RESERVE
-    if state.busy(reserve):
-        log(f"deferred (need {reserve}MiB including reserve)", state, reserve)
+    if reason := state.deferral(reserve):
+        log(f"deferred (need {reserve}MiB including reserve, {reason})", state, reserve)
         return TEMPFAIL
     # A transient scope puts PostgreSQL, Python, Node and the browser under
     # one cap. Do not send inherited environment values on the command line.

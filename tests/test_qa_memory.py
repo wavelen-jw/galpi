@@ -21,7 +21,7 @@ def test_isolation_accounts_for_shared_slice_even_when_host_has_space(tmp_path):
         group, high=10240, max=12288, current=9020, swap_max=4096, swap_current=4090
     )
     info = qa.budget(group, tmp_path)
-    assert info == qa.Budget(1220, 0, 6, 3268)
+    assert info == qa.Budget(1220, 0, 6, 3268, measured=False)
     assert info.busy(2560) and not info.stalled()
     (group / "memory.pressure").write_text(
         "some avg10=4.00 avg60=0.0 avg300=0.0 total=0"
@@ -35,7 +35,7 @@ def test_host_limit_and_unlimited_controllers(tmp_path):
     assert qa.budget(group, tmp_path) is None
     memory_files(group, max=10240, swap_max=0, swap_current=0)
     (tmp_path / "meminfo").write_text("MemAvailable: 65536 kB\n")
-    assert qa.budget(group, tmp_path) == qa.Budget(64, 0, None, 64)
+    assert qa.budget(group, tmp_path) == qa.Budget(64, 0, None, 64, measured=False)
     assert qa.budget(group, tmp_path).stalled()
     (tmp_path / "meminfo").unlink()
     assert not qa.budget(group, tmp_path).busy(2560)
@@ -183,9 +183,33 @@ def test_idle_clean_cache_credit_keeps_all_hard_and_pressure_guards():
     ["python", "scripts/galpi_teams_browser.py", "--personal"],
     ["python", "-m", "scripts.galpi_teams_browser", "--coauthor"],
     ["python", "scripts/galpi_editor_drop.py"],
+    ["python", "-m", "scripts.galpi_entry_browser", "--warm"],
 ])
 def test_editor_browser_is_not_throttled_by_light_mode(monkeypatch, args):
     monkeypatch.setenv("GALPI_QA_LIGHT", "1")
     assert qa.scope_limits(["bash", "scripts/isolated_postgres.sh", *args]) == (1792, 2048)
     assert qa.scope_limits([*args, "--group", "sequential"]) == (3840, 5120)
+    assert qa.scope_limits([*args, "--group=together"]) == (3840, 5120)
     assert qa.scope_limits(["python", "-m", "pytest"]) == (768, 1024)
+
+def test_expanded_cache_allowance_needs_host_and_both_pressure_readings(tmp_path):
+    group = tmp_path / "user"
+    memory_files(group, high=10240, max=12288, current=9500, swap_max=4096, swap_current=0)
+    (group / "memory.stat").write_text(
+        f"inactive_file {4200 * qa.MIB}\nfile_dirty 0\nfile_writeback 0\nshmem 0\n"
+    )
+    (tmp_path / "pressure").mkdir()
+    for path, content in (
+        (tmp_path / "meminfo", "MemAvailable: 6000000 kB"),
+        (group / "memory.pressure", "some avg10=0.08"),
+        (tmp_path / "pressure/memory", "some avg10=0.01"),
+    ):
+        info = qa.budget(group, tmp_path)
+        assert info.measured is False and info.cache_credit(2560) == 1024
+        assert info.deferral(2560) == "soft headroom after cache allowance"
+        path.write_text(content)
+    info = qa.budget(group, tmp_path)
+    assert info.measured and not info.busy(2560)
+    assert info.deferral(3000) == "host or cgroup hard headroom"
+    assert qa.Budget(5000, 12, 5000, 6000).deferral(2560) == "memory pressure"
+    assert qa.Budget(5000, 5, 100, 6000).deferral(2560) == "swap and memory pressure"
