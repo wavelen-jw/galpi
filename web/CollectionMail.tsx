@@ -13,7 +13,7 @@ export type Sent=Letter & {generation?:string;deadline:string;recipients:Recipie
 export type MailInfo={dispatched?:boolean;provider:Provider;title:string;last:number|null;pending:number;unchecked:string[];error:string;checking:boolean;ignored:number};
 export type Candidate={id:string;source:string;time:number;sender:string;subject:string;filename:string;reason:string;
   target:string|null;difference:Difference|null;issues?:Issue[]};
-export type Preview={source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string;
+export type Preview={job?:string;source:string;title:string;filename:string;time?:number;issues?:Issue[];compilation?:string;report?:string;
   receipt?:{target:string;id:string}};
 type Action=(suffix:string,body?:object)=>Promise<Board>;
 type MailActions={board:Board;busy:boolean;act:Action;preview:(item:Preview)=>void};
@@ -27,16 +27,16 @@ export function staleSelection(mailbox:Mailbox,mail?:Sent){
     "네이버웍스 연결이 바뀌었습니다. 요청 메일을 다시 선택하세요.":"";
 }
 export const applied=(t:Target)=>t.history.find(s=>s.id===t.applied);
-export const edition=(s:Submission)=>s.number?"v"+s.number:"메일";
-export const channels=(s:Submission)=>s.channels.map(c=>c==="mail"?"메일":"공동편집").join(" · ");
+export const edition=(s:Submission)=>s.number?"v"+s.number:s.channels.includes("weekly")?"주간계획":"메일";
+export const channels=(s:Submission)=>s.channels.map(c=>c==="mail"?"메일":c==="weekly"?"주간계획 제출":"공동편집").join(" · ");
 export const submissionLabel=(t:Target,s:Submission)=>s.id===t.applied?"현재 반영본":s.id===t.review?"보완 필요":
   s.state==="candidate"?"확인할 후보":s.state==="ignored"?"제외한 후보":s.issues?.length&&!s.overridden?"이전 보완본":"이전 제출본";
 export function submitted(t:Target,s:Submission):Preview{
   const version=edition(s);
-  // Mail has no shared-editing version number. Use submission time in Korea and
-  // the stable receipt to disambiguate attachments arriving in the same second.
+  // Mail has no shared version. Different weekly files can each start at v1.
+  // Include the receipt even for two submissions from the same second.
   const time=new Date((s.time+9*3600)*1000).toISOString().slice(0,19).replace(/:|-/g,"").replace("T","-");
-  const fileVersion=s.number?version:version+"_"+time+"_"+s.id.slice(-8);
+  const fileVersion=s.number&&!s.channels.includes("weekly")?version:version+"_"+time+"_"+s.id.slice(-8);
   return {title:t.name+" · 제출본 "+version,receipt:{target:t.id,id:s.id},
     filename:t.name+"_제출본_"+fileVersion+".hwpx",source:s.source,time:s.time,issues:s.issues};
 }
@@ -260,22 +260,25 @@ function CandidateRow({item,board,busy,act,preview}:MailActions & {item:Candidat
 export function MailDraft({target,submission,busy,act,preview,live,close}:Pick<MailActions,"busy"|"act"|"preview"> & {
   target:Target;submission:Submission;live:()=>void;close:()=>void;
 }){
+  const weekly=submission.channels.includes("weekly");
+  const original=weekly?"주간계획 원문":"메일 원문";
   const [error,fail]=useState("");
   async function apply(){
     fail("");
     try{
       await act("/"+target.id+"/draft",{id:submission.id,base:target.draft,previous:target.applied,stamp:target.stamp});
       close();
-    }catch{fail("작성본이나 반영본이 변경되었거나 공동편집을 저장하지 못했습니다. 동기화한 뒤 이 창을 닫고 ‘작성본으로 보완’을 다시 여세요.");}
+    }catch{fail("작성본이나 반영본이 변경되었거나 공동편집을 저장하지 못했습니다. 동기화한 뒤 이 창을 닫고 다시 시도하세요.");}
   }
-  return <Modal title="메일 제출본으로 보완" variant="collection collection-mail-draft" close={()=>{if(!busy)close();}}>
+  return <Modal title={weekly?"제출받은 주간계획 수정":"메일 제출본으로 보완"} variant="collection collection-mail-draft" close={()=>{if(!busy)close();}}>
     <div className="panel-body">
-      <h3>{target.name} · {stamp(submission.mailTime??submission.time)} 메일 발송</h3>
-      <p>메일 원문을 같은 링크의 새 작성본으로 사용합니다. 기존 판본은 보존하고, 수정 제출하기 전까지 현재 반영본을 유지합니다.</p>
+      <h3>{target.name} · {stamp(submission.mailTime??submission.time)}{weekly?" 제출":" 메일 발송"}</h3>
+      {weekly&&<p><b>같은 작성 링크로 참여한 사람도 수정 내용을 볼 수 있습니다.</b> 혼자 검토할 내용은 취합한 주간계획에서 고치세요.</p>}
+      <p>{original}을 같은 링크의 새 작성본으로 사용합니다. 기존 판본은 보존하고, 수정 제출하기 전까지 현재 반영본을 유지합니다.</p>
       <div className="collection-mail-actions">
         <button className="secondary" onClick={()=>preview({
-          ...submitted(target,submission),title:target.name+" · 메일 원문",time:submission.mailTime??submission.time
-        })}>메일 원문 열기</button>
+          ...submitted(target,submission),title:target.name+" · "+original,time:submission.mailTime??submission.time
+        })}>{original} 열기</button>
         {target.draft&&<button className="secondary" onClick={()=>preview({source:target.draft!,
           title:target.name+" · 작성본 마지막 저장본",filename:target.name+"_작성본.hwpx"})}>마지막 저장본 열기</button>}
         {target.opened&&<button className="secondary" onClick={live}>작성본 보기</button>}

@@ -31,7 +31,19 @@ TEAM_TIMINGS = os.getenv("GALPI_TEAM_TIMINGS") == "1"
 REPORT = "--collection-report" in sys.argv
 REVIEW = "--collection-review" in sys.argv
 AGENT = "--collection-agent" in sys.argv or "--dispatch-compact" in sys.argv
-WORKS = REPORT or REVIEW or AGENT or "--collection-works" in sys.argv
+OFFICE = "--weekly-office" in sys.argv
+CHAIN = OFFICE or "--weekly-chain" in sys.argv
+REPEAT = "--weekly-repeat" in sys.argv
+MANAGER_CORRECTION = "--weekly-manager-correction" in sys.argv
+WEEKLY_MANAGER = "--weekly-manager" in sys.argv or MANAGER_CORRECTION
+WEEKLY_DISCOVERY = "--weekly-discovery" in sys.argv
+WEEKLY_AUTO = "--weekly-auto" in sys.argv or WEEKLY_DISCOVERY or WEEKLY_MANAGER
+REVISION = "--weekly-revision" in sys.argv
+PLAN = "--weekly-plan" in sys.argv
+PLAN_LEVEL = next((level for level in ("department", "bureau", "agency") if "--weekly-" + level in sys.argv), None)
+COMPARE = "--weekly-compare" in sys.argv
+WEEKLY = "--collection-weekly" in sys.argv or COMPARE or PLAN_LEVEL is not None
+WORKS = REPORT or REVIEW or AGENT or WEEKLY or "--collection-works" in sys.argv
 if WORKS:
     from galpi_test_works import WorksLab
 if WORKS or "--collection-mail" in sys.argv:
@@ -60,7 +72,19 @@ keep_for_report = {"GALPI_SYNTHETIC_WORKS_FIXTURES"} if REPORT else set()
 if "--live-synthetic" in sys.argv:
     flags = set(sys.argv[2:])
     if not TEST_PG or not (
-        flags - {"--field-notes"} == {"--open", "--collection-report", "--live-synthetic"}
+        flags == {"--open", "--weekly-compare", "--live-synthetic"}
+        or flags == {"--open", "--weekly-plan", "--live-synthetic"}
+        or flags == {"--open", "--weekly-chain", "--live-synthetic"}
+        or flags == {"--open", "--weekly-repeat", "--live-synthetic"}
+        or flags == {"--open", "--weekly-auto", "--live-synthetic"}
+        or flags == {"--open", "--weekly-discovery", "--live-synthetic"}
+        or flags == {"--open", "--weekly-manager", "--live-synthetic"}
+        or flags == {"--open", "--weekly-manager-correction", "--live-synthetic"}
+        or flags == {"--open", "--weekly-revision", "--live-synthetic"}
+        or flags == {"--open", "--weekly-department", "--live-synthetic"}
+        or flags == {"--open", "--weekly-bureau", "--live-synthetic"}
+        or flags == {"--open", "--weekly-agency", "--live-synthetic"}
+        or flags - {"--field-notes"} == {"--open", "--collection-report", "--live-synthetic"}
         or flags - {"--agent-document"} == {"--open", "--collection-agent", "--live-synthetic"}
         or flags - {"--agent-mixed"} == {"--open", "--collection-agent", "--live-synthetic"}
         or flags - {"--agent-followup"} == {"--open", "--collection-agent", "--live-synthetic"}
@@ -179,7 +203,43 @@ process.exit(0);""")
             stderr=subprocess.DEVNULL,
         )
         one, two = Recorder(), Recorder()
-        if AGENT and "--live-synthetic" in sys.argv:
+        if WEEKLY_MANAGER:
+            from galpi_weekly_manager_browser import ManagerTrialModel
+
+            one = ManagerTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif WEEKLY_DISCOVERY:
+            from galpi_weekly_discovery_browser import DiscoveryTrialModel
+
+            one = DiscoveryTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif WEEKLY_AUTO:
+            from galpi_weekly_auto_browser import AutoTrialModel
+
+            one = AutoTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif REVISION:
+            from galpi_weekly_revision_browser import RevisionTrialModel
+
+            one = RevisionTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif REPEAT:
+            from galpi_weekly_repeat_browser import RepeatTrialModel
+
+            one = RepeatTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif CHAIN:
+            from galpi_weekly_chain_browser import ChainTrialModel
+
+            one = ChainTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif PLAN:
+            from galpi_weekly_plan_model import PlanTrialModel
+
+            one = PlanTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif PLAN_LEVEL:
+            from galpi_weekly_department_model import DepartmentTrialModel
+
+            one = DepartmentTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif COMPARE:
+            from galpi_weekly_model import WeeklyTrialModel
+
+            one = WeeklyTrialModel(OUT, live="--live-synthetic" in sys.argv)
+        elif AGENT and "--live-synthetic" in sys.argv:
             from galpi_collection_agent_browser import SyntheticChatModel
 
             one = SyntheticChatModel(OUT)
@@ -222,49 +282,86 @@ process.exit(0);""")
             _workspace_ready(proc, b"resumed\n")
 
         site.restart = restart
-        application = wrap(site) if wrap else site
-        if "--https-only" in sys.argv or "--stalled-ws" in sys.argv:
-            # Simulate a gateway that passes HTTPS but cannot upgrade WebSocket.
-            # Never intercept the authenticated Galpi-to-Onedit connection.
-            downstream = application
+        if WEEKLY or REPEAT or WEEKLY_AUTO:
+            from galpi import collection_weekly
+            collection_weekly.POLL_SECONDS = 1
 
-            async def gateway(scope, receive, send):
-                if scope["type"] == "websocket":
-                    print("gateway: no WebSocket upgrade")
-                    if "--stalled-ws" in sys.argv:
-                        await asyncio.sleep(4)
-                    return await send({"type": "websocket.close", "code": 1008})
-                return await downstream(scope, receive, send)
+        def launch(site):
+            application = wrap(site) if wrap else site
+            if "--https-only" in sys.argv or "--stalled-ws" in sys.argv:
+                # Simulate a gateway that passes HTTPS but cannot upgrade WebSocket.
+                # Never intercept the authenticated Galpi-to-Onedit connection.
+                downstream = application
 
-            application = gateway
+                async def gateway(scope, receive, send):
+                    if scope["type"] == "websocket":
+                        print("gateway: no WebSocket upgrade")
+                        if "--stalled-ws" in sys.argv:
+                            await asyncio.sleep(4)
+                        return await send({"type": "websocket.close", "code": 1008})
+                    return await downstream(scope, receive, send)
 
-        server = uvicorn.Server(
-            uvicorn.Config(
-                application,
-                host="127.0.0.1",
-                port=port,
-                access_log=False,
-                log_level="warning",
-                ssl_keyfile="k.pem",
-                ssl_certfile="c.pem",
-                lifespan="on" if WORKS or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
-                ws="websockets-sansio",
+                application = gateway
+
+            server = uvicorn.Server(
+                uvicorn.Config(
+                    application,
+                    host="127.0.0.1",
+                    port=port,
+                    access_log=False,
+                    log_level="warning",
+                    ssl_keyfile="k.pem",
+                    ssl_certfile="c.pem",
+                    lifespan="on" if WORKS or REPEAT or WEEKLY_AUTO or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
+                    ws="websockets-sansio",
+                )
             )
-        )
-        thr = threading.Thread(
-            target=server.run, kwargs={"sockets": [sock]}, daemon=True
-        )
-        thr.start()
-        for _ in range(100):
-            if server.started:
-                break
-            time.sleep(0.04)
-        assert server.started
+            thr = threading.Thread(
+                target=server.run, kwargs={"sockets": [sock.dup()]}, daemon=True
+            )
+            thr.start()
+            for _ in range(100):
+                if server.started:
+                    break
+                time.sleep(0.04)
+            assert server.started
+            return server, thr
+
+        def restart_web(while_offline):
+            nonlocal server, thr
+            server.should_exit = True
+            thr.join(5)
+            if thr.is_alive():
+                print("Waiting for test server shutdown", len(server.server_state.connections),
+                      "connections", len(server.server_state.tasks), "tasks", flush=True)
+                thr.join(15)
+            assert not thr.is_alive()
+            while_offline()
+            # Follow the initial boot order. Preview configuration belongs
+            # to the guest app only, never to the member store.
+            preview = os.environ.pop("CHATNEXT_PREVIEW_EXAMPLES")
+            try:
+                member_app = private(tmp / "work", one, two)
+            finally:
+                os.environ["CHATNEXT_PREVIEW_EXAMPLES"] = preview
+            reopened = Site.members(
+                api.create_app(tmp / "guest", Recorder()),
+                member_app,
+                ConversationArchive(data, auth),
+            )
+            reopened.works_lab = lab
+            server, thr = launch(reopened)
+            return reopened
+
+        server, thr = launch(site)
+        if WEEKLY or REPEAT or WEEKLY_AUTO:
+            site.restart_web = restart_web
         try:
             yield kit, host, codes["invite"], site
         finally:
             server.should_exit = True
             thr.join(6)
+            sock.close()
     finally:
         failure = sys.exception()
         try:
@@ -457,6 +554,66 @@ def run(kit, host, code, site, browser):
 
         check_limits(kit)
         check_drop(user("a"), DROP_FILE or FIXTURE, OUT)
+        return
+
+    if WEEKLY_MANAGER:
+        from galpi_weekly_manager_browser import verify_manager
+
+        verify_manager(browser, host, code, site, OUT, correction_only=MANAGER_CORRECTION)
+        return
+
+    if WEEKLY_DISCOVERY:
+        from galpi_weekly_discovery_browser import verify_discovery
+
+        verify_discovery(browser, host, code, site, OUT)
+        return
+
+    if WEEKLY_AUTO:
+        from galpi_weekly_auto_browser import verify_auto
+
+        verify_auto(browser, host, code, site, OUT)
+        return
+
+    if REVISION:
+        from galpi_weekly_revision_browser import verify_revision
+
+        verify_revision(browser, host, code, site, OUT, office=OFFICE)
+        return
+
+    if REPEAT:
+        from galpi_weekly_repeat_browser import verify_repeat
+
+        verify_repeat(browser, host, code, site, OUT)
+        return
+
+    if CHAIN:
+        from galpi_weekly_chain_browser import verify_weekly_chain
+
+        verify_weekly_chain(browser, host, code, site, OUT, office=OFFICE)
+        return
+
+    if PLAN:
+        from galpi_weekly_plan_browser import verify_weekly_plan
+
+        verify_weekly_plan(browser, host, code, site, OUT)
+        return
+
+    if PLAN_LEVEL:
+        from galpi_weekly_department_browser import verify_weekly_department
+
+        verify_weekly_department(browser, host, code, site, OUT, level=PLAN_LEVEL)
+        return
+
+    if COMPARE:
+        from galpi_weekly_compare_browser import verify_weekly_compare
+
+        verify_weekly_compare(browser, host, code, site, OUT)
+        return
+
+    if WEEKLY:
+        from galpi_collection_weekly_browser import verify_weekly
+
+        verify_weekly(browser, host, code, site, OUT)
         return
 
     if AGENT:

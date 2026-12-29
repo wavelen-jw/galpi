@@ -1,0 +1,82 @@
+.weekly-reports {overflow-wrap:anywhere;word-break:keep-all;font-variant-numeric:tabular-nums}
+.weekly-reports.panel-body h3 {margin:8px 0 14px;font-size:18px}
+.weekly-reports p,.weekly-reports small,.weekly-time small {display:block;color:var(--sub);line-height:1.6}
+.weekly-reports small,.weekly-time small {font-size:13px}
+.weekly-reports fieldset {margin:0;border:0;padding:0;min-width:0}
+.weekly-series {padding:18px;border:1px solid var(--line);border-radius:15px;margin:0 0 14px}
+.weekly-line,.weekly-time {display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap}
+.weekly-time,.weekly-next {border-radius:10px;padding:10px 14px;background:var(--tint);margin:12px 0;font-size:14px}
+.weekly-time>div {flex:1 1 210px}
+.weekly-time label {width:135px}
+.weekly-time input,.weekly-adjust input,.weekly-adjust select {width:100%;min-width:0;background:var(--canvas)}
+.weekly-adjust select {margin-top:6px;border:1px solid var(--border);border-radius:10px;padding:10px;text-overflow:ellipsis}
+.weekly-adjust {display:grid;gap:12px;margin:12px 0 2px;grid-template-columns:minmax(0,1fr);font-size:14px}
+.weekly-pair {display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+.weekly-reports .collection-more,.collection-jobs .weekly-open {font-size:14px;color:var(--strong);padding:7px 0}
+.weekly-series .collection-job {font-size:14px;flex-wrap:wrap}
+.weekly-series .collection-job span {min-width:150px}
+.weekly-series .collection-job:last-child {padding-bottom:0}
+.weekly-gap {border-top:1px solid var(--line);padding:8px 0}
+.weekly-reports .collection-starts button {font-size:14px}
+.collection-jobs .weekly-open {display:flex;gap:6px;margin-top:10px;align-items:center;font-weight:600}
+@media(max-width:500px){.weekly-series{padding:12px}.weekly-time label{width:100%}.weekly-reports .collection-job {gap:6px}}
+.weekly-tasks {border-radius:15px;background:var(--well);margin:8px 0 18px;padding:12px 16px;font-size:14px}
+.weekly-tasks h4 {margin:0;font-size:16px}
+.weekly-tasks .collection-more {display:inline-flex;align-items:center;gap:5px;font-size:13px}
+.weekly-task,.weekly-connection {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;padding:12px 0;border-top:1px solid var(--line)}
+.weekly-assignment,.weekly-tasks fieldset>.weekly-task:first-of-type {margin-top:8px}
+.weekly-assignment .weekly-task+.weekly-task {border:0;margin:0 0 6px;padding:6px 12px;background:var(--canvas);border-radius:10px}
+.weekly-assignment .weekly-task+.weekly-task b {font-size:13px;font-weight:500;margin:0}
+.weekly-task>div:first-child,.weekly-connection>div:first-child {flex:1 1 180px;min-width:0}
+.weekly-task>div>b {display:block;margin:4px 0}
+.weekly-task-action {display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap}
+.weekly-task-action strong,.weekly-task-action .secondary {color:var(--strong);font-size:13px}
+.weekly-task-action .secondary {background:var(--canvas);min-height:36px;padding:6px 11px}
+.weekly-changes,.weekly-task:is([data-state=review],[data-state=changed]) strong {color:var(--bad)}
+.weekly-changes {margin-top:6px}
+.weekly-connections {border-top:1px solid var(--line)}
+.weekly-connections summary {padding:12px 0 4px;font-weight:600;cursor:pointer}
+.weekly-connections>b {display:block;margin-top:12px}
+.weekly-connections .weekly-connection {margin-top:6px}
+.weekly-tasks [role=status] {color:var(--strong);margin:4px 0}
+@media(max-width:480px){
+  .weekly-task-action {width:100%;justify-content:space-between}
+  .weekly-task-action .secondary {min-height:40px}
+}
+
+.weekly-home .weekly-starts {display:grid;gap:10px;grid-template-columns:minmax(0,1fr);margin-block:6px 16px}
+.weekly-home .weekly-starts>.weekly-plan-start {min-height:76px}
+.weekly-home .weekly-starts>.weekly-plan-start+.weekly-plan-start {background:var(--well);color:inherit}
+.weekly-starts>.collection-more {display:flex;align-items:center;gap:6px;justify-self:start}
+.weekly-from-files {margin-top:10px;font-size:14px}
+.weekly-from-files .weekly-plan-levels {margin-bottom:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.weekly-from-files .weekly-plan-start {color:inherit;background:var(--canvas);border:1px solid var(--line);font-size:14px}
+.weekly-from-files .weekly-plan-start svg {display:none}
+.weekly-tasks .weekly-task-action .primary {padding:8px 13px;min-height:38px;font-size:14px}
+.weekly-tasks .weekly-choose {width:100%}
+.weekly-home .weekly-other,.weekly-calendar {border-top:1px solid var(--line);font-size:14px}
+.weekly-other>summary,.weekly-calendar>summary {padding:14px 0;font-weight:600;cursor:pointer}
+.weekly-calendar>summary span {font-weight:400;color:var(--sub);margin-left:10px}
+.weekly-calendar .weekly-series {background:var(--well);border:none}
+.weekly-calendar .weekly-next {background:var(--canvas)}
+.weekly-home .weekly-tasks {padding:16px 18px;background:var(--canvas);border:1px solid var(--border)}
+.weekly-home .weekly-assignment .weekly-task+.weekly-task {background:var(--well);padding:10px 12px}
+.weekly-home .weekly-task>div>b {font-size:16px}
+.weekly-task small.manager-state {font-weight:500}
+.weekly-task .manager-state:is([data-state=ready],[data-state=proposal]) {font-weight:650}
+.weekly-task[data-state=draft] .weekly-task-action strong {color:var(--sub)}
+@media(max-width:670px){
+  .weekly-from-files .weekly-plan-levels {grid-template-columns:minmax(0,1fr);gap:6px}
+  .weekly-from-files .weekly-plan-start span {display:flex;flex-wrap:wrap;gap:3px 10px;align-items:center}
+  .weekly-from-files .weekly-plan-start small {margin:0}
+  .weekly-home .weekly-tasks {padding:12px}
+  .weekly-calendar>summary span {display:block;margin:4px 0 0 12px}
+  .weekly-home .weekly-task-action {width:100%;justify-content:flex-start}
+}
+
+.weekly-board {font-size:14px;margin:6px 0 10px}
+.weekly-board .weekly-line {padding:7px 0}
+.weekly-board .collection-more {display:flex;align-items:center;gap:6px;color:var(--strong)}
+.weekly-board .weekly-plan-start {padding:10px 14px}
+.weekly-board .weekly-plan-start small {display:block;font-weight:400;font-size:13px;line-height:1.5;color:var(--sub)}
+.weekly-report-option {margin-top:10px}

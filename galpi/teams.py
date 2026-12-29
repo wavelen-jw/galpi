@@ -23,6 +23,60 @@ from .team_access import (
 )
 
 TEAM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS weekly_manager_schedules(
+ series TEXT PRIMARY KEY, manager TEXT NOT NULL, level TEXT NOT NULL, version TEXT NOT NULL, config TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS weekly_manager_runs(
+ job TEXT PRIMARY KEY, series TEXT NOT NULL REFERENCES weekly_manager_schedules(series) ON DELETE CASCADE,
+ level TEXT NOT NULL, version TEXT NOT NULL, token TEXT NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL,
+ fingerprint TEXT NOT NULL, started INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '',
+ problem TEXT NOT NULL DEFAULT '', questions TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS weekly_manager_series ON weekly_manager_runs(series);
+CREATE TABLE IF NOT EXISTS weekly_plan_schedules(
+ manager TEXT NOT NULL, space TEXT NOT NULL, version TEXT NOT NULL,
+ weekday INTEGER NOT NULL, clock TEXT NOT NULL, next_due TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
+ config TEXT NOT NULL, PRIMARY KEY(manager,space));
+CREATE INDEX IF NOT EXISTS weekly_plan_due ON weekly_plan_schedules(paused,next_due);
+CREATE TABLE IF NOT EXISTS weekly_plan_runs(
+ manager TEXT NOT NULL, space TEXT NOT NULL, week TEXT NOT NULL, state TEXT NOT NULL,
+ token TEXT NOT NULL, started INTEGER NOT NULL, source TEXT NOT NULL DEFAULT '', problem TEXT NOT NULL DEFAULT '',
+ PRIMARY KEY(manager,space,week),
+ FOREIGN KEY(manager,space) REFERENCES weekly_plan_schedules(manager,space) ON DELETE CASCADE);
+CREATE INDEX IF NOT EXISTS weekly_plan_claims ON weekly_plan_runs(state,started);
+CREATE TABLE IF NOT EXISTS weekly_routes(
+ id TEXT PRIMARY KEY, sender TEXT NOT NULL, series TEXT NOT NULL, origin TEXT NOT NULL,
+ level TEXT NOT NULL, input_series TEXT NOT NULL, space TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 0,
+ receipt TEXT NOT NULL, submitted_source TEXT NOT NULL, input_level TEXT NOT NULL DEFAULT '',
+ UNIQUE(series,origin,sender));
+CREATE INDEX IF NOT EXISTS weekly_routes_sender ON weekly_routes(sender);
+CREATE TABLE IF NOT EXISTS weekly_deliveries(
+ receipt TEXT PRIMARY KEY REFERENCES hwpx_submissions(id) ON DELETE CASCADE,
+ sender TEXT NOT NULL, source TEXT NOT NULL REFERENCES sources(id) ON DELETE CASCADE,
+ input_job TEXT NOT NULL DEFAULT '', inputs TEXT NOT NULL DEFAULT '[]');
+CREATE INDEX IF NOT EXISTS weekly_deliveries_sender ON weekly_deliveries(sender,source);
+CREATE TABLE IF NOT EXISTS weekly_department_plans(
+ source TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+ job TEXT NOT NULL, space TEXT NOT NULL, week TEXT NOT NULL, request TEXT NOT NULL UNIQUE, plan TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS weekly_department_history ON weekly_department_plans(job,space);
+CREATE TABLE IF NOT EXISTS weekly_plans(
+ source TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
+ space TEXT NOT NULL, week TEXT NOT NULL, request TEXT NOT NULL UNIQUE, plan TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS weekly_departments(
+ target TEXT PRIMARY KEY, origin TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS weekly_comparisons(
+ job TEXT PRIMARY KEY, baseline TEXT, links TEXT NOT NULL DEFAULT '{}',
+ revision INTEGER NOT NULL DEFAULT 1, destination TEXT NOT NULL DEFAULT '',
+ generation INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'off',
+ lease TEXT, expires INTEGER, signature TEXT, result TEXT, problem TEXT);
+CREATE INDEX IF NOT EXISTS weekly_checks ON weekly_comparisons(state,expires);
+CREATE TABLE IF NOT EXISTS weekly_series(
+ id TEXT PRIMARY KEY, manager TEXT NOT NULL, base_job TEXT NOT NULL, title TEXT NOT NULL,
+ weekday INTEGER NOT NULL, clock TEXT NOT NULL, next_week TEXT NOT NULL, once_due TEXT, once_clock TEXT,
+ paused INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL DEFAULT 1, problem TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS weekly_due ON weekly_series(paused,next_week);
+CREATE INDEX IF NOT EXISTS weekly_owner ON weekly_series(manager);
+CREATE TABLE IF NOT EXISTS weekly_rounds(
+ series TEXT NOT NULL, week TEXT NOT NULL, job TEXT UNIQUE, state TEXT NOT NULL,
+ deadline TEXT NOT NULL, clock TEXT NOT NULL, ready INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(series,week));
 CREATE TABLE IF NOT EXISTS collection_closures(job TEXT PRIMARY KEY, closed INTEGER NOT NULL, receipt TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS collection_dispatch(
  job TEXT NOT NULL, destination TEXT NOT NULL, kind TEXT NOT NULL, attempt TEXT UNIQUE NOT NULL,
@@ -527,6 +581,9 @@ def install(app, routes, auth, account):
                            JOIN team_rooms r ON r.room=s.room WHERE s.grant_id=?""",
                         (grant,),
                     ).fetchall()
+                if binding and change.action in ("remove", "read", "view"):
+                    from . import weekly_routes
+                    weekly_routes.revoke(db, binding["doc"], target["account"])
                 if change.action == "remove":
                     db.execute("DELETE FROM team_members WHERE grant_id=?", (grant,))
                 elif change.action == "transfer":
@@ -712,11 +769,12 @@ def install(app, routes, auth, account):
 
     @routes.delete("/teams/{team}/docs/{doc}/guest-link")
     def revoke_guest(team: str, doc: str, user: Annotated[str, user_auth]):
+        from . import guest_edit
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             member(db, team, user, ("owner",))
             document(db, team, doc)
-            db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest."+doc,))
+            guest_edit.revoke(db, doc)
         return {}
 
     @routes.get("/teams/{team}")

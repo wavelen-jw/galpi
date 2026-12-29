@@ -11,6 +11,7 @@ from .backend.extraction import _xml, _XmlBudget, valid_empty_hwpx, MAX_UPLOAD
 from .backend.store import digest, dump
 
 KST = timezone(timedelta(hours=9))
+ROUND_MARKER = re.compile(r"\[(취합-[0-9a-f]{16})\]", re.I)
 CORRECTION = re.compile(
     r"(?<![가-힣a-z])(?:(?:정정|수정|보완)(?:본|분|안|제출|회신|송부)?|재제출|재송부|correction|revised)(?![가-힣a-z])",
     re.I,
@@ -20,6 +21,15 @@ CALENDAR = re.compile(r"(?:(20\d{2})\s*(?:년|[-./])\s*)?(\d{1,2})\s*(?:월|[-./
 
 def clean(value):
     return " ".join(unicodedata.normalize("NFC", str(value or "")).replace("\0", "").split())
+
+
+def reference(job):
+    # Public round reference, independent of the private guest token.
+    return "취합-" + digest(dump(("round", job)).encode())[:16]
+
+
+def unmarked(title):
+    return clean(ROUND_MARKER.sub(" ", title))
 
 
 def stamp(msg):
@@ -181,15 +191,26 @@ def identify_fields(spec, title, sender, label, stamp_at, message, thread, *, fi
     # A request sent to oneself may also be present in the inbox.
     if message and message == spec.get("message"):
         return None
+    # A manually selected sent request may have its own reference, or none.
+    # Never let a shared thread or the same month's template override another round's ID.
+    markers = set(ROUND_MARKER.findall(title.casefold()))
+    if markers:
+        allowed = {spec.get("dispatch")}
+        if not spec.get("dispatch"):
+            allowed = {spec.get("job_reference"), *ROUND_MARKER.findall(spec["title"].casefold())}
+        if len(markers) != 1 or not markers <= allowed:
+            return None
+        thread = True
     target = spec["addresses"].get(sender)
     if stamp_at and stamp_at < spec["time"]:
         return None
-    when = period(title)
-    expected = period(spec["title"])
+    subject, request = unmarked(title), unmarked(spec["title"])
+    when = period(subject)
+    expected = period(request)
     if any(key in expected and expected[key] != value for key, value in when.items()):
         return None
-    request_words = words(spec["title"])
-    common = words(title) & request_words
+    request_words = words(request)
+    common = words(subject) & request_words
     if not thread:
         if not target:
             return None
@@ -216,6 +237,8 @@ def identify_fields(spec, title, sender, label, stamp_at, message, thread, *, fi
         reason = "요청을 보낸 주소와 발신자가 다릅니다. 기관을 확인하세요."
     elif not stamp_at:
         reason = "메일 발송 시각을 확인할 수 없습니다."
+    elif spec.get("dispatch") and not markers:
+        reason = "요청 번호가 없는 회신입니다. 이번 취합 자료인지 확인하세요."
     elif not thread:
         if any(key not in when for key in expected) or not expected:
             reason = "원 요청과의 회신 관계 또는 조사 기간이 불분명합니다."
@@ -231,7 +254,7 @@ def identify_fields(spec, title, sender, label, stamp_at, message, thread, *, fi
         reason=reason,
         message=message,
         threaded=thread,
-        correction=bool(CORRECTION.search(title.replace(spec["title"], ""))),
+        correction=bool(CORRECTION.search(subject.replace(request, ""))),
     )
 
 
@@ -240,14 +263,12 @@ def evidence(header, spec, filename, data, count):
     if count > 1:
         item["reason"] = "HWPX 첨부가 여러 개입니다. 반영할 판본을 확인하세요."
     elif not item["reason"]:
+        expected = period(unmarked(spec["title"]))
         if any(
             name in filename for name, mapped in spec.get("names", {}).items() if mapped != item["target"]
         ):
             item["reason"] = "첨부 이름의 기관과 발신 주소가 다릅니다."
-        elif any(
-            k in period(spec["title"]) and period(spec["title"])[k] != v
-            for k, v in period(filename).items()
-        ):
+        elif any(k in expected and expected[k] != v for k, v in period(filename).items()):
             item["reason"] = "첨부 이름의 조사 기간이 다릅니다."
         elif spec["shape"] and shape(data) != spec["shape"]:
             item["structure"] = True

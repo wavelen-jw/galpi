@@ -77,6 +77,7 @@ type Props = {
   switchLibrary:(view:boolean|Doc,link?:TeamLink)=>void;
   docked?:boolean;
   onSpace?:(space:string)=>void;
+  resumePlan?:(space:string)=>void;
   picking?:boolean;
   invitations:ReturnType<typeof useInvitationCount>;
   conversationScope:string;
@@ -710,9 +711,14 @@ export function FileLibrary(p: Props) {
         {empty&&scope===undefined&&paged&&p.teams&&<button className="icon-btn" title="공유 파일 검색" aria-label="공유 파일 검색" onClick={()=>showSearch(true)}><Icon name="search"/></button>}
         {p.createDocument&&!p.picking&&scope!==null&&<button className="secondary" disabled={blocked}
           onClick={()=>p.createDocument?.(uploadScope)}><Icon name="editor" size={16}/>새 한글 문서</button>}
+        {home&&p.resumePlan&&<button className="primary" disabled={blocked||loading}
+          onClick={()=>p.resumePlan?.(home)}>주간계획으로 돌아가기</button>}
         {home&&<button className="secondary" disabled={blocked} onClick={()=>p.ask(home)}><Icon name="chat" size={16}/>AI 대화 시작</button>}
         {active&&p.teams&&!p.picking&&<button className="secondary" disabled={blocked} onClick={()=>active.shared?invite({workspace:active.name}):openInvitation({name:active.title||active.name,workspace:active.name})}><Icon name="people" size={16}/>{active.shared?"공유 관리":"업무공간 초대"}</button>}
       </div>}
+      {!home&&p.resumePlan&&spaces&&<p className="workspace-feedback">
+        주간계획에 쓸 자료는 업무공간을 선택하거나 새로 만든 뒤 올려 주세요.
+      </p>}
       {!!error && <p className="workspace-feedback" role="alert">{error}</p>}
       {!!notice && <p className="workspace-feedback" role="status">{notice}</p>}
       {home&&p.teams&&<WorkspaceNote key={home} client={p.teams} target={{space:home}} ask={p.discover&&!blocked?task=>p.ask(home,task):undefined}/>}

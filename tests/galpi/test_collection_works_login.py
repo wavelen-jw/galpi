@@ -172,6 +172,45 @@ def test_real_mail_recovery_uses_original_request_and_job(manager, works):
         assert db.execute("SELECT count(*) FROM hwpx_submissions").fetchone()[0] == 1
 
 
+@pytest.mark.parametrize("marker", ["", " [취합-abcdef0123456789]"])
+def test_weekly_selected_request_rejects_other_rounds(manager, works, monkeypatch, marker):
+    from galpi import collection, collection_messages, collection_weekly
+
+    monkeypatch.setattr(collection_weekly, "today", collection.today)
+    authenticate(manager, works)
+    title = SUBJECT + marker
+    works.add(1, SENT, title, table(2), recipients=[PERSON])
+    item = manager.get(MAIL + "/sent?provider=works").json()[0]
+    detail = manager.get(MAIL + "/sent/" + item["id"]).json()
+    fields = dict(title=title, requestId="weekly-selected", deadline="2027-01-08",
+                  names=json.dumps([PERSON[0]]), weekly=json.dumps(dict(time="16:00")),
+                  mail=json.dumps(dict(id=item["id"], recipients=detail["recipients"])),
+                  attachment=detail["files"][0]["id"])
+    created = manager.post(JOBS, files={k: (None, v) for k, v in fields.items()}).json()
+    path = JOBS + "/" + created["id"]
+    preview = manager.get(path + "/dispatch?mode=request").json()["subject"]
+    assert preview == f"[자료 제출 요청] {SUBJECT} [{collection_messages.reference(created['id'])}]"
+    wrong = "Re: " + SUBJECT + " · 2027-01-11 주간 [취합-1234567890abcdef]"
+    works.add(2, SENT + timedelta(days=7), wrong, table(2, "다음 주"), author=PERSON)
+    works.add(3, SENT + timedelta(days=7), SUBJECT, table(2, "주차 미상"), author=PERSON)
+    check = path + "/check"
+    board = manager.post(check).json()
+    assert not board["applied"] and board["mail"]["ignored"] == 1
+    assert (2, 1) not in works.downloads
+    candidate, = board["candidates"]
+    assert "해당 주" in candidate["reason"]
+
+    # A matching request number can replace missing REST thread metadata.
+    original = table(2, "교육 20명")
+    works.add(4, SENT + timedelta(days=8), "Re: " + title, original, author=PERSON,
+              thread=None if marker else 1)
+    for _ in range(2):
+        board = manager.post(check).json()
+        assert board["applied"] == 1 and len(board["candidates"]) == 1
+        source = next(h["source"] for h in board["targets"][0]["history"] if h["state"] == "applied")
+        assert manager.get(path + "/files/" + source + "/download").content == original
+
+
 def test_self_addressed_request_skips_inbox_copy_but_keeps_reply(manager, works):
     authenticate(manager, works)
     author = ("김하늘", works.account)
