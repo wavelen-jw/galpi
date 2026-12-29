@@ -65,3 +65,8 @@
 .position-props small { font-size:12px; line-height:1.6; }
 .position-props strong { font-size:13px; color:#a34414; }
 .position-list summary,.pc-controls summary { font-size:13px; cursor:pointer; padding:6px 0; }
+.position-repeat { display:grid; gap:5px; padding:12px; margin:8px 0; background:var(--tint); border-radius:12px; overflow-wrap:anywhere; }
+.position-repeat label,.template-shelf .skill-form .position-list .position-repeat label { display:flex; align-items:center; gap:8px; border:0; padding:0; font-size:14px; font-weight:600; cursor:pointer; }
+.position-repeat input { flex:none; width:16px; height:16px; }
+.position-repeat small { line-height:1.55; color:var(--sub); }
+.pc-repeat-link { margin-top:12px; font-size:13px; color:var(--strong); text-decoration:underline; text-underline-offset:3px; }

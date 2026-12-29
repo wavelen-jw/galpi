@@ -16,6 +16,8 @@ export const friendly: Record<string, string> = {
   editor_skill_draft_missing: "선택한 대화를 이 모델로 보낼 수 없습니다. 대화·업무공간·전송 권한을 확인하세요.",
   editor_writing_empty: "저장할 작성법의 내용을 확인하세요.",
   editor_template_slots: "연결할 표시가 없습니다. 문단이나 표 셀에 {{제목}}, {{전체}} 또는 답변과 같은 항목명을 한 글자 모양으로 입력하세요.",
+  editor_table_headers: "원고에 서식과 머리글 이름이 모두 같은 마크다운 표를 하나만 넣어 주세요. 머리글 중복과 구분선, 각 행의 열 수를 확인하세요.",
+  editor_table_rows: "이 표의 행을 반복할 수 없습니다. 서식의 표 구조와 같은 표 안의 다른 연결을 확인한 뒤 2행 1열에서 다시 설정하세요.",
   editor_template_paragraph: "여러 문단이 들어갈 위치는 다른 개체나 문구 없이 별도 문단에 표시하세요.",
   editor_template: "내용을 비운 편집 가능한 HWPX 파일을 선택하세요.",
   editor_template_gone: "서식 연결이나 원본 판본이 바뀌었습니다. 업무공간에서 판본을 확인하세요.",
