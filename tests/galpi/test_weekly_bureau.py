@@ -199,7 +199,7 @@ def test_malformed_response_is_distinct_from_unfounded_content_and_preserves_las
     scope = dict(workspace=space(manager))
     hwpx(manager, scope["workspace"], "기획과.hwpx", VISIT)
     page = view(manager, level="bureau", **scope)
-    model.replies = [reply(), reply() + '"}', reply(detail("99명 현장 방문"))]
+    model.replies = [reply(), reply()[:-1], reply(detail("99명 현장 방문"))]
     current = write(manager, bureau(page, **scope))
     for reason in ("weekly_plan_format", "weekly_plan_evidence"):
         response = manager.post(PATH, json=bureau(page, **scope))

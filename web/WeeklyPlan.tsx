@@ -162,7 +162,7 @@ function Sources({client,space,inputs,busy,lock,refresh,result}:Controls&{
   </>;
 }
 
-export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActions;department?:{bureau:boolean;names:string[];changed:string[];current:boolean}}){
+export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActions;department?:{label:string;unit:string;names:string[];changed:string[];current:boolean}}){
   const [saving,save]=useState(false);
   const [error,fail]=useState("");
   async function download(){
@@ -171,8 +171,8 @@ export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActi
     catch(e){fail(failure(e));}
     finally{save(false);}
   }
-  const level=department?.bureau?"국":"과";
-  const mergeLabel=department?.bureau?"공동 업무":"중복 통합";
+  const level=department?.label;
+  const mergeLabel=department?.unit?"공동 업무":"중복 통합";
   const merged=plan.tasks.reduce((n,t)=>n+(t.mergedDetails?.length??0),0);
   return <section className={"weekly-plan-result"+(department?" department-result":"")}>
     <div className="weekly-line plan-heading">
@@ -181,7 +181,7 @@ export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActi
     </div>
     {department&&!department.current&&<div className="collection-notice" role="status">
       <b>{department.changed.length?"자료 변경 · 이전 자료로 작성한 문서입니다.":"이전 주간계획입니다."}</b>
-      {!!department.changed.length&&<small>{department.bureau&&"변경된 과별 자료 · "}{department.changed.join(", ")}</small>}
+      {!!department.changed.length&&<small>{department.unit&&"변경된 "+department.unit+"별 자료 · "}{department.changed.join(", ")}</small>}
       <small>‘작성 자료와 이력’에서 작성 기간과 자료를 확인하고 다시 작성하세요.</small>
     </div>}
     <div className="plan-document">
@@ -196,7 +196,7 @@ export function PlanResult({plan,actions,department}:{plan:Plan;actions:PlanActi
     </div>
     {error&&<div role="alert">{error}</div>}
     {department&&<details>
-      <summary>작성에 쓴 {department.bureau&&"과별 "}자료 {department.names.length}개</summary>
+      <summary>작성에 쓴 {department.unit&&department.unit+"별 "}자료 {department.names.length}개</summary>
       <small>{department.names.join(", ")}</small>
     </details>}
     {plan.edited&&<p>아래 내용은 AI가 처음 작성한 초안입니다. 수정한 내용은 저장한 한글 파일에서 확인하세요.</p>}

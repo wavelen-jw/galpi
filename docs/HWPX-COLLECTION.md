@@ -40,6 +40,14 @@
 5. 국장 결재·참석, 과 간 협업, 대외 일정과 주요 단독 업무를 우선합니다. **공동 업무**는 서로 다른 과의 자료를 근거로 한 세부 일정입니다. 각 세부 일정 앞에 근거를 낸 과를 표시합니다. 주관 과를 뜻하지 않습니다. **확인할 사항**에서 일정이 다른 양쪽 원문을 확인하고 온편집에서 검토하세요.
 6. 정정·추가 제출 후 **자료 변경**이 표시되면 **작성 자료와 이력**에서 다시 작성합니다. 새 한글 파일로 저장하며 수동 수정본은 기존 이력에 남습니다. 같은 회차에서도 과 계획과 국 계획의 이력은 구분합니다.
 
+### 국별 계획을 기관 전체 주간업무계획으로 정리
+
+1. 기관 총괄자는 **주간업무보고 → 기관 주간계획 작성**에서 주간보고 회차나 업무공간을 고릅니다. 국별로 요청한 회차 현황판에서도 바로 열 수 있습니다. 회차는 제출 기한이 속한 주의 다음 주, 업무공간은 현재 기준 다음 주가 작성 기간입니다.
+2. 회차에서는 각 국의 현재 반영본과 빠진 자료, 보완 중인 이전본을 확인합니다. 업무공간에서는 필요한 HWPX를 직접 선택합니다. 담당자가 전달한 파일 외에 내 업무공간으로 옮기고 AI 사용을 허용한 국 계획이나 직속 과의 계획도 선택할 수 있습니다. 같은 업무공간의 기관 계획을 다시 입력으로 제안하지 않습니다.
+3. 문서 제목과 **국 이름 확인**을 검토합니다. 제출 명단이나 파일명에서 제안한 이름을 직접 고칠 수 있습니다. 선택한 자료의 본문과 표에 들어 있는 이름은 모델에 전달될 수 있습니다. 파일명·수신처·입력한 표시 이름을 따로 전송하지 않습니다. 전송 자료와 모델을 확인하고 전문 전송에 동의한 뒤 **초안 작성**을 누릅니다.
+4. 기관장이 결정할 안건, 여러 국이 맡은 업무와 주요 대외 일정을 검토합니다. **공동 업무**에 붙는 국 이름은 해당 일정의 근거를 낸 부서입니다. **작성 근거**에서 인원과 일정, 각 국의 역할을 원문과 대조합니다. 같은 일정이 서로 다르게 제출된 경우 **확인할 사항**에서 양쪽 문구를 살펴보세요. AI가 별개 일정을 잘못 합치거나 중요한 조건을 빠뜨릴 수 있습니다.
+5. **온편집에서 열기**로 한글 문서를 검토하고 저장합니다. 정정·추가 제출 후에는 **자료 변경**에 표시된 국을 확인하고 **작성 자료와 이력 → 다시 작성**을 누릅니다. 새로 동의한 다음 별도 HWPX로 작성합니다. 직접 고친 내용은 이전 문서에 남고 새 초안으로 자동 복사되지 않습니다. 다른 작성 단계의 문서를 공유하거나 제출하지 않습니다.
+
 ### 부서별 주간보고 취합
 
 1. 새 HWPX를 고르거나 이전 취합의 명단·서식을 사용합니다. 이미 회신을 받는 업무라면 **이미 시작한 취합을 첫 회차로 연결**에서 이번 주 이후의 진행 중인 취합을 고릅니다. 기존 링크, 작성본, 제출 이력을 그대로 사용합니다. 지난 회차를 참고해 새로 만들려면 **이전 취합의 명단·서식 사용**을 선택하세요.
@@ -305,7 +313,8 @@ export GALPI_QA_OUT="$BUILD"
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -q \
   tests/galpi/test_collection*.py tests/galpi/test_sharing.py tests/galpi/test_teams.py \
   tests/galpi/test_onedit.py tests/galpi/test_weekly_compilation.py tests/galpi/test_weekly_comparison.py \
-  tests/galpi/test_weekly_plan*.py tests/galpi/test_weekly_department.py tests/galpi/test_weekly_bureau.py tests/galpi/test_draft_places_upgrade.py
+  tests/galpi/test_weekly_plan*.py tests/galpi/test_weekly_department.py tests/galpi/test_weekly_bureau.py \
+  tests/galpi/test_weekly_agency.py tests/galpi/test_draft_places_upgrade.py
 PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
   scripts/galpi_teams_browser.py "$KIT" --open --collection
 ```
@@ -326,6 +335,8 @@ PYTHONPATH="$PWD" bash scripts/isolated_postgres.sh .venv/bin/python \
 과 주간계획은 같은 검사에서 `--open --weekly-department`를 사용합니다. 로컬 HTTPS 모의 네이버웍스로 담당자 3명의 합성 계획과 정정본을 접수합니다. `--live-synthetic`을 추가하면 매번 생성한 합성 HWPX 본문·표와 전송할 내용이 정확히 일치할 때만 실제 모델을 호출합니다. 기본 모의 검사에서는 업무공간에서 선택한 두 파일의 일정이 충돌해 초안을 보류하는 경우도 확인합니다. `department.json`에서 정정 전후의 원문과 초안 해시, 온편집 저장본 보존, 쪽 수를 확인합니다.
 
 국 주간계획은 같은 검사에서 `--open --weekly-bureau`를 사용합니다. 모의 검사에서는 과 계획을 한글 파일로 내려받아 업무공간에 올리고 선택한 자료만 국 계획에 쓰는 과정까지 확인합니다. 승인된 시험 환경에서 `--live-synthetic`을 추가하면 세 과의 합성 문서로 한정하여 실제 모델의 초안과 정정 후 재작성을 확인합니다. 메일은 두 모드 모두 로컬 모의 서버만 사용합니다. `bureau.json`에는 과별 입력 파일과 결과 해시, 온편집 쪽 수 및 본문을 기록합니다.
+
+기관 주간계획은 같은 격리 환경에서 `--open --weekly-agency`로 검사합니다. 기본 시험에서는 국 주간계획을 내려받아 업무공간에서 기관 계획으로 이어 쓰는 흐름까지 확인합니다. 승인된 시험 환경에서 `--live-synthetic`을 추가하면 세 국의 합성 HWPX와 정정본으로 실제 모델을 호출합니다. 각 실행은 로컬 모의 메일 서버만 사용합니다. `agency.json`에 입력·다운로드 해시, 본문, 온편집 쪽 수와 작성 시간을 기록합니다.
 
 대화에서 시작하는 경로는 같은 격리 환경에서 아래 명령으로 확인합니다. 로컬 HTTPS 시험 메일함에 합성 요청과 기존 회신을 넣습니다. **취합 시작** 전에는 업무가 생기지 않고 시작 후에는 채팅에서 기존 업무와 한 쪽 집계본을 다시 여는지 확인합니다.
 

@@ -234,8 +234,22 @@ def validate_dates(text, cited, week):
             raise ValueError
 
 
+def manuscript(answer):
+    """Read one complete object. Never repair a truncated draft or select between answers."""
+    text = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", answer.strip(), flags=re.I)
+    raw, end = json.JSONDecoder().raw_decode(text)
+    if not isinstance(raw, dict):
+        raise json.JSONDecodeError("Expected a weekly plan", text, 0)
+    # A completed model response can repeat closing delimiters. Accept no
+    # second value, key or commentary. All fields still pass evidence checks.
+    suffix = text[end:].strip()
+    if suffix and not re.fullmatch(r'"?[\]}\s]+', suffix):
+        raise json.JSONDecodeError("Unexpected content after weekly plan", text, end)
+    return raw
+
+
 def parse(answer, sources, data):
-    raw = json.loads(re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", answer.strip(), flags=re.I))
+    raw = manuscript(answer)
     start = date.fromisoformat(data["start"])
     dates = [start + timedelta(days=i) for i in range(7)]
     output = {}

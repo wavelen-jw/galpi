@@ -147,7 +147,7 @@ export function Collections(props:Props){
           </button>
         </div>
         <button className="weekly-open" aria-label="주간업무보고" disabled={loading}
-          onClick={()=>{resume(undefined);showWeekly(true);}}>주간업무보고 · 개인·과·국 계획 작성과 매주 취합<Icon name="right" size={16}/></button>
+          onClick={()=>{resume(undefined);showWeekly(true);}}>주간업무보고 · 개인부터 기관까지 주간계획 취합·작성<Icon name="right" size={16}/></button>
         {savedFile&&<button type="button" className="collection-more" disabled={loading} onClick={()=>{
           if(!confirm("작성 중인 취합 요청을 지우고 새로 시작할까요? 원본 파일과 이미 시작한 취합은 유지됩니다."))return;
           props.drafts.file.save();
