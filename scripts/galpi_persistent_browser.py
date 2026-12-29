@@ -1,5 +1,6 @@
-"""Isolated Chrome regression for --persistent-link [--renew] in galpi_teams_browser.py."""
+"""Isolated --persistent-link [--renew] [--download-during-edit] Chrome regression."""
 
+import hashlib
 import json
 import re
 import secrets
@@ -76,6 +77,75 @@ def edit_across_expiry(site, participants):
         assert all(expiry < now < new[sid] for sid, expiry in old.items())
     print("PASS all three original leases renewed under normal timing after explicit edits")
     return tokens
+
+
+def download_during_edit(tab, dialog, name, participants, out):
+    """Delay delivery of a real saved version while the guest edits the live draft."""
+    token = "DuringDownload"
+    denied = []
+
+    def observe(response):
+        if response.status in (401, 403):
+            denied.append(response.status)
+
+    pages = [tab, *(page for page, _ in participants)]
+    for page in pages:
+        page.on("response", observe)
+    try:
+        # Save the first guest edit so the downloaded file has a positive marker.
+        with tab.expect_response(lambda r: "action=save" in r.url) as saved:
+            btn(dialog, "버전 저장").click()
+        assert saved.value.ok
+        receive = btn(dialog, name + " 저장본 다운로드")
+        expect(receive).to_have_attribute("title", "최신 저장본 v2 다운로드")
+
+        # Chrome owns the local *.galpi.test mapping and authenticated request.
+        # Hold the native response before Teams reads it, without a second GET.
+        tab.evaluate(r"""() => {
+            const original = window.fetch;
+            window.fetch = async (...args) => {
+                const response = await original.apply(window, args);
+                const url = new URL(response.url);
+                if (url.origin === location.origin && /\/docs\/[^/]+\/[^/]+\/download$/.test(url.pathname)) {
+                    window.fetch = original;
+                    await new Promise(resolve => { window.releaseSavedVersion = resolve; });
+                }
+                return response;
+            };
+        }""")
+        with tab.expect_download(timeout=40000) as download:
+            with tab.expect_response(lambda r: urlsplit(r.url).path.endswith("/download")) as received:
+                receive.click()
+            response = received.value
+            assert response.ok, response.status
+            tab.wait_for_function("typeof window.releaseSavedVersion === 'function'")
+            guest, frame = participants[-1]
+            title(guest, frame)
+            guest.keyboard.type(token, delay=35)
+            for page, view in participants:
+                find(page, view, token)
+            tab.bring_to_front()
+            tab.evaluate("window.releaseSavedVersion()")
+
+        path = out / "download-before-edit.hwpx"
+        download.value.save_as(path)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert digest == hashlib.sha256(response.body()).hexdigest()
+        with zipfile.ZipFile(path) as doc:
+            assert doc.testzip() is None
+            text = doc.read("Contents/section0.xml")
+            assert text.count(b"GuestDraft") == 1 and token.encode() not in text
+        for page, _ in participants:
+            status = page.locator(".editor-status:visible")
+            expect(status).to_contain_text("동기화됨", timeout=10000)
+            expect(status).not_to_contain_text("권한")
+        assert not denied, denied
+        print("PASS downloaded v2 unchanged while guest edit reached both members", digest, flush=True)
+        return token
+    finally:
+        for page in pages:
+            page.remove_listener("response", observe)
+        tab.close()
 
 
 def verify_persistent_link(browser, host, code, site, out, watch, renew):
@@ -347,9 +417,12 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     print("PASS two signed-in accounts and guest, password rejection, guest edit and sync")
 
     tokens = []
+    if "--download-during-edit" in sys.argv:
+        tab, dialog = manage(name)
+        tokens.append(download_during_edit(tab, dialog, name, [(a, fa), (b, fb), (g, fg)], out))
     if "--lease-soak" in sys.argv:
         assert not renew, "real-time lease test cannot use the accelerated renewal window"
-        tokens = edit_across_expiry(site, [(a, fa), (b, fb), (g, fg)])
+        tokens.extend(edit_across_expiry(site, [(a, fa), (b, fb), (g, fg)]))
 
     a.bring_to_front()
     btn(a, "공동작성 링크").click()
@@ -386,6 +459,8 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     fb = editor(b)
     find(b, fb, "MemberDraft")
     find(b, fb, "GuestDraft")
+    if tokens:
+        find(b, fb, tokens[0])
     b.screenshot(path=out / "member-rejoined.png")
     print("PASS link revoked, guest blocked, member returns via inbox in a fresh login")
 
@@ -449,6 +524,9 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         assert text.count(b"GuestDraft") == text.count(b"MemberDraft") == 1
         if tokens:
             assert all(text.count(token.encode()) == 1 for token in tokens)
+            if "--download-during-edit" in sys.argv:
+                download.value.save_as(out / "download-after-end.hwpx")
+                print("PASS final download after re-entry", hashlib.sha256(download.value.path().read_bytes()).hexdigest())
             print("PASS all", len(tokens), "edits retained exactly once after revocation and re-entry")
     tab.screenshot(path=out / "ended-saved.png")
     tab.close()

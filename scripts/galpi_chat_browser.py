@@ -59,7 +59,7 @@ def check_turn_navigation(page, model, faults, sends):
     print("PASS turn navigation, independent drafts and interrupted stream without replay")
 
 
-def benchmark(page, model, sends, visits, dest, repeats=5):
+def benchmark(page, model, sends, visits, dest, repeats=5, *, save=None):
     """Time browser events to the first frame meeting each readiness condition."""
     landing = page.evaluate("""() => performance.getEntriesByName('first-contentful-paint')[0]?.startTime""")
     page.add_init_script("""
@@ -119,6 +119,26 @@ def benchmark(page, model, sends, visits, dest, repeats=5):
         button(page, "한글 문서로 열기").click()
         timing["document"] = duration("documentMs")
         expect(page.frame_locator("iframe:visible").locator("#pages svg").first).to_be_visible()
+        if save:
+            name = f"가상연수{i}"
+            def start_save():
+                page.evaluate("""window.markReady('saveMs', () =>
+                  document.querySelector('.editor-status')?.textContent.includes('v1 저장됨')
+                  && !document.querySelector('dialog[open]'))""")
+            save(page, name, before_confirm=start_save)
+            timing["save"] = duration("saveMs")
+            button(page, "문서 닫기").click()
+            expect(page.locator("iframe:visible")).to_have_count(0)
+            button(page, "업무공간").click()
+            entry = page.locator("#library .file-line").filter(has_text=name).first.locator(".file-open")
+            page.evaluate("""window.markReady('reopenMs', () =>
+              document.querySelector('.editor-status')?.textContent.includes('저장한 원본을 열었습니다'))""")
+            entry.click()
+            timing["reopen"] = duration("reopenMs")
+            expect(page.locator(".doc-selection strong")).to_contain_text(f"{name}.hwpx · v1")
+            glyphs = page.frame_locator("iframe:visible").locator("#pages svg text")
+            expect(glyphs.first).to_be_visible()
+            assert "누리관" in "".join(glyphs.all_text_contents())
         button(page, "문서 닫기").click()
         expect(page.locator("iframe:visible")).to_have_count(0)
         timing["requests"] = len(visits) - before
