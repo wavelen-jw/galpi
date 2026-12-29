@@ -229,3 +229,31 @@ def test_ocr_preview_unavailable_preserves_original_reference(store):
         offline.rename(store.file_dir)
     with store.db() as db:
         assert db.execute("SELECT loc FROM blocks WHERE source=?", (sid,)).fetchone()[0] == location
+
+
+def test_recovery_queues_do_not_depend_on_tilde_sorting_last(store):
+    from psycopg import sql
+    from galpi.model_usage import ModelUsage
+
+    store.model_profiles = [SimpleNamespace(id="luna", matches=lambda key: key == "synthetic")]
+    meter = ModelUsage(store)
+    owner = "@account-"+"1"*32
+    sid = materials.ingest(store, owner, "sample.txt", b"sample", initial_approval=1, defer_vectors=True)
+    with store.db() as db:
+        # Only this test's disposable schema. English and ICU collations
+        # commonly sort punctuation before letters and digits.
+        collation = db.pg.execute("""SELECT collname FROM pg_collation
+            WHERE collnamespace='pg_catalog'::regnamespace
+            AND collname IN ('en_US.utf8', 'und-x-icu', 'en-US-x-icu')
+            ORDER BY collname='en_US.utf8' DESC LIMIT 1""").fetchone()
+        if not collation:
+            pytest.skip("requires an English or ICU collation")
+        db.pg.execute(sql.SQL("ALTER TABLE settings ALTER COLUMN name TYPE text COLLATE {}")
+                      .format(sql.Identifier("pg_catalog", collation[0])))
+        scan_jobs.save(db, sid, [4], [])
+        meter.attempts.start(db, owner, SimpleNamespace(key="synthetic"), None, "ended")
+    meter.attempts.recover()
+    job = scan_jobs.claim(store)
+    with store.db() as db:
+        counts = db.execute("SELECT count(*),sum(calls),sum(missing_usage) FROM galpi_model_usage").fetchone()
+    assert (tuple(counts), job and job[0]) == ((1, 1, 1), sid)

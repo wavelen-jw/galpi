@@ -46,8 +46,8 @@ def retry(db, owner, sid):
 
 def claim(store):
     with store.db() as db:
-        rows = db.execute("SELECT name,value FROM settings WHERE name>=? AND name<? ORDER BY rowid",
-                          (KEY,KEY+"~")).fetchall()
+        rows = db.execute("SELECT name,value FROM settings WHERE starts_with(name,?) ORDER BY rowid",
+                          (KEY,)).fetchall()
         for key, raw in (tuple((r[0],r[1])) for r in rows):
             pages, failed, lease = json.loads(raw)
             if lease > time.time():

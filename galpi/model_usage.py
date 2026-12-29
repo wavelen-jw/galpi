@@ -275,10 +275,12 @@ class Attempts:
                     if len(local) >= 8:
                         break
             with self.meter.store.db() as db:
+                # A lexical upper bound ending in '~' sorts before some
+                # token suffixes under locale-aware database collations.
                 rows = db.pg.execute("""
-                    SELECT name FROM settings s WHERE name >= %s AND name < %s
+                    SELECT name FROM settings s WHERE starts_with(s.name, %s)
                     AND NOT EXISTS (SELECT 1 FROM run_leases l WHERE l.turn=split_part(s.value,' ',1))
-                    LIMIT 8""", (ATTEMPT, ATTEMPT+"~"))
+                    LIMIT 8""", (ATTEMPT,))
                 abandoned = {name[len(ATTEMPT):] for name, in rows}
                 for token in sorted(local | abandoned):
                     if not UID.fullmatch(token):
