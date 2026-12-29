@@ -1509,7 +1509,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     # A different test model can hand a completed answer to the actual editor.
     btn(page, "만들기에서 편집").click()
     studio.get_by_label("시험 모델").select_option("luna")
-    studio.locator(".studio-setup > summary").click()
+    studio.locator(".studio-setup > summary").filter(has_text="초안 자료").click()
     select = studio.locator(".studio-materials select[aria-label='자료 선택']")
     manual_id = select.locator("option").filter(has_text="manual.txt").get_attribute("value")
     select.select_option(manual_id)
