@@ -149,7 +149,7 @@ def test_short_new_speech_gets_its_own_guide_and_revision_stays_local():
     assert '청중 앞에서 바로 읽을 원고' in offer['description']
     assert "새 원고" in offer['parameters']['properties']['scope']['description']
     draft = method.read(dict(method='speaking-notes', scope='document'))
-    assert "실제로 읽을 말만" in draft["guidance"] and "행사의 취지" in draft["guidance"]
+    assert "실제로 읽을 말만" in draft["guidance"] and "발언의 목적" in draft["guidance"]
     method.observe([dict(type="function_call_output", output=dump(draft))])
     assert method.delivered['speaking-notes'].get('delivery') != 'revision'
     assert lookup().read(dict(method='speaking-notes', scope='revision'))["guidance"] == REVISION
