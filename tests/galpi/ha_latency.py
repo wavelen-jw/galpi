@@ -7,7 +7,6 @@ import argparse
 from collections import Counter
 from contextlib import ExitStack, chdir
 from contextvars import ContextVar
-from io import BytesIO
 import json
 import multiprocessing
 import os
@@ -16,9 +15,10 @@ import re
 import socket
 import subprocess
 import sys
-import tarfile
 from time import monotonic, sleep
 from unittest.mock import patch
+
+from scripts.stage_onedit import unpack_local_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,8 +33,7 @@ def product(folder, rev, *, screens):
         files.extend(["vite.config.mjs", "index.html", "package.json", "tsconfig.json", "public"])
     archive = subprocess.check_output(["git", "archive", "--format=tar", rev, *files], cwd=ROOT)
     path = folder/"version"
-    with tarfile.open(fileobj=BytesIO(archive)) as tar:
-        tar.extractall(path, filter="data")
+    unpack_local_tree(archive, path, compressed=False)
     if screens:
         # Build the full foreground UI from this exact revision. Reuse the
         # installed dependencies and SDK without fetching anything.

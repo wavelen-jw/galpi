@@ -107,7 +107,7 @@ def test_budget_shared_and_no_invented_text(monkeypatch):
     monkeypatch.setattr("galpi.backend.ocr._infer", lambda *_: None)
     budget = ScanBudget()
     budget.left = 1
-    monkeypatch.setattr("galpi.backend.ocr.shutil.which", lambda _: None)
+    monkeypatch.setattr("galpi.backend.ocr.shutil.which", lambda _, **options: None)
     img = image("PNG")
     result = structured("scan.zip", archive({"1.png": img, "2.png": img, "3.txt": b"ok"}), scans=budget)
     assert {"ocr_limit", "ocr_unavailable"} <= set(result["warnings"])
@@ -130,3 +130,27 @@ def test_paddle_only(monkeypatch, response, warning):
     result = structured("scan.png", image("PNG"))
     assert not result["blocks"]
     assert warning in result["warnings"]
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "TIFF"])
+def test_upload_decoder_scope_before_ocr(monkeypatch, fmt):
+    from galpi.backend import ocr
+    buf = io.BytesIO()
+    Image.new("RGB", (12, 10)).save(buf, format=fmt)
+    calls = []
+    monkeypatch.setattr(ocr, "_infer", lambda raster, _: calls.append(raster))
+    if fmt == "TIFF":
+        Image.init()
+        def unexpected(*args):
+            pytest.fail("unsupported decoder invoked")
+        monkeypatch.setitem(Image.OPEN, fmt, (unexpected, Image.OPEN[fmt][1]))
+    data = buf.getvalue()
+    result = structured("sample." + ("png" if fmt == "TIFF" else fmt.lower()), data)
+    if fmt == "TIFF":
+        assert result["status"] == "failed"
+        warnings = set()
+        assert ScanBudget().read(data, warnings) == ""
+        assert warnings == {"ocr_failed"} and not calls
+    else:
+        assert result["status"] == "visual"
+        assert len(calls) == 1 and calls[0].startswith(b"\x89PNG")

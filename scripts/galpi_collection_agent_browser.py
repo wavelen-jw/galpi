@@ -10,6 +10,7 @@ from playwright.sync_api import expect
 
 from galpi.backend.runtime import Luna
 from galpi.core.context import BOUNDARY, DOCUMENT_GUIDANCE
+from scripts.galpi_eval_store import isolated_host
 from galpi_collection_browser import _rendered
 from galpi_collection_mail_browser import MANAGER, _worker
 from galpi_collection_report_browser import TITLE, _samples
@@ -40,10 +41,7 @@ class SyntheticChatModel(Luna):
 
     def __init__(self, out):
         super().__init__()
-        if os.getenv("GALPI_TEST_PG") != "1" or not os.getenv("PGHOST", "").startswith(
-            "/tmp/galpi-check."
-        ):
-            raise ValueError("Use scripts/isolated_postgres.sh")
+        isolated_host()
         self.path = out / "chat-calls.json"
         self.calls = []
         self.allowed = None

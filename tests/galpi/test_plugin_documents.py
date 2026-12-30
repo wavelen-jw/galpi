@@ -82,9 +82,8 @@ def test_revoked_before_approval_does_not_issue_write_grant(host):
     plugins.authorize_document.assert_called_with(db,UID,RUN,"login")
 
 
-@pytest.mark.parametrize("stale", [False,True])
-def test_edit_binds_selection_replacement_and_version(host, stale):
-    session, action, plugins, db = host
+def _review_edit(host):
+    session, action, _, db = host
     session.active = dict(name="개인 문서.hwpx",source=None,base=None,turn=None)
     session.current = dict(LOCAL,hostVersion="current",mutationRevision=1)
     snap = dict(snapshotId="snapshot",targetId="target",binding=session.current,selectionRevision=1,
@@ -102,6 +101,26 @@ def test_edit_binds_selection_replacement_and_version(host, stale):
             action("review",kind="edit",preview=preview|bad)
     grant = action("review",kind="edit",preview=preview)
     assert not session.permit and RUN not in str(session.edit)
+    return grant
+
+
+@pytest.mark.parametrize("revoked", [False, True])
+def test_edit_approval_rechecks_plugin_run(host, revoked):
+    session, action, plugins, db = host
+    grant = _review_edit(host)
+    if revoked:
+        plugins.authorize_document.side_effect = HTTPException(403)
+    run = RUN if revoked else "differentRun"
+    with pytest.raises(HTTPException) as exc:
+        action("approve", plugin=run, **grant, confirmed=True)
+    assert exc.value.status_code == 403 and not session.permit
+    plugins.authorize_document.assert_called_with(db, UID, run, "login")
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_edit_binds_selection_replacement_and_version(host, stale):
+    session, action, _, db = host
+    grant = _review_edit(host)
     if stale:
         session.sync(dict(session.current,mutationRevision=2))
         with pytest.raises(HTTPException):

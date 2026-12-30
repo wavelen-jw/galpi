@@ -341,7 +341,9 @@ def review(store, db, s, data):
         check(digest(before.encode())==e['sourceSha256'] and after==replacement
               and after.strip() and before!=after and 0<len(after)<=4000 and before.count('\n')==after.count('\n'),
               'editor_selection',409)
-        if 'target' not in e and 'literalHash' not in e:
+        # A plugin pins the exact selection and replacement, without a chat turn.
+        # Approval rechecks the pinned run against the member's live session.
+        if 'editTurn' in grant and 'target' not in e:
             from .working import within_scope
             row = db.execute("SELECT question FROM turns WHERE id=? AND owner=?", (e['turn'], s.owner)).fetchone()
             check(row and within_scope(row['question'], before, after), 'editor_selection', 409)

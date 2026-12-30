@@ -346,11 +346,35 @@ def test_selected_provider_requires_valid_explicit_send(site):
 
 
 def test_https_policy(site):
-    for url in ("/", "/work/missing", FRAME + "/missing"):
+    for url in ("/", "/work/missing", FRAME + "/missing", "/api/me"):
         response = site.get(url, follow_redirects=False)
         assert response.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
+        assert response.headers.get_list("permissions-policy") == ["camera=(), microphone=(), geolocation=()"]
+        assert response.headers.get_list("referrer-policy") == ["no-referrer"]
+        assert response.headers.get_list("x-content-type-options") == ["nosniff"]
+        if response.status_code >= 400:
+            assert "no-store" in response.headers["cache-control"]
     assert "unsafe-inline" not in site.get("/").headers["content-security-policy"]
-    assert "strict-transport-security" not in site.get("http://galpi.test/", follow_redirects=False).headers
+    refused = site.get("http://galpi.test/", follow_redirects=False)
+    assert refused.status_code == 403 and "strict-transport-security" not in refused.headers
+    assert "no-store" in refused.headers["cache-control"]
+    assert refused.headers.get("referrer-policy") == "no-referrer"
+
+
+def test_site_preserves_stricter_frame_policy(site, monkeypatch):
+    from types import SimpleNamespace
+    from starlette.responses import Response
+
+    policy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
+    def frame(request):
+        return Response(headers={"Permissions-Policy": policy, "Cache-Control": "private, no-store"})
+
+    monkeypatch.setattr(site.web, "plugins", SimpleNamespace(frame=frame))
+    response = site.get("/work/plugin-frame/fixture")
+    assert response.status_code == 200
+    assert response.headers.get_list("permissions-policy") == [policy]
+    assert response.headers.get_list("cache-control") == ["private, no-store"]
 
 
 def test_intro_is_public_read_only_no_login_or_external_content(site):

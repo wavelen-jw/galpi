@@ -131,6 +131,11 @@ test("report clipboard keeps GFM tables, emphasis, prose and literal references"
   assert.equal(text,"항목\t인원\t비고\n교육\t38명\t[참고]\n\n• 경고\n• [S2] [S99]");
   assert.match(html,/<table.*<strong>38명<\/strong>/);
   assert.doesNotMatch(html,/\[S1/);
+  const linked=reportClipboard('[정상](https://example.test/report?a=1&b=2) · [내부](https://staff@example.test/document)');
+  assert.equal(linked.text,"정상 · 내부");
+  assert.equal(linked.html,'<p><a href="https://example.test/report?a=1&amp;b=2">정상</a> · 내부</p>');
+  assert.equal(reportClipboard('[자료](https://)').html,"<p>자료</p>");
+  assert.equal(reportClipboard('표시 `"&<>`').html,'<p>표시 <code>&quot;&amp;&lt;&gt;</code></p>');
   assert.doesNotMatch(reportClipboard("<img src=x onerror=alert(1)>").html,/<img/);
 });
 

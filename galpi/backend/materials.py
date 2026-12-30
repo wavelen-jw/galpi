@@ -8,7 +8,7 @@ import zipfile
 from bisect import bisect_right
 from pathlib import Path
 from PIL import Image
-from .ocr import ScanBudget
+from .ocr import UPLOAD_FORMATS, ScanBudget
 from .spreadsheets import decode_table, read_excel
 from .objects import intact, open_verified, require_volume, staged
 from .extraction import extract, valid_empty_hwpx
@@ -66,9 +66,9 @@ def structured(name, data, *, scans=None) -> dict:
     status = "extracted"
     try:
         if ext in {".png", ".jpg", ".jpeg", ".webp"}:
-            with Image.open(io.BytesIO(data)) as im:
+            with Image.open(io.BytesIO(data), formats=UPLOAD_FORMATS) as im:
                 if (
-                    im.format not in {"JPEG", "PNG", "WEBP"}
+                    im.format not in UPLOAD_FORMATS
                     or im.width * im.height > 24_000_000
                 ):
                     raise ValueError()
@@ -955,7 +955,8 @@ def _attachment(store, db, owner, s, original, text_budget, model_view, select):
                     continue
                 try:
                     raw = archive.read(item)
-                    with Image.open(io.BytesIO(raw)) as im:
+                    formats = ("BMP",) if bitmap else ("JPEG", "PNG")
+                    with Image.open(io.BytesIO(raw), formats=formats) as im:
                         if im.width * im.height > 16000000:
                             continue
                         if bitmap and im.format == "BMP":

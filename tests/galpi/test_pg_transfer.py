@@ -4,6 +4,7 @@ import os
 import pytest
 
 from galpi.pg_transfer import postgres, ident
+from galpi.tool_market_store import PUBLISHER
 from tests.galpi.test_pg_backup import restored_store
 from galpi.backend.store import Store
 from tests.galpi.test_teams import browsers, site, group, upload
@@ -19,14 +20,24 @@ def test_restored_teams_and_conversations(browsers, tmp_path, monkeypatch):
     cid, doc = example_data(user)
     assert upload(editor, path, "협업문서 올리기").is_success
     original = user.web.work.state.store
+    # The service publisher is an account, but must never acquire a team grant.
+    roles = {c.headers["X-Galpi-Workspace"]: role for c, role in
+             ((user, "owner"), (editor, "edit"), (reader, "view"))}
+
+    assert len(roles) == 3 and PUBLISHER not in roles
+
+    def check_accounts(db):
+        accounts = {row[0] for row in db.execute("SELECT workspace FROM galpi_accounts")}
+        assert accounts == set(roles) | {PUBLISHER}
+        grants = db.execute("SELECT account,role,joined FROM team_members").fetchall()
+        assert sorted(tuple(row) for row in grants) == sorted((k, v, 1) for k, v in roles.items())
+
+    with original.db() as db:
+        check_accounts(db)
     with restored_store(original.root, tmp_path, monkeypatch) as store, store.db() as db:
-        assert db.execute("SELECT count(*) FROM galpi_accounts").fetchone()[0] == 3
+        check_accounts(db)
         assert db.execute("SELECT source FROM blocks WHERE body ILIKE ?", ("%orchard%",)).fetchone()[0] == doc
         assert db.execute("SELECT head FROM chats WHERE id=?", (cid,)).fetchone()[0]
-        assert (
-            db.execute("SELECT count(*) FROM team_members WHERE joined=1").fetchone()[0]
-            == 3
-        )
         assert db.execute("SELECT count(*) FROM memories").fetchone()[0]
         assert (
             store.file_dir

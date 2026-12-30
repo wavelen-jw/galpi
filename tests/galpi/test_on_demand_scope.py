@@ -48,7 +48,8 @@ def test_lookup_with_no_recall_cue(collection, mode):
         opts = dict(onedit=selected())
         model.replies.append("## 보고서\n\n○ 원본코드 A23973 확인")
     say(c, _thread(c), "luna", "재고표의 쿠폰 코드는?", **opts)
-    assert set(menus[0]) == {"search", "request_tools"} | ({"writing_method"} if mode=="auto" else set())
+    # The stock lookup has no matching registered writing method.
+    assert set(menus[0]) == {"search", "request_tools"}
     assert "A23973" not in str(model.inputs[1]) and "stock.txt" not in str(model.inputs[1])
     # A direct report ends in a tool-free formatting pass. Inspect the last
     # author packet, where operation IDs still accompany the originals.

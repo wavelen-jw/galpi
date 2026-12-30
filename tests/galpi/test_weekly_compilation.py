@@ -252,3 +252,20 @@ def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(t
         denied = weekly._run(tmp_path, 4, False, collection=collection)
         assert denied["error"] == "render" and denied["failed"] == 1 and "sha256" not in denied
         assert denied["difference"]["shiftY"] == 0.5
+
+
+def test_document_tools_ignore_relative_search_paths(tmp_path, monkeypatch):
+    from galpi.onedit.tools import browser_binary, installed
+
+    monkeypatch.chdir(tmp_path)
+    binary = tmp_path / "node"
+    binary.touch(mode=0o700)
+    monkeypatch.setenv("PATH", ":.:bin")
+    assert installed("node") is None
+    monkeypatch.setenv("PATH", f".:{tmp_path}")
+    assert installed("node") == str(binary)
+    monkeypatch.setenv("CHROME_BIN", "./chrome")
+    with pytest.raises(ValueError, match="absolute_chrome_bin_required"):
+        browser_binary()
+    monkeypatch.setenv("CHROME_BIN", str(tmp_path / "chrome"))
+    assert browser_binary() == str(tmp_path / "chrome")

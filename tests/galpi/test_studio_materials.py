@@ -28,6 +28,7 @@ def manual(c, item, files=()):
 def test_linked_pending_preview_and_manual_share_guide_and_keep_test_files_separate(browsers, site, monkeypatch):
     c = browsers()
     register(c)
+    registered = act(c, "list").json()["items"]
     text = "\n".join(f"머리말 {i}" for i in range(600)) + "\n" + "본문" * 3000 + "배상액은 38만원"
     doc = upload(c, "manual.txt", text)
     form = upload(c, "form.txt", "FORM_FIELD")
@@ -51,7 +52,7 @@ def test_linked_pending_preview_and_manual_share_guide_and_keep_test_files_separ
     assert result(model, "outside")["error"] == "current_attachments_only"
     assert {r["role"] for r in proof["materials"]} == {"knowledge", "template", "example"}
     assert all(r["name"] and r["location"] and r["excerpt"] in guide for r in proof["materials"])
-    assert not act(c, "list").json()["items"]
+    assert act(c, "list").json()["items"] == registered
     saved = act(c, "save", title="상담", prompt=PROMPT, attachments=links).json()
     assert manual(c, saved, [test]) == proof["deliveredSha256"]
     assert model.inputs[-1][-1]["content"][-2]["text"] == guide

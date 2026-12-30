@@ -40,7 +40,16 @@
   const versionNumber = value => Number.isSafeInteger(value) && value > 0;
   const valueOf = field => toggle(field) ? field.checked : field.type === "select-multiple"
     ? JSON.stringify(Array.from(field.selectedOptions, option => option.value)) : field.value;
-  const send = message => parent.postMessage(message, "*");
+  // Only the bootstrap crosses Window. Work stays on the port owned by this
+  // document, even if the embedding iframe subsequently navigates.
+  const {port1:work, port2:host} = new MessageChannel();
+  const hostOrigin = new URL(location.href).origin;
+  parent.postMessage({type:"galpi.work.connect"}, hostOrigin, [host]);
+  const send = message => work.postMessage(message);
+  addEventListener("pagehide", () => {
+    send({type:"galpi.work.closed"});
+    work.close();
+  }, {once:true});
 
   function capture({isTrusted, target}) {
     if (!isTrusted || applying || !eligible(target)) return;
@@ -52,13 +61,13 @@
       const name = key(field);
       const value = valueOf(field);
       if (++count > 128 || name.length > 256 || value.length > 60000) {
-        parent.postMessage({type:"galpi.work.v1", overflow:true}, "*");
+        send({type:"galpi.work.v1", overflow:true});
         return;
       }
       if (edits.size < 128 || edits.has(name)) edits.set(name, {field,value});
       fields[name] = value;
     }
-    parent.postMessage({type:"galpi.work.v1", fields}, "*");
+    send({type:"galpi.work.v1", fields});
   }
 
   function apply(field, value) {
@@ -180,8 +189,8 @@
     if (isTrusted && target instanceof HTMLTextAreaElement && target.readOnly)
       selectedArea = target;
   }, true);
-  addEventListener("message", ({source, data}) => {
-    if (source !== parent) return;
+  work.onmessage = ({data, ports}) => {
+    if (ports.length) return;
     if (data?.type === "galpi.work.probe") {
       let compatible = false;
       try {
@@ -260,5 +269,5 @@
       applying = false;
       send({type:"galpi.restored.v1", request:data.request, count, restored});
     }
-  });
+  };
 })();

@@ -656,20 +656,23 @@ class Library(Sources):
                     # A broader search grant does not make identically named files
                     # in other workspaces editions of this document. Resolve the
                     # anchor before the link limit. Direct search/read are unaffected.
-                    group = ""
-                    args = [self.owner, doc["name"], doc["id"]]
+                    args = (self.owner, doc["name"], doc["id"])
                     if getattr(self.store, "workspace_links", False):
                         from .workspace import linked
                         space = linked(db, source)
-                        if space is None:
-                            group = " AND 0"  # Ambiguous legacy file, no inferred lineage.
-                        else:
-                            group = " AND (SELECT workspace FROM galpi_work_files WHERE source=s.id) IS ?"
-                            args.append(space or None)
-                    # Fixed workspace predicate; name, ID and scope are bound.
-                    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-                    for r in db.execute("""SELECT s.id FROM sources s WHERE s.owner=? AND s.approved=1
-                              AND s.name=? AND s.id<>?""" + group + " ORDER BY s.version DESC LIMIT 11", args):
+                        # Ambiguous legacy files have no inferred lineage. An
+                        # unclassified file only matches other unclassified files.
+                        matches = () if space is None else db.execute("""
+                            SELECT s.id FROM sources s WHERE s.owner=? AND s.approved=1
+                              AND s.name=? AND s.id<>?
+                              AND (SELECT workspace FROM galpi_work_files WHERE source=s.id) IS ?
+                            ORDER BY s.version DESC LIMIT 11""", (*args, space or None))
+                    else:
+                        matches = db.execute("""
+                            SELECT s.id FROM sources s WHERE s.owner=? AND s.approved=1
+                              AND s.name=? AND s.id<>?
+                            ORDER BY s.version DESC LIMIT 11""", args)
+                    for r in matches:
                         cards.append(dict(relation="same_filename", **self._doc(db, r[0])))
                 if self.head or self.history:
                     for row in self.history_records(db):

@@ -11,7 +11,7 @@ from .backend.edit_guidance import BASE_INSTRUCTIONS, CITATION, INKLING_ADDITION
 from .backend.store import dump, uid
 from .writing.profiles import REPORT_DRAFT
 
-KEY = "galpi.instructions.v1"
+SETTINGS_NAME = "galpi.instructions.v1"
 URL = "/work/ops/instructions"
 DEFAULTS = dict(report=REPORT_DRAFT, luna="", solar=SOLAR_ADDITION, inkling=INKLING_ADDITION,
                 base=BASE_INSTRUCTIONS, citation=CITATION)
@@ -22,7 +22,7 @@ LIMITS = dict(luna=1500, solar=1500, inkling=1500, base=3000, citation=500)
 
 def load(store):
     with store.db() as db:
-        row = db.execute("SELECT value FROM settings WHERE name=?", (KEY,)).fetchone()
+        row = db.execute("SELECT value FROM settings WHERE name=?", (SETTINGS_NAME,)).fetchone()
     if not row:
         return DEFAULTS, ""
     record = json.loads(row[0])
@@ -34,15 +34,15 @@ def save(store, revision, values, defaults) -> str | Literal[False] | None:
     version = uid()
     updated = dump(dict(revision=version, overrides=overrides))
     with store.db() as db:
-        row = db.execute("SELECT value FROM settings WHERE name=?", (KEY,)).fetchone()
+        row = db.execute("SELECT value FROM settings WHERE name=?", (SETTINGS_NAME,)).fetchone()
         if revision != (json.loads(row[0])["revision"] if row else ""):
             return False
         if row:
             changed = db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
-                                 (updated, KEY, row[0]))
+                                 (updated, SETTINGS_NAME, row[0]))
         else:
             changed = db.execute("INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO NOTHING",
-                                 (KEY, updated))
+                                 (SETTINGS_NAME, updated))
         return version if changed.rowcount == 1 else None
 
 

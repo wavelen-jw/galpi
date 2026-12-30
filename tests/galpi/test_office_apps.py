@@ -23,7 +23,7 @@ CASES = [
 def test_office_work(sandbox, kind, data, result):
     page, open_files = sandbox
     files = plugin_package.files(None, "html", b64decode(example("office-"+kind)["base64"]))
-    page.evaluate("""() => addEventListener('message',e=>{
+    page.evaluate("""() => workBus.addEventListener('message',e=>{
       if(e.data.type==='galpi.state.v1')window.saved=e.data;
     })""")
     f = open_files(files)
@@ -52,21 +52,23 @@ def test_office_work(sandbox, kind, data, result):
     page.wait_for_function("saved.state.draft.includes('미완성')")
     page.evaluate("""() => {
       window.ack = null;
-      addEventListener("message", e => {
+      workBus.addEventListener("message", e => {
         if(e.data.type === "galpi.restored.v1") window.ack=e.data;
       });
       const frame = document.querySelector("iframe");
+      window.previousPort=workPort;
       frame.replaceWith(frame.cloneNode(false));
     }""")
+    page.wait_for_function("workPort !== previousPort")
     assert f.locator(field).input_value() == ""
     for expected in (False, True):
         page.evaluate("""ok => {
           window.ack=null;
           const state = {...saved.state};
           if(!ok) state.app="another-app";
-          document.querySelector("iframe").contentWindow.postMessage({
+          workPort.postMessage({
             type:"galpi.restore.v1", fields:{}, state
-          }, "*");
+          });
         }""", expected)
         page.wait_for_function("window.ack !== null")
         assert page.evaluate("ack.restored") is expected
@@ -101,7 +103,7 @@ def test_series_groups_units_zero_baseline_and_untrusted_text(sandbox):
 
 def test_private_and_oversize_input_keep_previous_snapshot(sandbox):
     page, open_files = sandbox
-    page.evaluate("""() => addEventListener('message',e=>{
+    page.evaluate("""() => workBus.addEventListener('message',e=>{
       if(e.data.type==='galpi.state.v1')window.saved=e.data;
     })""")
     f = open_files(plugin_package.files(None, "html", b64decode(example("office-fund")["base64"])))

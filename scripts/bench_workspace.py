@@ -24,6 +24,7 @@ from uuid import uuid4
 from galpi import edition_pages, edition_review, pg_primary, shared, work_hub
 from galpi.backend.store import Store
 from galpi.pg_transfer import postgres
+from scripts.galpi_eval_store import isolated_host
 
 USERS = 20
 VERSIONS = 5
@@ -146,9 +147,8 @@ if __name__ == "__main__":
     parser.add_argument("--repeats", type=int, default=4)
     parser.add_argument("--checkout", nargs="+", type=Path, default=[Path.cwd()])
     args = parser.parse_args()
-    if (os.getenv("GALPI_TEST_PG") != "1" or os.getenv("PGDATABASE") != "postgres"
-            or not os.getenv("PGHOST", "").startswith("/tmp/galpi-check.")
-            or os.getenv("PGHOSTADDR") or os.getenv("PGSERVICE") or not __debug__):
+    isolated_host()
+    if not __debug__:
         parser.error("requires scripts/isolated_postgres.sh and enabled assertions")
     if args.repeats < 1:
         parser.error("repeats must be positive")

@@ -200,5 +200,18 @@
     "transport": "parallel-redeem-v1",
     "entryMetrics": "timing-v1",
     "liveHttps": "batch-v1"
+  },
+  "2.1.22-galpi.1": {
+    "sdk": "8ed33b92ec475066c690526c77b901130507eddb466cb6aeebe6f52516f2cc3e",
+    "runtime": "cea6a41d0bb8ddf88bc3c280529ba47ca312dc0e66dd3a1765f6d4ede7925493",
+    "server": "c56ad0059df6e12f71379fb3a4a58fbdb7cb0e900b50fde5f32b95edb85e8542",
+    "developmentSource": "c99ae7dd495dbceeff7c016a6c979316bb6e198e",
+    "app": "40922344c20a5d24e5ea3646d717bf68e1b22bfd2094e3ae202dffb15152c2a6",
+    "inventory": "1bbf312aac930b90dff81e54e2ac0cb1358d269dc22fb2103add6d964e42bf79",
+    "sdkManifest": "6b0833d99f570dfe4927c0c6b486777564f97da6a460969236d0085f72ccddb9",
+    "coreCache": "shared-sha256-v1",
+    "transport": "parallel-redeem-v1",
+    "entryMetrics": "timing-v1",
+    "liveHttps": "batch-v1"
   }
 }

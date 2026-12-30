@@ -42,6 +42,7 @@ from galpi.pg_primary import initialize, postgres
 from galpi.website import private_models
 from scripts.galpi_collection_report_live import Measured
 from scripts.galpi_collection_report_samples import _GENERATE
+from scripts.galpi_eval_store import isolated_host
 
 
 @dataclass(frozen=True)
@@ -379,10 +380,8 @@ if __name__ == "__main__":
     parser.add_argument("topic", choices=TOPICS)
     parser.add_argument("out", type=Path)
     args = parser.parse_args()
-    if args.live_synthetic and (
-        os.getenv("GALPI_TEST_PG") != "1" or not os.getenv("PGHOST", "").startswith("/tmp/galpi-check.")
-    ):
-        parser.error("Use scripts/isolated_postgres.sh")
+    if args.live_synthetic:
+        isolated_host()
     os.environ.update(GALPI_ONEDIT_HOST_ORIGIN="https://galpi.test",
                       GALPI_ONEDIT_EDITOR_ORIGIN="https://editor.galpi.test", CHATNEXT_EMBEDDING="lexical")
     args.out.mkdir(parents=True, exist_ok=False)

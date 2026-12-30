@@ -7,7 +7,7 @@ from .embeddings import contract
 from .extraction import MAX_BLOCKS, MAX_CHARS, novel_lines
 from .materials import embedding_input, insert_blocks
 from .objects import InvalidOriginal, open_verified
-from .ocr import ScanBudget
+from .ocr import UPLOAD_FORMATS, ScanBudget
 from .postgres import StorageUnavailable
 from .store import dump
 
@@ -191,7 +191,8 @@ def preview(store,owner,sid,location):
         budget = ScanBudget()
         budget.deadline = time.monotonic()+12
         data = budget._run("pdftoppm",["-f",match[1],"-l",match[1],"-singlefile","-scale-to","2400","-gray","-"],data)
-    with Image.open(io.BytesIO(data)) as original:
+    formats = ("PPM",) if match[1] else UPLOAD_FORMATS
+    with Image.open(io.BytesIO(data), formats=formats) as original:
         if original.width*original.height>24_000_000:
             raise HTTPException(413)
         image = ImageOps.exif_transpose(original).convert("RGB")

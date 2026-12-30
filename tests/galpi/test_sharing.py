@@ -1,3 +1,5 @@
+from uuid import uuid4
+
 from tests.galpi.test_accounts import (
     browsers,
     register,
@@ -347,7 +349,7 @@ def test_coauthor_guest_scope_and_lifetime(browsers, monkeypatch):
         guest_edit.write(db, old["doc"], record)
     assert guest.post("/work/guest", json=old).status_code == 410
     assert not a.post(status, json={"token": old["token"]}).json()["active"]
-    protected = issue({"password": "synthetic-123"})
+    protected = issue({"password": uuid4().hex})
     assert not a.post(status,json={"token":old["token"]}).json()["matches"]
     assert guest.post("/work/guest", json=old).status_code == 410
     assert guest.post("/work/guest", json=protected).json() == {"password": True}

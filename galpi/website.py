@@ -175,15 +175,24 @@ class Site:
             scope["query_string"] = b""
             scope = scope.copy()
             scope["galpi.works_query" if scope["path"] == works_auth.CALLBACK else "galpi.oidc_query"] = query
-        if scope["type"] == "http" and scope.get("scheme") == "https":
+        if scope["type"] == "http":
             downstream = send
 
-            async def send_https(message):
+            async def send_protected(message):
                 if message["type"] == "http.response.start":
-                    MutableHeaders(scope=message)["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+                    # Include early refusals and the editor origin. Preserve any
+                    # stricter policy supplied by an isolated frame.
+                    headers = MutableHeaders(scope=message)
+                    headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+                    headers.setdefault("X-Content-Type-Options", "nosniff")
+                    headers.setdefault("Referrer-Policy", "no-referrer")
+                    if message["status"] >= 400:
+                        headers.setdefault("Cache-Control", "private, no-store")
+                    if scope.get("scheme") == "https":
+                        headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
                 await downstream(message)
 
-            send = send_https
+            send = send_protected
 
         if (self.ops.enabled and scope["type"]=="http" and scope["path"].startswith("/work/")
                 and not scope["path"].startswith(("/work/assets/","/work/ops"))):

@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import tarfile
 import sys
 import tempfile
 import subprocess
@@ -17,10 +16,11 @@ from pathlib import Path
 from contextlib import contextmanager, nullcontext
 from urllib.parse import urlsplit
 
+from defusedxml import ElementTree as ET
 from playwright.sync_api import sync_playwright, expect
 import uvicorn
 from tests.core.test_app import Recorder
-from scripts.stage_onedit import DEV_LINKS, LIVE_KITS
+from scripts.stage_onedit import DEV_LINKS, LIVE_KITS, read_workspace_archive, unpack_local_tree
 from galpi.backend import api
 from galpi.backend.preview import ConversationArchive, new_access_codes
 from galpi.backend.runtime import Luna
@@ -125,12 +125,12 @@ def _stop_workspace(proc):
 @contextmanager
 def init(tmp, wrap=None, *, lab=None):
     path = KIT / "onedit-link-workspace.tar.gz"
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == DEV_LINKS[KIT_VERSION]
+    payload = read_workspace_archive(path)
+    if hashlib.sha256(payload).hexdigest() != DEV_LINKS[KIT_VERSION]:
+        raise ValueError("Onedit workspace digest mismatch")
     kit = tmp / "server"
-    # Pinned test archive with explicit data-only extraction filter.
-    # nosemgrep: trailofbits.python.tarfile-extractall-traversal.tarfile-extractall-traversal
-    with tarfile.open(path) as archive:
-        archive.extractall(kit, filter="data")
+    unpack_local_tree(payload, kit)
+    del payload
     subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True)
     original = FIXTURE.read_bytes()
     assert hashlib.sha256(original).hexdigest() == FIXTURE_SHA256
@@ -1607,8 +1607,13 @@ def run(kit, host, code, site, browser):
         expect(b.get_by_role("status")).not_to_have_text("동기화됨",timeout=10000)
         c.reload()
         expect(c.get_by_role("alert")).to_contain_text("해제")
+        # Both former guests have now observed revocation. Retire their
+        # isolated profiles before starting the password-protected sessions.
+        b.context.close()
+        c.context.close()
         d=guest(issue("test-987"),"보람","test-987")
         find(d,d.frame_locator("iframe"),"SharedText")
+        d.context.close()
         owner.bring_to_front()
         btn(owner,"함께 쓰기").click()
         zone.drop({"files":FIXTURE})
@@ -1876,7 +1881,6 @@ def run(kit, host, code, site, browser):
             b.reload()
             b.bring_to_front()
             if "--document-flow" in sys.argv:
-                import xml.etree.ElementTree as ET
                 msg=b.get_by_label("메시지",exact=True)
                 original="4월 6일 교육 2회"
                 updated=original.replace("6일","9일")
@@ -1983,7 +1987,6 @@ def run(kit, host, code, site, browser):
                 return
             if "--press-check" in sys.argv:
                 from tests.galpi.test_application import action
-                import xml.etree.ElementTree as ET
                 # Deliberately use the same automatic lookup for both deliverables.
                 msg=b.get_by_label("메시지",exact=True)
                 for kind,question in (("notice","주민에게 배포할 안내문을 작성해 줘."),

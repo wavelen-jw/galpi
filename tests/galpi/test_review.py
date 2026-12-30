@@ -53,7 +53,8 @@ def test_memo_projection_reverses_but_text_stays_the_same(store,side):
     for key in (sid,broad["ref"]):
         with pytest.raises(PermissionError):
             read(ev,key)
-    assert hits(ev,sid,"안내문") == []
+    with pytest.raises(PermissionError, match="^unavailable_document$"):
+        hits(ev, sid, "안내문")
 
 
 def test_nested_review_preserves_parent_paragraph_and_style(store):

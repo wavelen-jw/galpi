@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
+import {getEventListeners} from "node:events";
 import {build} from "esbuild";
 
 const result = await build({
@@ -20,6 +21,37 @@ const revised = "교육 장소 누리관";
 const file = new TextEncoder().encode("synthetic working copy");
 const saved = {sha256:digest(file), hostVersion:"edition-2", name:"교육.hwpx", version:2, proof:"receipt"};
 const denied = detail => Response.json({detail},{status:409});
+
+test("editor admission is bound to the designated origin and window and is sent only once", async t=>{
+  const host = Object.assign(new EventTarget(), {setTimeout, clearTimeout});
+  const prior = Object.getOwnPropertyDescriptor(globalThis, "window");
+  globalThis.window = host;
+  t.after(() => {
+    if (prior) Object.defineProperty(globalThis, "window", prior);
+    else delete globalThis.window;
+  });
+  const editorOrigin = "https://editor.test";
+  const session = {editorOrigin, sessionId:"session", permissions:["read"], ticket:"fixture"};
+  const editor = new Editor({apiRoot:"/work", headers:{}}, "", session, () => {});
+  const sent = [];
+  const frame = {contentWindow:{postMessage:(data,target)=>sent.push({data,target})}};
+  const message = (origin,source,type="galpi-pending") =>
+    host.dispatchEvent(Object.assign(new Event("message"), {origin,source,data:{type}}));
+  const connected = editor.connect(frame);
+  assert.equal(frame.src, editorOrigin + "/galpi-connect");
+  assert.equal(getEventListeners(host,"message").length,1);
+  message("https://other.test",frame.contentWindow);
+  message(editorOrigin,{});
+  assert.deepEqual(sent,[]);
+  assert.equal(session.ticket,"fixture");
+  message(editorOrigin,frame.contentWindow);
+  message(editorOrigin,frame.contentWindow);
+  assert.equal(session.ticket,"");
+  assert.deepEqual(sent,[{data:{type:"galpi-admit",ticket:"fixture"},target:editorOrigin}]);
+  message(editorOrigin,frame.contentWindow,"galpi-denied");
+  await assert.rejects(connected,/editor_admission_denied/);
+  assert.equal(getEventListeners(host,"message").length,0);
+});
 
 async function fixture(t, {checkpoints=false}={}) {
   const session = {sessionId:"session", permissions:["read","edit"], checkpoints};

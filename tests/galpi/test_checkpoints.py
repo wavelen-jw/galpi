@@ -52,6 +52,20 @@ def put(c,m,blob):
         'Content-Type':'application/octet-stream','x-onedit-export':json.dumps(m)})
 
 
+def test_explicit_empty_draft_filters_never_list_the_workspace(draft):
+    c, _, s = draft
+    blob = transport("only the selected slot")
+    s.released = s.current
+    assert put(c, meta(s, blob), blob).status_code == 200
+    with c.web.db() as db:
+        slot = s.active["slot"]
+        assert [d["slot"] for d in desk.workspace_drafts(db, s.owner)] == [slot]
+        assert desk.workspace_drafts(db, s.owner, slot=slot)[0]["slot"] == slot
+        assert not desk.workspace_drafts(db, s.owner, slot="")
+        assert not desk.workspace_drafts(db, s.owner, source="")
+        assert not desk.workspace_drafts(db, s.owner, source="different", slot=slot)
+
+
 def test_draft_scope_is_not_the_destination_or_another_devices_head(draft):
     from galpi import workspace
     c,bridge,s=draft

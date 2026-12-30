@@ -80,14 +80,12 @@ def _identities(db, rows):
 
 def workspace_drafts(db, owner, *, recent=False, source=None, slot=None):
     """Return metadata only. Recovery still requires the original chat and exact head."""
-    if not isinstance(owner, Member):
+    # Only absence requests a list. A missing identifier in a scoped recovery
+    # request must not broaden it into a query for every saved draft.
+    if not isinstance(owner, Member) or source == "" or slot == "":
         return []
-    # Keep the source-specific query indexable even for a long account history.
-    predicate = "AND d.base=:source" if source else ""
-    if slot:
-        predicate += " AND d.slot=:slot"
-    limit = "LIMIT 1" if recent or source else ""
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+    # Fixed predicates keep the column comparisons indexable. The DB adapter
+    # maps the unbounded limit to ALL for PostgreSQL.
     rows=db.execute("""
         SELECT d.chat,d.slot,d.name,d.source,d.head AS version,d.base,d.turn,d.touched,
                s.version AS edition,s.name AS original,CASE WHEN d.base IS NOT NULL THEN coalesce(w.workspace,'')
@@ -97,9 +95,11 @@ def workspace_drafts(db, owner, *, recent=False, source=None, slot=None):
         LEFT JOIN sources s ON d.source=s.id AND d.owner=s.owner
         LEFT JOIN galpi_work_files w ON w.source=s.id
         LEFT JOIN galpi_desk_places p ON p.slot=d.slot AND p.owner=d.owner AND p.head=d.head
-        WHERE d.owner=:owner AND d.head IS NOT NULL AND (d.source IS NULL OR s.id IS NOT NULL)
-        """ + predicate + " ORDER BY d.touched DESC,d.rowid DESC " + limit,
-        dict(owner=owner,source=source,slot=slot))
+        WHERE d.owner=? AND d.head IS NOT NULL AND (d.source IS NULL OR s.id IS NOT NULL)
+          AND (?=0 OR d.base=?) AND (?=0 OR d.slot=?)
+        ORDER BY d.touched DESC,d.rowid DESC LIMIT ?""",
+        (owner, source is not None, source, slot is not None, slot,
+         1 if recent or source is not None else -1))
     return _identities(db,[dict(row) for row in rows])
 
 

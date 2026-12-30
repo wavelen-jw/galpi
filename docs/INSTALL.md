@@ -26,6 +26,8 @@
 
 Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 자료 취합의 [한 쪽 종합보고서](HWPX-COLLECTION.md#서버의-조판-환경)에는 서버에서 실행 가능한 Chrome 또는 Chromium, 한국어 글꼴과 Playwright가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
 
+취합 작업의 Node.js 및 Chrome 자동 탐색은 PATH에 등록된 절대 경로만 사용합니다. 관리자가 보호하는 설치 디렉터리만 PATH에 두세요. `CHROME_BIN`을 직접 지정할 때는 실행 파일의 절대 경로를 사용합니다. `prlimit`은 시스템 기본 경로에서만 찾습니다.
+
 ```bash
 # Ubuntu에서 필요한 경우
 sudo apt-get install python3.12-venv poppler-utils util-linux postgresql-client

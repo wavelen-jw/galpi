@@ -8,7 +8,6 @@ import argparse
 import base64
 from contextlib import contextmanager, nullcontext
 import hashlib
-import io
 import json
 import os
 from pathlib import Path
@@ -16,7 +15,6 @@ import re
 import socket
 import subprocess
 import sys
-import tarfile
 import tempfile
 import threading
 import time
@@ -28,6 +26,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 import uvicorn
 
 from scripts import galpi_works_setup as setup
+from scripts.stage_onedit import read_workspace_archive, unpack_local_tree
 
 HOST, EDITOR = setup.HOST, setup.EDITOR
 PORT = urlsplit(HOST).port
@@ -110,11 +109,10 @@ def verified_version(dist, payload):
 
 @contextmanager
 def onedit(tmp, archive):
-    payload = archive.read_bytes()
+    payload = read_workspace_archive(archive)
     version = verified_version(tmp / "dist", payload)
     work = tmp / "onedit"
-    with tarfile.open(fileobj=io.BytesIO(payload)) as bundle:
-        bundle.extractall(work, filter="data")
+    unpack_local_tree(payload, work)
     del payload
     child = subprocess.Popen(
         ["node", "start-workspace.mjs", "--new"],

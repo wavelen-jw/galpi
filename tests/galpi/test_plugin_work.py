@@ -84,7 +84,7 @@ def test_work_survives_frame_replacement(sandbox, kind, partial):
     # replaces these so committed rows cannot reappear in cleared input fields.
     page.evaluate("""() => {
       window.readyCount = window.saves = 0;
-      addEventListener("message", ({data}) => {
+      workBus.addEventListener("message", ({data}) => {
         if (data.type === "galpi.work.ready") readyCount++;
         if (data.type === "galpi.state.v1") {
           window.snapshot = data.state;
@@ -106,10 +106,10 @@ def test_work_survives_frame_replacement(sandbox, kind, partial):
     page.locator("iframe").evaluate("f => f.replaceWith(f.cloneNode(false))")
     page.wait_for_function("readyCount === 2")
     assert frame.locator(partial).input_value() == ""
-    page.evaluate("""document.querySelector('iframe').contentWindow.postMessage({
+    page.evaluate("""workPort.postMessage({
         type:'galpi.restore.v1', request:'resume', fields:draft,
         state:JSON.parse(JSON.stringify(snapshot))
-    }, '*')""")
+    })""")
     page.wait_for_function("window.ack?.request === 'resume'")
     assert page.evaluate("ack.restored && ack.count === 1")
     assert page.evaluate("saves") == before
@@ -120,7 +120,7 @@ def test_work_survives_frame_replacement(sandbox, kind, partial):
 
 def test_native_reset_drops_submitted_fields_and_keeps_only_selected_output(sandbox):
     page, open_files = sandbox
-    page.evaluate("""addEventListener('message', ({data}) => {
+    page.evaluate("""workBus.addEventListener('message', ({data}) => {
       if (data.type === 'galpi.work.sync') window.reconciled = data.fields;
       if (data.type === 'galpi.work.text') window.selected = data;
     })""")
@@ -135,24 +135,24 @@ def test_native_reset_drops_submitted_fields_and_keeps_only_selected_output(sand
     assert page.evaluate("Object.values(reconciled)") == ["keep"]
     frame.locator("textarea").click()
     frame.locator("textarea").press("Control+a")
-    page.evaluate("""document.querySelector('iframe').contentWindow.postMessage(
-        {type:'galpi.work.selection', request:'read'}, '*')""")
+    page.evaluate("""workPort.postMessage(
+        {type:'galpi.work.selection', request:'read'})""")
     page.wait_for_function("window.selected?.request === 'read'")
     assert page.evaluate("selected.text") == "finished work"
 
 
 def test_failed_state_restore_leaves_inputs_untouched(sandbox):
     page, open_files = sandbox
-    page.evaluate("""addEventListener('message', ({data}) => {
+    page.evaluate("""workBus.addEventListener('message', ({data}) => {
       if (data.type === 'galpi.restored.v1') window.ack = data;
     })""")
     frame = open_files({"index.html": b"""
       <input id="current" value="unchanged">
       <script>galpiWork.onRestore(state => state.v === 1)</script>"""})
     assert frame.locator("#current").input_value() == "unchanged"
-    page.evaluate("""document.querySelector('iframe').contentWindow.postMessage(
+    page.evaluate("""workPort.postMessage(
       {type:'galpi.restore.v1', request:'incompatible', state:{v:2},
-       fields:{'text:id:current':'should not apply'}}, '*')""")
+       fields:{'text:id:current':'should not apply'}})""")
     page.wait_for_function("window.ack?.request === 'incompatible'")
     assert not page.evaluate("ack.restored")
     assert page.evaluate("ack.count") == 0
@@ -161,17 +161,16 @@ def test_failed_state_restore_leaves_inputs_untouched(sandbox):
 
 def exchange(page, action, **payload):
     return page.evaluate("""message => new Promise((resolve,reject) => {
-      const host = document.querySelector('iframe').contentWindow;
       const request = String(Math.random());
       const timer = setTimeout(() => reject(new Error("Missing work response")), 3000);
-      function receive({source,data}) {
-        if (source !== host || data?.request !== request) return;
+      function receive({data}) {
+        if (data?.request !== request) return;
         clearTimeout(timer);
-        removeEventListener("message", receive);
+        workBus.removeEventListener("message", receive);
         resolve(data);
       }
-      addEventListener("message", receive);
-      host.postMessage({...message, request}, "*");
+      workBus.addEventListener("message", receive);
+      workPort.postMessage({...message, request});
     })""", dict(type=action, **payload))
 
 

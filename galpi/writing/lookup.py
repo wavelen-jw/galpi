@@ -239,7 +239,9 @@ class Lookup:
     def refine(self, evidence):
         # Run in the view worker, after normal account recall and before
         # fitting the menu and its result into this model's input budget.
-        if not self.pool or not self.methods:
+        # A member's authorized market editions can have no lexical match.
+        # Still try local similarity, unless the menu was explicitly withdrawn.
+        if not self.pool or self.failed:
             return None
         pool, self.pool = self.pool, {}
         custom = {k: v for k, v in pool.items() if k not in PROFILES}
