@@ -641,7 +641,7 @@ def check_delivery(page, model, directory):
             expect(page.locator("details.context-sources").filter(has_text="근거 출처").last).to_be_visible()
         btn(page,"한글 문서로 열기").last.click()
         status=page.locator(".editor-status")
-        expect(status).to_contain_text("저장 전")
+        expect(status.locator(".save-summary")).to_have_text("저장되지 않은 변경사항")
         btn(page,"저장").click()
         dialog=page.get_by_role("dialog",name="문서 저장")
         name=dialog.get_by_label("파일명").input_value()
@@ -802,7 +802,7 @@ def check_saved_selection(page, model):
     percentages = page.locator("article .markdown strong").filter(has_text="%")
     expect(percentages).to_have_text(["90%", "105%"])
     btn(page, "한글 문서로 열기").last.click()
-    expect(status).to_contain_text("저장 전", timeout=60000)
+    expect(status.locator(".save-summary")).to_have_text("저장되지 않은 변경사항", timeout=60000)
     if os.getenv("CHECK_SELECTION_STAGES"):
         for step in ("저장 전", "저장 직후", "재열기"):
             before = snapshot()
@@ -966,7 +966,7 @@ def check_original(page, model, directory):
 
     request("독서회 안내 작성", "## 독서회 안내\n\n모집 정원은 36명입니다.\n\n작년 참석자는 36명입니다.\n\n| 담당 | 일시 |\n| --- | --- |\n| 사서팀 | 4월 8일 |")
     btn(page,"한글 문서로 열기").click()
-    expect(status).to_contain_text("저장 전")
+    expect(status.locator(".save-summary")).to_have_text("저장되지 않은 변경사항")
     save_doc(page,"독서회")
     expect(status).to_contain_text("v1 저장됨")
     receive("original.hwpx")
@@ -1029,7 +1029,7 @@ def check_original(page, model, directory):
         btn(page,command).click()
         expect(page.get_by_text(label,exact=True)).to_be_visible()
     print("PASS named paragraph only, cancelled proposal re-opened, undo and redo",flush=True)
-    expect(status).to_contain_text("저장 전 · 마지막 저장본 v1")
+    expect(status).to_contain_text("편집 중 · 마지막 저장본 v1")
     open_library()
     picker=page.get_by_role("dialog",name="업무공간에서 열기")
     expect(picker.locator(".doc-line")).to_have_count(1)
@@ -1042,7 +1042,7 @@ def check_original(page, model, directory):
     assert "수정본" in download.value.suggested_filename
     download.value.save_as(directory/"working.hwpx")
     msg.fill("")
-    expect(status).to_contain_text("저장 전 · 마지막 저장본 v1")
+    expect(status).to_contain_text("편집 중 · 마지막 저장본 v1")
     btn(page,"저장").click()
     dialog=page.get_by_role("dialog",name="문서 저장")
     expect(dialog).to_contain_text("미분류에 새 버전으로 저장 · 확정본 v1 유지")
