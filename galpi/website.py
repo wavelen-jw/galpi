@@ -224,6 +224,7 @@ class Site:
         return observed
 
     async def dispatch(self,scope,receive,send):
+        from .ops_diagnostics import note
         if self.team_link and (scope["path"].startswith(("/link/", "/r/", "/ai/live/"))
                                or scope["path"] == "/api/feature-usage"):
             hosts = [v.decode("latin-1") for k, v in scope["headers"] if k.lower() == b"host"]
@@ -306,8 +307,10 @@ class Site:
                 return await response(scope, receive, send)
             if req.headers.get("sec-fetch-site") not in (None, "same-origin", "none") and (
                     req.method not in ("GET","HEAD") or req.headers.get("sec-fetch-mode") != "navigate"):
+                note(scope, stage="origin", cause="cross_site")
                 raise HTTPException(403)
             if req.method not in ("GET", "HEAD") and req.headers.get("origin") != origin:
+                note(scope, stage="origin", cause="origin_mismatch")
                 raise HTTPException(403)
             if path in {"/", "/index.html"} or path in READERS:
                 response = await self.static.get_response("index.html", scope)
@@ -448,6 +451,8 @@ class Site:
                         self.who, name, browser, req.headers.get("x-galpi-workspace"), match[1]
                     ) if name else None
                     if not owner:
+                        note(scope,stage="identity",cause="no_login" if not name else (
+                            "no_workspace" if not req.headers.get("x-galpi-workspace") else "unverified"))
                         raise HTTPException(401)
                     if portal and (path.endswith("/send") or "/references/" in path):
                         await asyncio.to_thread(oauth_sessions.prepare,self.connectors,req.headers.get("x-galpi-workspace"))
@@ -459,6 +464,7 @@ class Site:
                     inner["galpi.session"] = name
                     return await self.work(inner, receive, protect)
         except StorageUnavailable:
+            note(scope,stage="storage",cause="storage_unavailable")
             response = JSONResponse({"detail": "storage_unavailable"}, status_code=503)
         except AccountError as exc:
             scope["galpi.account_error"] = exc.code
@@ -665,12 +671,18 @@ class Site:
                 if download:
                     return await asyncio.to_thread(JSONResponse, usage)
                 return Response(await asyncio.to_thread(usage_dashboard, usage, req.query_params), media_type="text/html")
-            from .ops_log import dashboard
-            trace=req.query_params.get("trace","")
+            from .ops_log import TRACE_QUERY, dashboard
+            trace=req.query_params.get("trace","").strip().lower()
+            invalid_trace = bool(trace and not TRACE_QUERY.fullmatch(trace))
+            if invalid_trace and req.url.path=="/work/ops":
+                trace = ""
             hours=int(req.query_params.get("hours","24"))
-            result=await asyncio.to_thread(self.ops.report,trace,hours)
+            view=req.query_params.get("view","home")
+            status_filter=req.query_params.get("status","all") if view=="errors" and not trace else "all"
+            result=await asyncio.to_thread(self.ops.report,trace,hours,status_filter=status_filter)
             if req.url.path=="/work/ops":
-                return Response(dashboard(result,trace,hours),media_type="text/html")
+                return Response(dashboard(result,trace,hours,invalid_trace=invalid_trace,
+                                          view=view,status_filter=status_filter),media_type="text/html")
             return JSONResponse(result)
         except ValueError:
             raise HTTPException(400) from None

@@ -1,3 +1,4 @@
+import {flushSync} from "react-dom";
 import {useEffect, useReducer, useRef, useState} from "react";
 import type {Chat} from "./chatTypes";
 import {canPrepareEditor} from "./editorResources";
@@ -198,7 +199,14 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
     };
   }, [e]);
 
+  const departing=useRef(false);
   async function departure(keepWriting=false) {
+    if(departing.current)return false;
+    departing.current=true;
+    try{return await finishDeparture(keepWriting);}
+    finally{departing.current=false;}
+  }
+  async function finishDeparture(keepWriting:boolean) {
     if (shared) {
       if(!await shared.leave()){
         if(shared.leaveBlocked)show(true);
@@ -222,14 +230,17 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
         } catch (err) { o.issue(explain(err)); return false; }
         break;
     }
-    if (e) refreshDesk();
-    e?.close();
-    setFailedOpen(undefined);
-    setEditor(null);
-    setSolo(false);
-    show(false);
-    onLeave(keepWriting);
-    dismissChooser();
+    // Remove the visible frame and split-pane state in one commit before
+    // teardown can blank the iframe. The unmount effect retires the session.
+    flushSync(()=>{
+      setFailedOpen(undefined);
+      setEditor(null);
+      setSolo(false);
+      show(false);
+      onLeave(keepWriting);
+      dismissChooser();
+    });
+    if(e)refreshDesk();
     return true;
   }
 

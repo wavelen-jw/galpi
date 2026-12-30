@@ -495,3 +495,53 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .doc-library .workspace-open {margin:12px 0 0;gap:14px;padding:16px}
 .doc-library .workspace-open svg:first-child {color:var(--strong)}
 .doc-library .workspace-open small {color:var(--sub);font-size:13px}
+
+/* Editing, review and save controls share the same lightweight status row. */
+.frame-stage iframe {color-scheme:light}
+:root[data-theme=dark] .frame-stage iframe {color-scheme:dark}
+.with-document .doc-selection>div {flex-wrap:wrap;row-gap:4px}
+.with-document .doc-selection :is(.selection-mode,.selection-mode button,strong),
+.with-document .workspace :is(.wordmark,.identity,.send,.turn-status,.status-brief),
+.editor-status :is(button,.save-summary,.stored-version,.document-controls) {white-space:nowrap;word-break:keep-all}
+.with-document .doc-selection strong {flex:1 0 max-content}
+.with-document .working-scope {line-height:1.55;word-break:keep-all;color:var(--sub)}
+.editor-status .editor-alert,.editor-status.warn,.editor-alert small {word-break:keep-all;overflow-wrap:anywhere}
+.editor-status .editor-alert small {display:inline-block;max-width:100%;margin-inline-start:4px}
+.onedit-pane .editor-status .editor-info,
+.onedit-pane .editor-status .editor-info:has(.save-summary) {min-width:0;flex:1 1 0;order:0;white-space:nowrap}
+.editor-status .editor-info .save-summary {display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.editor-status .editor-info[aria-expanded=true] .save-detail {white-space:normal;word-break:keep-all}
+.editor-status .editor-info:has(.save-summary) > span {min-width:0}
+.editor-status:not(.warn):not(:has(.editor-alert)) {flex-wrap:nowrap}
+@container editor (max-width:540px) {
+  .onedit-pane .editor-status:has(.direct-selection) {flex-wrap:wrap}
+  .onedit-pane .editor-status:has(.direct-selection) .editor-info {order:2;flex:1 0 100%}
+}
+.editor-save-form>small, .coauthor .guest-file, .coauthor .guest-link-state {display:block;line-height:1.5;overflow-wrap:anywhere;white-space:normal}
+.editor-save-form>small {margin-top:5px}
+.editor-save-form>.save-name-warning {color:var(--bad)}
+.coauthor .guest-link-state {min-block-size:3em;margin-block:8px 4px;color:var(--sub)}
+.editor-toast {
+  z-index:5;position:absolute;left:50%;transform:translateX(-50%);top:44px;max-width:calc(100% - 20px);
+  border-radius:10px;background:var(--ink);color:var(--canvas);padding:8px 15px;
+  font-size:13px;pointer-events:none;box-shadow:0 5px 18px #0003;text-align:center;word-break:keep-all;
+}
+.editor-history>.editor-toast {position:sticky;inset:0;transform:none;width:fit-content;margin:auto}
+.editor-progress {display:inline-flex;align-items:center;gap:5px;color:var(--brand)}
+.editor-progress::before {content:"";border:2px solid currentColor;border-right-color:transparent;
+  width:12px;height:12px;border-radius:50%;animation:editor-processing .9s linear infinite}
+@keyframes editor-processing {to{transform:rotate(1turn)}}
+@media (prefers-reduced-motion:reduce){.editor-progress::before{animation:none}}
+.editor-history>small {display:block;line-height:1.6}
+.editor-history>button.secondary {display:block;margin-block:10px}
+.editor-history .data-actions:has(.version-body),.data-actions:has(>.version-body) {flex-wrap:wrap}
+.version-body {flex:1 0 100%;min-width:0;max-height:min(40dvh,440px);overflow:auto;
+ padding:12px;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--well);border-radius:10px;font-size:14px}
+.version-body div>b {display:block;margin-top:8px;color:var(--sub)}
+.diff-pair .diff-section {grid-column:1/-1}
+.revision-text {white-space:pre-wrap;overflow-wrap:anywhere}
+.revision-text mark {border-radius:3px;padding-inline:1px}
+.revision-text.revision-before mark {background:#ffe0dc;color:#872120;text-decoration:line-through}
+.revision-text.revision-after mark {background:#d7f7df;color:#0a5b33;text-decoration:underline}
+[data-theme=dark] .revision-before mark {background:#6d2c34;color:#ffe5e2}
+[data-theme=dark] .revision-after mark {background:#154835;color:#d1fbe1}

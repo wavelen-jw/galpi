@@ -1,3 +1,5 @@
+import {RevisionText} from "./RevisionText";
+import {Modal} from "./ui";
 import {localTime,versionLabel} from "./versionLabel";
 import { useEffect, useRef, useState } from "react";
 import {useLibraryPages} from "./libraryPages";
@@ -26,8 +28,59 @@ function confirmation(row:Doc,history:Doc[]){
     current?"기존 확정 v"+current.version+"을 대체합니다.":"",
     "저장하지 않은 변경은 포함되지 않습니다. v"+row.version+"을 확정할까요?"].filter(Boolean).join("\n");
 }
+function RestoreVersion({row,disabled,cancel,apply}:{
+  row:Doc;disabled:boolean;cancel:()=>void;apply:()=>void;
+}){
+  return <Modal title={`v${row.version} 복원`} variant="organize" close={cancel}>
+    <div className="panel-body">
+      <b>{row.name}</b>
+      <p>v{row.version}의 내용을 새 버전으로 저장합니다. 기존 버전과 확정 표시는 유지됩니다.</p>
+      <div className="organize-actions">
+        <button type="button" data-initial-focus onClick={cancel}>취소</button>
+        <button type="button" className="primary" disabled={disabled} onClick={apply}>v{row.version} 복원</button>
+      </div>
+    </div>
+  </Modal>;
+}
+
+type Region = "body"|"header"|"footer";
+const area:Record<Region,string>={body:"본문",header:"머리말",footer:"꼬리말"};
+type BodyText={id:string;version:number;lines:string[];partial:boolean;regions?:Region[];regionsUnavailable?:boolean};
+function VersionBody({row,read}:{row:Doc;read:Props["read"]}){
+  const [open,setOpen]=useState(false);
+  const [content,setContent]=useState<BodyText>();
+  const [error,setError]=useState("");
+  useEffect(()=>{
+    if(!open)return;
+    let valid=true;
+    setContent(undefined);setError("");
+    read("/files/"+encodeURIComponent(row.id)+"/versions/text","GET",undefined).then(value=>{
+      if(!valid)return;
+      const body=value as BodyText;
+      if(body?.id!==row.id||body.version!==row.version||!Array.isArray(body.lines))throw Error();
+      setContent(body);
+    }).catch(()=>{if(valid)setError("이 버전의 본문을 읽지 못했습니다. 권한과 버전 기록을 확인하세요.");});
+    return ()=>{valid=false;};
+  },[open,read,row.id,row.version,row.historyToken]);
+  return <>
+    <button type="button" aria-label={`v${row.version} 본문 ${open?"접기":"보기"}`} aria-expanded={open}
+      onClick={()=>{setContent(undefined);setOpen(!open);}}>{open?"본문 접기":"본문 보기"}</button>
+    {open&&<div className="version-body" tabIndex={0} aria-label={`v${row.version} 본문`}>
+      {error?<span role="alert">{error}</span>:!content?<span role="status">본문을 불러오는 중…</span>:<>
+        <small>v{content.version} · {content.partial?"추출한 본문의 일부입니다.":"추출한 글입니다."} 서식과 그림은 원본에서 확인하세요.</small>
+        {content.regionsUnavailable&&<p>머리말과 꼬리말을 구분하지 못해 추출한 순서로 표시합니다.</p>}
+        {!content.lines.length&&<p>표시할 본문이 없습니다.</p>}
+        {content.lines.map((line,i)=><div key={i}>
+          {content.regions&&content.regions[i]!==content.regions[i-1]&&<b>{area[content.regions[i]]}</b>}{line}
+        </div>)}
+      </>}
+    </div>}
+  </>;
+}
+
 export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:Props){
   const picker=useRef<HTMLInputElement>(null);
+  const [restore,setRestore]=useState<Doc>();
   const [picking,setPicking]=useState(false);
   const [selected,setSelected]=useState<Doc[]>([]);
   const [filter,setFilter]=useState("");
@@ -62,9 +115,11 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
         if(!doc.final && (older||final) && !confirm(confirmation(doc,history)))return;
         change(doc,doc.final?"unconfirm":"confirm");
       }}>{doc.final?"확정 해제":"확정본 지정"}</button>
-      {older && <button disabled={disabled} onClick={()=>{
-        if(confirm("이 내용을 최신 버전으로 다시 저장할까요? 기존 버전과 확정 표시는 유지됩니다."))change(doc,"restore");
-      }}>이 버전으로 복원</button>}
+      <VersionBody key={doc.id+doc.historyToken} row={doc} read={read}/>
+      {older && <button disabled={disabled} onClick={()=>setRestore(doc)}>이 버전으로 복원</button>}
+      {restore&&older&&doc.id===restore.id&&doc.historyToken===restore.historyToken&&
+        <RestoreVersion row={restore} disabled={disabled} cancel={()=>setRestore(undefined)}
+          apply={()=>{setRestore(undefined);change(restore,"restore");}}/>}
       {!older && !doc.sharedTeam && <button disabled={disabled} aria-expanded={picking} onClick={()=>{
         setSelected([]);setFilter("");setPicking(!picking);
       }}>다른 문서와 묶기</button>}
@@ -93,6 +148,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
 }
 
 export type Difference={
+  regionsUnavailable?:boolean;
   memos?:{before:number;after:number;changed:boolean};
   spacing?:{lines:number;before:number;after:number}|null;
   unavailable?:boolean;
@@ -101,7 +157,7 @@ export type Difference={
   removed:number;
   omitted:boolean;
   partial:boolean;
-  diff:{before:string;after:string}[];
+  diff:{before:string;after:string;region?:Region}[];
 };
 export type Hint={id:string;other:string;token:string;otherToken:string;similar:boolean};
 export function VersionHints({docs,hints,dismiss,change,disabled}:{
@@ -125,8 +181,7 @@ export function VersionHints({docs,hints,dismiss,change,disabled}:{
 }
 
 function name(d:Doc,history:Doc[]){
-  const order=history.length-history.indexOf(d);
-  return order+"번째 · "+d.name+(d.final?" (확정본)":"");
+  return "v"+d.version+" · "+d.name+(d.final?" (확정본)":"");
 }
 
 export function Comparison({history,read}:{history:Doc[]; read:VersionActions["read"]}){
@@ -161,20 +216,6 @@ export function Comparison({history,read}:{history:Doc[]; read:VersionActions["r
   </div>;
 }
 
-// Keep both originals intact. Highlight a changed span at word boundaries,
-// without interpreting a number as a decision or conflating unrelated amounts.
-function changedText(value:string,other:string){
-  if(!value)return "—";
-  if(!other)return value;
-  const tokens=(text:string)=>text.split(/(\d+(?:[.,]\d+)*(?:명|건|원|개|일|월|년|회|시간|분|%)?|\s+)/u).filter(Boolean);
-  const a=tokens(value), b=tokens(other);
-  let start=0, end=0;
-  const size=Math.min(a.length,b.length);
-  while(start<size&&a[start]===b[start])start++;
-  while(end<size-start&&a[a.length-1-end]===b[b.length-1-end])end++;
-  return <>{a.slice(0,start).join("")}<mark><strong>{a.slice(start,a.length-end).join("")}</strong></mark>{a.slice(a.length-end).join("")}</>;
-}
-
 function differentNumbers({before,after}:Difference["diff"][number]){
   const numbers=(s:string)=>s.match(/\d+(?:[,.]\d+)*/g)?.join(" ");
   return !!before && !!after && numbers(before)!==numbers(after);
@@ -195,14 +236,16 @@ export function DiffSummary({result}:{result:Difference}){
     {result.memos && <p>검토 메모 · {result.memos.before}개 → {result.memos.after}개 · {result.memos.changed?"내용 변경":result.partial?"일부만 확인":"변경 없음"}</p>}
     <small>{result.partial?"읽을 수 있는 본문 일부만 비교했습니다. ":"추출한 본문 기준입니다. "}
       그림과 서식은 원본에서 확인하세요.{result.omitted?" 긴 변경 내역은 일부만 표시합니다.":""}</small>
+    {result.regionsUnavailable&&<p>머리말과 꼬리말을 구분하지 못해 추출한 글 전체를 비교했습니다.</p>}
     {!!changed.length&&<div className="data-actions">
       <button aria-pressed={filter} onClick={()=>toggle(!filter)}>
         {filter?"전체 변경 보기":"숫자가 바뀐 부분만 보기 ("+changed.length+")"}
       </button>
     </div>}
     {(filter?changed:result.diff).map((part,i)=><div className="diff-pair" key={i}>
-      <div className="diff-before"><small>{part.after?"변경 전":"삭제"}</small>{changedText(part.before,part.after)}</div>
-      <div className="diff-after"><small>{part.before?"변경 후":"추가"}</small>{changedText(part.after,part.before)}</div>
+      {part.region&&<strong className="diff-section">{area[part.region]}</strong>}
+      <div className="diff-before"><small>{part.after?"변경 전":"삭제"}</small>{part.before ? <RevisionText before={part.before} after={part.after} side="before"/> : "—"}</div>
+      <div className="diff-after"><small>{part.before?"변경 후":"추가"}</small>{part.after ? <RevisionText before={part.before} after={part.after} side="after"/> : "—"}</div>
     </div>)}
   </>;
 }
@@ -213,7 +256,10 @@ export function EditorHistory({source,read,locked,changed}:{
 }){
   const [rows,setRows]=useState<Doc[]>([]);
   const [error,setError]=useState("");
-  const [saving,setSaving]=useState(false);
+  const [saving,setSaving]=useState<{id:string;label:string}>();
+  const [restore,setRestore]=useState<Doc>();
+  const [toast,say]=useState("");
+  useEffect(()=>{if(toast){const timer=setTimeout(()=>say(""),3500);return ()=>clearTimeout(timer);}},[toast]);
   const [compare,setCompare]=useState(false);
   const path="/files/"+source+"/versions";
   useEffect(()=>{
@@ -224,23 +270,28 @@ export function EditorHistory({source,read,locked,changed}:{
   },[path,read]);
   async function change(row:Doc,action:"confirm"|"unconfirm"|"restore"){
     if(saving||locked)return;
-    if(action==="restore"&&!confirm("이 내용을 새 버전으로 복원할까요? 기존 버전과 확정 표시는 유지됩니다."))return;
+    if(!rows.some(r=>r.id===row.id&&r.historyToken===row.historyToken))return;
     if(action==="confirm"&&(row.id!==rows[0]?.id||rows.some(r=>r.final))&&!confirm(confirmation(row,rows)))return;
-    setSaving(true);
+    say("");
+    setSaving({id:row.id,label:action==="confirm"?"확정 중":action==="restore"?"복원 중":"해제 중"});
     setError("");
     let committed=false;
     try{
       const result=await read("/files/"+row.id+"/versions","POST",{action,token:row.historyToken,others:{}}) as {id:string};
       committed=true;
+      say(`v${row.version} ${action==="restore"?"복원 완료":action==="confirm"?"확정본 지정 완료":"확정 해제 완료"}`);
       const data=await read(path,"GET",undefined) as Doc[];
       setRows(data);
       changed(data,action==="restore"?data.find(d=>d.id===result.id):undefined);
     }catch(err){
       if(committed)setRows([]);
       setError(committed?"변경은 저장되었습니다. 버전 기록을 다시 여세요.":(err as Error).message);
-    }finally{setSaving(false);}
+    }finally{setSaving(undefined);}
   }
   return <div className="panel-body editor-history">
+    {restore&&rows.includes(restore)&&<RestoreVersion row={restore} disabled={locked||!!saving}
+      cancel={()=>setRestore(undefined)} apply={()=>{setRestore(undefined);void change(restore,"restore");}}/>}
+    {toast&&<div role="status" className="editor-toast">{toast}</div>}
     <small>자동 저장한 임시본은 정식 버전 기록에 포함되지 않습니다.</small>
     {error&&<p role="alert">{error}</p>}
     {!rows.length&&!error&&<p>버전 기록을 불러오는 중…</p>}
@@ -252,8 +303,10 @@ export function EditorHistory({source,read,locked,changed}:{
       <div>{row.name}</div>
       <small>{row.created&&localTime(row.created*1000)} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}{row.reviewed&&" · 검토 완료 "+localTime(Number(row.reviewed)*1000)}</small>
       <div className="data-actions">
-        <button disabled={saving||locked} onClick={()=>void change(row,row.final?"unconfirm":"confirm")}>{row.final?"확정 해제":"확정본 지정"}</button>
-        {i>0&&<button disabled={saving||locked} onClick={()=>void change(row,"restore")}>이 버전으로 복원</button>}
+        <button disabled={!!saving||locked} onClick={()=>void change(row,row.final?"unconfirm":"confirm")}>{row.final?"확정 해제":"확정본 지정"}</button>
+        {i>0&&<button disabled={!!saving||locked} onClick={()=>setRestore(row)}>이 버전으로 복원</button>}
+        {saving?.id===row.id&&<span className="editor-progress" role="status">{saving.label}</span>}
+        <VersionBody key={row.id+row.historyToken} row={row} read={read}/>
       </div>
     </section>)}
   </div>;

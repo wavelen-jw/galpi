@@ -449,6 +449,10 @@ def install(app):
                 raise HTTPException(404,"file_unavailable")
             return rows
 
+    @routes.get("/files/{sid}/versions/text")
+    def version_text(sid: str, o: Annotated[str, authenticated]):
+        return edition_review.version_text(store,o,sid)
+
     @routes.get("/files/{sid}/versions/latest-text")
     def latest_text(sid: str, o: Annotated[str, authenticated]):
         # The client compares locally. Never accept another account's version id.

@@ -38,6 +38,25 @@ def check(ok, reason="editor_denied", status=403):
     if not ok:
         raise HTTPException(status, reason)
 
+class HostRejection(HTTPException):
+    """Keep public errors unchanged. Only the host logger reads diagnostics."""
+    def __init__(self, detail, cause, session=None, *, overdue=None):
+        super().__init__(403, detail)
+        self.diagnostics = {"cause":cause, "stage":"editor_access" if detail=="editor_access_changed" else "editor_session"}
+        if session is not None:
+            self.diagnostics.update(sessionAgeMs=max(0,ms()-session.opened),connected=session.connected)
+        if overdue is not None:
+            self.diagnostics["overdueMs"] = overdue
+
+
+def expiry(session, now):
+    if session.expires <= now:
+        return "session_expired", now-session.expires
+    if not session.connected and session.opened+60_000 <= now:
+        return "connect_timeout", now-session.opened-60_000
+    return None
+
+
 def ident(v) -> str:
     check(type(v) is str and re.fullmatch(r'[a-zA-Z0-9_:.-]{1,128}', v), 'editor_id', 422)
     return v
@@ -78,15 +97,18 @@ def record(db, owner, sid):
 def validate_access(db, s):
     if s.web_session:
         from ..web_access import identify
-        check(identify(db, s.web_session) == s.owner.partition("-")[2], "editor_access_changed")
+        if identify(db, s.web_session) != s.owner.partition("-")[2]:
+            raise HostRejection("editor_access_changed","web_login_changed")
     if not s.chat:
         # A warm frame has no document, chat or content access.
         user = db.execute("SELECT epoch FROM users WHERE id=?", (s.owner,)).fetchone()
-        check(user and user["epoch"] == s.epoch, "editor_access_changed")
+        if not user or user["epoch"] != s.epoch:
+            raise HostRejection("editor_access_changed","epoch_changed" if user else "user_missing")
         return
     row = db.execute('''SELECT u.epoch FROM users u JOIN active_chats c ON c.owner=u.id
                         WHERE u.id=? AND c.id=?''',(s.owner,s.chat)).fetchone()
-    check(row and row["epoch"] == s.epoch, "editor_access_changed")
+    if not row or row["epoch"] != s.epoch:
+        raise HostRejection("editor_access_changed","epoch_changed" if row else "chat_missing")
     if s.source:
         record(db,s.owner,s.source)
     if s.active and s.active.get("turn"):
@@ -385,13 +407,18 @@ class Policy:
                 except (HTTPException,ValueError,TypeError,KeyError,AttributeError):
                     continue
 
-    def prune(self):
+    def prune(self, requested=None):
+        removed = None
         for k,s in list(self.sessions.items()):
-            if s.expires<=ms() or (not s.connected and s.opened+60_000<=ms()):
+            expired = expiry(s,ms())
+            if expired:
+                if requested == k:
+                    removed = (s, expired)
                 s.clear_form()
                 self.sessions.pop(k,None)
             elif s.form and s.form.expires<=ms():
                 s.clear_form()
+        return removed
 
     def new(self, db, owner, cid, release, forms=False, *, warm=False):
         self.prune()
@@ -416,14 +443,20 @@ class Policy:
                     editorOrigin=self.config.editor,permissions=s.permissions,expiresAt=s.expires)
 
     def get(self, db, sid, owner):
-        self.prune()
+        key = ident(sid)
+        removed = self.prune(key)
         if self.distributed:
             from .transient import load
-            s=load(self,db,ident(sid))
+            s=load(self,db,key)
         else:
-            s=self.sessions.get(ident(sid))
-        if s is None or s.owner != owner:
-            raise HTTPException(403, 'editor_session')
+            if removed:
+                session,(cause,overdue) = removed
+                raise HostRejection("editor_session",cause,session,overdue=overdue)
+            s=self.sessions.get(key)
+        if s is None:
+            raise HostRejection("editor_session","session_missing")
+        if s.owner != owner:
+            raise HostRejection("editor_session","owner_mismatch")
         validate_access(db,s)
         return s
 

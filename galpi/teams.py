@@ -975,7 +975,9 @@ def install(app, routes, auth, account):
             hwpx = document(db, team, doc)["name"].lower().endswith(".hwpx")
             rows = {key: source_row(db, doc, key) for key in (source, base)}
             pair = edition_review.read_pair(db, rows, source, base)
-        result = edition_review.difference(pair)
+        result = (edition_review.section_difference(pair, tuple(
+            lambda row=rows[key]:original(store,row) for key in (source,base)
+        )) if hwpx else edition_review.difference(pair))
         if (hwpx and result.get("diff") == [] and not result.get("partial")
                 and rows[source]["hash"] != rows[base]["hash"]):
             spacing = compare_spaces(*(hwpx_edge_spaces(original(store, rows[k])) for k in (source, base)))

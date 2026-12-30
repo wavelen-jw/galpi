@@ -9,7 +9,8 @@ import unicodedata
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict
 
-from .backend.store import dump
+from .backend.store import dump, digest
+from .backend.extraction import MAX_UPLOAD, hwpx_review_regions
 from .editions import Member, checked, families, stamp
 
 
@@ -237,7 +238,89 @@ def compare(store, owner, sid, request):
     with store.db() as db:
         db.execute("BEGIN")
         pair = _read_pair(db, owner, sid, request)
-    return difference(pair)
+        files = [_review_file(db,owner,key) for key in (request.previous,sid)]
+    if pair is None or not any(files):
+        return difference(pair)
+    result = section_difference(pair, tuple(_checked_file(store, item) for item in files))
+    with store.db() as db:
+        checked(db,owner,sid,request.token)
+    return result
+
+
+def _review_file(db, owner, sid):
+    row = db.execute("SELECT hash,name,status FROM sources WHERE owner=? AND id=?", (owner,sid)).fetchone()
+    if row and row["status"] == "extracted" and row["name"].lower().endswith(".hwpx"):
+        return row["hash"]
+
+
+def _checked_file(store, key):
+    if not key:
+        return None
+
+    def load():
+        if not re.fullmatch("[a-f0-9]{64}", key):
+            raise ValueError("original_unavailable")
+        with (store.file_dir / key).open("rb") as f:
+            data = f.read(MAX_UPLOAD+1)
+        if len(data)>MAX_UPLOAD or digest(data)!=key:
+            raise ValueError("original_unavailable")
+        return data
+    return load
+
+
+def version_text(store, owner, sid):
+    from . import edition_pages
+    # Resolve the requested immutable version, never silently select the latest.
+    def check_row(db):
+        rows = edition_pages.documents(db, owner, [sid], history=True)
+        row = next((row for row in rows if row["id"] == sid), None)
+        if not row:
+            raise HTTPException(404,"file_unavailable")
+        return row
+
+    with store.db() as db:
+        db.execute("BEGIN")
+        row = check_row(db)
+        lines, cut, _ = _paragraphs(db,sid)
+        load = _checked_file(store, _review_file(db,owner,sid))
+    body = dict(id=sid,version=row["version"],lines=lines,partial=cut or row["status"]!="extracted")
+    if load and not body["partial"]:
+        try:
+            tagged = hwpx_review_regions(load(), lines)
+            if tagged:
+                body.update(regions=[t for t,_ in tagged], lines=[s for _,s in tagged])
+        except (ValueError,OSError):
+            body["regionsUnavailable"] = True
+        with store.db() as db:
+            if check_row(db)["version"]!=row["version"]:
+                raise HTTPException(409,"history_changed")
+    return body
+
+
+def section_difference(pair, loaders):
+    if pair is None or pair[2]:
+        return difference(pair)
+    try:
+        sides = [hwpx_review_regions(load(), lines) if load else None
+                 for load,lines in zip(loaders,pair[:2])]
+    except (ValueError,OSError):
+        return {**difference(pair),"regionsUnavailable":True}
+    if not any(sides):
+        return difference(pair)
+    for i,side in enumerate(sides):
+        if side is None:
+            sides[i] = [("body",s) for s in pair[i]]
+    # Never pair a header with body text, even for identical repeated words.
+    result = difference(([],[],*pair[2:]))
+    for region in ("header","body","footer"):
+        before,after = [[s for r,s in side if r==region] for side in sides]
+        part = difference((before,after,False,{},{}))
+        for key in ("added","removed","changed"):
+            result[key] += part[key]
+        room = 24-len(result["diff"])
+        result["omitted"] |= part["omitted"] or len(part["diff"])>room
+        result["diff"].extend(dict(d,region=region) for d in part["diff"][:room])
+    return result
 
 
 def difference(pair):

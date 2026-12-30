@@ -126,7 +126,7 @@ def personal(page, out):
     btn(page, "업무공간").click()
     page.locator(".workspace-drafts summary").click()
     page.locator(".workspace-drafts button").first.click()
-    btn(page, "승인하고 복원").click(timeout=18000)
+    btn(page, "임시본 복원").click(timeout=18000)
     find(page, frame, "Pending")
     find(page, frame, "Galpi First Document")
     assert not calls

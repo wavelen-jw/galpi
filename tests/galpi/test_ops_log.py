@@ -136,7 +136,8 @@ def test_ops_db(browsers,monkeypatch):
     ops.enabled=True
     register(c)
     monkeypatch.setenv("GALPI_OPS_ADMINS",c.headers["X-Galpi-Workspace"])
-    key="e"*24
+    key="73814"+"e"*19
+    other="73814"+"1"*19
     async def write():
         async with ops.running():
             ops.record("files.upload",data={"bytes":1024})
@@ -152,8 +153,8 @@ def test_ops_db(browsers,monkeypatch):
             ops.record("chat.timing",model="luna",status=500,ms=1000,
                        data={"termination":"upstream_eof","calls":2,"inputTokens":30,"outputTokens":20,"usageReports":1,"missingUsage":1})
             for _ in range(2):
-                ops.record("onedit.renew.POST",trace="1"*24,status=409)
-                ops.record("error.editor_release_changed",trace="1"*24,status=409)
+                ops.record("onedit.renew.POST",trace=other,status=409)
+                ops.record("error.editor_release_changed",trace=other,status=409)
     asyncio.run(write())
     assert ops.failures==0
     r=c.get("/work/ops/data?trace="+key)
@@ -164,16 +165,41 @@ def test_ops_db(browsers,monkeypatch):
     assert r.json()["usage"][1]==["solar",150,50,1800,2,300,70,None,1,3]
     assert r.json()["telemetry"]==dict(bytes=1024,blocks=4,reused=6,peers=4,ack=250,missing=0,render=300)
     assert ["onedit.renew.POST",409,2,1] in r.json()["issues"]
-    view=dashboard(r.json(),key,24)
+    view=c.get("/work/ops?view=errors").text
+    assert "오류 분석" in view and "작업번호" in view
+    for code, expected in [("409",[409]*4),("5xx",[500,503]),("403",[])]:
+        filtered=c.get("/work/ops/data?view=errors&status="+code).json()
+        assert sorted(row[3] for row in filtered["rows"])==expected
+        assert sorted(code for _,code,n,_ in filtered["issues"] for _ in range(n))==expected
+    assert c.get("/work/ops/data?view=errors&status=bad").status_code==400
     assert "인증 외 처리 실패 2건 · 취소·거절 등 포함 5건" in view
     assert "상세 사유 2건" in view and "온편집 버전 변경" in view
     assert [row[3] for row in r.json()["slow"]]==[4000,2000]
     assert any(row[2]=="auth.register.signup" for row in r.json()["auth"])
     assert c.get("/work/ops/data?trace=bad").status_code==400
+    matches=c.get("/work/ops/data?trace=73814").json()["rows"]
+    assert len(matches)==6 and {row[1] for row in matches}=={key,other}
+    normalized=c.get("/work/ops/data?trace=%2073814E%20").json()["rows"]
+    assert sorted(normalized)==sorted(r.json()["rows"])
+    page=c.get("/work/ops?trace=73814")
+    assert "앞자리 일치" in page.text and f"?trace={key}&amp;hours=24#trace" in page.text
+    assert c.get("/work/ops/data?trace=fffff0000000").json()["rows"]==[]
+    for invalid in ("7381","7381%25",key+"0"):
+        page=c.get("/work/ops?trace="+invalid)
+        assert page.status_code==200 and "5~24자리" in page.text and 'role="alert"' in page.text
+        assert c.get("/work/ops/data?trace="+invalid).status_code==400
     summary=c.get("/work/ops").text
     assert "서비스 운영 현황" in summary
-    assert "종료 사유 upstream_eof" in summary and "사용량 미보고 1" in summary
+    assert "최근 오류와 거절" in summary and "기록 수집 상태" in summary
+    assert "로그인·가입 기록" not in summary and "처리 수치 · 빌드" not in summary
+    for tab, marker in (("chat","채팅 응답 속도"),("auth","로그인·가입 기록"),
+                        ("files","색인 처리"),("live","공동편집 연결 끊김"),("trace","종료 사유 upstream_eof")):
+        screen=c.get("/work/ops?view="+tab+"&hours=168").text
+        assert marker in screen and f'view={tab}&amp;hours=168' in screen
+    assert "사용량 미보고 1" in screen
     assert key in dashboard(r.json(),key,24)
+    assert "표시 범위 내 마지막 오류" in c.get("/work/ops?trace="+other).text
+    assert "표시 범위 내 마지막 오류" not in c.get("/work/ops?trace=73814").text
     with ops.connect() as pg:
         pg.execute("UPDATE events SET stamp=stamp-%s",(31*DAY*1000,))
         ops.prune(pg)
@@ -395,3 +421,27 @@ def test_editor_operation_without_login(browsers, capsys):
         assert "PRIVATE" not in str(row)
     logs = capsys.readouterr().err
     assert "onedit.workspace-drafts.POST" in logs and "PRIVATE" not in logs
+
+
+def test_request_diagnostics_allowlist_and_delivery(browsers):
+    from galpi.ops_diagnostics import clean
+    assert clean(dict(cause="PRIVATE",sessionStore=["PRIVATE"],stage="PRIVATE",headersMs=True,
+                      connected="yes",requestRef="secret",body="PRIVATE"))=={}
+    c=browsers()
+    ops=c.web.ops
+    ops.enabled=True
+    assert c.post("/work/luna/api/onedit/renew",json={"sessionId":"PRIVATE"}).status_code==401
+    assert json.loads(ops.q.queue[-1][-1])["cause"]=="no_login"
+    async def stream(scope,receive,send):
+        await send(dict(type="http.response.start",status=200))
+        raise TimeoutError("PRIVATE")
+    async def send(msg):
+        pass
+    with pytest.raises(TimeoutError):
+        asyncio.run(ops.observe(stream,dict(path="/work/luna/api/chats/send",method="POST",headers=[]),None,send))
+    rows=list(ops.q.queue)[-2:]
+    assert rows[0][2:4]==("error.response_interrupted",500)
+    assert rows[1][3]==200
+    info=json.loads(rows[0][-1])
+    assert info["cause"]=="timeout" and info["responsePhase"]=="stream"
+    assert "PRIVATE" not in str(ops.q.queue)

@@ -674,3 +674,52 @@ def test_discard_draft_keeps_formal_version_and_stale_editor_cannot_replace_it(d
         assert db.execute("SELECT source FROM galpi_desk WHERE slot=?", (ref["slot"],)).fetchone()[0] == sid
     s.released = s.current
     assert put(c, meta(s, blob), blob).status_code == 409
+
+
+@pytest.mark.parametrize("distributed",[False,True])
+def test_renew_diagnostics(draft,distributed,capsys,browsers):
+    from galpi.onedit import transient
+    c,bridge,s = draft
+    ops = c.web.ops
+    ops.enabled = True
+    bridge.distributed = distributed
+    bridge.models = c.web.models
+    trace = "d"*24
+    other=browsers()
+    register(other,SECOND)
+    refs = set()
+    for cause in ("owner_mismatch","session_expired","connect_timeout","not_connected","session_missing","epoch_changed","ok"):
+        s.opened = ms()-65000 if cause=="connect_timeout" else ms()
+        s.connected = cause not in ("connect_timeout","not_connected")
+        s.expires = ms()-150 if cause=="session_expired" else ms()+60000
+        if cause=="epoch_changed":
+            s.epoch += 1
+        if distributed:
+            with c.web.db() as db:
+                transient.track(bridge,db,s)
+        else:
+            bridge.sessions[s.sid]=s
+        sid = "PRIVATE_MISSING" if cause=="session_missing" else s.sid
+        start = ops.q.qsize()
+        caller = other if cause=="owner_mismatch" else c
+        res = caller.post(LUNA+"/onedit/renew",json={"sessionId":sid},headers={"X-Galpi-Trace":trace})
+        if cause=="epoch_changed":
+            s.epoch -= 1
+        rows = list(ops.q.queue)[start:]
+        assert rows[-1][1:3]==(trace,"onedit.renew.POST")
+        data = json.loads(rows[-1][-1])
+        if cause=="ok":
+            assert res.is_success and not data
+            continue
+        assert res.status_code==403 and cause not in res.text
+        assert data["stage"]==("editor_access" if cause=="epoch_changed" else "editor_session")
+        assert data["cause"]==cause and data["sessionStore"]==("database" if distributed else "local")
+        assert data["headersMs"]>=0 and data["requestRef"] not in refs
+        refs.add(data["requestRef"])
+        if cause in ("session_expired","connect_timeout"):
+            assert data["overdueMs"]>=100 and data["connected"]==s.connected
+            assert res.json()["detail"]=="editor_session"
+        if cause!="not_connected":
+            assert json.loads(rows[0][-1])["requestRef"]==data["requestRef"]
+        captured = str(rows)+capsys.readouterr().err
+        assert sid not in captured and str(s.owner) not in captured and "notice.hwpx" not in captured

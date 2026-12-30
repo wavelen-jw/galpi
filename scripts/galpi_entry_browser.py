@@ -614,9 +614,8 @@ async def check_timings(site, browser, host, state, slow):
     assert uid
     os.environ["GALPI_OPS_ADMINS"] = uid
     await a.goto(host + "/work/ops")
-    summary = a.locator("summary").filter(has_text="공동편집 입장")
-    await summary.click()
-    section = a.locator("details[open]").filter(has=summary)
+    await a.get_by_role("link", name="문서·공동편집", exact=True).click()
+    section = a.locator("article").filter(has=a.locator("h2").filter(has_text="공동편집 입장"))
     await expect(section.get_by_text("개설자", exact=True).first).to_be_visible()
     await expect(section.get_by_text("게스트", exact=True).first).to_be_visible()
     await section.screenshot(path=OUT / "timing-summary.png")

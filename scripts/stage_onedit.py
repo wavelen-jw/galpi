@@ -488,7 +488,7 @@ if __name__ == '__main__':
     for version in LIVE_KITS:
         base, _, variant = version.partition('-')
         suffix = '-' + variant.replace('.', '-') if variant else ''
-        dev.add_argument('--dev-21'+base.split('.')[-1].zfill(2)+suffix, dest='live', metavar='KIT',
+        dev.add_argument('--dev-'+''.join(base.split('.')[:2])+base.split('.')[-1].zfill(2)+suffix, dest='live', metavar='KIT',
                          type=lambda path, v=version: (Path(path), v),
                          help=f'verify the paired Onedit {version} kit')
     dev.add_argument('--dev-232', type=Path, help='verify the 2.0.32 isolated handoff')

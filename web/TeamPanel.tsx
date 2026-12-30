@@ -1,3 +1,4 @@
+import {RevisionText} from "./RevisionText";
 import {connectionError,connectionTimedOut,LiveTiming} from "./liveTiming";
 import {LiveEditorFrame} from "./LiveEditorFrame";
 import {editorSandbox} from "./editorFrame";
@@ -889,8 +890,8 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
       </div>
     </aside>
     {e.review&&<Modal title="공동 문서 수정" close={()=>{if(!locked)void e.clear();}} variant="team-review">
-      <div className="team-change"><small>선택 원문</small><p>{e.review.proposal.before}</p>
-        <small>수정안</small><p>{e.review.proposal.after}</p>
+      <div className="team-change"><small>선택 원문</small><p><RevisionText before={e.review.proposal.before} after={e.review.proposal.after} side="before"/></p>
+        <small>수정안</small><p><RevisionText before={e.review.proposal.before} after={e.review.proposal.after} side="after"/></p>
         <small>문서 분량 {e.review.proposal.layout.beforePages}쪽 → {e.review.proposal.layout.afterPages}쪽</small>
         {!e.invalid&&e.changedSinceSelection&&<small role="status">선택 이후 공동 문서가 변경됐습니다. 적용 시 선택 범위를 다시 확인합니다.</small>}
         {e.invalid?<div role="alert">선택이 만료되었거나 공동 문서가 바뀌었습니다. 최신 원문을 다시 선택하세요.</div>:

@@ -8,6 +8,7 @@ from urllib.parse import urlencode
 
 from .model_usage import LUNA_THRESHOLD
 from .ops_log import STYLE
+from .ops_layout import sidebar
 
 
 def _usd(amount):
@@ -180,8 +181,7 @@ def dashboard(result, params=None):
         <p>다른 달을 선택하거나 조회 조건을 초기화해 보세요.</p></article>"""
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>모델 사용량과 예상 비용 · 모두의 행정AI</title>
-    <style>{STYLE}</style><body class="usage"><header><b>모두의 행정AI　/　관리자</b>
-    <a href="/work/ops">← 서비스 운영 현황</a></header>
+    <style>{STYLE}</style><body class="console usage">{sidebar("usage")}
     <main><nav><h1>모델 사용량과 예상 비용</h1><a href="/work/ops/usage/data?{download}" download="usage-{month}.json">JSON 다운로드</a></nav>
     <form action="/work/ops/usage" method="get">
     {select("month", "조회 월 (한국 시간)")}{select("org", "기관")}{select("user", "사용자")}{select("model", "모델")}

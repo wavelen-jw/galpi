@@ -231,9 +231,10 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
         {url&&!replacing?<><GuestInvitation name={target.doc.name} url={url} protectedLink={password}/>
           <button className="secondary" disabled={busy||!status?.active} onClick={()=>replace(true)}>게스트 링크 재발급</button>
         </>:<>
-          <b>{target.doc.name}</b>{" "}
-          {status&&<p>{status.active?"사용 중인 링크가 있습니다. 새로 만들면 기존 링크가 해제됩니다.":
-            "현재 사용 중인 초대 링크가 없습니다."}</p>}
+          <b className="guest-file">{target.doc.name}</b>
+          <p className="guest-link-state" role="status">{status===undefined?"링크 상태를 확인하는 중…":
+            status?.active?"사용 중인 링크가 있습니다. 새로 만들면 기존 링크가 해제됩니다.":
+            status?"현재 사용 중인 초대 링크가 없습니다.":""}</p>
           <small>새 링크는 공동편집을 종료하거나 링크를 해제할 때까지 유효합니다. 게스트도 참여할 수 있습니다.</small>
           <form onSubmit={e=>{e.preventDefault();void change(new FormData(e.currentTarget));}}>
             <label>입장 방식<select value={password?"protected":"open"} onChange={e=>protect(e.target.value==="protected")}>

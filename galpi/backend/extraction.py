@@ -259,6 +259,39 @@ def _office(data, ext, blocks, *, review=None):
         _OFFICE_SLOTS.release()
 
 
+class _ReviewBlocks(_Blocks):
+    """Only for an explicit revision read. Index and model context stay unchanged."""
+    body_only = True
+    region = "body"
+
+    def add(self, text, locator, gfm=None):
+        before = len(self.items)
+        super().add(text, locator)
+        if before < len(self.items):
+            self.items[-1]["region"] = self.region
+
+
+def hwpx_review_regions(data, indexed):
+    # Use exactly the existing bounded reader. Do not disclose text outside
+    # the previously authorised extraction or guess regions from a phrase.
+    blocks = _ReviewBlocks()
+    _office(data, "hwpx", blocks)
+    if not any(b["region"] != "body" for b in blocks.items):
+        return None
+    out, size = [], 0
+    for item in blocks.items:
+        for line in item["text"].splitlines():
+            if line.strip():
+                size += len(line)
+                if len(out) >= 3000 or size > 240000:
+                    raise ExtractionLimit("comparison_limit")
+                out.append((item["region"], line))
+    compact = lambda lines: "".join("".join(line.split()) for line in lines)
+    if compact(indexed) != compact(line for region, line in out):
+        raise ValueError("comparison_mismatch")
+    return out
+
+
 def hwpx_edge_spaces(data):
     """Keep exact paragraph edges only for on-demand version comparison."""
     class Edges(_Blocks):
@@ -392,6 +425,10 @@ def _office_content(data, ext, blocks, *, review=None):
                 tag = _tag(node)
                 if ext == 'hwpx' and tag == 'parameters':
                     return
+                if isinstance(blocks, _ReviewBlocks) and tag in ('header','footer'):
+                    flush()
+                    walk(node, locator + '/' + tag, note)
+                    return
                 if ext == 'hwpx' and tag == 'fieldBegin' and node.get('type') == 'MEMO':
                     if blocks.body_only:
                         return
@@ -503,7 +540,15 @@ def _office_content(data, ext, blocks, *, review=None):
             tag = _tag(el)
             if ext == 'hwpx' and tag == 'parameters':
                 return
-            if tag == 'p':
+            if isinstance(blocks, _ReviewBlocks) and tag in ('header','footer'):
+                previous = blocks.region
+                blocks.region = tag
+                try:
+                    for child in el:
+                        walk(child, locator + '/' + tag, note)
+                finally:
+                    blocks.region = previous
+            elif tag == 'p':
                 paragraph(el, locator + '/p', note)
             elif tag == 'tbl':
                 table(el, locator + '/tbl', note)

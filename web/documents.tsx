@@ -24,7 +24,7 @@ import {notifyLibraryChanged,useLibraryPages} from "./libraryPages";
 import {useEditorFocus,useHostSave} from "./useHostSave";
 import { Review } from "./DocumentPanels";
 export { DocumentActions } from "./DocumentPanels";
-import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { Doc, Turn } from "./chatTypes";
 import { Editor, same, findPageSize, explain, hostApi, type Choice, type Link, type DeskItem, type Pin, type ModelSelection, type WorkingEdit } from "./onedit";
 import {WeeklyCompilation,weeklyBundle} from "./WeeklyCompilation";
@@ -1075,14 +1075,7 @@ export function SelectionCard({
       {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
         {d.missingFile ? (d.writing.weekly?"제출본 목록이 달라졌습니다. 파일 합치기에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
-      </p> : d.intent==="working" ? <details className="working-scope">
-        <summary>{d.range==="1"?"위치 지정":"시작 문단 "+d.range}</summary>
-        <label className="form-range">시작 문단
-          <input aria-label="참조 범위" value={d.range} onChange={ev=>{d.setRange(ev.target.value);d.clearIssue();}} disabled={disabled}/>
-          {d.invalidRange ? <small role="alert">시작 번호를 1 또는 1,65처럼 입력하세요.</small> : <small>본문,표 순서 · 예시 1,65</small>}
-        </label>
-        <p>예시 · 표 1의 4행 2열을 수정해 줘. 한 번에 한 문단씩 확인 후 반영합니다.</p>
-      </details> : d.intent==="form" ? <>
+      </p> : d.intent==="working" ? <small className="working-scope">본문을 드래그한 뒤 ‘AI로 수정’을 선택하세요.</small> : d.intent==="form" ? <>
         <label className="form-range">작성 구역
           <input aria-label="작성 구역" value={d.range} onChange={ev=>d.setRange(ev.target.value)} disabled={disabled}/>
           <small>여러 구역 1,2 · 일부 블록 1:3-8</small>
@@ -1339,6 +1332,27 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   const sharedPlace=!!d.spaces?.find(s=>s.name===place)?.shared;
   const [saveMode,setSaveMode]=useState<"first"|"copy"|"rename">("first");
   const separate=saveMode==="copy";
+  const [toast,say]=useState("");
+  // A fresh, authorised frame replaces the saved document. While the
+  // candidate is opening, a previous save receipt refers to the old frame.
+  const switching=d.starting&&!!e.name&&!e.saving;
+  useLayoutEffect(()=>{if(switching)say("");},[switching]);
+  const receipt=useRef(e.lastSaved);
+  useLayoutEffect(()=>{
+    const current=e.lastSaved;
+    if(!current||current===receipt.current)return;
+    receipt.current=current;
+    setSaveName(undefined);
+    setRetrySave(false);
+    const version="v"+current.version;
+    say(current.changedAgain?version+" 저장 후 추가 변경이 있습니다.":
+      current.unchanged?version+" 저장본과 같습니다.":version+" 저장 완료");
+  },[e.lastSaved]);
+  useEffect(()=>{
+    if(!toast)return;
+    const timer=setTimeout(()=>say(""),3200);
+    return ()=>clearTimeout(timer);
+  },[toast,e.lastSaved]);
   const renamed=e.versionBase && saveName!==undefined &&
     saveName.trim().replace(/\.hwpx?$/i,"").trimEnd()+".hwpx"!==e.name;
   useEffect(() => {
@@ -1451,9 +1465,11 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "편집 중"+(stored?" · 마지막 저장본 v"+stored.version:"")
     : stored ? destination+" · v"+stored.version+" 저장됨"+(d.current?.final?" · 확정본":"") : "";
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
-  const saveSummary = e.name && !e.working && (!selected || !e.selection?.hint) &&
-    (!notice || e.noticeInDetails) && !state?.source?.conversionRequired
-    ? e.unsaved && !e.unchanged ? "저장되지 않은 변경사항" : e.source ? "저장 완료" : "새 문서"
+  const savedVersion=stored?.version ?? (!e.unsaved?e.lastSaved?.version:undefined);
+  const saveSummary = e.name && !e.saving && !e.operation && !e.pendingSave && !newer && !e.draftIssue &&
+    !state?.source?.conversionRequired && (!notice || e.noticeInDetails || e.needsSave || e.lastSaved&&e.working)
+    ? e.needsSave?"복원한 임시본 · 저장 전":e.unsaved && !e.unchanged ? "저장 전"+(savedVersion?" · 마지막 저장본 v"+savedVersion:"")
+      : savedVersion?"v"+savedVersion+" 저장됨":e.source?"저장 완료":"새 문서"
     : undefined;
   const warning=e.saving?"":e.invalid||e.saveError;
   return (
@@ -1476,6 +1492,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           if(canOpen&&d.importLocal&&files.length===1&&isFile(files[0].name))d.choose(files[0]);
         }}
       >
+        {active&&toast&&!switching&&!warning&&<div className="editor-toast" role="status">{toast}</div>}
         {d.standby!==e&&<div className={"editor-status" + (warning ? " warn" : "")}>
           <button className="mobile-back" aria-label="대화로 돌아가기" onClick={() => d.show(false)}>
             <Icon name="chat" size={16} />대화
@@ -1514,8 +1531,9 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             </button>)}
           {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
-          <EditorStatus summary={saveSummary}
-            alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.needsSave||e.operation||e.pendingSave)}>
+          {switching&&!warning&&!e.draftIssue ? <span className="editor-alert" role="status">문서 여는 중…</span> :
+          <EditorStatus details={[versionLabel,e.draftLabel,notice].filter(Boolean).join(" · ")} summary={saveSummary}
+            alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.operation||e.pendingSave)}>
             {newer&&<strong className="new-edition">새 저장본 v{latest.version} · </strong>}
             {e.saving?<span title={e.saving}>저장 중</span>:warning ? <>{warning} {e.invalid&&
               (d.handoffTrace?<small>공동편집 작업번호 {d.handoffTrace}</small>:e.trace&&<small>작업번호 {e.trace}</small>)}</> : <>
@@ -1525,7 +1543,9 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}
               {!e.draftIssue && (!newer || e.working) && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
-          </EditorStatus>
+          </EditorStatus>}
+          {e.canReconnect&&!d.retryOpen&&<button className="secondary reconnect" disabled={!!(busy||e.working||e.reconnecting)}
+            onClick={()=>void d.work(()=>e.reconnect())}>{e.reconnecting?"연결 확인 중":"재연결"}</button>}
           {d.retryOpen && <button className="secondary" disabled={busy||d.blocked}
             onClick={()=>void d.retryOpen?.()}>다시 연결</button>}
           {e.source&&(newer||e.draftIssue||e.privateRecovery)&&!e.working&&!e.pendingSave&&<>
@@ -1642,8 +1662,9 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
         }}/>
       </Modal>}
       {saveName!==undefined && <Modal title={separate?"사본으로 저장":saveMode==="rename"?"이름 변경":"문서 저장"} variant="organize" close={()=>{if(!e.working&&!creatingFolder)setSaveName(undefined);}}>
-        <form className="panel-body" onSubmit={async ev=>{
+        <form className="panel-body editor-save-form" onSubmit={async ev=>{
           ev.preventDefault();
+          if(e.working)return;
           if(folderTitle!==undefined){await addFolder();return;}
           if(saveMode!=="first" && !renamed && !e.pendingSave)return;
           const original=separate&&openAfterCopy?e.source:undefined;
@@ -1681,7 +1702,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           </>}
           {stored && saveMode==="rename" && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
           {separate && <small className="save-copy-hint">기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
-          {saveMode!=="first" && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}
+          {!e.working && !e.pendingSave && saveMode!=="first" && !renamed && <small className="save-name-warning">현재 문서와 다른 이름을 입력하세요.</small>}
           {e.saving?<p role="status">{e.saving}</p>:e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
             <button className="secondary" type="button" disabled={e.working||creatingFolder} onClick={()=>setSaveName(undefined)}>취소</button>

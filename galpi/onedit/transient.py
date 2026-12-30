@@ -3,7 +3,7 @@
 from dataclasses import fields
 import json
 from ..shared import Member
-from .policy import Session, check, ms, validate_access, digest, matches
+from .policy import HostRejection, expiry, Session, check, ms, validate_access, digest, matches
 
 
 def encode(bridge, s):
@@ -36,9 +36,10 @@ def decode(bridge, db, raw):
     d["permissions"] = tuple(d["permissions"])
     d["operations"] = {k: tuple(v) for k, v in d["operations"].items()}
     s = Session(**d)
-    check(
-        s.expires > ms() and (s.connected or s.opened + 60000 > ms()), "editor_session"
-    )
+    expired = expiry(s,ms())
+    if expired:
+        cause, overdue = expired
+        raise HostRejection("editor_session",cause,s,overdue=overdue)
     validate_access(db, s)
     return s
 
@@ -65,7 +66,8 @@ def load(bridge, db, sid):
     row = db.execute(
         "SELECT data FROM editor_transient WHERE sid=? FOR UPDATE", (sid,)
     ).fetchone()
-    check(row, "editor_session")
+    if not row:
+        raise HostRejection("editor_session","session_missing")
     s = decode(bridge, db, row[0])
     track(bridge, db, s, row[0])
     return s

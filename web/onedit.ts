@@ -219,13 +219,21 @@ export class Editor {
     this.paused=true;
     await old?.stop();
   }
-  private async watch() {
+  private async watch(resume?:{slot:string;version:string|null;binding:Binding}) {
     if (!this.session.checkpoints || this.closed || this.templateCopy || !this.state || this.pendingSave) return;
     try {
       this.paused=false;
       const binding=(await this.sync()).binding;
       const head=await startCheckpoint(this.auth,this.session.sessionId,binding,()=>!this.closed&&!this.paused);
       if (this.closed || this.paused) return;
+      // A reconnect never adopts a new checkpoint head. A commit response
+      // may have been lost, or a different device may have advanced the draft.
+      if(resume && (resume.slot!==head.slot || resume.version!==head.version ||
+        !same(resume.binding,binding) || !this.state || !same(this.state.binding,binding))){
+        this.draftIssue=friendly.DRAFT_CONFLICT;
+        this.changed();
+        return;
+      }
       this.draftSlot=head.slot;
       this.recordedScope=this.draftLocation?.scope;
       const writer=await watchWorkingCopy(this.client,{...head,binding,emptyAt:this.emptyAt,
@@ -243,6 +251,10 @@ export class Editor {
               this.changeDraftScope(this.draftLocation.scope);
           } else if (notice.kind==="stopped" && !["STOPPED","WORKING_COPY_CHANGED","BASE_VERSION_CHANGED"].includes(notice.code)) {
             this.clearSavedMatch();
+            // Only a transport interruption before a write is eligible. In
+            // particular a lost acknowledgement is never a retryable write.
+            this.mayResumeDraft=["TIMEOUT","DRAFT_IO_ERROR","CONNECTION_FAILED"].includes(notice.code);
+            if(this.mayResumeDraft && this.connected)this.interrupted=true;
             const last=this.draftConfirmedAt ? "마지막 임시 저장 확인 "+this.draftConfirmedAt+" · " : "";
             this.draftIssue=last+(notice.code==="DRAFT_CONFLICT" ? this.draftIssue||friendly.DRAFT_CONFLICT :
               "임시 저장 중지 · 최신 입력의 저장을 확인하지 못했습니다. 문서를 저장하거나 다운로드하세요.");
@@ -251,6 +263,7 @@ export class Editor {
         },
       });
       if (this.closed || this.paused) { await writer.stop(); return; }
+      this.mayResumeDraft=false;
       this.writer=writer;
       this.draftIssue="";
     } catch (error) {
@@ -314,6 +327,80 @@ export class Editor {
   private releaseChanged = false;
   private renewedAt = 0;
   private renewWarning = "";
+  private renewAbort?: AbortController;
+  private interrupted=false;
+  private disconnected=false;
+  get canReconnect(){
+    return this.interrupted && !this.disconnected && !this.releaseChanged && !this.closed &&
+      !this.pendingSave && !this.operation && !this.recoveryRequired && !this.state?.composition;
+  }
+  get reconnecting(){return this.renewing;}
+  private async renew(matching?:Binding){
+    const request = new AbortController();
+    this.renewAbort=request;
+    const timer=window.setTimeout(()=>request.abort(),20000);
+    try{
+      return await this.call<{matching?:boolean}>("renew",matching?{matching}:{},request.signal);
+    }finally{
+      window.clearTimeout(timer);
+      if(this.renewAbort===request)this.renewAbort=undefined;
+    }
+  }
+  // Retry the authority check on this session only. Never re-open a document,
+  // transfer a selection, re-submit an operation or ignore a revoked grant.
+  async reconnect(){
+    if(!this.canReconnect||this.renewing)return;
+    this.renewing=true;
+    this.changed();
+    const before=this.state?.binding;
+    const checkingLostSession=!this.connected;
+    try {
+      await this.renew();
+      if(!this.canReconnect)return;
+      const result=await this.client.request("getState",{});
+      if(!this.canReconnect)return;
+      if(result.composition)throw Error("COMPOSITION_IN_PROGRESS");
+      if(!before || !same(result.binding,before) ||
+          !this.state || !same(result.binding,this.state.binding))throw Error("STALE_DOCUMENT");
+      this.observe(result);
+      this.renewedAt=Date.now();
+      this.connected=true;
+      this.interrupted=false;
+      this.invalid=this.renewWarning="";
+      this.message="연결을 다시 확인했습니다.";
+      if(this.writer?.stopped && this.draftSlot && this.mayResumeDraft && !this.state.composition){
+        const head={slot:this.draftSlot,version:this.writer.version,binding:before};
+        await this.pause();
+        if(!this.closed && this.connected)await this.watch(head);
+      }
+    }catch(error){
+      if(this.closed)return;
+      if(this.connectionLost(error)||(error as Error)?.message==="STALE_DOCUMENT"){
+        this.connected=false;
+        this.clearSavedMatch();
+        this.invalid=explain(error);
+      }
+      // A second refusal for the same lost session cannot restore that
+      // session. Keep this frame and let the user recover the last draft.
+      // A timeout or a proxy error alone does not confirm a lost session.
+      if(checkingLostSession && error instanceof Error && error.message==="editor_session"){
+        this.interrupted=false;
+        this.invalid="편집 연결이 종료됐습니다. 최근 입력을 복사해 두세요. 마지막 임시본은 업무공간에서 복원할 수 있습니다.";
+        return;
+      }
+      this.interrupted=this.retryable(error);
+      throw error;
+    }finally{
+      this.renewing=false;
+      if(!this.closed)this.changed();
+    }
+  }
+  private mayResumeDraft=false;
+  private retryable(error:unknown){
+    const code=(error as {code?:string;message?:string})?.code || (error as Error)?.message;
+    return !["AUTH_DENIED","PERMISSION_DENIED","SESSION_CLOSED","editor_denied","editor_changed"].includes(code||"") &&
+      (!this.connectionLost(error)||code==="editor_session");
+  }
   opened(ms:number) {
     measureOps(this.auth.headers,"editor.open",{durationMs:ms});
   }
@@ -333,7 +420,11 @@ export class Editor {
     this.renewing = true;
     const matching=this.unchanged?this.comparedAt:undefined;
     try {
-      const result=await this.call<{matching?:boolean}>("renew",matching?{matching}:{});
+      const result=await this.renew(matching);
+      if(this.closed||!this.connected)return;
+      // The HTTP check alone cannot resume a stopped writer. Keep the
+      // reconnect control available until the SDK binding and draft agree.
+      this.interrupted=!!this.writer?.stopped && this.mayResumeDraft;
       if(matching && !result.matching)this.clearSavedMatch(matching);
       this.renewedAt = Date.now();
       if (!this.closed && this.connected && this.renewWarning && this.invalid === this.renewWarning) {
@@ -344,6 +435,7 @@ export class Editor {
     } catch (error) {
       if (this.closed || !this.connected) return;
       if(matching)this.clearSavedMatch(matching);
+      this.interrupted=this.retryable(error);
       if (this.connectionLost(error)) {
         this.connected = false;
         this.invalid = explain(error);
@@ -353,6 +445,7 @@ export class Editor {
       this.changed();
     } finally {
       this.renewing = false;
+      if(!this.closed && this.interrupted)this.changed();
     }
   }
   private finish?: (e?: Error) => void;
@@ -409,10 +502,10 @@ export class Editor {
     return !this.templateCopy && ["listTargets","pinTarget","readSelection","previewEdits","applyProposal"].every(
       m => (this.caps?.methods as string[]|undefined)?.includes(m));
   }
-  private async call<T>(method: string, body: object = {}) {
+  private async call<T>(method: string, body: object = {}, signal?:AbortSignal) {
     if(this.releaseChanged)throw Error("editor_release_changed");
     try{
-      return await hostApi<T>(this.auth, method, { sessionId: this.session.sessionId, ...body });
+      return await hostApi<T>(this.auth, method, { sessionId: this.session.sessionId, ...body },signal);
     }catch(error){
       // The server pins an editor session to its runtime. No background
       // renewal can migrate that session. Leave the working copy on screen.
@@ -506,6 +599,7 @@ export class Editor {
             if (evt.event === "session-closed") {
               measureOps(this.auth.headers,"editor.closed",{dirty:this.unsaved,hidden:document.hidden});
               this.connected = false;
+              this.disconnected=true;
               this.invalid = "편집 연결이 종료되었습니다.";
               this.changed();
               return;
@@ -546,6 +640,7 @@ export class Editor {
   close() {
     if (this.closed) return this.retiring;
     this.closed = true;
+    this.renewAbort?.abort();
     void this.pause().catch(()=>{});
     this.finish?.(Error("편집 연결이 취소됐습니다."));
     this.unlisten?.();
@@ -631,7 +726,10 @@ export class Editor {
         try { await this.call("renew"); }
         catch (failure) { error=failure; }
       }
-      if (this.connectionLost(error)) this.connected=false;
+      if (this.connectionLost(error)) {
+        this.connected=false;
+        this.interrupted=this.retryable(error);
+      }
       if ((error as {code?:string}).code === "RECOVERY_REQUIRED" ||
           (error as Error).message === "RECOVERY_REQUIRED") this.recoveryRequired=true;
       this.invalid = explain(error);
@@ -1428,6 +1526,9 @@ export class Editor {
     }
     this.unusedExport = undefined;
   }
+  // Receipt becomes visible after acknowledgeSave (or an exact unchanged
+  // result), before subsequent library refresh, fork reopening and checkpoints.
+  lastSaved?: {version:number;name:string;changedAgain:boolean;unchanged:boolean};
   async save(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     this.saving=fileName && this.versionBase && !keepHistory && fileName!==this.name ? "사본을 저장하고 있습니다." : "저장하고 있습니다.";
     this.changed();
@@ -1441,6 +1542,9 @@ export class Editor {
     try {
       const saved=await this.saveEdition(fileName,keepHistory,destination);
       this.failedSave=undefined;
+      this.saving=undefined;
+      this.lastSaved={version:saved.version,name:saved.name,changedAgain:!!this.state?.dirty,unchanged:saved.hostVersion===previous};
+      this.changed();
       // acknowledgeSave only advances hostVersion. A separate file needs its
       // own canonical document ID, working copy and title from a guarded open.
       if(previous && previous!==saved.hostVersion && name!==saved.name && saved.version===1 && !keepHistory && !this.closed){

@@ -1,3 +1,4 @@
+import {RevisionText} from "./RevisionText";
 import {localTime} from "./versionLabel";
 import {answerView,documentBody} from "./citations";
 import { editingOriginal, literalChange } from "./composeHints";
@@ -359,11 +360,11 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             </div>
             <div className="edit-compare">
               <strong>{e.displayLabel} · 아직 문서에 반영되지 않았습니다.</strong><h3>수정 전</h3>
-              <p>{r.proposal.before}</p>
+              <p><RevisionText before={r.proposal.before} after={r.proposal.after} side="before"/></p>
             </div>
             <div className="edit-compare after">
               <h3>수정 후</h3>
-              <p>{r.proposal.after}</p>
+              <p><RevisionText before={r.proposal.before} after={r.proposal.after} side="after"/></p>
             </div>
             {r.proposal.layout.overflow && <p className="doc-warning">내용이 영역을 벗어날 수 있습니다.</p>}
           </>
@@ -382,7 +383,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
           취소
         </button>
         <button className="primary" disabled={e.working || blocked} onClick={() => staged?d.decideRecovery(e,location):void d.approve(location)}>
-          {edit ? "문서에 반영" : r.kind === "open" ? (r.plan.recovered?"승인하고 복원":"승인하고 열기") : "승인하고 새 문서 열기"}
+          {edit ? "문서에 반영" : r.kind === "open" ? (r.plan.recovered?"임시본 복원":"승인하고 열기") : "승인하고 새 문서 열기"}
         </button>
       </div>
     </Modal>

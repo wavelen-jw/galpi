@@ -17,7 +17,8 @@ from .context import REPORT_STYLE
 from .. import writing
 from ..writing import personal as personal_skills
 from .assets import Config, FrameBoundary, body, payload
-from .policy import Policy, TTL, binding, check, edition, exact, ident, ms, record, sha, validate_access
+from .. import ops_diagnostics
+from .policy import HostRejection, Policy, TTL, binding, check, edition, exact, ident, ms, record, sha, validate_access
 
 # Only a source-to-chat relationship. Versions, bytes, hashes, ACL and blocks remain in sources.
 LINKS = """
@@ -211,7 +212,8 @@ class Bridge(Policy):
             self.sessions.pop(s.sid,None)
             return {'closed':True}
         if name=='renew':
-            check(s.connected)
+            if not s.connected:
+                raise HostRejection('editor_denied','not_connected',s)
             s.expires=ms()+TTL
             if 'matching' in d:
                 # A previous Undo match is a display hint, never a save.
@@ -543,6 +545,7 @@ def install(app):
 
     @api.post("/{action}")
     async def request(action:str, request:Request, background:BackgroundTasks, owner:str=Depends(app.state.identity)):
+        ops_diagnostics.note(request.scope,stage="editor",sessionStore="database" if bridge.distributed else "local")
         try:
             if action in ('save','checkpoint'):
                 check(request.headers.get("content-type")=="application/octet-stream")
@@ -561,6 +564,7 @@ def install(app):
                         except (HTTPException, OSError, import_module("psycopg").Error, ValueError):
                             recovered = False
                         if recovered:
+                            ops_diagnostics.note(request.scope,cause="editor_private_recovery")
                             return JSONResponse({"detail":"editor_private_recovery","recovery":recovered},
                                                 status_code=409,headers={"Cache-Control":"private, no-store"})
                     raise
@@ -596,12 +600,17 @@ def install(app):
                 background.add_task(prime, bridge.store, {k: result[k] for k in public if k in result})
             return result
         except HTTPException as exc:
+            if isinstance(exc,HostRejection):
+                ops_diagnostics.note(request.scope,**exc.diagnostics)
+            elif isinstance(exc.detail,str) and exc.detail in ops_diagnostics.CAUSES:
+                ops_diagnostics.note(request.scope,cause=exc.detail)
             if exc.detail in ("editor_session", "editor_access_changed", "editor_changed",
                               "editor_release_changed", "editor_save_verify"):
                 from ..ops_log import emit
-                emit("error." + exc.detail, status=exc.status_code)
+                emit("error." + exc.detail, status=exc.status_code, data=request.scope.get("galpi.ops"))
             raise
         except (ValueError,TypeError,KeyError,AttributeError,RecursionError):
+            ops_diagnostics.note(request.scope,stage='editor_input',cause='editor_input')
             raise HTTPException(422,'editor_input') from None
 
     # Keep the existing catch-all for the built chat shell last.
