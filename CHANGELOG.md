@@ -4,6 +4,7 @@
 
 ## 2.6.10
 
+- `b5dbb3c420ce` `ci: scope the CA rejection fixture false positive to its original fingerprint`
 - `eee67ba11013` `폐쇄망 기관 커넥터별 서버 신뢰 CA 시험·교체·만료 알림과 설정 복구 지원`
 - `3eb970e95d1e` `폐쇄망 커넥터 설치·기관 설정과 연결 재시험 및 적용 검증 통합`
 - `8fc9dfd0bfc9` `폐쇄망 기관 커넥터의 관리자 연결 시험·적용과 설치 설정 검증 통합`
