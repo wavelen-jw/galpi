@@ -2,6 +2,12 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.6.11
+
+- `edefadabd566` `Account for Chrome in pytest and distinguish transient PSI spikes from sustained memory stalls`
+- `6b4ee0b2ccb7` `Start the live HTTPS proxy in both simulated WebSocket outage scenarios`
+- `f1cd9c54a124` `Merge Galpi defense changes onto 2.6.10 and pin paired Onedit 2.1.22-galpi.1 alongside 2.1.22`
+
 ## 2.6.10
 
 - `b5dbb3c420ce` `ci: scope the CA rejection fixture false positive to its original fingerprint`
