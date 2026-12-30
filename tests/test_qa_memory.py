@@ -80,6 +80,8 @@ def test_budget_uses_the_shared_parent_not_just_the_test_scope(monkeypatch):
 
 
 def test_default_and_group_caps(monkeypatch):
+    monkeypatch.delenv("CHROME_BIN", raising=False)
+    monkeypatch.delenv("OFFICE_CHROME", raising=False)
     monkeypatch.delenv("GALPI_QA_LIGHT", raising=False)
     assert qa.scope_limits(["browser"]) == (1792, 2048)
     monkeypatch.setenv("GALPI_QA_LIGHT", "1")
@@ -92,6 +94,8 @@ def test_default_and_group_caps(monkeypatch):
     "--collection-report", "--collection-agent", "--weekly-manager", "--weekly-manager-correction",
 ])
 def test_collection_browser_reserves_its_own_peak(monkeypatch, mode):
+    monkeypatch.delenv("CHROME_BIN", raising=False)
+    monkeypatch.delenv("OFFICE_CHROME", raising=False)
     monkeypatch.setenv("GALPI_QA_LIGHT", "1")
     runner = ["python", "scripts/galpi_teams_browser.py", "--open"]
     assert qa.scope_limits([*runner, mode]) == (2560, 2816)
@@ -188,6 +192,8 @@ def test_idle_clean_cache_credit_keeps_all_hard_and_pressure_guards():
     ["python", "-m", "scripts.galpi_entry_browser", "--warm"],
 ])
 def test_editor_browser_is_not_throttled_by_light_mode(monkeypatch, args):
+    monkeypatch.delenv("CHROME_BIN", raising=False)
+    monkeypatch.delenv("OFFICE_CHROME", raising=False)
     monkeypatch.setenv("GALPI_QA_LIGHT", "1")
     assert qa.scope_limits(["bash", "scripts/isolated_postgres.sh", *args]) == (1792, 2048)
     assert qa.scope_limits([*args, "--group", "sequential"]) == (3840, 5120)
@@ -215,3 +221,68 @@ def test_expanded_cache_allowance_needs_host_and_both_pressure_readings(tmp_path
     assert info.deferral(3000) == "host or cgroup hard headroom"
     assert qa.Budget(5000, 12, 5000, 6000).deferral(2560) == "memory pressure"
     assert qa.Budget(5000, 5, 100, 6000).deferral(2560) == "swap and memory pressure"
+
+
+def test_light_job_can_start_at_soft_limit_with_clean_cache_only():
+    # Shared slice was at memory.high, but the hard cap still had 2 GiB.
+    assert not qa.Budget(0, 0.11, 2512, 2048, 5320).busy(1536)
+    for low in (
+        qa.Budget(0, 0.11, 2512, 1535, 5320),
+        qa.Budget(0, 0.11, 2512, 2048, 3071),
+        qa.Budget(0, 1, 2512, 2048, 5320),
+        qa.Budget(0, 0.11, 0, 2048, 5320),
+        qa.Budget(0, 0.11, 2512, 2048, 5320, measured=False),
+    ):
+        assert low.busy(1536)
+
+
+@pytest.mark.parametrize("args", [
+    ["python", "-m", "pytest"], ["pytest", "tests/galpi"],
+])
+def test_browser_pytest_uses_standard_browser_budget(monkeypatch, args):
+    monkeypatch.setenv("GALPI_QA_LIGHT", "1")
+    monkeypatch.setenv("CHROME_BIN", "/usr/bin/google-chrome")
+    assert qa.scope_limits(args) == qa.STANDARD
+    assert qa.scope_limits(["tsc"]) == (768, 1024)
+
+
+def test_full_pressure_uses_host_and_slice_deltas_separately(tmp_path):
+    parent = tmp_path / "group"
+    memory_files(parent, high=10240, max=12288, current=9700)
+    (tmp_path / "pressure").mkdir()
+    group_file = parent / "memory.pressure"
+    host_file = tmp_path / "pressure/memory"
+
+    def sample(host, group):
+        for path, total in ((host_file, host), (group_file, group)):
+            path.write_text(f"some avg10=15.67 total=99999999\nfull avg10=0.0 total={total}\n")
+        return qa.budget(parent, tmp_path)
+
+    start = sample(1_000_000, 0)
+    assert not sample(1_060_000, 60_000).full_pressure_since(start, 1)
+    assert sample(1_000_000, 100_000).full_pressure_since(start, 1)
+    assert sample(1_200_000, 0).full_pressure_since(start, 2)
+    assert not sample(1_200_000, 0).full_pressure_since(start, 3)
+    assert sample(0, 0).full_pressure_since(start, 1)
+
+
+@pytest.mark.parametrize("intervals,hard,swap,exit_code", [
+    ([300_000] + [0] * 12, 2588, 2257, 0),
+    ([150_000] * 9 + [0] + [150_000] * 9, 2588, 2257, 0),
+    ([150_000] * 10, 2588, 2257, 75),
+    ([0] * 3, 200, 2257, 75),
+    ([0] * 3, 2588, 50, 75),
+])
+def test_pressure_replay(monkeypatch, intervals, hard, swap, exit_code):
+    from itertools import accumulate, count
+
+    def sample(total):
+        return qa.Budget(540, 15.67, swap, hard, 5230, full_us=(total, 0))
+
+    child = Mock(pid=12345)
+    child.wait.side_effect = [subprocess.TimeoutExpired("qa", 1) for _ in intervals] + [0]
+    monkeypatch.setattr(qa, "time", Mock(monotonic=Mock(side_effect=count())))
+    monkeypatch.setattr(qa.subprocess, "Popen", Mock(return_value=child))
+    monkeypatch.setattr(qa, "stop", Mock())
+    monkeypatch.setattr(qa, "budget", Mock(side_effect=map(sample, accumulate(intervals))))
+    assert qa.watch(["qa"], None, sample(0)) == exit_code

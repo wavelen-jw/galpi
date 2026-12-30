@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 
 MIB = 1024 * 1024
 TEMPFAIL = 75
@@ -52,16 +53,20 @@ def user_slice():
     return None
 
 
-def some_pressure(path):
+def pressure(path):
+    """Read the rolling some average and cumulative full stall time together."""
+    avg, total = None, None
     try:
         for line in path.read_text().splitlines():
-            if line.startswith("some "):
-                return float(
-                    dict(pair.split("=") for pair in line.split()[1:])["avg10"]
-                )
+            kind, *items = line.split()
+            fields = dict(pair.split("=", 1) for pair in items)
+            if kind == "some":
+                avg = float(fields["avg10"])
+            elif kind == "full":
+                total = int(fields["total"])
     except (OSError, ValueError, KeyError):
         pass
-    return None
+    return avg, total
 
 
 @dataclass(frozen=True)
@@ -72,11 +77,31 @@ class Budget:
     hard_free: int
     cold: int = 0
     measured: bool = True
+    full_us: tuple[int | None, int | None] = (None, None)
+
+    def ample(self):
+        # Do not count cache against either hard limit.
+        return (self.measured and self.hard_free >= 2 * RESERVE
+                and self.swap_free is not None and self.swap_free >= RESERVE
+                and self.free + self.cold // 2 >= RESERVE)
+
+    def full_pressure_since(self, before, elapsed):
+        # At least 10% of this interval was fully stalled. Compare each
+        # microsecond counter to itself. Host and slice stalls can overlap.
+        if elapsed <= 0:
+            return True
+        for old, new in zip(before.full_us, self.full_us):
+            if old is None or new is None or new < old or new - old >= elapsed * 100_000:
+                return True
+        return False
 
     def cache_credit(self, reserve):
-        # On an idle machine repeated file reads can leave clean cache close
-        # to memory.high. Never count this against a hard bound, during stalls
-        # or in place of the 512 MiB of immediate headroom before starting.
+        # Credit only clean inactive files against memory.high. The full
+        # reservation still has to fit in both host and cgroup hard headroom.
+        if (reserve == 1024 + RESERVE and self.ample() and self.psi < 1
+                and self.free < RESERVE):
+            # Even at memory.high a light job can fit below memory.max.
+            return min(self.cold // 2, reserve)
         if self.free < RESERVE or self.psi >= 1:
             return 0
         # Only the standard 2 GiB budget was measured with additional credit.
@@ -121,10 +146,9 @@ def budget(group, proc=Path("/proc")):
         pass
     swap = value(group / "memory.swap.max")
     used = value(group / "memory.swap.current")
-    readings = (
-        some_pressure(group / "memory.pressure"),
-        some_pressure(proc / "pressure/memory"),
-    )
+    group_psi, group_full = pressure(group / "memory.pressure")
+    host_psi, host_full = pressure(proc / "pressure/memory")
+    readings = (group_psi, host_psi)
     psi = max((n for n in readings if n is not None), default=0.0)
     remaining = min(hard, limits[0] - current) if limits[0] is not None else hard
     try:
@@ -143,6 +167,7 @@ def budget(group, proc=Path("/proc")):
         hard // MIB,
         max(cold, 0) // MIB,
         measured=host_known and None not in readings,
+        full_us=(group_full, host_full),
     )
 
 
@@ -179,6 +204,10 @@ def watch(command, group, initial):
     worst = initial
     low = initial.free
     streak = 0
+    full_streak = 0
+    previous = initial
+    last = time.monotonic()
+    longest_full_streak = 0
     child = subprocess.Popen(command, start_new_session=True)
     try:
         while True:
@@ -187,12 +216,25 @@ def watch(command, group, initial):
             except subprocess.TimeoutExpired:
                 sample = budget(group)
                 if sample is None:
+                    full_streak = streak = 0
                     continue
                 low = min(low, sample.free)
                 worst = max(worst, sample, key=lambda info: info.psi)
-                streak = streak + 1 if sample.stalled() else 0
-                if streak >= 3:
-                    log("stopping this test under sustained pressure", sample)
+                now = time.monotonic()
+                elapsed = now - last
+                # A single spike stays in avg10 for multiple polls. With ample
+                # capacity only repeated *new* full stalls warrant termination.
+                safe = sample.ample() and None not in sample.full_us
+                streak = streak + 1 if not safe and sample.stalled() else 0
+                if safe and sample.full_pressure_since(previous, elapsed):
+                    full_streak += 1
+                    longest_full_streak = max(longest_full_streak, full_streak)
+                else:
+                    full_streak = 0
+                previous, last = sample, now
+                if streak >= 3 or full_streak >= 10:
+                    reason = "sustained full stalls" if safe else "limited headroom or readings"
+                    log(f"stopping this test ({reason})", sample)
                     return TEMPFAIL
     finally:
         stop(child)
@@ -203,7 +245,8 @@ def watch(command, group, initial):
                 if peak is not None:
                     print(f"Galpi QA scope peak={peak / MIB:.1f}MiB", file=sys.stderr)
         print(
-            f"Galpi QA minimum headroom={low}MiB, peak memory PSI10={worst.psi:.2f}%",
+            f"Galpi QA minimum headroom={low}MiB, peak memory PSI10={worst.psi:.2f}%, "
+            f"consecutive full-pressure samples={longest_full_streak}",
             file=sys.stderr,
             flush=True,
         )
@@ -230,6 +273,9 @@ def scope_limits(command):
                            "galpi_documents_browser", "galpi_editor_drop", "galpi_entry_browser"}):
         return STANDARD
     if os.getenv("GALPI_QA_LIGHT") == "1":
+        # A mixed suite retains Python and PostgreSQL when Chromium starts.
+        if "pytest" in names and (os.getenv("CHROME_BIN") or os.getenv("OFFICE_CHROME")):
+            return STANDARD
         return 768, 1024
     # A three-profile Chrome restart briefly exceeded 1536 MiB. Reclaiming
     # during that burst itself stalled the parent slice. Keep the hard cap.
