@@ -186,9 +186,9 @@ class _XmlBudget:
     text_events: int = 0
 
 
-class _BoundedTree(TreeBuilder):
-    def __init__(self, budget):
-        super().__init__()
+class _BoundedTree:
+    def __init__(self, budget, *, build=True):
+        self.tree = TreeBuilder() if build else None
         self.budget = budget
         self.depth = 0
 
@@ -206,18 +206,25 @@ class _BoundedTree(TreeBuilder):
         if self.budget.nodes > MAX_XML_NODES or self.budget.attributes > MAX_XML_ATTRIBUTES:
             raise ExtractionLimit('xml_structure_limit')
         self._count_chars(len(tag) + sum(len(k) + len(v) for k, v in attrs.items()))
-        return super().start(tag, attrs)
+        if self.tree is not None:
+            return self.tree.start(tag, attrs)
 
     def end(self, tag):
         self.depth -= 1
-        return super().end(tag)
+        if self.tree is not None:
+            return self.tree.end(tag)
 
     def data(self, data):
         self.budget.text_events += 1
         if self.budget.text_events > MAX_XML_TEXT_EVENTS:
             raise ExtractionLimit('xml_structure_limit')
         self._count_chars(len(data))
-        super().data(data)
+        if self.tree is not None:
+            self.tree.data(data)
+
+    def close(self):
+        if self.tree is not None:
+            return self.tree.close()
 
     def start_ns(self, prefix, uri):
         self.budget.namespaces += 1
@@ -226,21 +233,35 @@ class _BoundedTree(TreeBuilder):
         self._count_chars(len(prefix or '') + len(uri or ''))
 
 
+def _parse_member(member, budget, *, build):
+    parser = ElementTree.DefusedXMLParser(target=_BoundedTree(budget, build=build), forbid_dtd=True)
+    for chunk in iter(lambda: member.read(64 * 1024), b''):
+        budget.size += len(chunk)
+        if budget.size > MAX_XML_TOTAL:
+            raise ExtractionLimit('xml_size_limit')
+        if b'\0' in chunk:
+            raise ValueError('unsupported_xml_declaration')
+        parser.feed(chunk)
+    return parser.close()
+
+
+def validate_xml(data):
+    """Enforce the extraction limits before a second parser builds an editable tree."""
+    if len(data) > MAX_XML:
+        raise ExtractionLimit('xml_size_limit')
+    try:
+        _parse_member(io.BytesIO(data), _XmlBudget(), build=False)
+    except (ElementTree.ParseError, DefusedXmlException, LookupError) as exc:
+        raise ValueError("invalid_document_xml") from exc
+
+
 def _xml(z, path, budget=None):
     if budget is None:
         budget = _XmlBudget()
     if z.getinfo(path).file_size > MAX_XML:
         raise ExtractionLimit('xml_size_limit')
-    parser = ElementTree.DefusedXMLParser(target=_BoundedTree(budget), forbid_dtd=True)
     with z.open(path) as member:
-        for chunk in iter(lambda: member.read(64 * 1024), b''):
-            budget.size += len(chunk)
-            if budget.size > MAX_XML_TOTAL:
-                raise ExtractionLimit('xml_size_limit')
-            if b'\0' in chunk:
-                raise ValueError('unsupported_xml_declaration')
-            parser.feed(chunk)
-    return parser.close()
+        return _parse_member(member, budget, build=True)
 
 
 def _number(path):

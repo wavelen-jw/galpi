@@ -6,6 +6,8 @@ import re
 
 import lxml.etree as etree
 
+from .template_xml import parse_xml
+
 from .body_tables import BodyTables, _register, parse_tables
 from .policy import check
 
@@ -31,9 +33,7 @@ class VariableBody:
 
     def _load(self):
         if self.header and self.root is None:
-            self.root = etree.fromstring(
-                self.header, etree.XMLParser(resolve_entities=False, no_network=True)
-            )
+            self.root = parse_xml(self.header)
             check(not self.root.getroottree().docinfo.doctype, "editor_template", 422)
         return self.root
 

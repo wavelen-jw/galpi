@@ -6,6 +6,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -95,7 +96,8 @@ def run_poppler(tool, args, data, *, stdout, timeout):
     if not command or not limit:
         raise FileNotFoundError
     return subprocess.run(
-        [limit, "--core=0", *limits, "--", command, *args],
+        [sys.executable, "-I", "-S", str(Path(__file__).with_name("pdf_guard.py")),
+         limit, "--core=0", *limits, "--", command, *args],
         input=data, stdout=stdout, stderr=subprocess.DEVNULL, timeout=timeout, check=True,
         cwd="/", env={"PATH": os.defpath, "LANG": "C.UTF-8", "HOME": "/nonexistent", "OMP_THREAD_LIMIT": "1"},
     )

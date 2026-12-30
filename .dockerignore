@@ -5,6 +5,9 @@ ci/*
 ci/wheels/*
 !ci/wheels/bootstrap.txt
 !ci/wheels/runtime.txt
+!scripts/
+scripts/*
+!scripts/image_guard.py
 !galpi/
 !galpi/**
 !docs/

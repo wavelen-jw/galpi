@@ -6,6 +6,8 @@ from zipfile import ZipFile, BadZipFile
 from fastapi import HTTPException
 import lxml.etree as etree
 
+from .template_xml import parse_xml
+
 from ..backend.store import digest
 from .policy import check, ident, record
 from .templates import LIST
@@ -114,7 +116,7 @@ def inspect(store, db, owner, handle):
                   "editor_size", 413)
             for name in sorted(z.namelist()):
                 if m := re.fullmatch(r"Contents/section(\d+)\.xml", name):
-                    root = etree.fromstring(z.read(name), etree.XMLParser(resolve_entities=False, no_network=True))
+                    root = parse_xml(z.read(name))
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
                     for _, item in targets(root, int(m[1])):
                         items.append(item)

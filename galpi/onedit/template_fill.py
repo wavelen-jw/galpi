@@ -6,6 +6,8 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 from fastapi import HTTPException, Response
 import lxml.etree as etree
+
+from .template_xml import parse_xml
 from PIL import Image
 
 from ..backend.store import digest
@@ -166,13 +168,13 @@ def render(raw, answer, *, labels=False, slots=None, properties=None):
                     # Do not expose the previous document in a shell thumbnail.
                     continue
                 if slots and name == "Contents/content.hpf":
-                    package = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+                    package = parse_xml(data)
                     check(not package.getroottree().docinfo.doctype, "editor_template", 422)
                     for title in package.iter("{*}title"):
                         title.text = values.get("제목", "") if "제목" in slots.values() else ""
                     data = etree.tostring(package, encoding="UTF-8", xml_declaration=True)
                 if match := re.fullmatch(r"Contents/section(\d+)\.xml", name):
-                    root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
+                    root = parse_xml(data)
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
                     body = VariableBody(root, linked or src.read(header)) if rich else None
                     if slots:

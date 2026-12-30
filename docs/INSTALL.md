@@ -477,3 +477,9 @@ docker build --pull --no-cache --build-arg ONEDIT_VERSION=2.0.2 -t galpi:web .
 웹 프로세스는 UID/GID 10001로 실행합니다. 해당 계정이 쓸 수 있는 영속 볼륨을 `/data`에 연결하고 신규 설치에 한해 같은 볼륨에서 `python -m galpi.standalone`으로 초기화하세요. 발급 정보는 비공개로 관리합니다. 기존 설치에서는 원래 데이터와 PostgreSQL 연결 설정을 유지합니다. 기본 경로는 `GALPI_HOME=/data/galpi`입니다. 본문의 origin, DB 및 모델 인증 설정은 실행 시 주입하세요. 포트 8000 앞에 HTTPS 프록시를 두고 실제 프록시 주소만 신뢰하도록 Uvicorn의 `FORWARDED_ALLOW_IPS`를 설정하세요. HTTPS 응답은 하위 도메인을 포함해 1년간 HSTS를 적용합니다.
 
 이 이미지는 웹 실행용입니다. PostgreSQL, 공동편집 서버와 선택형 OCR·임베딩 모델 환경은 별도 준비합니다. OCR 사용 시 컨테이너와 호환되는 Python 환경 및 가중치를 읽기 전용으로 연결하고 `GALPI_OCR_PYTHON`과 `GALPI_OCR_MODEL`을 지정하세요. 설치 시 해시가 고정된 `ci/wheels/ocr.txt`를 사용하고 OCR 환경에서 `python -m pip check` 및 Pillow 버전을 확인합니다.
+
+### 문서 변환과 컨테이너 권한 검증
+
+- Linux PDF 추출은 `util-linux`의 prlimit과 `libseccomp2`가 필요합니다. Ubuntu와 Debian에서는 `sudo apt-get install libseccomp2 util-linux poppler-utils`로 준비하세요. 변환 자식에서 권한 상승을 방지하고 새 네트워크 소켓과 연결을 차단합니다. 필터가 설치되지 않으면 제한 없이 변환을 재시도하지 않습니다. 입력은 표준 입력으로 전달합니다. 이 제한은 웹 프로세스, 별도 OCR 모델과 Chromium에 적용되지 않습니다.
+- 이미지 빌드는 계정·마운트 관리용 특수 권한을 제거하고 Chromium 샌드박스 도우미만 유지합니다. `scripts/image_guard.py`는 최종 파일을 검사해 예상 외 권한이나 기존 비해당 판정의 전제였던 프로그램이 추가되면 빌드를 중지합니다. 자세한 기준은 [자동검사 안내](../ci/README.md)에 있습니다.
+- 실행 환경에서는 불필요한 capability를 제거하고 권한 상승을 차단하세요. 호스트의 PID·네트워크·X 소켓을 공유하지 않고 작업용 볼륨과 임시 디렉터리만 쓰기 가능하게 제한합니다. Chromium을 쓰는 취합 환경은 비관리자 네임스페이스와 샌드박스가 실제로 동작하는지 별도 시험해야 합니다. 네임스페이스가 금지된 환경은 관리자가 호환성을 확인하기 전까지 해당 취합 기능의 배포를 보류하세요. 샌드박스를 끄거나 특권 모드를 사용하지 마세요.

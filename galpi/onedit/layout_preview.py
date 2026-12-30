@@ -8,6 +8,8 @@ from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
 import lxml.etree as etree
+
+from .template_xml import parse_xml
 from PIL import Image
 
 from . import layout_map, weekly
@@ -46,7 +48,7 @@ def prepare(raw, root):
             data = compatible_image(name, src.read(info), resized)
             if m := re.fullmatch(r"Contents/section(\d+)\.xml", name):
                 section = int(m[1])
-                xml = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+                xml = parse_xml(data)
                 check(not xml.getroottree().docinfo.doctype, "editor_template", 422)
                 for p, item in layout_map.targets(xml, section):
                     total += 1

@@ -3,6 +3,8 @@ from copy import deepcopy
 
 import lxml.etree as etree
 
+from .template_xml import parse_xml
+
 
 def _number(value):
     return int(value) if value and value.isascii() and value.isdigit() and len(value) <= 10 else 0
@@ -60,7 +62,7 @@ def link_footer(root, mapped, header):
 def set_link(first, last, header, enabled):
     # Only the first anchor gets the native flag. Its paragraph properties
     # can also be shared by unrelated paragraphs elsewhere in the document.
-    doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
+    doc = parse_xml(header)
     if doc.getroottree().docinfo.doctype:
         return
     styles = doc.find(".//{*}paraProperties")
