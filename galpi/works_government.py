@@ -57,6 +57,18 @@ class Government(auth.Settings):
     allowed: tuple = ()
     member: str = ""
     trust: bytes = b""
+    options: dict | None = None
+    features: tuple = ()
+    application: tuple = ()
+    on_ids: tuple = ()
+
+    @property
+    def sync_allowed(self):
+        return not self.options or "sync" in self.features
+
+    @property
+    def dispatch_allowed(self):
+        return self.sync_allowed and (not self.options or "dispatch" in self.features)
 
     def seal(self, owner, payload):
         return super().seal(owner, dict(payload, binding=self.stamp))
@@ -94,7 +106,7 @@ def profiles(org, origin, organizations):
         result = {}
         identities = {}
         for row in data["profiles"]:
-            for uid, email in row["members"].items():
+            for uid, email in row.get("members", {}).items():
                 if identities.setdefault(email.lower(), (row["org"], uid)) != (row["org"], uid):
                     raise ValueError
             if row["org"] != org:
@@ -103,15 +115,14 @@ def profiles(org, origin, organizations):
             if (not re.fullmatch("[a-z][a-z0-9_-]{0,63}", ref) or ref in result
                     or row["environment"] not in ("alpha", "production")):
                 raise ValueError
-            def local(name):
-                filename = row[name]
+            def local(filename):
                 if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,127}", filename):
                     raise ValueError
                 return _read(path.parent / filename)
 
-            signing = local("private_key_file")
-            secret = local("secret_file").decode().strip()
-            trust = local("ca_file") if "ca_file" in row else b""
+            signing = local(row["private_key_file"])
+            secret = local(row["secret_file"]).decode().strip()
+            trust = local(row["ca_file"]) if "ca_file" in row else b""
             if (not secret or not secret.isprintable() or not isinstance(row["client_id"],str)
                     or not row["client_id"].strip() or not EMAIL.fullmatch(row["service_account"])):
                 raise ValueError
@@ -127,19 +138,27 @@ def profiles(org, origin, organizations):
                     or set(allowed) - {"mail.read", "mail", "contact.read"}):
                 raise ValueError
             members = []
-            for uid, email in row["members"].items():
+            for uid, email in row.get("members", {}).items():
                 if not EMAIL.fullmatch(email) or organizations.get(uid) != org:
                     raise ValueError
                 members.append((uid, email))
-            if not members:
+            from .works_features import validate
+            options, application, on_ids = validate(row, organizations, org, local)
+            if not members and not on_ids:
                 raise ValueError
-            stamp = digest(dump([origin,row, digest(signing), digest(secret.encode()), digest(trust), data["key"]]).encode())
+            if set(dict(on_ids)) & set(dict(members)):
+                raise ValueError
+            binding = [origin,row,digest(signing),digest(secret.encode()),digest(trust),data["key"]]
+            if application:
+                binding.append([digest(part if isinstance(part,bytes) else part.encode()) for part in application])
+            stamp = digest(dump(binding).encode())
             profile = Government(row["client_id"], secret, data["key"], origin + auth.CALLBACK,
                 environment=row["environment"], authorize_url="", bigfile_url="",
                 token_url="https://" + row["auth_host"] + "/oauth2/v2.0/token",
                 mail_url="https://" + row["api_host"] + "/v1.0/users/",
                 org=org, ref=ref, stamp=stamp, service=row["service_account"], signing=signing,
-                pins=pins, members=tuple(members), allowed=tuple(allowed), trust=trust)
+                pins=pins, members=tuple(members), allowed=tuple(allowed), trust=trust,
+                options=options, application=application, on_ids=on_ids)
             profile.cipher()
             result[ref] = profile
         return result
@@ -162,8 +181,11 @@ def inspect_profiles(origin, organizations, mapped):
         approved = [p for org in groups for p in profiles(org, origin, organizations).values()]
         for profile in approved:
             assertion(profile)
+            if profile.application:
+                from .works_features import general
+                assertion(general(profile))
             tls_context(profile.trust)
-        return dict(worksProfiles=len(approved), worksAccounts=len({uid for p in approved for uid, _ in p.members}))
+        return dict(worksProfiles=len(approved), worksAccounts=len({uid for p in approved for uid, _ in p.members+p.on_ids}))
     except Exception:
         raise ValueError("invalid_GALPI_WORKS_GOV_FILE") from None
 
@@ -241,15 +263,30 @@ def resolve(store, uid, host=None, db=None):
     if state["enabled"] and uid in state["users"]:
         p = profiles(org, origin, orgs).get(state["ref"])
         if p and p.stamp == state["stamp"]:
-            email = dict(p.members)[uid]
+            mapping = dict(p.members)
+            if state.get("mapping"):
+                mapping.update(p.unseal(org, state["mapping"])["addresses"])
+            if uid not in mapping:
+                raise auth.Interrupted(INVALID)
+            email = mapping[uid]
+            readers = (p.options or {}).get("readers", {})
+            rights = [f for f in state.get("features", ()) if uid in readers.get(f,[uid])]
+            for feature, dependency in (("body","inbox"), ("download","body"), ("dispatch","sync")):
+                if feature in rights and dependency not in rights:
+                    rights.remove(feature)
             return replace(p, member=email, mail_url=p.mail_url + quote(email, safe="") + "/mail",
-                           allowed=tuple(state["permissions"]), stamp=p.stamp + ":" + str(state["revision"]))
+                           allowed=tuple(state["permissions"]), features=tuple(rights),
+                           stamp=p.stamp + ":" + str(state["revision"]))
     raise auth.Interrupted(INVALID)
 
 
 def exchange(config, expected):
     if not config.member or not auth.scopes(expected) <= set(config.allowed):
         raise auth.Rejected(auth.LOGIN)
+    return issue(config, expected)
+
+
+def issue(config, expected):
     answer = auth.request(config, config.token_url, form=dict(client_id=config.client_id,
         client_secret=config.client_secret, assertion=assertion(config), scope=expected,
         grant_type="urn:ietf:params:oauth:grant-type:jwt-bearer"))

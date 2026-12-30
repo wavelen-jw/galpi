@@ -279,6 +279,8 @@ class Worker:
 
 
 def install(app, routes, user_auth):
+    from . import works_actions
+    works_actions.install(app, routes, user_auth)
     from .collection import managed, dashboard
     from .collection_draft import continue_writing
 

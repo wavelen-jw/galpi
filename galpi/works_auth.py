@@ -139,14 +139,14 @@ def settings(host=None):
         raise Interrupted(LOGIN) from None
 
 
-def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None) -> dict | bytes:
+def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None, payload=None, statuses=(200,)) -> dict | bytes:
     """Never forward Authorization, form secrets or file capabilities through a redirect or proxy."""
     parsed = urlsplit(url)
     path = parsed.path + ("?" + urlencode(params) if params else "")
     headers = {}
     if token:
         headers["Authorization"] = "Bearer " + token
-    if mail is not None:
+    if mail is not None or payload is not None:
         headers["Content-Type"] = "application/json"
     if form:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -160,9 +160,10 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
         )
         try:
             conn.request(
-                "POST" if form or mail is not None else "GET",
+                "POST" if form or mail is not None or payload is not None else "GET",
                 path,
-                json.dumps(mail).encode() if mail is not None else urlencode(form) if form else None,
+                json.dumps(mail if mail is not None else payload).encode()
+                if mail is not None or payload is not None else urlencode(form) if form else None,
                 headers,
             )
             response = conn.getresponse()
@@ -180,9 +181,11 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
                 if 400 <= status < 500 and status != 408:
                     raise WorksError("발송 거절")
                 raise Interrupted(UNAVAILABLE)
-            if status == 204 and not form and not binary:
+            if payload is not None and status in statuses and status != 200:
+                return {"accepted": True}
+            if status == 204 and not form and not binary and payload is None:
                 return {"mails": []}
-            if status != 200:
+            if status not in statuses:
                 if status >= 500 or form:
                     raise Interrupted(UNAVAILABLE)
                 raise WorksError("메일이나 첨부를 불러오지 못했습니다.")
@@ -310,7 +313,8 @@ def status(store, workspace, host, login=""):
             pass
     return dict(
         available=True,
-        **(dict(delegated=True, allowSend="mail" in config.allowed,
+        **(dict(delegated=True, features=list(config.features), sync=config.sync_allowed,
+                dispatch=config.dispatch_allowed, allowSend="mail" in config.allowed,
                 allowContacts="contact.read" in config.allowed) if isinstance(config, gov.Government) else {}),
         connected=connected, canSend=can_send, canReadContacts=contacts,
         generation=row["generation"] if row else "",

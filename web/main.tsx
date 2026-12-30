@@ -51,6 +51,7 @@ import { FileLibrary, fileStatus, AttachmentFormats, sameFiles } from "./FileLib
 import {Coauthor,GuestPage,invitationPanel,type JoinedDocument} from "./Coauthor";
 import {useLiveStandby} from "./LiveEditorFrame";
 import {proposal,lastCollectionTurn,useCollectionCards,type CollectionEntry} from "./CollectionCard";
+import {WorksDesk,useWorksMenu,type WorksDraft} from "./WorksDesk";
 import type {Props as CollectionProps} from "./Collections";
 import type {RecentDocument} from "./sidebar";
 import {request as teamRequest,teamLocation,useInvitationCount} from "./Teams";
@@ -980,6 +981,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(!navigating && !signingIn && searchChoice && !sourceLimit && !webFirst)setSearchChoice(undefined);
   },[navigating,signingIn,searchChoice,sourceLimit,webFirst]);
   const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
+  const worksMenu=useWorksMenu(directChat&&!studio?teams:undefined);
+  const [desk,setDesk]=useState<{draft:WorksDraft;ids:string[];workspace?:string|null}>();
+  const openWorks=worksMenu?(draft:WorksDraft,ids:string[])=>{
+    if(draft.feature&&!worksMenu.features[draft.feature]){E("이 기능의 사용 권한을 다시 확인하세요.");return;}
+    setMobileOpen(false);setDesk({draft,ids,workspace:demo!.workspace});
+  }:undefined;
   const directory=teams?.openPanel?teams:undefined;
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   const tools=useChatTools({
@@ -2206,6 +2213,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       market={canConsult?()=>{if(mobile)setMobileOpen(false);tools.openMarket();}:undefined}
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
       olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
+      works={openWorks?()=>openWorks({feature:""},selected):undefined}
       collections={openCollections}
       weekly={directory?()=>{setMobileOpen(false);showSettings(null);showCollections("weekly");}:undefined}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
@@ -2273,7 +2281,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <Icon name="file" size={16}/>{doc.name} · 원문 보기
                 </button>)}
             </div>}
-            {savedTurns && <Transcript collectionCards={collectionCards} spotlight={distantHit} gap={distantHit&&<div className="search-gap">
+            {savedTurns && <Transcript works={openWorks} collectionCards={collectionCards} spotlight={distantHit} gap={distantHit&&<div className="search-gap">
                 <button className="secondary" disabled={loadingOlder||blocked} onClick={()=>void loadOlder()}>이전 대화 더 보기</button>
                 <button onClick={()=>{setJump(undefined);goToEnd();}}>최신으로 이동</button>
               </div>} noteReview={noteReview} noteClient={!example&&!studio?teams:undefined} turns={savedTurns} files={filesById}
@@ -2663,6 +2671,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>)}
       </div>
     </Modal>}
+    {desk&&teams&&worksMenu&&desk.workspace===demo.workspace&&<WorksDesk client={teams} menu={worksMenu}
+      draft={desk.draft} docs={desk.ids.flatMap(id=>filesById.get(id)??[])} collections={openCollections}
+      insert={text=>{I(old=>old?old+"\n"+text:text);setDesk(undefined);}} close={()=>setDesk(undefined)}/>}
     {collections && directory && <Collections key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
       planActions={{
         library:(space,level)=>{showCollections(false);openHub(space);fromPlan(level??"mine");},

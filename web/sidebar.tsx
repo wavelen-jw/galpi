@@ -93,7 +93,7 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
-  coauthor?:()=>void; collections?:()=>void; weekly?:()=>void;
+  coauthor?:()=>void; works?:()=>void; collections?:()=>void; weekly?:()=>void;
   market?:()=>void;
   more:()=>void; trash?:()=>void;
   invitations:number; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
@@ -522,6 +522,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <Icon name="panel" size={18}/>업무도구</button>}
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="people" size={18}/>함께 쓰기</button>}
+      {p.works&&<button className="side-item" disabled={p.blocked} onClick={p.works}>
+        <Icon name="mail" size={18}/>네이버웍스</button>}
       {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
         <Icon name="report" size={18}/>자료 취합</button>}
       {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}

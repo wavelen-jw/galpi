@@ -38,6 +38,8 @@ def identity(session, message):
 def sent(store, user, query="", ref="", link=None, attachment=""):
     try:
         session = Session(store, user)
+        if not getattr(session.config,"sync_allowed",True):
+            raise Interrupted("기관의 회신 취합 설정을 확인하세요.")
         api = Works(session.get, session.bigfile)
         if not ref:
             return [dict(m, id=selection(session, m["id"])) for m in api.sent(query)]
@@ -190,6 +192,8 @@ def collect(store, session, user, job, lease, spec, api, request, row):
 def reconcile(store, user, job, spec, lease):
     try:
         session = Session(store, user)
+        if not getattr(session.config,"sync_allowed",True):
+            raise Interrupted("기관의 회신 취합 설정을 확인하세요.")
         api = Works(session.get, session.bigfile)
         request = enqueue(store, session, job, lease, spec, api)
         with store.db() as db:

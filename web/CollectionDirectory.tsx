@@ -13,6 +13,16 @@ const directory="/collections/directory",groups="/collections/groups";
 
 export function Directory({client,mailbox,excluded,current,close,apply}:Props){
   const {works}=mailbox;
+  const [term,setTerm]=useState("");
+  async function lookup(feature:string){
+    lock(true);fail("");
+    try{
+      const {rows}=await request(client,"/works","POST",{feature,consent:true,data:{query:term}});
+      display(rows.map((r:{name:string;unit:string;email:string})=>({name:r.unit||r.name,person:r.name,email:r.email})),"기관 구성원",false);
+      if(!rows.length)fail("일치하는 구성원이 없습니다.");
+    }catch{fail("기관 구성원 검색 권한과 연결을 확인해 주세요.");}
+    finally{lock(false);}
+  }
   const generation=works?.generation;
   const [tags,setTags]=useState<Tag[]>([]);
   const [saved,setSaved]=useState<Group[]>([]);
@@ -97,6 +107,11 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
           <button className="collection-more" disabled={busy} aria-label={g.title+" 삭제"} onClick={()=>void save(g)}>삭제</button>
         </div>)}
       </>}
+      {works?.features?.some(k=>["directory","organization"].includes(k))&&<div className="roster-actions">
+        <input placeholder="네이버웍스 조직·구성원" value={term} onChange={e=>setTerm(e.target.value)}/>
+        {works.features.includes("directory")&&<button className="secondary" disabled={busy||!term.trim()} onClick={()=>void lookup("directory")}>기관 구성원 검색</button>}
+        {works.features.includes("organization")&&<button className="secondary" disabled={busy||!term.trim()} onClick={()=>void lookup("organization")}>조직 검색</button>}
+      </div>}
       {works?.available&&works.allowContacts!==false&&<>
         <b>네이버웍스 주소록</b>
         {works.canReadContacts?<div className="roster-actions">

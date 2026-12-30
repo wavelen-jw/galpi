@@ -174,6 +174,16 @@ def prepare_tools(*, store, owner, row, params, evidence, model, config, limit, 
         writing=option, working=not web and (doc or {}).get("mode") == "working",
         attachment=config.get("attachment", ATTACHMENT) if not web and evidence.current_files else None,
         choices=choices, gateway=gateway, native_web=native)
+    if not web and not getattr(store, "connector_records", None) and (offers := getattr(store, "works_offers", ())):
+        from datetime import datetime
+        from .works_features import LABELS, KST
+        tools_for_turn.append(schema("prepare_works",
+            f"한국 기준 오늘 {datetime.now(KST).date()}. 네이버웍스 실제 업무 요청을 본인 확인 화면으로 넘긴다. "
+            "조회나 실행은 되지 않으므로 결과를 지어내지 말 것. 미제출 재안내는 제공될 때만 remind를 사용. "
+            "target은 명시된 받는 주소나 검색어, day는 YYYY-MM-DD, start/end는 YYYY-MM-DDTHH:MM. "
+            "제목 title, 내용 body. 미상은 빈 문자열. " + ", ".join(k+"="+LABELS[k] for k in offers),
+            {"feature":{"type":"string","enum":offers},
+             **{k:{"type":"string"} for k in ("title","body","day","start","end","target")}}))
     if not web and (lookup := getattr(store, "public_lookup", None)):
         tools_for_turn.extend(lookup.tools)
     return TurnTools(tools_for_turn, writing=writing, choices=choices, light=light, custom_sources=custom,
