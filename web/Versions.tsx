@@ -180,7 +180,7 @@ export function VersionHints({docs,hints,dismiss,change,disabled}:{
   })}</>;
 }
 
-function name(d:Doc,history:Doc[]){
+function name(d:Doc){
   return "v"+d.version+" · "+d.name+(d.final?" (확정본)":"");
 }
 
@@ -202,7 +202,7 @@ export function Comparison({history,read}:{history:Doc[]; read:VersionActions["r
   function choose(label:string,value:string,other:string,update:(id:string)=>void){
     return <label>{label}
       <select value={value} onChange={e=>update(e.target.value)}>
-        {history.map(d=><option value={d.id} key={d.id} disabled={d.id===other}>{name(d,history)}</option>)}
+        {history.map(d=><option value={d.id} key={d.id} disabled={d.id===other}>{name(d)}</option>)}
       </select>
     </label>;
   }
