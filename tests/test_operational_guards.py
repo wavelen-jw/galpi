@@ -88,3 +88,22 @@ def test_candidate_check_uses_system_shell_without_startup_files(tmp_path, monke
     assert command[0] == command[2] == galpi_release.system_tool("bash")
     assert Path(command[0]).is_absolute()
     assert not {"ENV", "BASH_ENV"}.intersection(options["env"])
+
+
+def test_qa_tools_ignore_relative_search_and_pin_system_utilities(tmp_path, monkeypatch):
+    from scripts.qa_tools import qa_tool
+
+    monkeypatch.chdir(tmp_path)
+    for name in ("node", "openssl", "bash", "sha256sum"):
+        tool = tmp_path / name
+        tool.touch(mode=0o700)
+    monkeypatch.setenv("PATH", os.pathsep.join(["", ".", "relative"]))
+    with pytest.raises(FileNotFoundError):
+        qa_tool("node")
+    with pytest.raises(ValueError):
+        qa_tool("../node")
+    monkeypatch.setenv("PATH", os.pathsep.join([".", str(tmp_path)]))
+    assert qa_tool("node") == str(tmp_path / "node")
+    for name in ("openssl", "bash", "sha256sum"):
+        system = Path(qa_tool(name))
+        assert system.is_absolute() and system.parent != tmp_path

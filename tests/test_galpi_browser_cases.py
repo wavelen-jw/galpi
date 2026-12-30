@@ -6,7 +6,7 @@ from scripts import galpi_browser_cases as cases
 
 
 class BrowserCasesTest(TestCase):
-    @mock.patch.dict(os.environ, {"CHECK_OTHER": "1", "GALPI_QA_SUPERVISED": "1"})
+    @mock.patch.dict(os.environ, {"CHECK_OTHER": "1", "BASH_ENV": "ignored", "ENV": "ignored", "GALPI_QA_SUPERVISED": "1"})
     @mock.patch.object(cases.subprocess, "run")
     def test_each_case_isolated(self, invoke):
         invoke.side_effect = [
@@ -22,6 +22,8 @@ class BrowserCasesTest(TestCase):
             self.assertEqual(call.kwargs["cwd"], cases.ROOT)
             env = call.kwargs["env"]
             self.assertNotIn("GALPI_QA_SUPERVISED", env)
+            self.assertFalse({"BASH_ENV", "ENV"}.intersection(env))
+            self.assertTrue(os.path.isabs(call.args[0][0]))
             self.assertEqual([k for k in env if k.startswith("CHECK_")], [flag] if flag else [])
 
     @mock.patch.object(cases.subprocess, "run")

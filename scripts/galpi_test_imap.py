@@ -15,6 +15,11 @@ import subprocess
 import tempfile
 import threading
 
+if __package__:
+    from .qa_tools import qa_tool
+else:
+    from qa_tools import qa_tool
+
 
 _ENV = "GALPI_COLLECTION_IMAP_FILE"
 _FOLDERS = {b'"INBOX"': "inbox", b'"&vPSwuA- &07jJwNVo- &- &x5C4zA-"': "sent"}
@@ -129,7 +134,7 @@ class IMAPLab:
             self.path = root / "accounts.json"
             key, cert = root / "key.pem", root / "lab.pem"
             subprocess.run([
-                "openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
+                qa_tool("openssl"), "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
                 "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
                 "-keyout", str(key), "-out", str(cert),
             ], check=True, capture_output=True)

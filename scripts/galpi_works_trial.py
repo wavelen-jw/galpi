@@ -27,6 +27,7 @@ import uvicorn
 
 from scripts import galpi_works_setup as setup
 from scripts.stage_onedit import read_workspace_archive, unpack_local_tree
+from scripts.qa_tools import qa_tool
 
 HOST, EDITOR = setup.HOST, setup.EDITOR
 PORT = urlsplit(HOST).port
@@ -67,7 +68,7 @@ def tls(tmp):
     cert, key = tmp / "trial.crt", tmp / "trial.key"
     subprocess.run(
         [
-            "openssl",
+            qa_tool("openssl"),
             "req",
             "-newkey",
             "rsa:2048",
@@ -115,7 +116,7 @@ def onedit(tmp, archive):
     unpack_local_tree(payload, work)
     del payload
     child = subprocess.Popen(
-        ["node", "start-workspace.mjs", "--new"],
+        [qa_tool("node"), "start-workspace.mjs", "--new"],
         cwd=work,
         env={"PATH": os.environ["PATH"], "ONEDIT_HIDE_OWNER_URL": "1", "ONEDIT_WORKERS": "1"},
         stdout=subprocess.DEVNULL,

@@ -10,6 +10,11 @@ from zipfile import ZipFile
 from PIL import Image
 from playwright.sync_api import expect
 
+if __package__:
+    from .qa_tools import qa_tool
+else:
+    from qa_tools import qa_tool
+
 
 def check_limits(kit):
     """Run the two public open paths on the same pinned binary, with no user data."""
@@ -38,7 +43,7 @@ def check_limits(kit):
         fixture("edge", (12289, 48))
         fixture("pixels", (5020, 1000))
         fixture("total", (4500, 1000), count=2)
-        subprocess.run(["node", "--input-type=module", "-e", """
+        subprocess.run([qa_tool("node"), "--input-type=module", "-e", """
             import {initSync, HwpDocument as H} from './rhwp.js';
             import assert from 'node:assert/strict';
             import {readFileSync} from 'node:fs';

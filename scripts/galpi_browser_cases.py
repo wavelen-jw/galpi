@@ -12,6 +12,11 @@ import subprocess
 import sys
 import time
 
+if __package__:
+    from .qa_tools import qa_tool
+else:
+    from qa_tools import qa_tool
+
 ROOT = Path(__file__).resolve().parents[1]
 # The smoke module has successful early returns. Check for the intended branch's
 # completion marker as well as its exit status, never just a generic PASS line.
@@ -47,13 +52,13 @@ def run(cases):
             result.update(status="skipped", reason="previous case did not pass")
             continue
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("CHECK_") and k != "GALPI_QA_SUPERVISED"}
+               if not k.startswith("CHECK_") and k not in {"GALPI_QA_SUPERVISED", "BASH_ENV", "ENV"}}
         if flag:
             env[flag] = "1"
         print(f"Running {name}", file=sys.stderr, flush=True)
         start = time.monotonic()
         check = subprocess.run(
-            ["bash", "scripts/isolated_postgres.sh", ".venv/bin/python", "-u",
+            [qa_tool("bash"), "scripts/isolated_postgres.sh", ".venv/bin/python", "-u",
              "-m", "scripts.galpi_browser_smoke"],
             cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
         )

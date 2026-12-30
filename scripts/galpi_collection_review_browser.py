@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
@@ -18,6 +17,7 @@ from galpi_collection_browser import _document, _editor, _expand_links, _rendere
 from galpi_collection_mail_browser import MANAGER, TITLE, _expand_book, _page, _ready_results, _start_from_mail, _worker
 from galpi_panel_browser import btn
 from galpi_works_browser import A, B, C, AGENCIES, REQUEST, _member
+from scripts.qa_tools import qa_tool
 
 HEADER = "2027년 1월 교육 실적"
 LABEL = "교육 실적 (필수)"
@@ -60,8 +60,7 @@ def _native(assets, code, data, files=()):
     with TemporaryDirectory(prefix="galpi-review-") as temp:
         root = Path(temp)
         weekly._engine(assets, root)
-        node = shutil.which("node")
-        assert node
+        node = qa_tool("node")
         result = subprocess.run(
             [node, "--input-type=module", "-e", code],
             cwd=root,
