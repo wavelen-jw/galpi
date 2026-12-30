@@ -403,6 +403,8 @@ def install(app):
     work_hub.install(routes,store,authenticated)
     from . import work_memo
     work_memo.install(routes,store,authenticated)
+    from . import card_preview
+    card_preview.install(app, routes, authenticated)
 
     @routes.get("/turns/{tid}/origin")
     def origin(tid: str, o: Annotated[str, authenticated]):

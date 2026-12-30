@@ -506,8 +506,11 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
   const matches=(name:string)=>!term||name.normalize().toLowerCase().includes(term);
   const rows=folders.filter(t=>(t.role==="owner")===(side==="mine")&&matches(t.title+" "+t.creator));
   const linkRows=linked.items.filter(t=>matches(t.doc.name+" "+(t.inviter??"")));
+  function opensEditor(t:Team){
+    return (!publish||sent)&&t.kind==="file"&&!!t.doc&&!!client.openPanel&&canEdit(t.role)&&/\.hwpx$/i.test(t.title);
+  }
   function openRow(t:Team){
-    if((publish&&!sent)||t.kind!=="file"||!t.doc||!client.openPanel||!canEdit(t.role)||!t.title.toLowerCase().endsWith(".hwpx"))return choose(t);
+    if(!opensEditor(t))return choose(t);
     const clickedAt=performance.now();
     void run(async()=>{
       const current:Library=await request(client,"/"+t.id+"?focus="+t.doc);
@@ -522,6 +525,7 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
       <button className="team-card team-bar team-open team-list-row" onClick={e=>{lastRow.current=e.currentTarget;openRow(t);}}>
         <Icon name={t.kind==="file"?"file":"folder"}/><span><b>{t.title}</b>
         <small>{t.role==="owner"?(t.location?"내 업무공간 · "+t.location:"내가 관리함"):t.creator+" · "+roleName[t.role]}</small></span>
+        {opensEditor(t)&&<strong className="inbox-open-label">공동편집</strong>}
       </button>
       {(!publish||sent)&&<>
         {t.role!=="owner"&&t.kind!=="file"&&<button className="team-link" onClick={()=>void run(async()=>{

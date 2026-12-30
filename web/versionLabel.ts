@@ -1,6 +1,12 @@
 const koreanClock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
 export const localTime=(ms:number)=>koreanClock.format(ms)+" (한국시간)";
 
+const fileClock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"2-digit",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+export function fileTime(ms:number){
+  const parts=Object.fromEntries(fileClock.formatToParts(ms).map(({type,value})=>[type,value]));
+  return `${parts.year}.${parts.month}.${parts.day} ${parts.hour}:${parts.minute}`;
+}
+
 const memoClock=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric",hour:"numeric",minute:"2-digit",hour12:true});
 export function memoTime(value?:string|null){
   if(!value)return "";

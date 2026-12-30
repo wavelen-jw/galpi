@@ -26,11 +26,21 @@
 
 Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 자료 취합의 [한 쪽 종합보고서](HWPX-COLLECTION.md#서버의-조판-환경)에는 서버에서 실행 가능한 Chrome 또는 Chromium, 한국어 글꼴과 Playwright가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
 
+문서함의 개인 저장 미리보기는 온편집 2.2.6 이상에서 `export-thumbnail-v1` 지원 여부를 확인한 뒤 사용합니다. 개발 키트는 `python scripts/stage_onedit.py --dev-2206 "$KIT"`로 검증하고 `GALPI_ONEDIT_DEV_KIT=2.2.6`으로 웹을 빌드합니다. 실행 서버에도 같은 판본이 필요합니다.
+
+브라우저에서 저장한 첫 쪽 상단 이미지는 판본 저장 직후 전송합니다. 서버는 회원 소유권과 파일 해시를 확인한 뒤 판본별 WebP(최대 64KiB)를 PostgreSQL에 저장합니다. 문서함은 저장된 이미지만 읽습니다. 휴지통으로 옮기면 조회할 수 없고 판본이 영구 삭제되면 이미지도 삭제됩니다. DB 백업에도 문서 미리보기가 포함되므로 원본과 동일하게 보호하세요.
+
+회원용 웹 서버가 한국 시각 00:00~02:45, 03:30~06:00에 미리보기가 없는 개인 HWPX와 PDF를 처리합니다. 신규 업로드와 기존 자료, 브라우저 이미지 전송이 빠진 저장본을 모두 포함합니다. 등록 후 1분이 지난 최신 판본부터 처리하며 일일 건수 제한은 없습니다. 신규 작업은 시간대가 끝나면 멈추며 처리 중인 작업은 마칩니다. 원본 24MiB 초과 등 지원 범위 밖의 파일에는 기본 아이콘을 유지합니다. HWPX에는 온편집 엔진과 시스템 Python의 PyGObject·librsvg가, PDF에는 pdftoppm이 필요합니다.
+
+`GALPI_PREVIEW_WORKERS`는 모든 웹 인스턴스에 동일하게 지정합니다. 기본 3건, 최대 4건 동시 처리이며 0이면 배치만 중단합니다. 렌더링 오류는 10분 이상 간격으로 총 3회까지 시도합니다. 서버가 중단된 작업은 3분 뒤부터 야간에 다시 처리할 수 있습니다. `galpi_card_previews`의 `origin`과 `attempts`로 상태와 실패 횟수를 확인합니다. 실패 원인을 해소한 후 해당 판본의 이미지가 없고 처리 중이 아닌 행만 시도 횟수와 대기 시각을 0으로 초기화하면 다시 처리합니다.
+
+기존 회원 DB는 백업 후 아래 전환 절차에서 `scripts/galpi_card_previews_upgrade.sql`을 적용합니다. 웹 실행 계정이 별도라면 `galpi_card_previews`의 SELECT·INSERT·UPDATE와 `galpi_card_previews_rowid_seq`의 USAGE 권한이 필요합니다.
+
 취합 작업의 Node.js 및 Chrome 자동 탐색은 PATH에 등록된 절대 경로만 사용합니다. 관리자가 보호하는 설치 디렉터리만 PATH에 두세요. `CHROME_BIN`을 직접 지정할 때는 실행 파일의 절대 경로를 사용합니다. `prlimit`은 시스템 기본 경로에서만 찾습니다.
 
 ```bash
 # Ubuntu에서 필요한 경우
-sudo apt-get install python3.12-venv poppler-utils util-linux postgresql-client
+sudo apt-get install python3.12-venv poppler-utils python3-gi gir1.2-rsvg-2.0 util-linux postgresql-client
 
 git clone https://github.com/wavelen-jw/galpi.git
 cd galpi
@@ -123,6 +133,7 @@ REVOKE INSERT, UPDATE, DELETE ON galpi_work01._galpi_primary, galpi_guest01._gal
     -f scripts/galpi_skill_vectors_upgrade.sql \
     -f scripts/galpi_plugins_upgrade.sql \
     -f scripts/galpi_connectors_upgrade.sql \
+    -f scripts/galpi_card_previews_upgrade.sql \
     -f scripts/galpi_market_upgrade.sql
 )
 ```

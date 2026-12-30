@@ -10,14 +10,15 @@ export type ExportRef = Pick<Export, "exportId" | "binding" | "sha256" | "export
 
 export async function exportBoundDocument(
   client:OneditHostClient, previous:Binding, purpose:"snapshot"|"download",
-  sync:()=>Promise<State>, release:(x:ExportRef)=>Promise<void>,
+  sync:()=>Promise<State>, release:(x:ExportRef)=>Promise<void>, preview=false,
 ):Promise<Export> {
   const prepare = async (from:Binding) => {
     const state=await exportState(from,sync);
     if(state.composition)throw Error("COMPOSITION_IN_PROGRESS");
     return state.binding;
   };
-  const request = (binding:Binding) => client.request("exportDocument", {format:"hwpx"}, {binding});
+  const request = (binding:Binding) => client.request("exportDocument", {format:"hwpx",
+    ...(preview ? {thumbnail:"first-page-top" as const} : {})}, {binding});
   let binding=await prepare(previous);
   let result:Export;
   try {
@@ -125,4 +126,16 @@ export async function acknowledgeEdition(
   )
     throw Error("STALE_DOCUMENT");
   return {after,saved};
+}
+
+// Optional after the receipt. Neither a failed upload nor a stale export may affect saving.
+export function cacheSavedPreview(auth:HostAccess, file:Export, saved:Saved) {
+  const image=(file as Export & {thumbnail?:{mime:string;width:number;height:number;base64:string}}).thumbnail;
+  if(saved.sha256!==file.sha256||image?.mime!=="image/png"||image.width!==480||
+      !(image.height>0&&image.height<=240)||!image.base64||image.base64.length>349528)return;
+  void fetch(auth.apiRoot+"/account/library/saved-preview",{
+    method:"POST",cache:"no-store",redirect:"error",keepalive:image.base64.length<60000,
+    headers:{...auth.headers,"Content-Type":"application/json"},
+    body:JSON.stringify({id:saved.hostVersion,sha256:saved.sha256,image:image.base64}),
+  }).catch(()=>{ /* The card can still use the server renderer. */ });
 }

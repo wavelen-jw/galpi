@@ -1,0 +1,11 @@
+import {setPriority} from "node:os";
+import {readFileSync,writeFileSync} from "node:fs";
+import {HwpDocument,initSync} from "./engine.mjs";
+setPriority(0,10);
+initSync({module:readFileSync("engine.wasm")});
+const document = HwpDocument.openExternalDocument(readFileSync("input.hwpx"),"hwpx");
+const svg = Buffer.from(document.renderPageSvg(0));
+if (svg.length > 12*1024*1024) throw Error("size");
+writeFileSync("page.svg",svg);
+writeFileSync("result.json","{}");
+document.free();

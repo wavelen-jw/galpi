@@ -1,6 +1,7 @@
+import {CardPreview} from "./CardPreview";
 import {createPortal} from "react-dom";
 import {fileScopeIssue} from "./composerDraft";
-import {localTime} from "./versionLabel";
+import {fileTime,localTime} from "./versionLabel";
 import {WorkspaceNote,type NoteTask} from "./WorkspaceNote";
 import "./workHub.css";
 import "./documentBox.css";
@@ -339,7 +340,7 @@ export function FileLibrary(p: Props) {
     </label>;
   }
   const [drafts,setDrafts]=useState<WorkspaceDraft[]>([]);
-  const recovery=!!p.resumeDraft&&!team&&!p.picking;
+  const recovery=!!p.resumeDraft&&!p.picking;
   const [draftStatus,setDraftStatus]=useState<"loading"|"ready"|"failed">("loading");
   const [draftRetry,retryDrafts]=useState(0);
   const needle=(draftBox?draftQuery:term).trim().normalize("NFC").toLowerCase();
@@ -369,9 +370,9 @@ export function FileLibrary(p: Props) {
       checked={marked.has(d.version)} disabled={blocked||(!marked.has(d.version)&&marked.size>=100)}
       onChange={e=>{const next=new Set(marked);if(e.target.checked)next.add(d.version!);else next.delete(d.version!);markDrafts(next);}}/>}
     <button className="doc-line" disabled={blocked} onClick={()=>p.resumeDraft?.(d)}>
-      <Icon name="editor"/><span title={d.originalName??d.name}><span className="draft-title">{d.originalName??d.name}</span><small>임시본 · {d.originalName?"개인 복구 · ":""}{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {localTime(d.touched)} · {workspaceTitle(spaces,d.workspace)}</small></span>
+      <Icon name="editor"/><span title={d.originalName??d.name}><span className="draft-title">{d.originalName??d.name}</span><small>임시본 · {d.originalName?"개인 복구 · ":""}{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {fileTime(d.touched)} · {workspaceTitle(spaces,d.workspace)}</small></span>
     </button>
-    {draftBox&&d.version&&<button className="icon-btn" title="임시본 삭제" aria-label={(d.originalName??d.name)+" "+localTime(d.touched)+" 임시본 삭제"}
+    {draftBox&&d.version&&<button className="icon-btn" title="임시본 삭제" aria-label={(d.originalName??d.name)+" "+fileTime(d.touched)+" 임시본 삭제"}
       disabled={blocked||draftStatus!=="ready"} onClick={()=>confirmDiscard([d])}><Icon name="trash" size={16}/></button>}
     {d.originalName&&<RecoveryDetails slot={d.slot}/>}
   </div>;
@@ -733,7 +734,7 @@ export function FileLibrary(p: Props) {
         {discarding.length>0&&<Modal title="임시본 삭제" close={()=>{if(!blocked)confirmDiscard([])}}>
           <div className="panel-body">
             <p>임시본 {discarding.length}개를 영구 삭제합니다. 저장한 버전과 대화는 유지됩니다. 열려 있는 문서는 먼저 저장하세요.</p>
-            <ul>{discarding.map(d=><li key={d.slot}>{d.originalName??d.name} · {localTime(d.touched)}</li>)}</ul>
+            <ul>{discarding.map(d=><li key={d.slot}>{d.originalName??d.name} · {fileTime(d.touched)}</li>)}</ul>
           </div>
           <div className="draft-tools">
             <button className="secondary" disabled={blocked} onClick={()=>confirmDiscard([])}>취소</button>
@@ -1067,7 +1068,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, history, children}:
           {!!d.archived&&<span className="hub-state">보관</span>}
           {!d.final&&d.id===d.newest&&((!d.archived&&(d.saved||/\.hwpx?$/i.test(d.name)))||!!d.reviewing)&&<span className="hub-state">{d.reviewing?"검토 중":"작성 중"}</span>}
           {d.final && <span className="version-final">확정본</span>}
-          {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && localTime(d.created*1000)}</small>}
+          {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && fileTime(d.created*1000)}</small>}
           <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {subtitle}</small>
           {detail&&<details className="file-warning"><summary>⚠ 원본 확인 필요</summary><small>{detail}</small></details>}
           {p.paged&&<small>{summary}</small>}
@@ -1107,7 +1108,7 @@ function RecentEdits({files,settings:p}:{files:RecentDocument[];settings:Props})
     <summary>최근 편집 · {items.length}{last.more?"+":""}개</summary>
     {items.map(d=><div className="hub-line" key={d.key}>
       <button className="recent-open" disabled={p.blocked} onClick={()=>p.visitFile(d)}>
-        <FileIcon name={d.name}/><span>{d.name}<small>{d.team?"공동편집":"내 문서"} · {localTime(d.touched)}</small></span>
+        <FileIcon name={d.name}/><span>{d.name}<small>{d.team?"공동편집":"내 문서"} · {fileTime(d.touched)}</small></span>
       </button>
       <button className="icon-btn" disabled={p.blocked} aria-pressed={d.pinned} aria-label={d.name+(d.pinned?" 고정 해제":" 고정")}
         onClick={()=>p.pinRecent(d,!d.pinned)}><Icon name="pin"/></button>
@@ -1134,11 +1135,11 @@ function DocumentCard(props:DetailProps & {hit?:LibraryHit;error:string;inspecti
   return <article className="document-tile" data-final={!!d.final} draggable={props.canMove}
     onDragStart={ev=>props.dragStart(ev,d)} onDragEnd={props.dragEnd}>
     <button className="tile-face" onClick={props.open} aria-haspopup="dialog" aria-label={d.name+" v"+d.version+" 상세 정보 및 관리"}>
-      <span className="doc-preview" aria-hidden="true"><i><b/><b/><b/><b/></i><em>{ext}</em>{state&&<strong>{state}</strong>}</span>
+      <span className="doc-preview" aria-hidden="true"><CardPreview key={d.id} id={/\.(hwpx|pdf)$/i.test(d.name)?d.id:""} read={p.read}/><em>{ext}</em>{state&&<strong>{state}</strong>}</span>
       <span className="tile-data">
         <strong title={d.name}>{d.name}</strong>
         <span><span title={location}><Icon name="folder" size={14}/>{location}</span>
-          <small title={d.created?localTime(d.created*1000):undefined}>{older?"이전 ":""}v{d.version}{modified&&" · "+modified}</small></span>
+          <small title={d.created?fileTime(d.created*1000):undefined}>{older?"이전 ":""}v{d.version}{modified&&" · "+modified}</small></span>
         {hit&&<small className="library-hit">{hit.kind==="name"?"파일명 일치":"본문 일치"}{hit.match&&<> · {hit.before}<mark>{hit.match}</mark>{hit.after}</>}</small>}
         {warning&&<small className="tile-warning" title={warning}>⚠ 원본 확인 필요</small>}
       </span>
@@ -1170,13 +1171,14 @@ function Inspector(props:DetailProps & {recent?:RecentDocument;error:string;clos
     <div className="panel-body">
       <h3>{d.name}</h3>
       {p.operationError&&<p role="alert">{p.operationError}</p>}
-      <p>{workspaceTitle(p.spaces,fileWorkspace(d))} · v{d.version} {d.final?"· 확정본":d.newest&&d.newest!==d.id?"· 이전 버전":""} {d.created? " · "+localTime(d.created*1000):""}</p>
+      <p>{workspaceTitle(p.spaces,fileWorkspace(d))} · v{d.version} {d.final?"· 확정본":d.newest&&d.newest!==d.id?"· 이전 버전":""} {d.created? " · "+fileTime(d.created*1000):""}</p>
       <div className="drawer-tabs">{["개요 · AI 설정","버전 관리","관리 · 공유"].map(name=>
         <button key={name} aria-pressed={tab===name} onClick={()=>select(name)}>{name}</button>)}</div>
       {tab==="버전 관리"&&<>
         {error?<p role="alert">{error}</p>:!ready?<p role="status">버전 불러오는 중…</p>:multiple&&<>
           <div className="edition-list">{history.map(h=><button key={h.id} aria-pressed={d.id===h.id} onClick={()=>choose(h.id)}>
-            <b>v{h.version}</b><span>{h.name}</span> {h.newest===h.id?"최신본":"이전 버전"} {h.final&&"· 확정본"} <small>{h.created&&localTime(h.created*1000)}</small>
+            <b>v{h.version}</b><span>{h.name}</span>
+            <small>{h.newest===h.id?"최신본":"이전 버전"}{h.final&&" · 확정본"}{h.created&&" · "+fileTime(h.created*1000)}</small>
           </button>)}</div>
           {doc.historyToken&&<button className="secondary" aria-expanded={compare} onClick={()=>toggle(!compare)}>{compare?"비교 닫기":"변경 내용 비교"}</button>}
           {compare&&<Comparison history={history} read={props.versions.read}/>}

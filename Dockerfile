@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 GALPI_HOME=/data/galpi
 WORKDIR /app
 RUN apt-get update \
  && apt-get upgrade -y --no-install-recommends \
- && apt-get install -y --no-install-recommends poppler-utils util-linux libstdc++6 chromium chromium-sandbox fonts-noto-cjk \
+ && apt-get install -y --no-install-recommends poppler-utils python3-gi gir1.2-rsvg-2.0 util-linux libstdc++6 chromium chromium-sandbox fonts-noto-cjk \
  && rm -rf /var/lib/apt/lists/*
 # Only the executable is needed for weekly HWPX assembly.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node

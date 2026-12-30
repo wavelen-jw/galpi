@@ -94,7 +94,7 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
   const choosing=entering && (mode==="password"||mode==="email");
   const title=choosing?"로그인":step==="signup"?"회원가입":step==="trial"?"시험 계정 로그인":
     step==="legacy"?"기존 계정 확인":recovering?"비밀번호 재발급":step==="otp"?"이메일 인증":
-    step==="login"?"이미 가입한 이메일입니다":"회원가입";
+    step==="login"?(mode==="signup"?"이미 가입한 이메일입니다":busy?"로그인 중…":"로그인"):"회원가입";
   const action=step==="password"||step==="trial"?"로그인":step==="id"||step==="signup"?"가입하고 비밀번호 받기":
     step==="email"?"인증번호 받기":recovering?"새 비밀번호 발급받기":
     step==="otp"&&mode==="signup"?"이메일 인증하기":"로그인";

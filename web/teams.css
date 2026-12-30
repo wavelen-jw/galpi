@@ -133,3 +133,4 @@ b.team-section {display:block;}
   .shared-pane .editor-info[aria-expanded=false] :is(.live-version,.live-peers) {display:none}
   .shared-pane .editor-info[aria-expanded=false] .live-short {display:inline}
 }
+.inbox-row .inbox-open-label {color:var(--brand);font-size:13px;font-weight:600;white-space:nowrap}

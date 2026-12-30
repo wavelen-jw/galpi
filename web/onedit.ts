@@ -1,4 +1,4 @@
-import {acknowledgeEdition, exportBoundDocument, submitEdition, type ExportRef, type Saved} from "./editorSave";
+import {cacheSavedPreview, acknowledgeEdition, exportBoundDocument, submitEdition, type ExportRef, type Saved} from "./editorSave";
 export type {Saved} from "./editorSave";
 import {
   applyApproved, creationProblem, creationReview, previewEdit, requireApplicable, requireCommitted,
@@ -1513,11 +1513,11 @@ export class Editor {
         : "다시 실행했습니다."
       : "변경 사항이 없습니다.";
   }
-  async export(purpose: "snapshot" | "download" = "snapshot"): Promise<Export> {
+  async export(purpose: "snapshot" | "download" = "snapshot", preview=false): Promise<Export> {
     const previous=this.state?.binding;
     if (!previous) throw Error("STALE_DOCUMENT");
     if (this.unusedExport) await this.releaseExport(this.unusedExport);
-    return exportBoundDocument(this.client, previous, purpose, () => this.sync(), x => this.releaseExport(x));
+    return exportBoundDocument(this.client, previous, purpose, () => this.sync(), x => this.releaseExport(x), preview);
   }
   async releaseExport({ exportId, binding: old, sha256, exportRevision }: ExportRef, delivered=false) {
     // Preserve the ticket only, never the file bytes. Retry BUSY on the next export.
@@ -1575,7 +1575,7 @@ export class Editor {
   }
   private async saveEdition(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     if (this.pendingSave) return this.checkSave(this.pendingSave);
-    const x = await this.export();
+    const x = await this.export("snapshot", !!this.caps?.notes.includes("export-thumbnail-v1"));
     const { exportId, binding, sha256, exportRevision, byteLength } = x;
     if (byteLength > 30 * 1024 * 1024) {
       await this.releaseExport(x);
@@ -1596,6 +1596,7 @@ export class Editor {
       await this.releaseExport(x);
       throw Error(detail);
     }
+    cacheSavedPreview(this.auth,x,result.saved);
     return this.ack(meta, result.saved);
   }
   private async checkSave(ref: ExportRef) {

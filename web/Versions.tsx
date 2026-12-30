@@ -1,6 +1,6 @@
 import {RevisionText} from "./RevisionText";
 import {Modal} from "./ui";
-import {localTime,versionLabel} from "./versionLabel";
+import {fileTime,versionLabel} from "./versionLabel";
 import { useEffect, useRef, useState } from "react";
 import {useLibraryPages} from "./libraryPages";
 import type {Doc} from "./chatTypes";
@@ -114,7 +114,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
   const candidates=page.docs.filter(d=>d.newest!==doc.newest && d.workspace===doc.workspace);
   return <>
     <small className="version-metadata">v{row.version} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}
-      {row.created&&" · "+localTime(row.created*1000)}{row.reviewed&&" · 검토 완료 "+localTime(Number(row.reviewed)*1000)}</small>
+      {row.created&&" · "+fileTime(row.created*1000)}{row.reviewed&&" · 검토 완료 "+fileTime(Number(row.reviewed)*1000)}</small>
     {row.liveRoom&&<small className="version-live-note">{" "}공동편집 중에는 새 버전 업로드와 복원이 제한됩니다.</small>}
     <div className="data-actions version-tools">
       {!older && <>
@@ -149,7 +149,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
         {candidates.map(d=><label key={d.id}>
           <input type="checkbox" checked={selected.some(item=>item.id===d.id)}
             onChange={e=>setSelected(e.target.checked?[...selected,d]:selected.filter(item=>item.id!==d.id))}/>
-          <span>{d.name} <small>{d.created && localTime(d.created*1000)}</small></span>
+          <span>{d.name} <small>{d.created && fileTime(d.created*1000)}</small></span>
         </label>)}
         {(page.more||page.failed) && <button ref={page.marker} onClick={page.next}>{page.failed?"다시 시도":"문서 더 보기"}</button>}
       </div>
@@ -315,7 +315,7 @@ export function EditorHistory({source,read,locked,changed}:{
     {rows.map((row,i)=><section key={row.id}>
       <b>v{row.version}{i===0?" · 최신본":""}{row.final?" · 확정본":""}{row.id===source?" · 열려 있음":""}</b>
       <div>{row.name}</div>
-      <small>{row.created&&localTime(row.created*1000)} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}{row.reviewed&&" · 검토 완료 "+localTime(Number(row.reviewed)*1000)}</small>
+      <small>{row.created&&fileTime(row.created*1000)} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}{row.reviewed&&" · 검토 완료 "+fileTime(Number(row.reviewed)*1000)}</small>
       <div className="data-actions">
         <button disabled={!!saving||locked} onClick={()=>void change(row,row.final?"unconfirm":"confirm")}>{row.final?"확정 해제":"확정본 지정"}</button>
         {i>0&&<button disabled={!!saving||locked} onClick={()=>setRestore(row)}>이 버전으로 복원</button>}
