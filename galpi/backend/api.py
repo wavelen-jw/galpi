@@ -1,7 +1,7 @@
 from . import runs
 from .first_send import Opening
 from .postgres import StorageUnavailable
-from .chat_timing import ChatTiming
+from .chat_timing import ChatTiming, active_timing
 from .compaction import context_settings
 from .download import attachment_response
 from .embeddings import EmbeddingError
@@ -55,6 +55,24 @@ def create_app(root=None, provider=None, *, direct_chat=False):
     provider = provider or Luna()
     store.bind_destination(provider.key.rsplit("/", 1)[0])
     active = {}
+
+    def stop_active(rid):
+        entry = active.get(rid)
+        if not entry:
+            return
+        job = entry[1]
+        loop = job.get_loop()
+        if loop is asyncio.get_running_loop():
+            job.cancel()
+        else:
+            # Wake the owning loop even while the upstream stream is idle.
+            # A worker that has already exited is covered by its persisted lease.
+            try:
+                loop.call_soon_threadsafe(job.cancel)
+            except RuntimeError:
+                if not loop.is_closed():
+                    raise
+
     worker = uid("web")
 
     @asynccontextmanager
@@ -86,7 +104,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     continue
                 for rid in cancelled:
                     if rid in active:
-                        active[rid][1].cancel()
+                        stop_active(rid)
 
         runs.heartbeat(store, worker)
         maintenance = asyncio.create_task(expire())
@@ -216,7 +234,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             from ..file_access import revoke
             for rid in revoke(db, owner, source):
                 if rid in active and active[rid][0] == owner:
-                    active[rid][1].cancel()
+                    stop_active(rid)
         else:
             invalidate(db, owner)
 
@@ -666,17 +684,28 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         if timing:
             timing.admit()
         async def run_generation():
+            token = active_timing.set(timing)
             try:
                 await generate(turn_store, o, rid, p, policy.provider, emit)
             except StorageUnavailable:
-                # The completion handler also covers cancellation before start.
-                return
+                if timing:
+                    timing.failure = "storage_unavailable"
+            except Exception:
+                if timing and not timing.failure:
+                    timing.failure = "generation_error"
+                raise
+            finally:
+                active_timing.reset(token)
 
         job = asyncio.create_task(run_generation())
         active[rid] = (o, job)
 
         def completed(t):
             active.pop(rid, None)
+            if not t.cancelled():
+                t.exception()  # Consume without exposing provider errors to the event loop.
+            elif timing and not timing.failure:
+                timing.failure = "task_cancelled"
             if ended:
                 return
             # Even if storage is still down, terminate the event stream. The
@@ -690,7 +719,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             except StorageUnavailable:
                 pass
             if timing and not timing.finished:
-                timing.event("done", {"status": status}, listening)
+                timing.event("done", {"status": status, "error": "stopped" if status=="cancelled" else None}, listening)
             if listening:
                 events.put_nowait(("done", {"status": status, "turn": rid}))
 
@@ -772,7 +801,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             one(db, "turns", rid, o)
             db.execute("UPDATE run_leases SET cancelled=1 WHERE turn=?", (rid,))
         if rid in active:
-            active[rid][1].cancel()
+            stop_active(rid)
         return {"ok": True}
 
     @app.post("/api/files")

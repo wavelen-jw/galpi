@@ -54,7 +54,8 @@ def check_participants(p, frame, out):
         expect(directory).to_be_hidden()
         frame.locator("#co-people").click()
         expect(directory).to_be_visible()
-        expect(frame.locator("#co-sync-number")).to_have_text(re.compile(r"공동 작업본 동기화 번호 \d+"))
+        expect(frame.locator("#co-sync-number")).to_be_hidden()
+        expect(directory).to_contain_text("이름을 눌러 위치로 이동")
         rect = directory.bounding_box()
         assert rect
         p.screenshot(path=out / f"participants-{width}.png")
@@ -752,6 +753,7 @@ def saved(a, out, before):
     a.get_by_role("button", name="구성원", exact=False).click()
     btn(a, "문서 관리").click()
     btn(a, "저장하고 모두의 편집 종료").click()
+    btn(a, "저장 후 편집 종료").click()
     expect(btn(a, "버전 저장")).to_have_count(0)
     with a.expect_download() as download:
         btn(a, "공동작성.hwpx 저장본 다운로드").click()
@@ -1101,7 +1103,8 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
             "request", lambda r: requests.append(1) if "action=save" in r.url else None
         )
         expect(h.locator("#save")).to_be_hidden()
-        expect(f.locator("#save")).to_be_visible()
+        expect(f.locator("#save")).to_be_hidden()
+        expect(btn(a, "버전 저장")).to_be_visible()
         title(c, h)
         c.keyboard.press("Control+s")
         c.wait_for_timeout(350)
@@ -1110,7 +1113,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     try:
         a.bring_to_front()
         with a.expect_response(lambda r: "action=save" in r.url) as failed:
-            (f.locator("#save") if hosted else btn(a, "버전 저장")).click()
+            btn(a, "버전 저장").click()
         assert failed.value.status == 503
         expect(a.locator(".shared-pane .editor-status")).to_contain_text("다시")
         a.screenshot(path=out / "save-failed.png")
@@ -1170,7 +1173,8 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
         expect(a.locator(".shared-pane .editor-status")).to_contain_text(
             "마지막 저장본 v2 · 이후 변경 있음"
         )
-        f.locator("#save").click()
+        title(a, f)
+        a.keyboard.press("Control+s")
     else:
         btn(a, "버전 저장").click()
     expect(a.locator(".shared-pane .editor-status")).to_contain_text("v3 저장됨")
@@ -1186,6 +1190,7 @@ def recovery(a, b, c, f, g, h, site, out, select, review):
     expect(a.locator(".team-version").first).to_contain_text("한국시간")
     btn(a, "문서 관리").click()
     btn(a, "저장하고 모두의 편집 종료").click()
+    btn(a, "저장 후 편집 종료").click()
     expect(btn(a, "버전 저장")).to_have_count(0)
 
     def download(number, contains):
@@ -1293,6 +1298,7 @@ def finish_race(a, b, c, g, h, site, out):
         with a.expect_response(lambda r: "action=end" in r.url, timeout=30000) as end:
             btn(a, "문서 관리").click()
             btn(a, "저장하고 모두의 편집 종료").click()
+            btn(a, "저장 후 편집 종료").click()
             for _ in range(240):
                 if reached.is_set():
                     break
@@ -1312,6 +1318,7 @@ def finish_race(a, b, c, g, h, site, out):
     expect(btn(a, "저장하고 모두의 편집 종료")).to_be_enabled()
     a.screenshot(path=out / "finish-conflict.png")
     btn(a, "저장하고 모두의 편집 종료").click()
+    btn(a, "저장 후 편집 종료").click()
     expect(btn(a, "저장하고 모두의 편집 종료")).to_have_count(0)
     expect(a.get_by_text("저장본 v3", exact=False).first).to_be_visible()
     new = enter(a)

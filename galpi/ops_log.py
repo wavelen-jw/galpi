@@ -11,6 +11,7 @@ import os
 import queue
 import re
 import secrets
+import sys
 import threading
 import time
 from . import __version__
@@ -18,6 +19,7 @@ from . import entry_timing
 from .ops_alerts import Alerts, classify
 
 current: ContextVar[tuple["Operations", str] | None] = ContextVar("galpi_operations", default=None)
+FLUSH_SECONDS = 5
 BROWSER = {"live.startup","live.sdk","editor.sdk","editor.open", "editor.closed", "editor.resume", "editor.asset",
            "live.enter", "live.sync", "live.drop", "live.slow", "chat.paint"}
 FIELDS = set("""totalMs admissionMs firstTextMs setupMs contextMs memoryReadMs profileMs vectorMs
@@ -26,6 +28,41 @@ searchMs draftMs formatMs prepMs calls interruptedCalls modelMs modelFirstTextMs
 toolsMs postMs commitMs detached inputTokens outputTokens reasoningTokens attachments skills
 reused bytes count pages failed peers pending queued awaitingAck receiving parked reviewRequired
 recoveryPending hidden dirty durationMs version assetStatus retry""".split())
+FIELDS.update(("usageReports","missingUsage","totalTokens"))
+EDITOR_ACTIONS = frozenset("""
+template-scan templates template-add template-remove template-preview template-open
+personal-save personal-list personal-get personal-copy personal-delete studio-load studio-checkpoint
+studio-excerpt studio-history native-plugins writing-skills session workspace-drafts-discard
+workspace-drafts resume-list list bind-chat checkpoint-start checkpoint-place reading-open
+checkpoint-open close renew plan plugin-pin memo-pin literal-pin working-pin targets form-window
+form-plan form-cancel review approve save-state discard save checkpoint weekly-compile
+""".split())
+
+
+def diagnostics(event, data):
+    if event == "chat.timing":
+        from .backend.chat_timing import REASONS
+        value = data.get("termination")
+        return {"termination":value} if isinstance(value,str) and value in REASONS else {}
+    if event != "editor.asset.GET":
+        return {}
+    result = {}
+    for key, allowed in (
+        ("caller", ("host","editor","same_origin","other","unknown")),
+        ("denial", ("no_session","expired","unknown_session","permission_denied","release_changed")),
+    ):
+        if data.get(key) in allowed:
+            result[key] = data[key]
+    if re.fullmatch("[a-f0-9]{12}", str(data.get("assetId",""))):
+        result["assetId"] = data["assetId"]
+    path = data.get("assetPath","")
+    if isinstance(path,str) and path.startswith("/ai/editor/"):
+        suffix = path.rsplit(".",1)[-1].lower()
+        result["assetPath"] = "/ai/editor/" if path == "/ai/editor/" else "/ai/editor/*" + (
+            "."+suffix if suffix in ("js","css","wasm","woff2","woff","otf","ttf","png","svg") else "")
+    return result
+
+
 FIELDS.update("participantsMax cursorMissingMs reconnects holds conflicts failures loadSlow renderSlow queueSlow ackSlow receiveSlow disconnects".split())
 FIELDS.update(f"{key}.{stat}" for key in ("load","render","queue","ack","receiveToFrame")
               for stat in ("count","p50","p95","max"))
@@ -143,12 +180,20 @@ class Operations:
         try:
             allowed = ROOM_TIMINGS if event.startswith("live.room.") else FIELDS
             metrics = numbers(data or {}, entry_timing.FIELDS if event == entry_timing.EVENT else allowed)
+            metrics.update(diagnostics(event, data or {}))
             if self.alerts:
                 self.alerts.note(classify(event,status,metrics))
             row = (int(time.time()*1000),trace or secrets.token_hex(12),event,status,
                    round(ms,1),model if model in ("solar","luna","inkling") else "",
                    self.build,json.dumps(metrics,allow_nan=False))
             self.q.put_nowait(row)
+            if status >= 400 and (event == "editor.asset.GET" or
+                    (event.startswith("onedit.") and event.endswith(".POST") and
+                     event[7:-5] in EDITOR_ACTIONS | {"other"})):
+                try:
+                    print(json.dumps(dict(event=event,status=status,trace=row[1],**metrics)),file=sys.stderr)
+                except (OSError, ValueError):
+                    pass
         except (queue.Full,ValueError,TypeError,OverflowError):
             self.dropped += 1
 
@@ -189,7 +234,7 @@ class Operations:
                 if time.monotonic() >= maintenance:
                     self.prune(pg)
                     maintenance = time.monotonic()+3600
-                deadline = time.monotonic()+5
+                deadline = time.monotonic()+FLUSH_SECONDS
                 while len(batch)<100:
                     try:
                         wait = 0 if self.stop.is_set() else min(.25,max(0,deadline-time.monotonic()))
@@ -235,6 +280,8 @@ class Operations:
         elif path.endswith("/teams/collections/mail/works/connect"):
             action = "works_connect"
         area = next((v for v in parts if v in ("account","onedit","teams","files","memories","chats","workspaces")),"web")
+        if area == "onedit":
+            action = parts[-1] if (parts[-3:-1] == ["api","onedit"] and parts[-1] in EDITOR_ACTIONS) else "other"
         trace = secrets.token_hex(12)
         if area in ("onedit","teams","chats"):
             supplied = dict(scope["headers"]).get(b"x-galpi-trace",b"").decode("latin1")
@@ -295,6 +342,12 @@ class Operations:
             latest = pg.execute(cols+"WHERE stamp>=%s ORDER BY stamp DESC LIMIT 100",(since,)).fetchall()
             auth = pg.execute("""SELECT stamp,trace,event,status FROM events
                 WHERE stamp>=%s AND event LIKE 'auth.%%' ORDER BY stamp DESC LIMIT 100""",(since,)).fetchall()
+            # A session may reuse a trace for many renewals. Count the HTTP
+            # results, classify diagnostic events separately, and show the
+            # number of affected traces without calling it a request count.
+            issues = pg.execute("""SELECT event,status,count(*),count(DISTINCT trace) FROM events
+                WHERE stamp>=%s AND status>=400 AND event NOT LIKE 'auth.%%'
+                GROUP BY event,status ORDER BY count(*) DESC,event,status""",(since,)).fetchall()
             timings = pg.execute("""SELECT model,count(*) FILTER (WHERE status=200),
                 count(*) FILTER (WHERE status>=500),count(*) FILTER (WHERE status=499),
                 percentile_cont(0.5) WITHIN GROUP (ORDER BY (metrics->>'firstTextMs')::float)
@@ -306,7 +359,8 @@ class Operations:
                 avg((metrics->>'modelMs')::float) FILTER (WHERE status=200),
                 sum((metrics->>'calls')::float), sum((metrics->>'inputTokens')::float),
                 sum((metrics->>'outputTokens')::float),sum((metrics->>'reasoningTokens')::float),
-                count(*) FILTER (WHERE metrics ? 'inputTokens' AND metrics ? 'outputTokens'),count(*)
+                count(*) FILTER (WHERE metrics ? 'inputTokens' AND metrics ? 'outputTokens'
+                    AND COALESCE((metrics->>'missingUsage')::int,0)=0),count(*)
                 FROM events WHERE stamp>=%s AND event='chat.timing' GROUP BY model ORDER BY model""",
                 (since,)).fetchall()
             slow = pg.execute("""SELECT stamp,trace,model,ms,metrics FROM events
@@ -331,7 +385,7 @@ class Operations:
                         telemetry[field] = (telemetry.get(field,0)+value if event != "browser.live.sdk"
                                             else max(telemetry.get(field,0),value))
             return dict(chat=[r[:7] for r in timings],usage=[[r[0],*r[7:]] for r in timings],
-                        entries=entries, longEntries=long_entries,
+                        entries=entries, longEntries=long_entries, issues=issues,
                         telemetry=telemetry,slow=slow,alerts=self.alerts.last if self.alerts else "꺼짐",auth=auth,summary=[[*r[:4],float(r[4]),float(r[5])] for r in summary],
                         rows=rows.fetchall(),latest=latest,queued=self.q.qsize(),
                         dropped=self.dropped,failures=self.failures,build=self.build)
@@ -353,6 +407,7 @@ td:last-child{white-space:normal;overflow-wrap:anywhere}em{font-style:normal;fon
 button,nav a[aria-current]{background:#5948c5;color:white;cursor:pointer}form{margin:14px 0}
 @media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}article,details,.stats div{padding:12px}body{padding:16px 10px;font-size:13px}td,th{padding:9px 4px}em{padding:3px}h1{margin:10px 0}nav{margin-bottom:15px}}
 .usage .stats{align-items:stretch}.usage form{display:grid;grid-template-columns:9em 1fr 1.4fr 1fr auto auto;align-items:end;gap:12px;margin:0 0 22px}
+.usage .exchange{grid-column:1/-1;min-width:0}.usage .exchange div{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:8px 0}.usage .exchange input{display:block;max-width:100%;box-sizing:border-box;border-radius:8px;padding:8px;border:1px solid var(--sub);color:inherit;background:var(--card);font:inherit}
 .usage label{min-width:0;color:var(--sub)}.usage select{display:block;width:100%;margin-top:4px;background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:9px;padding:9px;font:inherit}
 .usage button{padding:9px 18px}.usage form a{padding:9px 0}.usage .stats strong{font-size:clamp(18px,2.2vw,26px);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
 .usage td,.usage th{text-align:right;white-space:nowrap}.usage td:first-child,.usage th:first-child{text-align:left;left:0;z-index:1}
@@ -381,10 +436,12 @@ def dashboard(result,trace,hours):
         return "<section><table><thead><tr>"+head+"</tr></thead><tbody>"+(
             "".join(rows) or f'<tr><td colspan="{len(labels)}">기록이 없습니다</td></tr>'
         )+"</tbody></table></section>"
+    labels_by_key = {"denial":"거절 사유","caller":"요청 출처","assetPath":"경로","assetId":"자원 구분",
+                     "termination":"종료 사유","usageReports":"사용량 수신","missingUsage":"사용량 미보고"}
     def details(rows):
         for stamp,key,event,status,ms,model,build,data in rows:
             when=datetime.fromtimestamp(stamp/1000,timezone(timedelta(hours=9))).strftime("%m.%d %H:%M:%S")
-            metrics=" · ".join(f"{safe(k)} {safe(v)}" for k,v in data.items())
+            metrics=" · ".join(f"{safe(labels_by_key.get(k,k))} {safe(v)}" for k,v in data.items())
             code=f'<a href="?trace={safe(key)}&amp;hours={hours}">{safe(key)}</a>'
             yield (f'<tr><td>{when}</td><td>{safe(event)} {safe(model)}<br>{code}</td>'
                    f'<td class="{"bad" if status>=400 else ""}">{status}</td><td>{ms}</td>'
@@ -393,15 +450,30 @@ def dashboard(result,trace,hours):
     summary=table(["기능","모델","건수","오류","평균(ms)","95백분위(ms)"],(
         "<tr>"+"".join("<td>"+safe(x)+"</td>" for x in row)+"</tr>" for row in result["summary"]))
     totals = [0,0,0,0]
-    other_errors = 0
     for event,_,count,errors,*_ in result["summary"]:
         if event.startswith("auth."):
             totals[0] += count if event.startswith("auth.send-code.") else 0
             totals[1] += count if event.endswith(".login") else 0
             totals[2] += count if event.endswith(".signup") else 0
             totals[3] += count if event.endswith(".blocked") else errors
-        else:
-            other_errors += errors
+    issues=result.get("issues",[])
+    def category(event,status):
+        if event.startswith("error."): return "상세 사유"
+        if status==499: return "취소"
+        if status==401: return "로그인 재확인"
+        if status==403: return "접근 거절"
+        if status==409: return "상태 충돌"
+        if status>=500: return "처리 실패"
+        return "요청 확인"
+    reasons={"error.editor_release_changed":"온편집 버전 변경","error.editor_session":"편집 세션 종료",
+             "error.editor_access_changed":"권한 변경","error.editor_changed":"문서 변경",
+             "error.editor_save_verify":"저장본 확인 실패"}
+    issue_rows=table(["구분","기능 또는 사유","상태","발생 건수","작업번호 수"],(
+        "<tr>"+"".join("<td>"+safe(x)+"</td>" for x in (category(event,code),reasons.get(event,event),code,n,traces))+"</tr>"
+        for event,code,n,traces in issues))
+    total_issues=sum(n for event,_,n,_ in issues if not event.startswith("error."))
+    diagnostics=sum(n for event,_,n,_ in issues if event.startswith("error."))
+    failures=sum(n for event,code,n,_ in issues if code>=500 and not event.startswith("error."))
     cards = "".join(f'<div>{label}<strong class="{cls}">{n:,}</strong></div>'
                     for label,n,cls in zip(["인증번호 요청","로그인 성공","신규 가입","인증 실패·제한"],
                                            totals,["","","","bad" if totals[3] else ""]))
@@ -413,7 +485,7 @@ def dashboard(result,trace,hours):
         ("browser.live.enter","공동편집 입장")))
     def seconds(value):
         return "—" if value is None else f"{value/1000:,.2f}초"
-    names = {"solar":"Solar Mini", "luna":"GPT-6 Luna", "inkling":"Inkling 2 Small"}
+    names = {"solar":"Solar Mini 4.5", "luna":"GPT-6 Luna", "inkling":"Inkling 2 Small"}
     chat = table(["모델","완료","실패","취소","첫 글자","전체 시간","전체 상위 5% 경계"],(
         "<tr>"+"".join("<td>"+safe(item)+"</td>" for item in
         [names.get(model,"기타"),done,failed,cancelled,*map(seconds,times)])+"</tr>"
@@ -486,7 +558,7 @@ def dashboard(result,trace,hours):
     <p>완료된 답변의 서버 측 중앙값입니다. 가장 느린 5%의 경계도 함께 표시합니다.</p>{chat}</article>
     <details><summary>모델별 처리 시간과 토큰 사용량</summary>
     <p>시간은 완료된 채팅의 평균이며 일부 구간은 겹칩니다. 호출 수와 토큰은 실패·취소를 포함한 보고값 합계입니다.
-    마지막 열은 전체 기록 중 입출력 토큰이 모두 기록된 건수입니다.</p>{breakdown}</details>
+    마지막 열은 입출력 토큰이 보고된 대화 수입니다. 호출별 집계를 시작한 이후에는 한 번이라도 사용량이 누락된 대화는 제외합니다.</p>{breakdown}</details>
     <details><summary>완료까지 가장 오래 걸린 채팅 10건</summary>
     <p>시각을 누르면 해당 작업의 처리 순서를 확인할 수 있습니다.</p>{slow}</details>
     <details><summary>파일·문자 인식·기억 정리 · 업로드 {counts.get("files.upload",0):,}건</summary>
@@ -511,8 +583,10 @@ def dashboard(result,trace,hours):
     <p>최근 100건 · 한국 시간 기준으로 각 단계를 따로 집계합니다. 미가입 주소로 번호를 보내도 가입을 마쳐야 신규 가입에 포함됩니다.</p>
     {table(["시각","단계","결과"],attempts())}
     <small>시각을 누르면 처리 내역을 볼 수 있습니다. 단계별 기록을 시작하기 전의 요청은 집계에서 제외됩니다.</small></article>
-    <details><summary>기능별 처리 현황 · 인증 외 오류 {other_errors:,}건</summary>
-    <p>작업 하나에 여러 기록이 남으며 오류에는 취소와 권한 거절도 포함됩니다.</p>{summary}</details>
+    <details><summary>인증 외 처리 실패 {failures:,}건 · 취소·거절 등 포함 {total_issues:,}건</summary>
+    <p>처리 실패는 500번대 상태입니다. 전체에는 취소·권한 거절·상태 충돌 등도 포함됩니다.
+    같은 작업번호의 반복 요청은 각각 세고, 상세 사유 {diagnostics:,}건은 중복 합산하지 않습니다.</p>{issue_rows}</details>
+    <details><summary>기능별 처리 현황 · 전체 기록</summary>{summary}</details>
     <details id="trace" {'open' if trace else ''}><summary>{'작업 흐름 · 보관 기간 전체에서 최초 300건' if trace else '최근 오류 및 작업번호 조회'}</summary>
     <form><input type="hidden" name="hours" value="{hours}">
     <input aria-label="작업번호" name="trace" value="{safe(trace)}" placeholder="작업번호 24자리" size="27" maxlength="24">

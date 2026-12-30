@@ -326,7 +326,7 @@ def verify_weekly_department(browser, host, code, site, out, *, level):
         page.evaluate("value => navigator.clipboard.writeText(value)", roster)
         panel.get_by_label("제출할 담당자·부서", exact=True).focus()
         page.keyboard.press("Control+v")
-        btn(page.get_by_role("dialog", name="대상 기관 확인", exact=True), "명단 가져오기").click()
+        btn(page.get_by_role("region", name="대상 기관 확인", exact=True), "명단 가져오기").click()
         panel.get_by_label("제출 기한", exact=True).fill(today().isoformat())
         btn(panel, "주간보고 시작").click()
         expect(tally).to_have_text("0/3", timeout=90000)

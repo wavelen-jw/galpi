@@ -104,6 +104,15 @@ def test_collection_browser_reserves_its_own_peak(monkeypatch, mode):
     assert qa.scope_limits(["pytest", mode]) == (768, 1024)
 
 
+def test_roster_alone_runs_with_the_smaller_single_browser_ceiling():
+    runner = ["bash", "scripts/isolated_postgres.sh", "python", "scripts/galpi_teams_browser.py",
+              "kit", "--open", "--collection-agent", "--agent-roster"]
+    assert qa.scope_limits(runner) == qa.STANDARD
+    assert qa.scope_limits([*runner, "--agent-dispatch"]) == (2560, 2816)
+    assert qa.scope_limits([*runner, "--collection-review"]) == (2560, 2816)
+    assert qa.scope_limits([*runner, "--group"]) == (3840, 5120)
+
+
 @pytest.mark.parametrize("native", [True, False])
 def test_chrome_cannot_move_to_a_sibling_scope_except_for_desktop_print(
     monkeypatch, tmp_path, native
@@ -182,6 +191,20 @@ def test_idle_clean_cache_credit_keeps_all_hard_and_pressure_guards():
     ):
         assert case.busy(2560)
     assert qa.Budget(1431, 19.58, 1660, 3479, 1717).stalled()
+
+
+def test_kernel_file_metadata_is_only_counted_for_idle_measured_standard_checks():
+    from dataclasses import replace
+    sample = qa.Budget(1013, 0, 2287, 3061, 1784, True, (0, 1), 1600)
+    assert not sample.busy(2560)
+    assert sample.busy(3328) and sample.cache_credit(3328) == 892
+    assert sample.cache_credit(1536) == 892
+    for change in (dict(measured=False), dict(psi=0.1), dict(full_us=(0, None)),
+                   dict(hard_free=2559), dict(free=511), dict(reclaimable_slab=0),
+                   dict(swap_free=None), dict(cold=0)):
+        assert replace(sample, **change).busy(2560)
+    assert replace(sample, reclaimable_slab=99999).cache_credit(2560) == 2048
+    assert replace(sample, cold=1, reclaimable_slab=99999).busy(2560)
 
 
 @pytest.mark.parametrize("args", [

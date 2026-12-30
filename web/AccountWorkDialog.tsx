@@ -125,7 +125,7 @@ export function AccountWorkDialog({account,close,run,version,restore,locked,chan
           </>:<>
             {run?<p>{locked?"이 탭의 작업을 먼저 저장하세요. 저장한 뒤 다른 작업을 열 수 있습니다.":
               item.connected&&item.version===version?"열면 결과와 입력을 앱에 전달하고 이 작업에 변경을 자동 저장합니다.":
-              "이전 설치나 다른 판본의 원본은 유지됩니다. 열어서 수정한 뒤 새 이름으로 저장하세요."}</p>:
+              "이전 설치나 다른 버전의 원본은 유지됩니다. 열어서 수정한 뒤 새 이름으로 저장하세요."}</p>:
               <small>앱 실행 권한과 별도로 보관하는 내 작업입니다. 복원하려면 앱에서 이어서 작업을 선택하세요.</small>}
             {privateData(current.draft)&&<p role="alert">개인정보·인증정보 의심 항목이 있습니다. 기존 저장본을 확인하고 필요하면 삭제하세요. 앱으로 복원할 수 없습니다.</p>}
             {restore&&<button className="primary" disabled={locked||privateData(current.draft)} onClick={()=>restore(current)}>이 작업 열기</button>}

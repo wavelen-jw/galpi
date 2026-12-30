@@ -43,12 +43,12 @@ def test_editor_asset_errors_are_content_free(panel_host, monkeypatch):
     editor = c.web.work.state.onedit
     personal = "/ai/editor/assets/PRIVATE.js"
     editor.assets[personal] = b"PRIVATE_CONTENT"
-    denied = c.get(FRAME + personal)
+    denied = c.get(FRAME + personal,headers={"referer":FRAME+"/ai/editor/?ticket=PRIVATE"})
     assert denied.status_code == 403 and "x-galpi-trace" not in denied.headers
     assert denied.headers["cache-control"] == "no-store"
     assert c.get(FRAME + personal + "?token=PRIVATE").status_code == 404
     assert c.post(FRAME + "/galpi-connect").status_code == 403
-    monkeypatch.setattr(editor, "has_asset_grant", lambda cookie: True)
+    monkeypatch.setattr(editor, "asset_status", lambda cookie: "granted")
     allowed = c.get(FRAME + personal)
     assert allowed.status_code == 200 and allowed.content == b"PRIVATE_CONTENT"
     assert "x-galpi-trace" not in allowed.headers
@@ -68,8 +68,12 @@ def test_editor_asset_errors_are_content_free(panel_host, monkeypatch):
     rows = list(ops.q.queue)[start:]
     assert [r[2:4] for r in rows] == [
         ("editor.asset.GET", 403), ("live.asset.GET", 502), ("live.asset.GET", 503)]
-    assert all(r[1] != supplied and json.loads(r[-1]) == {} for r in rows)
-    assert "PRIVATE" not in str(rows) and "/ai/" not in str(rows)
+    assert all(r[1] != supplied for r in rows)
+    data = json.loads(rows[0][-1])
+    assert data["caller"]=="editor" and data["denial"]=="no_session"
+    assert data["assetPath"]=="/ai/editor/*.js" and len(data["assetId"])==12
+    assert all(json.loads(r[-1]) == {} for r in rows[1:])
+    assert "PRIVATE" not in str(rows)
 
 
 def test_browser_editor_asset_status_and_retry(browsers):
@@ -145,24 +149,35 @@ def test_ops_db(browsers,monkeypatch):
                 "outputTokens":70,"calls":2,"prepMs":150,"vectorMs":50,"modelMs":1800})
             ops.record("chat.timing",model="solar",ms=4000,data={"firstTextMs":400})
             ops.record("chat.timing",model="solar",status=499,ms=99000)
-            ops.record("chat.timing",model="luna",status=500,ms=1000)
+            ops.record("chat.timing",model="luna",status=500,ms=1000,
+                       data={"termination":"upstream_eof","calls":2,"inputTokens":30,"outputTokens":20,"usageReports":1,"missingUsage":1})
+            for _ in range(2):
+                ops.record("onedit.renew.POST",trace="1"*24,status=409)
+                ops.record("error.editor_release_changed",trace="1"*24,status=409)
     asyncio.run(write())
     assert ops.failures==0
     r=c.get("/work/ops/data?trace="+key)
     assert r.status_code==200 and len(r.json()["rows"])==2
     assert "PRIVATE" not in r.text
     assert r.json()["chat"]==[["luna",0,1,0,None,None,None],["solar",2,0,1,300,3000,3900]]
+    assert r.json()["usage"][0][-2:] == [0,1]
     assert r.json()["usage"][1]==["solar",150,50,1800,2,300,70,None,1,3]
     assert r.json()["telemetry"]==dict(bytes=1024,blocks=4,reused=6,peers=4,ack=250,missing=0,render=300)
+    assert ["onedit.renew.POST",409,2,1] in r.json()["issues"]
+    view=dashboard(r.json(),key,24)
+    assert "인증 외 처리 실패 2건 · 취소·거절 등 포함 5건" in view
+    assert "상세 사유 2건" in view and "온편집 버전 변경" in view
     assert [row[3] for row in r.json()["slow"]]==[4000,2000]
     assert any(row[2]=="auth.register.signup" for row in r.json()["auth"])
     assert c.get("/work/ops/data?trace=bad").status_code==400
-    assert "서비스 운영 현황" in c.get("/work/ops").text
+    summary=c.get("/work/ops").text
+    assert "서비스 운영 현황" in summary
+    assert "종료 사유 upstream_eof" in summary and "사용량 미보고 1" in summary
     assert key in dashboard(r.json(),key,24)
     with ops.connect() as pg:
         pg.execute("UPDATE events SET stamp=stamp-%s",(31*DAY*1000,))
         ops.prune(pg)
-        assert pg.execute("SELECT status FROM events ORDER BY status").fetchall()==[(499,),(500,),(503,)]
+        assert pg.execute("SELECT status FROM events ORDER BY status").fetchall()==[(409,)]*4+[(499,),(500,),(503,)]
         pg.execute("UPDATE events SET stamp=0")
         ops.prune(pg)
         assert pg.execute("SELECT count(*) FROM events").fetchone()[0]==0
@@ -366,3 +381,17 @@ def test_instruction_admin_permissions_validation_and_restore(browsers, monkeypa
     assert current["solar"] == "" and current["intent_compose"] == payload["intent_compose"].replace("\r\n", "\n")
     assert c.post(URL, data=dict(payload, revision=rev, reset_solar="1", reset_intent_compose="1")).status_code == 200
     assert load(store)[0] == DEFAULTS
+
+
+def test_editor_operation_without_login(browsers, capsys):
+    c = browsers()
+    ops = c.web.ops
+    ops.enabled = True
+    for name in ("workspace-drafts", "list", "studio-excerpt", "PRIVATE"):
+        assert c.post("/work/luna/api/onedit/"+name+"?token=PRIVATE", json={}).status_code == 401
+        row = list(ops.q.queue)[-1]
+        action = "other" if name == "PRIVATE" else name
+        assert row[2:4] == (f"onedit.{action}.POST",401)
+        assert "PRIVATE" not in str(row)
+    logs = capsys.readouterr().err
+    assert "onedit.workspace-drafts.POST" in logs and "PRIVATE" not in logs

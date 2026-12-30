@@ -471,7 +471,7 @@ def finish(store, host, login, receipt):
 
 def failed():
     return HTMLResponse(
-        '<meta charset="utf-8"><body data-error>연결을 확인할 수 없습니다. 갈피에서 다시 연결하세요.'
+        '<meta charset="utf-8"><body data-error>연결을 확인할 수 없습니다. 모두의 행정AI에서 다시 연결하세요.'
         '<script src="' + CALLBACK + '.js"></script></body>',
         status_code=403,
     )
@@ -486,7 +486,7 @@ if(!document.body.hasAttribute("data-error")) fetch(location.pathname,{method:"P
   if(!r.ok) throw Error();
   document.body.textContent="네이버웍스 연결을 마쳤습니다. 창을 닫아 주세요.";
   window.close();
-}).catch(()=>{document.body.textContent="연결하지 못했습니다. 갈피에서 다시 연결하세요.";});
+}).catch(()=>{document.body.textContent="연결하지 못했습니다. 모두의 행정AI에서 다시 연결하세요.";});
 """,
             media_type="application/javascript",
         )

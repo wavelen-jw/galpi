@@ -119,7 +119,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
     change(ids); notice(previous=>[...previous,...failures]); setProgress("");
   };
   async function compile(){
-    if (duplicates && !window.confirm("같은 이름의 제출본이 있습니다. 판본과 순서를 확인했나요? 모두 포함해 취합합니다.")) return;
+    if (duplicates && !window.confirm("같은 이름의 제출본이 있습니다. 버전과 순서를 확인했나요? 모두 포함해 취합합니다.")) return;
     change(order); setProgress("원문과 취합본의 쪽별 조판 대조 중…");
     try {
       const items=order.map(id=>({id,version:originals.get(id)!.version,name:originals.get(id)!.name}));
@@ -153,7 +153,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
     </div>
     <p className="writing-aside">원본은 업무공간에 저장됩니다. 취합은 원문 그대로 진행합니다. 요약이나 표 정리 요청을 채팅에 전송할 때만 모델이 자료를 읽습니다.</p>
     {order.length>0 && <h4>취합 순서 · {order.length}개</h4>}
-    {duplicates && <p role="alert">같은 이름의 제출본이 있습니다. 중복 취합을 피하려면 판본을 확인해 제외하세요.</p>}
+    {duplicates && <p role="alert">같은 이름의 제출본이 있습니다. 중복 취합을 피하려면 버전을 확인해 제외하세요.</p>}
     <ol className="weekly-list" aria-label="취합 순서">
       {order.map((id,i)=>{
         const f=originals.get(id), r=review?.files[i],name=f?.name || files.files.find(x=>x.id===id)?.name || "사용할 수 없는 원본";

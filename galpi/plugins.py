@@ -253,7 +253,7 @@ class PluginHost:
                         raise Problem("담당 범위를 확인하세요.", 403)
                 check_preview(db, *run.review)
             except Problem as exc:
-                raise HTTPException(403, "심사 권한과 판본을 다시 확인하세요.") from exc
+                raise HTTPException(403, "심사 권한과 버전을 다시 확인하세요.") from exc
         if run.preview:
             edition = store.preview(db, run.uid, self.orgs, *run.preview)
             if edition["address"] and not run.upstream:
@@ -388,13 +388,13 @@ class PluginHost:
                 # A host action only opens a named dialog. It receives no
                 # frame, ticket, storage grant, file IDs or model privileges.
                 if set(data) != {"action", "id", "version"}:
-                    raise HTTPException(400, "플러그인과 판본을 확인하세요.")
+                    raise HTTPException(400, "플러그인과 버전을 확인하세요.")
                 if market_access.recovering(db) or not hasattr(self.site.work.state, "onedit"):
                     raise HTTPException(403, "현재 사용할 수 없는 플러그인입니다.")
                 app = next((p for p in native_plugins.registered(db, uid)
                             if p["id"] == data["id"] and p["installed"]), None)
                 if not app or app["version"] != data["version"]:
-                    raise HTTPException(409, "플러그인 등록 상태나 판본이 변경됐습니다. 업무도구에서 다시 확인하세요.")
+                    raise HTTPException(409, "플러그인 등록 상태나 버전이 변경됐습니다. 업무도구에서 다시 확인하세요.")
                 tool_market_store.record_use(db, uid, "plugin", app["id"])
                 return {k: app[k] for k in ("id", "operation", "version")}
             if action == "list":

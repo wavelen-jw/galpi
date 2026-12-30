@@ -235,7 +235,7 @@ test("removed or changed skills require confirmation and never switch silently",
   assert.equal((await resolveDraftSkill(pin,async()=>{throw Error("revoked");})).lost,true);
 });
 
-import {draftFiles, unavailableFile} from "../web/composerDraft.ts";
+import {draftFileIssue, draftFiles, unavailableFile} from "../web/composerDraft.ts";
 
 test("saved labels never replace authorization or follow a new file edition",()=>{
   const pin={id:"D0123456789abcdef",name:"교육.hwpx",version:2};
@@ -249,4 +249,19 @@ test("saved labels never replace authorization or follow a new file edition",()=
   assert.equal(unavailableFile(file,pin,true,allow),false);
   assert.ok(unavailableFile(file,pin,true,()=>"다른 공간"));
   assert.ok(unavailableFile({...pin,approved:0,pending:true},pin,false,allow));
+});
+
+test("draft attachment guidance identifies the actual reason and only offers a valid recovery",()=>{
+  const saved={id:"D0123456789abcdef",name:"기록.hwpx",version:2};
+  const blocked={...saved,approved:0};
+  const allow=()=>"";
+  const other=()=>"다른 공간";
+  assert.match(draftFileIssue(undefined,saved,true,allow),/접근/);
+  assert.match(draftFileIssue({...blocked,version:3},saved,true,other),/선택한 버전/);
+  assert.equal(draftFileIssue(blocked,saved,true,other),"다른 공간");
+  assert.match(draftFileIssue(blocked,saved,true,allow),/차단을 해제/);
+  assert.doesNotMatch(draftFileIssue(blocked,saved,true,allow),/다시 첨부/);
+  assert.equal(draftFileIssue({...blocked,pending:true},saved,true,allow),"");
+  assert.match(draftFileIssue({...blocked,pending:true},saved,false,allow),/전송을 먼저 허용/);
+  assert.equal(draftFileIssue({...blocked,approved:1},saved,true,allow),"");
 });

@@ -52,6 +52,21 @@
     });
     compare.addEventListener("click", () => compareToDefault(compare.getAttribute("aria-pressed") !== "true"));
     input.addEventListener("input", update);
+    const restore=article.querySelector(".restore-default");
+    const toggleReset=()=>{
+      reset.checked=!reset.checked;
+      restore.textContent=reset.checked?"되돌리기 취소":"기본값으로 되돌리기";
+      update();
+    };
+    restore.addEventListener("click",()=>{
+      if(reset.checked)return toggleReset();
+      const confirmation=document.getElementById("restore-confirm");
+      confirmation.returnValue="";
+      confirmation.addEventListener("close",()=>{
+        if(confirmation.returnValue==="restore")toggleReset();
+      },{once:true});
+      confirmation.showModal();
+    });
     reset.addEventListener("change", update);
     update();
     link.addEventListener("click", () => {

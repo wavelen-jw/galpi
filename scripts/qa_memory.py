@@ -78,6 +78,7 @@ class Budget:
     cold: int = 0
     measured: bool = True
     full_us: tuple[int | None, int | None] = (None, None)
+    reclaimable_slab: int = 0
 
     def ample(self):
         # Do not count cache against either hard limit.
@@ -108,7 +109,16 @@ class Budget:
         # The host and cgroup hard bounds still have to fit the whole reservation.
         idle = (self.measured and reserve == STANDARD[1] + RESERVE and self.psi < 0.5
                 and self.swap_free is not None and self.swap_free >= RESERVE)
-        return min(self.cold // 2, 2048 if idle else 1024)
+        credit = self.cold // 2
+        # A repo with many worktrees also retains inode and dentry caches.
+        # Only consider the kernel's reclaimable subset on an idle machine,
+        # with all counters present. Never relax max, reserve or stop rules.
+        if idle and self.psi < 0.1 and None not in self.full_us and self.reclaimable_slab:
+            # Keep at least a third of this mixed cache as a cushion. Without
+            # a substantial file cache, metadata alone cannot buy admission.
+            mixed = (self.cold + self.reclaimable_slab) * 2 // 3
+            credit = min(mixed, credit + self.reclaimable_slab, self.cold * 5 // 4)
+        return min(credit, 2048 if idle else 1024)
 
     def deferral(self, reserve):
         if self.hard_free < reserve:
@@ -155,11 +165,12 @@ def budget(group, proc=Path("/proc")):
         stats = dict(
             line.split() for line in (group / "memory.stat").read_text().splitlines()
         )
+        slab = int(stats.get("slab_reclaimable", 0))
         cold = int(stats["inactive_file"]) - sum(
             int(stats[k]) for k in ("file_dirty", "file_writeback", "shmem")
         )
     except (OSError, ValueError, KeyError):
-        cold = 0
+        cold = slab = 0
     return Budget(
         remaining // MIB,
         psi,
@@ -168,6 +179,7 @@ def budget(group, proc=Path("/proc")):
         max(cold, 0) // MIB,
         measured=host_known and None not in readings,
         full_us=(group_full, host_full),
+        reclaimable_slab=max(slab, 0) // MIB,
     )
 
 
@@ -262,6 +274,13 @@ def scope_limits(command):
     # Collection labs keep the owner's dashboard, guest editor and document
     # checks alive together. Reserve their peak before launching Chromium.
     names = {Path(arg).name.removesuffix(".py").removeprefix("scripts.") for arg in command}
+    # The roster-only path returns before launching any recipient editor
+    # or generating reports. Bound this one-owner check like the other
+    # single-browser checks. Mixed flags retain the larger reservation.
+    if "galpi_teams_browser" in names and {arg for arg in command if arg.startswith("--")} == {
+        "--open", "--collection-agent", "--agent-roster"
+    }:
+        return STANDARD
     if "galpi_teams_browser" in names and {
         "--collection", "--collection-mail", "--collection-works", "--collection-weekly",
         "--collection-review", "--collection-report", "--collection-agent", "--weekly-manager", "--weekly-manager-correction",

@@ -97,7 +97,7 @@ function Comparison({board,client,view,stale,busy,close}:Props&{close:()=>void})
     <div className="panel-body" data-status={data?.status}>
       {(error||syncError)&&<div role="alert">{error||syncError} <button className="secondary" disabled={saving}
         onClick={()=>{fail("");refresh(n=>n+1);}}>새로고침</button></div>}
-      {!data&&!error&&!syncError&&<div role="status">{stale?"최신 반영본을 확인할 수 없습니다. 자동으로 다시 확인합니다.":"반영된 판본을 확인하고 있습니다…"}</div>}
+      {!data&&!error&&!syncError&&<div role="status">{stale?"최신 반영본을 확인할 수 없습니다. 자동으로 다시 확인합니다.":"반영된 버전을 확인하고 있습니다…"}</div>}
       {data&&<Content data={data} act={act} open={open} pending={busy||saving} working={working}/>}
     </div>
   </Modal>;

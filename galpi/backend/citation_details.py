@@ -14,20 +14,51 @@ from .objects import open_verified
 REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 
 
+def article_heading(text):
+    """The empty string is a section boundary. Never promote a bare cross-reference."""
+    text = text.strip()
+    if text.startswith(("별표", "별지", "붙임", "부록")):
+        return ""
+    appendix = re.fullmatch(r"(부칙(?:\s*제\s*\d+\s*항)?)(?:\s+[^.。]{1,48})?", text)
+    if appendix:
+        return appendix[1]
+    match = re.match(r"^(제\s*\d+\s*조(?:의\d+)?)\s*(?:$|\([^)\n]{1,64}\))", text)
+    if match:
+        return match[1]
+    plain = re.fullmatch(r"(제\s*\d+\s*조(?:의\d+)?)\s+[^.。\n]{1,48}", text)
+    if plain:
+        return plain[1]
+    # A mention in prose, e.g. “제8조에 따라 …”, is not a heading.
+    return None
+
+
 def article(db, source, n):
     for row in db.execute(
         "SELECT body FROM blocks WHERE source=? AND n<=? ORDER BY n DESC LIMIT 40", (source, n)
     ):
-        text = row[0].strip()
-        appendix = re.fullmatch(r"(부칙(?:\s*제\s*\d+\s*항)?)(?:\s+[^.。]{1,48})?", text)
-        if appendix:
-            return appendix[1]
-        if text.startswith(("별표", "별지", "붙임", "부록")):
-            break
-        match = re.fullmatch(r"(제\s*\d+\s*조(?:의\d+)?)(?:\s+[^.。]{1,48}|\([^)]{1,48}\))?", text)
-        if match:
-            return match[1]
+        label = article_heading(row[0])
+        if label is not None:
+            return label or None
     return None
+
+
+def article_labels(passages):
+    """Label only contiguous, full body blocks already in the authorized excerpt."""
+    current = previous = None
+    for part in passages:
+        n = part.get("n")
+        if previous is None or n != previous + 1:
+            current = None
+        previous = n if isinstance(n, int) else None
+        if part.get("cell") or part.get("span") or "body" not in part:
+            current = None
+        else:
+            label = article_heading(part["body"])
+            if label is not None:
+                current = (label, n) if label else None
+        if current and previous is not None and previous - current[1] >= 40:
+            current = None
+        yield current[0] if current else None
 
 
 def _targets(z, part, budget):

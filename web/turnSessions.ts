@@ -13,6 +13,7 @@ type Request = {
   turn?:string;
   ended:boolean;
   checking?:AbortController;
+  transport?:AbortController;
 };
 
 // One instance per account. Request identity exists before the server assigns

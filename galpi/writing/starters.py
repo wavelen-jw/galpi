@@ -29,8 +29,8 @@ def _edition(item, config):
     return key, prompt, meta, description, pin
 
 
-# Only the unmodified public editions of speaking notes. Do not overwrite
-# edited guides, withdrawn publications, private copies or different pins.
+# Only the unmodified public editions. Do not overwrite edited guides,
+# withdrawn publications, private copies or different pins.
 _SPOKEN_V6 = "c673e8696730eac1aa5f246c25f72c6472fa8fa3eee725561f942a8b9fe7cd32"
 _SPOKEN_V7 = "e78c9a645e5ea9eb0f0621ea5b46aba9f85c0679381a35391ae36ad03f93900f"
 _SPOKEN_V8 = "a9ab55aeefbab803c6cfbedf4c834e424d931377ff3b3e43327c5b45f9ca5e68"
@@ -38,15 +38,17 @@ _SPOKEN_V9 = "dcb49019b7ae096ec46564f2bd4c7317809f0b95fa5844b20a4d93e99bc2fafd"
 _SPOKEN_V10 = "fa4fa027ea05e4c5c7ec4b37e7715b35a20283ed2fbfc270ff409565b61c5036"
 _SPOKEN_V11 = "1da17d4b9bd52d28b697c0dda084557900284b891b69f0e97b8245908e403b78"
 _SPOKEN_UPGRADE = "galpi.skills.spoken.v11.final"
+_PRESS_V10 = "cb49faf0fa87f1b0df35006976943df18f6f037b22bae72de023052bd41f1151"
+_PRESS_UPGRADE = "galpi.skills.press.v11"
 
 
-def _upgrade_spoken(db):
+def _upgrade_public(db, source, previous_pins):
     mapping = _value(db, MIGRATION)
-    prev = mapping.get("speaking-notes", {})
+    prev = mapping.get(source, {})
     old = prev.get("sha256")
-    if old not in (_SPOKEN_V6, _SPOKEN_V7, _SPOKEN_V8, _SPOKEN_V9, _SPOKEN_V10, _SPOKEN_V11):
+    if old not in previous_pins:
         return
-    item = next(i for i in directory.entries() if i["key"] == "speaking-notes")
+    item = next(i for i in directory.entries() if i["key"] == source)
     key, prompt, meta, description, pin = _edition(item, {})
     if key != prev["key"] or not db.execute("""SELECT 1 FROM galpi_market m
         JOIN galpi_writing_skills w ON w.id=m.source AND w.pin=m.version
@@ -109,7 +111,8 @@ def eligible(db):
 
 def ensure(db, home):
     if not market_editions.ready(db) or db.execute(
-            "SELECT 1 FROM settings WHERE name IN (?,?) HAVING count(*)=2", (SEEN+home, _SPOKEN_UPGRADE)).fetchone():
+            "SELECT 1 FROM settings WHERE name IN (?,?,?) HAVING count(*)=3",
+            (SEEN+home, _SPOKEN_UPGRADE, _PRESS_UPGRADE)).fetchone():
         return
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
@@ -133,7 +136,10 @@ def ensure(db, home):
         db.execute("""INSERT INTO settings(name,value) SELECT ?||id,'1' FROM users
             WHERE id LIKE '@account-%' ON CONFLICT DO NOTHING""", (SEEN,))
     if _claim(db, _SPOKEN_UPGRADE):
-        _upgrade_spoken(db)
+        _upgrade_public(db, "speaking-notes", (_SPOKEN_V6, _SPOKEN_V7, _SPOKEN_V8,
+                                              _SPOKEN_V9, _SPOKEN_V10, _SPOKEN_V11))
+    if _claim(db, _PRESS_UPGRADE):
+        _upgrade_public(db, "press-release", (_PRESS_V10,))
     if _claim(db, SEEN+home):
         picks = _value(db, SELECTION)
         for key, (pin, _, _) in eligible(db).items():

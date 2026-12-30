@@ -10,7 +10,7 @@ type Props={account:string;resume:string;group?:string;run:string;frame:RefObjec
   previousWork:PluginTicket["previousWork"];version:number;generation:number;restart:()=>void;
   hasAccountWork:boolean;packaged:boolean;standalone:boolean;ready:boolean;blocked:boolean;expired:()=>void};
 type FrameAction="restore"|"selection"|"probe"|"transfer";
-const incompatible="이 판본과 호환되지 않습니다. 이전 저장본은 유지됩니다. 내용을 확인하거나 새로 시작하세요.";
+const incompatible="이 버전과 호환되지 않습니다. 이전 저장본은 유지됩니다. 내용을 확인하거나 새로 시작하세요.";
 
 // Ignore queued messages between logout and the tab reload.
 let sessionEpoch=0;
@@ -378,7 +378,7 @@ export function PluginWork({account,resume,group,run,frame,ready,blocked,expired
     </Modal>}
     {confirm&&<Modal title="임시저장 삭제" close={()=>ask(false)}>
       <div className="panel-body pl-stack">
-        <p>이 탭의 v{version} 작업 결과·입력값·문안을 삭제할까요? 다른 판본과 개인 저장소 데이터는 유지됩니다.</p>
+        <p>이 탭의 v{version} 작업 결과·입력값·문안을 삭제할까요? 다른 버전과 개인 저장소 데이터는 유지됩니다.</p>
         <div className="plugin-actions">
           <button className="secondary" data-initial-focus onClick={()=>ask(false)}>취소</button>
           <button className="primary" onClick={discard}>삭제 확인</button>

@@ -8,7 +8,7 @@ from .plugin_privacy import CONTACT
 from .connectors import Problem
 
 PAGE = 12000
-STALE = "판본 또는 처리 상태가 변경되었습니다. 새로고침 후 다시 선택하세요."
+STALE = "버전 또는 처리 상태가 변경되었습니다. 새로고침 후 다시 선택하세요."
 
 
 def check_public_text(*parts):
@@ -33,7 +33,7 @@ def feedback(data, *, required):
 
 
 def log(db, uid, action, item, reason="", *, feedback=""):
-    scope = item.get("org") if item.get("scope") == "org" else "갈피 전체"
+    scope = item.get("org") if item.get("scope") == "org" else "모두의 행정AI 전체"
     return store.log_event(db, uid, action, item["kind"], item["id"], item["version"], item["name"],
                            scope, reason, revision=item["revision"], feedback=feedback)
 
@@ -106,7 +106,7 @@ def control(db, uid, payload, data):
     item = next((i for i in payload["editions"] if i["id"] == data.get("id")
                  and i["version"] == data.get("version")), None)
     if not item or data.get("kind") != "plugin":
-        raise Problem("공유되거나 게시된 플러그인 판본을 선택하세요.", 403)
+        raise Problem("공유되거나 게시된 플러그인 버전을 선택하세요.", 403)
     active = data["action"] == "market.block"
     reason = note(data, required=True)
     if type(data.get("revision")) is not int or data["revision"] != item["revision"] or item["blocked"] == active:
@@ -151,7 +151,7 @@ def require_inspection(db, uid, item, data):
                 AND (action='복구 확인' OR (action='권한 변경' AND source=?))),0)""",
                 (token, uid, item["kind"], item["id"], item["version"],
                  item["revision"], (now()-1800)*1_000_000,uid)).fetchone():
-        raise Problem("현재 신청 판본의 검수 자료를 열고 확인한 뒤 승인하세요.", 409)
+        raise Problem("현재 신청 버전의 검수 자료를 열고 확인한 뒤 승인하세요.", 409)
 
 
 def _page(text, offset):
@@ -236,7 +236,7 @@ def _plugin(registry, db, name, uid, item, index, offset, preview) -> dict:
         files.append(dict(name=path, role="앱 파일", size=len(body), text=text))
     result: dict = dict(instructions=r["notes"], files=files, warnings=warnings, canPreview=True,
                 summary="정적 앱 전체가 공유됩니다. 민감정보 점검은 텍스트 파일별 앞 128 KiB, 합계 2 MiB까지입니다. "
-                        "동적 코드와 이미지도 확인하세요. 미리보기에는 갈피 연계 권한이 없습니다.")
+                        "동적 코드와 이미지도 확인하세요. 미리보기에는 모두의 행정AI 연계 권한이 없습니다.")
     if item.get("live"):
         result["comparison"] = market_diff.compare(db,item,package=package)
     return result
@@ -244,7 +244,7 @@ def _plugin(registry, db, name, uid, item, index, offset, preview) -> dict:
 
 def inspect(registry, db, name, uid, item, data):
     if not item.get("inspectable"):
-        raise Problem("검수 가능한 신청 또는 게시 판본을 선택하세요.", 403)
+        raise Problem("검수 가능한 신청 또는 게시 버전을 선택하세요.", 403)
     index = data.get("file")
     offset = data.get("offset", 0)
     if ((index is not None and (type(index) is not int or index<0))

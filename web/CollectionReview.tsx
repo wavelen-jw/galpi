@@ -40,10 +40,10 @@ export function Review({target,item,link,act,view,busy,accepted}:Actions&{
       accepted();
     }catch(e){fail(failure(e));}
   }
-  if(changed)return <div role="alert">검토 중 판본이 변경되었습니다.
+  if(changed)return <div role="alert">검토 중 버전이 변경되었습니다.
     <button className="secondary" onClick={()=>{
       check({review:item.id,previous:target.applied});fail("");say("");showLink(false);
-    }}>새 판본 확인</button>
+    }}>새 버전 확인</button>
   </div>;
   return <section className="collection-review" aria-label="보완 필요">
     <h3>보완 필요{previous&&" · 이전본 반영 중"}</h3>

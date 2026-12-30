@@ -58,9 +58,12 @@ class Bridge(Policy):
                 # for local embeddings must not block the admission write lock.
                 item = personal_skills.check(db, owner, spec, "manual")
                 personal_receipt: dict[str, object] = dict(kind="personal", selection="manual", title=item["title"], **spec)
+                from ..writing.lookup import restricted_starter
+                pinned_starter = restricted_starter(db, item)
+                if turn_store is not None and getattr(turn_store, "common", False):
+                    turn_store.plain_starter = pinned_starter
                 if restricted:
-                    from ..writing.lookup import restricted_starter
-                    if not restricted_starter(db, item):
+                    if not pinned_starter:
                         raise HTTPException(400, "conflicting_source_scope")
                     personal_receipt["restrictedStarter"] = True
                 if connection := item.get("connection"):
@@ -149,6 +152,9 @@ class Bridge(Policy):
         if name=='session':
             return self.new(db,owner,d['chat'],d.get('release'),d.get('forms',False),
                             warm=d.get("preload") is True and d['chat'] == "")
+        if name == "workspace-drafts-discard":
+            exact(d, "items")
+            return checkpoints.discard_drafts(db, owner, d["items"])
         if name == "workspace-drafts":
             if "source" in d:
                 exact(d, "source")

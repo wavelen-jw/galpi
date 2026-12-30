@@ -130,7 +130,8 @@ class ThreadView:
                               (owner, params.retry_of)).fetchone()[0]
         self.rows = [] if limit and limit.mode == "current" else store.admitted(
             db, owner, head, epoch, provider, workspace, share_with=pair, visible_policies=self.visible_policies,
-            remainder=None if thread_only or params.web or limit else personal.remainder)
+            remainder=None if thread_only or params.web or limit else personal.remainder,
+            visible_fragment=not (thread_only or params.web or limit or getattr(params, "retry_of", None)))
         if self.blocked:
             self.rows = [t for t in self.rows if t["id"] not in self.blocked]
             for t in self.rows:

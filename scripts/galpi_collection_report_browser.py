@@ -477,6 +477,9 @@ def verify_collection_report(browser, host, code, site, out):
         trigger.click()
         expect(reader.locator("iframe")).to_have_attribute("data-ready", "true", timeout=60000)
         frame = reader.frame_locator('iframe[title="온편집 한 쪽 보고서"]')
+        expect(frame.locator("html[data-galpi-reader]")).to_have_count(1)
+        expect(frame.locator("#main-menu")).to_be_hidden()
+        expect(frame.locator("#format-bar")).to_be_hidden()
         expect(frame.locator("#pages .page")).to_have_count(1)
         for value in markers:
             _rendered(frame, value)
@@ -637,6 +640,8 @@ def verify_collection_report(browser, host, code, site, out):
         expect(btn(reader, "수정·확정")).to_be_in_viewport(ratio=1)
         if len(timings) == 1:
             btn(reader, "크게 읽기").click()
+            expect(frame.locator("#main-menu")).to_be_hidden()
+            expect(frame.locator("#format-bar")).to_be_hidden()
             expect(reader.locator(".collection-sheet")).to_have_attribute("data-fit", "false")
             _rendered(frame, "1,035명")
             shot("read-large")
@@ -965,7 +970,7 @@ def verify_collection_report(browser, host, code, site, out):
     expect(review).not_to_be_visible()
     edited, signed = snapshot("06-edited-30", second, *edited_markers, peek=True)
     btn(card, "보고서 검토").click()
-    btn(review, "현재 판본 확정").click()
+    btn(review, "현재 버전 확정").click()
     expect(review).not_to_be_visible()
     expect(card.locator("strong")).to_contain_text("확정")
     assert ready() == edited
@@ -994,7 +999,7 @@ def verify_collection_report(browser, host, code, site, out):
         expect(review.locator(".report-proposal")).to_have_count(1)
         proposal = line("metrics").locator(".report-proposal")
         expect(proposal).to_contain_text(re.compile("2,?021명"))
-        expect(btn(review, "현재 판본 확정")).to_have_count(0)
+        expect(btn(review, "현재 버전 확정")).to_have_count(0)
         proposal.scroll_into_view_if_needed()
         shot("08-proposal-47")
         pending_source = card.get_attribute("data-source")

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { literalMarkdown } from "../web/literalMarkdown.ts";
 
 const files=await build({entryPoints:["web/documentMarkdown.ts"],platform:"node",format:"esm",bundle:true,write:false});
-const {documentFallback: project, verifyFallback: verify, basicReport, verifyBasic, rowsAsText} =
+const {documentFallback: project, verifyFallback: verify, plainDocument, basicReport, verifyBasic, rowsAsText} =
   await import("data:text/javascript;base64,"+Buffer.from(files.outputFiles[0].contents).toString("base64"));
 const p=text=>({kind:"paragraph",text});
 const table="| 구분 | 단계 |\n|---|---|\n| **자료** | 계획 > 확정 |";
@@ -180,4 +180,14 @@ test("ordinary document preserves an explicit outline after a list or table",asy
   for(const raw of ["- 첫째\n  - 하위\n- 둘째","ㅇㅇ 유지\n※ 비고","~~~md\n"+source+"\n~~~",
       "단계 | 중간\n--- | ---\n○ 내용 | 검토\n○ 다음 | 유지",table.replace("<br/>","\x60<br/>\x60")])
     assert.equal(documentStructure(raw),raw);
+});
+test("Inline code keeps original spacing and leaves rich blocks and formulas alone",()=>{
+for(const [input,expected] of [
+ ["`2025. 3. 8.`처럼","2025. 3. 8.처럼"],
+ ["`기관장`처럼","기관장처럼"],
+ ["수신 `○○ 시장`","수신 ○○ 시장"],
+ ["수신  `○○` 시장","수신  ○○ 시장"],
+ ["`X` / `Y`","X / Y"]
+]) assert.equal(plainDocument(input)?.blocks[0].text,expected)
+for(const text of ["**굵게** `값`","~~~\nx\n~~~","- 목록","|표|\n|--|\n|값|","문법 `$\\times$`"])assert.equal(plainDocument(text),undefined)
 });

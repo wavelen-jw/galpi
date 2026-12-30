@@ -216,14 +216,14 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         </div>
         <span>{connection.purpose || "조회 목적을 입력하세요."}</span>
         {source?<div className="trial-file">
-          <span>{source.name} · {source.title}<br/>판본 {source.version}</span>
+          <span>{source.name} · {source.title}<br/>버전 {source.version}</span>
           <button type="button" className="icon-btn" aria-label="조회 자료 제외" onClick={()=>selectSource()}>
             <Icon name="cross" size={16}/>
           </button>
         </div>:<small>{connection.required
           ? (priorRef?"다시 시험하려면 검색 결과를 새로 선택하세요.":"시험하려면 검색 결과 하나를 선택하세요.")
           : "선택하지 않으면 외부 조회 자료 없이 시험합니다."}</small>}
-        {source && <small>시험할 때 선택한 자료를 모델에 보냅니다. 비교할 때는 두 실행에 같은 판본을 사용합니다.</small>}
+        {source && <small>시험할 때 선택한 자료를 모델에 보냅니다. 비교할 때는 두 실행에 같은 버전을 사용합니다.</small>}
       </div>}
       <small><b>시험 범위</b> · 두 실행에 같은 질문과 시험 파일을 보냅니다. 적용할 때 지침과 연결 자료의 관련 구간을 더합니다.
         원대화·채택 답변·개인 기억은 자동으로 보내지 않습니다. 올린 파일은 업무공간에 남습니다.</small>
@@ -264,7 +264,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         <summary>실행 당시 입력 보기</summary>
         <p>{result.question}</p>
         {result.attachments.map(a=><p key={a.id}>{a.name}</p>)}
-        {priorRef && <p>{priorRef.title} · 판본 {priorRef.version}</p>}
+        {priorRef && <p>{priorRef.title} · 버전 {priorRef.version}</p>}
         {result.answer && <p><b>적용 지침</b><br/>{result.prompt}</p>}
       </details>
       {previous?.answer && result.answer && <div className="trial-row">

@@ -50,7 +50,7 @@ def publish(registry, db, uid, data, item, *, admin=False):
             or (scope == "org" and (not org or org not in registry.organizations.values()))
             or data.get("confirm") is not True or not isinstance(example, str) or len(example) > 300
             or not example.strip() or "\x00" in example or not set(assets) <= {x["id"] for x in item.get("assetChoices", [])}):
-        raise Problem("공개할 판본, 포함 자료와 게시 범위를 확인하세요.")
+        raise Problem("공개할 버전, 포함 자료와 게시 범위를 확인하세요.")
     kind, key = item["kind"], item["id"]
     review.check_public_text(example, *tags)
     approval = not admin and (store.approvals(db)[1 if scope == "all" else 0]

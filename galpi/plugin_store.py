@@ -24,7 +24,7 @@ STORAGE_LIMIT = 512 * 1024
 
 class Blocked(HTTPException):
     def __init__(self):
-        super().__init__(403, "관리자가 이 판본의 실행을 긴급 차단했습니다. 내 저장 데이터에서 저장본을 확인하세요.")
+        super().__init__(403, "관리자가 이 버전의 실행을 긴급 차단했습니다. 내 저장 데이터에서 저장본을 확인하세요.")
 
 
 def permissions(value):
@@ -478,7 +478,7 @@ def change(db, uid, orgs, data, *, allow_url=None):
             raise HTTPException(400, "공유할 조직을 다시 확인하세요.")
         if (any(v["blocked"] and v["version"] == row["latest"] for v in row["versions"])
                 and (set(users) - set(row["recipients"]) or set(groups) - set(row["organizations"]))):
-            raise HTTPException(403, "최신 판본이 긴급 차단되어 직접 공유 대상을 늘릴 수 없습니다.")
+            raise HTTPException(403, "최신 버전이 긴급 차단되어 직접 공유 대상을 늘릴 수 없습니다.")
         db.execute("UPDATE galpi_plugins SET recipients=?,organizations=? WHERE id=?", (users,groups,key))
         revoke_market(db, key, orgs)
     elif action == "delete":

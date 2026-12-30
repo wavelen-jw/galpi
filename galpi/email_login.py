@@ -47,6 +47,28 @@ def policy(db):
     return json.loads(read(db, "work.enrollment", '{"mode":"code","domains":[]}'))
 
 
+def consume_signup(db, code):
+    # Only the digest is persisted. Consume in the account creation transaction.
+    name = access.key("enroll", code)
+    raw = read(db, name)
+    if not raw:
+        raise AccountError(403, "code")
+    item = json.loads(raw)
+    if item["expires"] <= time.time() or item["remaining"] <= 0:
+        raise AccountError(403, "code")
+    item["remaining"] -= 1
+    if not db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
+                      (json.dumps(item), name, raw)).rowcount:
+        raise AccountError(403, "code")
+
+
+def enrollment_codes(db):
+    for name, raw in db.execute("SELECT name,value FROM settings WHERE name GLOB 'work.enroll.*'"):
+        item = json.loads(raw)
+        if item["expires"] > time.time() and item["remaining"]:
+            yield dict(id=name.split(".")[-1], **item)
+
+
 def invited(db, email):
     return int(read(db, access.key("invited", email), "0")) > time.time()
 
@@ -323,7 +345,8 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
         display = _display_name(data.get("name"))
         if mode == "blocked":
             raise AccountError(403, "enrollment")
-        if mode == "code":
+        signup_code = str(data.get("code", "")).strip()
+        if mode == "code" and not signup_code.startswith("join-"):
             try:
                 accounts.archive.invite(
                     str(data.get("code", "")).strip(), accounts.db, peer
@@ -368,6 +391,8 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
                 ).fetchone()
             ):
                 raise AccountError(409, "enrollment")
+            if mode == "code" and signup_code.startswith("join-"):
+                consume_signup(db, signup_code)
             db.execute(
                 """INSERT INTO galpi_accounts(email,display_name,workspace,verifier,created,signup_browser,first_login)
                           VALUES(?,?,?,?,?,?,?)""",
@@ -453,8 +478,23 @@ def manage(accounts, session, data, peer, workspace):
                     )
                 )
             return dict(
-                members=items, models=list(accounts.models.allowed), **policy(db)
+                members=items, models=list(accounts.models.allowed), codes=list(enrollment_codes(db)), **policy(db)
             )
+        if action == "issue-code":
+            days, uses = data.get("days"), data.get("uses")
+            if (policy(db)["mode"] != "code" or type(days) is not int or type(uses) is not int
+                    or not 1 <= days <= 90 or not 1 <= uses <= 500):
+                raise AccountError(400, "request")
+            code = "join-" + secrets.token_urlsafe(32)
+            write(db, access.key("enroll", code), json.dumps(dict(
+                expires=int(time.time()) + days * 86400, remaining=uses, label=code[-6:])))
+            return dict(issued=code)
+        if action == "discard-code":
+            ident = data.get("id")
+            if not isinstance(ident, str) or not re.fullmatch("[0-9a-f]{64}", ident):
+                raise AccountError(400, "request")
+            db.execute("DELETE FROM settings WHERE name=?", ("work.enroll." + ident,))
+            return {}
         if action == "invite":
             send = address(data.get("email"))
             if db.execute(

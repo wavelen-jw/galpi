@@ -16,7 +16,7 @@ export function PermissionDiff({before,after,checked,change}:{
   const retained=before.filter(p=>after.includes(p));
   return <div className="pl-diff">
     <b><Icon name="shield" size={17}/>권한 변경</b>
-    {!added.length&&!removed.length?<small>변경 없음 · {labels(retained)||"갈피 연계 권한 없음"}</small>:<>
+    {!added.length&&!removed.length?<small>변경 없음 · {labels(retained)||"모두의 행정AI 연계 권한 없음"}</small>:<>
       {!!retained.length&&<small>유지 · {labels(retained)}</small>}
       {!!removed.length&&<small>해제 · {labels(removed)}</small>}
       {!!added.length&&<>
@@ -66,12 +66,12 @@ export function PluginVersions({account,item,keep,change}:{
       {target.kind==="url"&&<small>내부 서비스는 실행할 때 해당 주소의 현재 내용을 불러옵니다.</small>}
     </div>
     {target.blocked?<div className="pl-danger" role="status">
-      <p>긴급 차단된 판본은 실행하거나 복원할 수 없습니다.</p>
+      <p>긴급 차단된 버전은 실행하거나 복원할 수 없습니다.</p>
       <button className="secondary" onClick={keep}>상세로 돌아가기</button>
     </div>:<>
     <EditionCompatibility account={account} id={item.id} version={target.version}/>
     <PermissionDiff before={item.permissions} after={target.permissions} checked={approved} change={approve}/>
-    {target.version!==item.version&&<small>새 버전에서 호환되는 계정 작업과 같은 탭의 임시 작업을 복원할 수 있습니다. 저장본은 판본별로 유지됩니다.
+    {target.version!==item.version&&<small>새 버전에서 호환되는 계정 작업과 같은 탭의 임시 작업을 복원할 수 있습니다. 저장본은 버전별로 유지됩니다.
       {(item.kind==="url"||target.kind==="url")&&" 내부 서비스 주소·설정·로그인 계정이 바뀌면 이전 작업에 접근할 수 없습니다. 변경 전 현재 앱에서 저장본을 내려받으세요."}</small>}
     {restoring?<div className="pl-restore">
       <p>v{target.version}을 복사해 새 버전 v{item.latest+1}로 등록합니다. 직접 공유받은 동료는 업데이트를 선택할 수 있습니다. 마켓에는 별도로 게시하세요.</p>

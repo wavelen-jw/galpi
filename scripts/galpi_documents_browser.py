@@ -171,6 +171,7 @@ def joint(a, b, c, out):
     btn(a, "문서 닫기").click()
     btn(a, "문서 관리").click()
     btn(a, "저장하고 모두의 편집 종료").click()
+    btn(a, "저장 후 편집 종료").click()
     expect(btn(a, "저장하고 모두의 편집 종료")).to_have_count(0)
     history = a.locator(".team-history")
     expect(history.locator("summary")).to_be_visible()

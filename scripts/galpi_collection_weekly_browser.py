@@ -224,7 +224,7 @@ def verify_weekly(browser, host, code, site, out):
         page.evaluate("value => navigator.clipboard.writeText(value)", roster)
         panel.get_by_label("제출할 담당자·부서", exact=True).focus()
         page.keyboard.press("Control+v")
-        confirm = page.get_by_role("dialog", name="대상 기관 확인", exact=True)
+        confirm = page.get_by_role("region", name="대상 기관 확인", exact=True)
         btn(confirm, "명단 가져오기").click()
         expect(panel.get_by_label("취합명", exact=True)).to_have_value(TITLE)
         expect(panel.get_by_label("제출 기한", exact=True)).to_have_value("2027-03-11")

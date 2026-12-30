@@ -272,7 +272,7 @@ class Store:
         )
 
     def admitted(self, db, owner, head, epoch, provider, workspace=None, *, share_with=(), visible_policies=(),
-                 remainder=None, studio_sources=()):
+                 remainder=None, studio_sources=(), visible_fragment=False):
         hidden = {
             r[0]
             for r in db.execute("select turn from withheld where owner=?", (owner,))
@@ -281,8 +281,12 @@ class Store:
         rows = []
         for r in self.history(db, owner, head):
             origin, _, flags = r["provider"].partition("/history=")
+            fragment = (visible_fragment and r["id"] == head and r["id"] not in hidden
+                        and r["status"] in ("cancelled", "failed", "incomplete")
+                        and r["epoch"] == epoch and r["answer"]
+                        and any(x.get("operation") == "visible_fragment" for x in json.loads(r["receipts"])))
             if (
-                r["status"] != "completed"
+                (r["status"] != "completed" and not fragment)
                 or (r["parent"] is None and r["id"] not in studio_sources and studio_turn(db, r["id"]))
                 or (workspace is not None and r["workspace"] != workspace)
             ):
@@ -308,7 +312,7 @@ class Store:
                 "question"
                 if r["epoch"] != epoch or flags != policy
                 else "visible"
-                if origin != target
+                if origin != target or fragment
                 else "raw"
             )
             rows.append(r)

@@ -193,8 +193,8 @@ async def begin(p, host, file, password, during):
     if password:
         await d.get_by_label("입장 암호 설정").check()
         await d.get_by_label("입장 암호", exact=True).fill(password)
-    await button(d, "초대 링크 만들기").click()
-    link = await d.get_by_label("공동작성 초대 링크").input_value()
+    await button(d, "게스트 참여 링크 만들기").click()
+    link = await d.get_by_label("함께 쓰기 초대 링크").input_value()
     assert link.startswith(host + "/#join=")
     assert p.counts["redeem"] == 0
     return link, button(d, "문서 열기")

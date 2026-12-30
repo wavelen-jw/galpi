@@ -261,7 +261,7 @@ def identify_fields(spec, title, sender, label, stamp_at, message, thread, *, fi
 def evidence(header, spec, filename, data, count):
     item = dict(header)
     if count > 1:
-        item["reason"] = "HWPX 첨부가 여러 개입니다. 반영할 판본을 확인하세요."
+        item["reason"] = "HWPX 첨부가 여러 개입니다. 반영할 버전을 확인하세요."
     elif not item["reason"]:
         expected = period(unmarked(spec["title"]))
         if any(

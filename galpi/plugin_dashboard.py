@@ -64,7 +64,7 @@ WEB_PANEL = """
 <small>사용자가 플러그인을 등록할 때 입력할 주소입니다. 인증정보와 조회 조건은 제외하세요.</small></label>
 <label>내부 IP 주소<input id="web-ip" required maxlength="64" placeholder="내부 서버의 고정 IP"></label>
 <label>서버 인증서 확인<select id="web-trust">
-<option value="system">시스템 신뢰 인증서</option><option value="server">갈피 서버에 등록한 인증서</option>
+<option value="system">시스템 신뢰 인증서</option><option value="server">모두의 행정AI 서버에 등록한 인증서</option>
 <option value="pem">기관 CA 인증서 직접 입력</option></select></label>
 <small id="web-hosts" class="span" hidden></small>
 <label id="web-ca-box" class="span" hidden>기관 CA 인증서 (PEM)
@@ -113,7 +113,7 @@ WEB_SCRIPT = r"""
   const value = id => get(id).value.trim();
   const editor = get('editor'), tester = get('tester'), probe = get('probe');
   const loginTypes = {none:'로그인 없음', bearer:'Bearer 토큰', cookie:'세션 쿠키'};
-  const trustTypes = {system:'시스템', server:'갈피 서버 설정', pem:'기관 CA 인증서'};
+  const trustTypes = {system:'시스템', server:'모두의 행정AI 서버 설정', pem:'기관 CA 인증서'};
   let items = [], options, active;
 
   registerPanel('web', '내부 웹앱', () => {
@@ -250,7 +250,7 @@ WEB_SCRIPT = r"""
     };
     for (const [id,v] of Object.entries(defaults)) get(id).value = v ?? '';
     get('hosts').textContent = options.server_hosts.length ?
-      '등록한 서버와 IP가 일치해야 합니다. '+options.server_hosts.join(', ') : '갈피 서버에 등록한 인증서가 없습니다.';
+      '등록한 서버와 IP가 일치해야 합니다. '+options.server_hosts.join(', ') : '모두의 행정AI 서버에 등록한 인증서가 없습니다.';
     get('apis').replaceChildren();
     for (const op of c.apis || []) addApi(op);
     audience('orgs',options.orgs.map(org=>[org,org]),c.orgs);

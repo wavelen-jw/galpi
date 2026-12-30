@@ -9,7 +9,7 @@ import sys
 from playwright.sync_api import expect
 
 from galpi.backend.runtime import Luna
-from galpi.core.context import BOUNDARY, DOCUMENT_GUIDANCE
+from galpi.core.context import BOUNDARY
 from scripts.galpi_eval_store import isolated_host
 from galpi_collection_browser import _rendered
 from galpi_collection_mail_browser import MANAGER, _worker
@@ -65,8 +65,6 @@ class SyntheticChatModel(Luna):
                     raise ValueError("Unexpected collection reference")
 
         users = [item["content"] for item in inputs if item.get("role") == "user"]
-        if users and isinstance(users[0],list) and users[0][1:2]==[{"type":"input_text","text":DOCUMENT_GUIDANCE}]:
-            users[0]=[users[0][0],*users[0][2:]]
         if len(users)>1 and "--agent-followup" not in sys.argv:
             from galpi_collection_mixed_browser import CASES
             cases = DOCUMENT_CASES if document else CASES if "--agent-mixed" in sys.argv else QUESTIONS
@@ -523,7 +521,7 @@ def verify_collection_agent(browser, host, code, site, out):
     collect(1,30,"1,035명")
     btn(board,"보고서 검토").click()
     review=page.get_by_role("dialog",name="보고서 검토",exact=True)
-    btn(review,"현재 판본 확정").click()
+    btn(review,"현재 버전 확정").click()
     expect(review).not_to_be_visible()
     btn(dialog, "닫기").click()
     expect(card).to_contain_text("30/47")

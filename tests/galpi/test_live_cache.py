@@ -173,7 +173,7 @@ def test_private_engine_keeps_asset_grant_and_no_store(panel_host, monkeypatch):
     assert c.get(private, headers={"Accept-Encoding": "br"}).status_code == 403
     public = c.get(FRAME + "/ai/live/" + path, headers={"Accept-Encoding": "identity"})
     assert public.content == raw and "immutable" in public.headers["cache-control"]
-    monkeypatch.setattr(bridge, "has_asset_grant", lambda cookie: True)
+    monkeypatch.setattr(bridge, "asset_status", lambda cookie: "granted")
     result = c.get(private, headers={"Accept-Encoding": "identity"})
     assert result.content == raw and result.headers["cache-control"] == "no-store"
     assert result.headers["vary"] == "Accept-Encoding"
@@ -214,7 +214,7 @@ def test_editor_code_preserves_both_grants_cache_and_content(panel_host, monkeyp
     private = FRAME + "/ai/editor/" + key
     public = FRAME + "/ai/live/" + key
     assert c.get(private, headers={"Accept-Encoding": "gzip"}).status_code == 403
-    monkeypatch.setattr(bridge, "has_asset_grant", lambda cookie: True)
+    monkeypatch.setattr(bridge, "asset_status", lambda cookie: "granted")
     for url, cache in ((public, "immutable"), (private, "no-store")):
         encoded = c.get(url, headers={"Accept-Encoding": "br, gzip"})
         assert encoded.content == raw and encoded.headers["content-encoding"] == "gzip"

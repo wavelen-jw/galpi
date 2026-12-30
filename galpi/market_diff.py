@@ -7,7 +7,7 @@ from . import plugin_compat, plugin_package, tool_market_store
 from .connectors import Problem
 
 _ROLES = {"example": "모범 사례", "knowledge": "지식 자료", "template": "출력 서식"}
-_STALE = "비교할 판본이 변경되었습니다. 새로고침 후 다시 확인하세요."
+_STALE = "비교할 버전이 변경되었습니다. 새로고침 후 다시 확인하세요."
 
 
 def _field(result, label, before, after):
@@ -56,7 +56,7 @@ def _plugin(db, item, result, package):
     key = item["id"]
     approved, requested = int(item["live"]["version"]), int(item["version"])
     if tool_market_store.blocked(db, key, approved):
-        result["note"] = "현재 게시 판본이 긴급 차단되어 코드 비교에서 제외했습니다."
+        result["note"] = "현재 게시 버전이 긴급 차단되어 코드 비교에서 제외했습니다."
         return
 
     def read(version, include):

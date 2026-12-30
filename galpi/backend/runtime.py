@@ -223,9 +223,12 @@ class Evidence:
 
     def cite(self, source, location, title):
         item = dict(source=source, location=location, title=title)
-        if item not in self.refs:
-            self.refs.append(item)
-        return "S" + str(self.refs.index(item) + 1)
+        # Metadata for opening a citation (article, edition) is not its identity.
+        for number, ref in enumerate(self.refs, 1):
+            if ref["source"] == source and ref["location"] == location and ref["title"] == title:
+                return f"S{number}"
+        self.refs.append(item)
+        return f"S{len(self.refs)}"
 
     def passage(self, source, name, b):
         return dict(
@@ -446,6 +449,13 @@ class Evidence:
             raise PermissionError()
 
 
+class ProviderFailure(RuntimeError):
+    """A failed response can still include a final provider usage report."""
+    def __init__(self, usage=None):
+        super().__init__("provider_failure")
+        self.usage = usage
+
+
 class Luna:
     instructions = COMMON_INSTRUCTIONS
     key = "openai/" + MODEL
@@ -505,7 +515,8 @@ class Luna:
                         # network read for the optional stream trailer.
                         return
                     elif e.type in {"response.failed", "error"}:
-                        raise RuntimeError("provider_failure")
+                        usage = getattr(getattr(e, "response", None), "usage", None)
+                        raise ProviderFailure(original(usage) if usage is not None else None)
 
     compact_at = 128000
     capabilities = compaction.Capabilities(1050000, output_cap, True, True, True)

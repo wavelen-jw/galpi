@@ -170,11 +170,11 @@ fetch(location.pathname,{method:"POST",credentials:"same-origin",redirect:"error
   if (!r.ok) throw Error();
   const result=await r.json();
   if(result.login){location.replace("/");return;}
-  document.body.textContent="기관 인증을 완료했습니다. 갈피로 돌아가세요.";
+  document.body.textContent="기관 인증을 완료했습니다. 모두의 행정AI로 돌아가세요.";
   const channel=new BroadcastChannel("galpi-source-login");
   channel.postMessage("refresh");channel.close();window.close();
-}).catch(()=>document.body.replaceChildren("기관 인증을 완료하지 못했습니다. 계정과 이용 권한을 확인하고 갈피에서 다시 시도하세요. ",
-  Object.assign(document.createElement("a"),{href:"/#login",textContent:"갈피로 돌아가기"})));
+}).catch(()=>document.body.replaceChildren("기관 인증을 완료하지 못했습니다. 계정과 이용 권한을 확인하고 모두의 행정AI에서 다시 시도하세요. ",
+  Object.assign(document.createElement("a"),{href:"/#login",textContent:"모두의 행정AI로 돌아가기"})));
 """,media_type="application/javascript")
     if req.url.path!=CALLBACK:
         raise HTTPException(404)
@@ -187,7 +187,7 @@ fetch(location.pathname,{method:"POST",credentials:"same-origin",redirect:"error
         return JSONResponse({"error":RETRY},status_code=503)
     except (Denied,Problem):
         return HTMLResponse('<meta charset="utf-8">인증이 취소되었거나 만료되었습니다. '
-                            '<a href="/#login">갈피로 돌아가기</a>',status_code=403)
+                            '<a href="/#login">모두의 행정AI로 돌아가기</a>',status_code=403)
     raise HTTPException(405)
 
 

@@ -139,7 +139,7 @@ def test_market_operator_reviews_pinned_version_and_report_separately(monkeypatc
                                     reason="관리자 메모", feedback="원문을 가린 뒤 다시 신청하세요.")
         page.set_viewport_size(dict(width=390, height=844))
         page.click("#market-reports-tab")
-        assert "판본이 다릅니다" in page.text_content("#market-report-note")
+        assert "버전이 다릅니다" in page.text_content("#market-report-note")
         assert page.text_content("#market-report-reason") == "<img src=bad>"
         assert not page.locator("#market-panel img").count()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -185,7 +185,7 @@ def test_plugin_update_review_keeps_current_scope_and_stop_visible():
         page.select_option("#market-filter", "public")
         summary = page.inner_text("#market-summary")
         assert "v1 · 지출 관리 · 가상 기관" in summary and "개인 저장소" in summary
-        assert "v2 · 승인 대기" in summary and "갈피 전체" in summary
+        assert "v2 · 승인 대기" in summary and "모두의 행정AI 전체" in summary
         assert page.inner_text("#market-summary dt:text-is('추가 권한') + dd") == "대화 읽기"
         assert page.is_visible("#market-stop") and page.is_hidden("#market-recommend")
         page.click("#market-reports-tab")
@@ -252,3 +252,15 @@ def test_review_diff_display_is_text_only_and_does_not_leak_between_items():
         assert page.is_enabled("#market-approve")
         page.locator("#market-list button").last.click()
         assert page.is_hidden("#market-comparison") and "이전 지침" not in page.text_content("#market-panel")
+
+
+def test_market_review_link_lands_on_pending_only():
+    with market_screen([entry(), entry(id="queued", name="검수용", status="pending")],
+                       lambda state, body: None) as (page, requests):
+        page.evaluate("location.hash='market-review'")
+        page.reload()
+        page.wait_for_selector("#market-list button")
+        assert page.input_value("#market-filter") == "pending"
+        assert page.locator("#market-list button").count() == 1
+        assert "검수용" in page.inner_text("#market-list")
+        assert requests[-1]["action"] == "market.list"

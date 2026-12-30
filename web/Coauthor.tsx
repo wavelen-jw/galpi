@@ -43,7 +43,7 @@ function GuestInvitation({name,url,protectedLink}:{name:string;url:string;protec
   return <>
     <strong>{name}</strong>
     <LinkScope protectedLink={protectedLink}/>
-    <InviteCopy key={url} label="공동작성 초대 링크" url={url}/>
+    <InviteCopy key={url} label="함께 쓰기 초대 링크" url={url}/>
   </>;
 }
 // Keep the invitation in memory only, separate from editor requests and drafts.
@@ -156,7 +156,7 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
             onDrop={e=>{e.preventDefault();e.stopPropagation();selectFiles(e.dataTransfer.files);}}>
             <Icon name={file?"file":"folder"} size={23}/>
             <strong>{file?.name??"파일을 끌어 놓거나 클릭해 선택"}</strong>
-            <small>{file?"파일 변경 · 원본은 그대로 유지":"HWPX 한 개 · 최대 64MB"}</small>
+            <small>{file?"파일 변경 · 원본은 그대로 유지":"공동편집은 HWPX 형식만 지원합니다. 한 개 · 최대 64MB"}</small>
           </button>
         </>}
         {(!upload||file)&&<label>문서 제목<input name="title" value={title} onChange={e=>rename(e.target.value)} required maxLength={195} pattern=".*\S.*" placeholder="예시  1월 업무계획"/></label>}
@@ -165,7 +165,7 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
         {protectedLink&&<small id="guest-rule">앞뒤 공백 없이 6~64자를 입력하세요.</small>}
         </fieldset>
         <LinkScope protectedLink={protectedLink}/>
-        <div className="organize-actions"><button className="primary" disabled={busy||!title.trim()||(upload&&!file)||(protectedLink&&(secret.length<6||secret.trim()!==secret))}>{busy?"준비 중…":"초대 링크 만들기"}</button></div>
+        <div className="organize-actions"><button className="primary" disabled={busy||!title.trim()||(upload&&!file)||(protectedLink&&(secret.length<6||secret.trim()!==secret))}>{busy?"준비 중…":"게스트 참여 링크 만들기"}</button></div>
       </form>}
       {error&&<p role="alert">{error}</p>}
       {linked.error&&<p role="alert">{linked.error}</p>}
@@ -189,13 +189,17 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
   const [key,typeKey]=useState("");
   const [password,protect]=useState(invitations.get(target)?.protected??false);
   const [url,setUrl]=useState(invitations.get(target)?.url??"");
+  const [replacing,replace]=useState(false);
   const [busy,lock]=useState(false);
   const [note,say]=useState("");
   const docPath="/"+target.team+"/docs/"+target.doc.id;
   const path=docPath+"/guest-link";
   const status=useLinkStatus(client,shown?docPath+"/guest-status":"",url,busy,()=>{
-    invitations.delete(target);setUrl("");say("기존 링크가 해제되었거나 변경되었습니다.");
+    invitations.delete(target);setUrl("");replace(false);typeKey("");say("기존 링크가 해제되었거나 변경되었습니다.");
   });
+  function cancelReplacement(){
+    replace(false);typeKey("");protect(invitations.get(target)?.protected??false);
+  }
   async function exclude(grantId:string,name:string){
     if(busy||!confirm(name+"님의 참여를 해제할까요? 이 계정은 공동편집 종료 전까지 링크로 다시 참여할 수 없습니다. 로그인 없는 게스트 접근도 막으려면 링크를 해제하세요."))return;
     lock(true);say("");
@@ -211,21 +215,23 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
     lock(true);say("");
     try{
       if(!fields){
-        await request(client,path,"DELETE");invitations.delete(target);setUrl("");say("링크를 해제했습니다.");return;
+        await request(client,path,"DELETE");invitations.delete(target);setUrl("");cancelReplacement();say("링크를 해제했습니다.");return;
       }
       const result=await request(client,path,"POST",{password:password?fields.get("password"):undefined});
       const url=guestUrl(result);
       invitations.set(target,{team:target.team,doc:target.doc.id,url,protected:password});
-      typeKey("");setUrl(url);
+      cancelReplacement();setUrl(url);
     }catch(e){say((e as Error).message);}
     finally{lock(false);linkChanged();}
   }
   return <>
-    <button className="icon-btn" aria-label="공동작성 링크" title="공동작성 링크" onClick={()=>show(true)}><Icon name="people" size={17}/></button>
-    {shown&&createPortal(<Modal title="공동작성 링크" variant="organize coauthor" close={()=>{if(!busy){show(false);say("");typeKey("");}}}>
+    <button className="icon-btn" aria-label="함께 쓰기 링크" title="함께 쓰기 링크" onClick={()=>show(true)}><Icon name="people" size={17}/></button>
+    {shown&&createPortal(<Modal title="함께 쓰기 링크" variant="organize coauthor" close={()=>{if(!busy){show(false);say("");cancelReplacement();}}}>
       <div className="panel-body">
-        {url?<GuestInvitation name={target.doc.name} url={url} protectedLink={password}/>:<>
-          <b>{target.doc.name}</b>
+        {url&&!replacing?<><GuestInvitation name={target.doc.name} url={url} protectedLink={password}/>
+          <button className="secondary" disabled={busy||!status?.active} onClick={()=>replace(true)}>게스트 링크 재발급</button>
+        </>:<>
+          <b>{target.doc.name}</b>{" "}
           {status&&<p>{status.active?"사용 중인 링크가 있습니다. 새로 만들면 기존 링크가 해제됩니다.":
             "현재 사용 중인 초대 링크가 없습니다."}</p>}
           <small>새 링크는 공동편집을 종료하거나 링크를 해제할 때까지 유효합니다. 게스트도 참여할 수 있습니다.</small>
@@ -234,7 +240,10 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
               <option value="open">암호 없이 참여</option><option value="protected">암호 입력 후 참여</option>
             </select></label>
             {password&&<label>입장 암호<input name="password" value={key} onChange={e=>typeKey(e.target.value)} type="password" autoComplete="new-password" required minLength={6} maxLength={64} placeholder="6자 이상"/></label>}
-            <div className="organize-actions"><button className="primary" disabled={busy||!status||(password&&(key.length<6||key.trim()!==key))}>{status?.active?"링크 새로 만들기":"링크 만들기"}</button></div>
+            <div className="organize-actions">
+              {replacing&&<button type="button" disabled={busy} onClick={cancelReplacement}>취소</button>}
+              <button className="primary" disabled={busy||!status||(password&&(key.length<6||key.trim()!==key))}>{status?.active?"링크 새로 만들기":"링크 만들기"}</button>
+            </div>
           </form></>}
         {status===null&&<p role="alert">링크 상태를 확인하지 못했습니다. 창을 다시 열어 확인하세요.</p>}
         {status?.active&&<>

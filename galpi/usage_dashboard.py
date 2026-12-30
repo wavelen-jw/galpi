@@ -1,5 +1,8 @@
 """Server-rendered monthly model usage for administrators."""
 from decimal import Decimal
+import os
+import re
+from datetime import date
 from html import escape
 from urllib.parse import urlencode
 
@@ -12,10 +15,35 @@ def _usd(amount):
         return "미산정"
     # A single call can cost much less than one cent.
     value = Decimal(amount)
-    if 0 < value < Decimal("0.00000001"):
-        return "&lt;$0.00000001"
-    whole, _, cents = f"{value:,.8f}".partition(".")
+    if 0 < value < Decimal("0.0001"):
+        return "&lt;$0.0001"
+    whole, _, cents = f"{value:,.4f}".partition(".")
     return f"${whole}.{cents.rstrip('0').ljust(2, '0')}"
+
+
+def _conversion(params):
+    # Display only. Never write an operator's estimate to the usage ledger.
+    try_rate = "rate" in params or "rate_date" in params
+    source = params if try_rate else {"rate": os.getenv("GALPI_USD_KRW", ""),
+                                     "rate_date": os.getenv("GALPI_USD_KRW_DATE", "")}
+    rate = source.get("rate", "").strip()
+    day = source.get("rate_date", "").strip()
+    if not rate and not day and try_rate:
+        return _conversion({})
+    try:
+        if re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,4})?", rate) and Decimal(rate) > 0:
+            return (Decimal(rate), date.fromisoformat(day)), ""
+    except (ValueError, ArithmeticError):
+        pass
+    return None, ("환율과 기준일을 모두 확인해 주세요." if rate or day else "원화 환산 기준 미설정")
+
+
+def _won(amount, conversion):
+    if amount is None or conversion is None:
+        return ""
+    won = Decimal(amount) * conversion[0]
+    text = "1원 미만" if 0 < won < 1 else f"약 {won:,.0f}원"
+    return f"<small>{text}</small>"
 
 
 def _tokens(row, key):
@@ -70,8 +98,16 @@ def _pricing(result):
     {headers}</tr></thead><tbody>{"".join(lines)}</tbody></table></section></details>"""
 
 
-def dashboard(result):
+def dashboard(result, params=None):
     filters = {key: result[key] for key in ("month", "org", "user", "model")}
+    params = params or {}
+    conversion, notice = _conversion(params)
+    rate, day = conversion or ("", "")
+    download = escape(urlencode({k: v for k, v in filters.items() if v}))
+    if conversion:
+        notice = f"{day} 기준 1달러당 {rate:,}원"
+        if params.get("rate"):
+            filters.update(rate=str(rate), rate_date=str(day))
     labels = {
         "month": {m: m for m in result["months"]},
         "org": {o: o for o in result["orgs"]},
@@ -109,7 +145,7 @@ def dashboard(result):
                        if row["missing_usage"] else "")
             partial = (f'<small class="bad">미산정 {row["unpriced"]:,}건</small>'
                        if row["unpriced"] and row["cost_usd"] is not None else "")
-            cost = _usd(row["cost_usd"]) if row["calls"] else "—"
+            cost = (_usd(row["cost_usd"]) + _won(row["cost_usd"], conversion)) if row["calls"] else "—"
             cells = (
                 _tokens(row, "total_tokens"), cost + partial, f'{row["calls"]:,}{missing}',
                 f'{_tokens(row, "input_tokens")}<small>{_cache(row)}</small>',
@@ -137,7 +173,7 @@ def dashboard(result):
         <div>총 토큰<strong>{_tokens(total, "total_tokens")}</strong>모델 호출 {total["calls"]:,}건</div>
         <div>입력 토큰<strong>{_tokens(total, "input_tokens")}</strong>{_cache(total)}</div>
         <div>출력 토큰<strong>{_tokens(total, "output_tokens")}</strong>추론 {_tokens(total, "reasoning_tokens")} 포함</div>
-        <div>예상 비용 (USD)<strong>{_usd(total["cost_usd"])}</strong>산정 {total["calls"] - total["unpriced"]:,}건</div></div>
+        <div>예상 비용 (USD)<strong>{_usd(total["cost_usd"])}</strong>{_won(total["cost_usd"], conversion)} 산정 {total["calls"] - total["unpriced"]:,}건</div></div>
         <p>{coverage}</p>"""
     else:
         summary = f"""<article class="empty"><h2>{month}에 조회된 모델 호출이 없습니다</h2>
@@ -146,10 +182,17 @@ def dashboard(result):
     <meta name="viewport" content="width=device-width,initial-scale=1"><title>모델 사용량과 예상 비용 · 모두의 행정AI</title>
     <style>{STYLE}</style><body class="usage"><header><b>모두의 행정AI　/　관리자</b>
     <a href="/work/ops">← 서비스 운영 현황</a></header>
-    <main><nav><h1>모델 사용량과 예상 비용</h1><a href="/work/ops/usage/data?{query()}" download="usage-{month}.json">JSON 다운로드</a></nav>
+    <main><nav><h1>모델 사용량과 예상 비용</h1><a href="/work/ops/usage/data?{download}" download="usage-{month}.json">JSON 다운로드</a></nav>
     <form action="/work/ops/usage" method="get">
     {select("month", "조회 월 (한국 시간)")}{select("org", "기관")}{select("user", "사용자")}{select("model", "모델")}
-    <button>조회</button><a href="/work/ops/usage">초기화</a></form>
+    <button>조회</button><a href="/work/ops/usage">초기화</a>
+    <details class="exchange"{' open' if not conversion else ''}>
+    <summary>원화 환산 · {notice}</summary>
+    <div><label>1달러당 원화<input name="rate" type="number" step="0.0001" min="0.0001" max="99999.9999" value="{rate}"></label>
+    <label>환율 기준일<input type="date" name="rate_date" value="{day}"></label>
+    <button>환산하기</button></div>
+    <small>입력한 환율은 현재 조회에만 사용합니다. 청구액 및 내려받는 기록은 바뀌지 않습니다.</small>
+    </details></form>
     {summary}
     {_pricing(result)}
     {table("모델별 사용량", "모델", "model", result["by_model"])}

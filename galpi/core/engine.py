@@ -1,19 +1,36 @@
 """One foreground generation with optional same-provider tool exchanges."""
 
 import asyncio
+import json
 from collections.abc import Callable
 import time
 from contextlib import ExitStack, aclosing, asynccontextmanager
 
 from openai import APITimeoutError
 
+from galpi.backend.chat_timing import active_timing, failure_reason
 from galpi.backend.compaction import policy
 from galpi.backend.postgres import StorageUnavailable
-from galpi.backend.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, limits
+from galpi.backend.runtime import TURN_SECONDS, ANSWER_RESERVE_SECONDS, GUIDE, ProviderFailure, limits
 from galpi.backend.store import digest, dump
 
 from .context import assemble, fit, flatten
 from .tools import Access, available, Sources
+
+
+def interrupted_usage(value):
+    """Only numerical counters from an interrupted call may enter its receipt."""
+    if not isinstance(value, dict):
+        return {}
+    def counters(group, names):
+        return {k:group[k] for k in names if type(group.get(k)) is int and 0 <= group[k] < 2**50}
+    usage = counters(value, ("input_tokens","output_tokens","total_tokens"))
+    for key, names in (("input_tokens_details", ("cached_tokens","cache_write_tokens")),
+                       ("output_tokens_details", ("reasoning_tokens",))):
+        details = value.get(key)
+        if isinstance(details,dict) and (numbers:=counters(details,names)):
+            usage[key]=numbers
+    return usage
 
 
 class Run:
@@ -145,13 +162,12 @@ class Run:
         replacement = []
         async with aclosing(events) as stream:
             async for event, value in stream:
-                if result is not None:
-                    raise RuntimeError("events_after_end")
                 if event == "response":
                     if not isinstance(value, dict):
                         raise RuntimeError("invalid_response")
                     self.response_at = time.monotonic()
                     result = value
+                    self.received_usage = value.get("usage")
                     if getattr(self, "usage_attempt", None):
                         # Preserve usage before stream cleanup. Keep local
                         # fsync and DB wait out of provider/teardown metrics.
@@ -159,6 +175,18 @@ class Run:
                             await self.account_attempt(value.get("usage"))
                         finally:
                             self.usage_wait = time.monotonic() - self.response_at
+                    # Reject trailing events, but bound the wait for transport EOF
+                    # once the final response and usage are already committed.
+                    eof = object()
+                    deadline = asyncio.timeout(0.1)
+                    try:
+                        async with deadline:
+                            if await anext(stream, eof) is not eof:
+                                raise RuntimeError("events_after_end")
+                    except TimeoutError:
+                        if not deadline.expired():
+                            raise
+                    break
                 elif event == "delta":
                     if not isinstance(value, str):
                         raise RuntimeError("invalid_text_delta")
@@ -202,6 +230,7 @@ class Run:
                 if token:
                     self.usage_attempt = meter.attempts, token
         self.usage_wait = 0.
+        self.received_usage = None
         start = time.monotonic()
         try:
             formatter = getattr(self.provider, "format_stream", None) if formatting else None
@@ -209,15 +238,21 @@ class Run:
                       self.provider.recover_tool_only(items, cap) if text_recovery else
                       self.provider.stream(items, tools, final, cap))
             result, first, replacement = await self.consume_stream(events, replace_partial)
-        except (Exception, asyncio.CancelledError):
+        except (Exception, asyncio.CancelledError) as error:
             # Count interrupted attempts too. A later retry must not hide the
             # time already spent waiting for the provider.
-            self.receipts.append(dict(**route, operation="stream_interrupted",
+            if isinstance(error, ProviderFailure) and self.received_usage is None:
+                self.received_usage = error.usage
+            measured = interrupted_usage(self.received_usage)
+            self.receipts.append(dict(**route, operation="stream_interrupted", failureReason=failure_reason(error),
+                                      **({"usage":measured} if measured else {}),
                                       modelStartSeconds=round(start - self.started, 4),
                                       seconds=round(time.monotonic() - start - self.usage_wait, 4)))
             raise
         finally:
-            await self.account_attempt()  # interrupted before any usage report
+            # A normal response was already counted before transport shutdown.
+            # A provider failure may carry usage even without a response event.
+            await self.account_attempt(self.received_usage)
         stream_end = time.monotonic() - self.usage_wait
         usage = result.get("usage") or {}
         self.remaining -= usage.get("total_tokens") or (count + cap)
@@ -539,19 +574,31 @@ class Run:
         """Optional turn-local changes, committed together with a successful answer."""
 
     async def finish(self):
+        self.finalizing = True
         finalizing = time.monotonic()
         async with self.answer_db() as db:
             db.execute("begin immediate")
             try:
-                current = db.execute("""SELECT status, cancelled FROM turns LEFT JOIN run_leases
+                current = db.execute("""SELECT status, cancelled, answer, refs, receipts FROM turns LEFT JOIN run_leases
                         ON run_leases.turn=turns.id WHERE id=? AND owner=?""",(self.turn,self.owner)).fetchone()
                 if not current or current["status"]!="running":
                     db.rollback()
+                    if (timing := active_timing.get()):
+                        timing.failure = "turn_inactive"
+                        timing.fallback = self.receipts
                     await self.emit("done",dict(turn=self.turn,status="interrupted"))
                     return
                 if current["cancelled"]:
-                    self.status="cancelled"
+                    self.status, self.error = "cancelled", "stopped"
                 self.guard(db)
+                # Reuse only text already checkpointed for this member. Exclude
+                # structured edits, private transcripts and other restricted input.
+                if self.status in ("failed", "incomplete", "cancelled") and current["answer"]:
+                    saved = json.loads(current["receipts"])
+                    if any(item.get("operation") in ("partial_answer", "partial_compose") for item in saved):
+                        self.answer = current["answer"]
+                        self.evidence.refs = json.loads(current["refs"])
+                        self.receipts.append(dict(operation="visible_fragment"))
                 if self.status == "completed":
                     self.commit(db)
             except PermissionError as exc:
@@ -613,4 +660,20 @@ async def generate(store, owner, turn, params, provider, emit, *, run_factory: C
             run.receipts.append(dict(operation="provider_error", error=safe))
         run.error = safe if isinstance(safe, str) and safe.isidentifier() and len(safe) < 64 else type(exc).__name__
     finally:
-        await run.finish()
+        try:
+            await run.finish()
+        except (Exception, asyncio.CancelledError) as exc:
+            # Keep failure diagnostics server-side even when no done event can be committed.
+            if (timing := active_timing.get()):
+                timing.fallback = run.receipts
+                if isinstance(exc, StorageUnavailable):
+                    timing.failure = "storage_unavailable"
+                elif isinstance(exc, asyncio.CancelledError):
+                    timing.failure = "task_cancelled"
+                elif getattr(run, "finalizing", False):
+                    timing.failure = "finalization_error"
+                elif getattr(run, "writing", None) or (getattr(params,"onedit",None) or {}).get("writing"):
+                    timing.failure = "skill_postprocess"
+                else:
+                    timing.failure = "postprocess"
+            raise

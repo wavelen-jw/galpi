@@ -30,7 +30,7 @@ export async function pluginRequest<T>(account:string, data:RequestData,signal?:
   return body;
 }
 
-export const blockedNotice="관리자가 이 판본의 실행을 긴급 차단했습니다. 계정에 저장한 작업은 내 저장 데이터에서 확인할 수 있습니다.";
+export const blockedNotice="관리자가 이 버전의 실행을 긴급 차단했습니다. 계정에 저장한 작업은 내 저장 데이터에서 확인할 수 있습니다.";
 
 // The server validates every request. Also close a static frame that makes
 // no requests of its own after the edition or access grant changes.
@@ -108,7 +108,7 @@ function Connect({account,prompt,close}:{account:string;prompt:Pending;close:(p:
         <span>앱 주소 · {service.url}</span>
         {service.loginUrl&&<span>로그인 주소 · {service.loginUrl}</span>}
       </div>
-      {service.login?<><p>이 서비스에 등록된 본인 계정으로 로그인하세요. 갈피 서버는 이번 실행에만 인증을 사용합니다. 앱과 공유받은 동료에게 비밀번호를 전달하지 않습니다.</p>
+      {service.login?<><p>이 서비스에 등록된 본인 계정으로 로그인하세요. 모두의 행정AI 서버는 이번 실행에만 인증을 사용합니다. 앱과 공유받은 동료에게 비밀번호를 전달하지 않습니다.</p>
         <label className="pl-field">서비스 아이디
           <input type="text" required ref={username} autoComplete="off" data-initial-focus disabled={working}/>
         </label>

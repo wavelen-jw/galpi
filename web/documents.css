@@ -203,7 +203,8 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .editor-info > span { overflow:hidden; text-overflow:ellipsis; }
 .editor-info > svg { flex:none; }
 .editor-info:hover { color:var(--strong); }
-.editor-status > .editor-info[aria-expanded=true] { white-space:normal; flex-basis:100%; order:-1; }
+.editor-status > .editor-info {position:relative}
+.editor-info .save-detail:not([hidden]) {position:absolute;z-index:12;top:100%;left:0;max-width:calc(100vw - 40px);width:270px;white-space:normal;font-size:13px;line-height:1.6;color:var(--ink);background:var(--canvas);border:1px solid var(--line);border-radius:10px;box-shadow:0 4px 18px #0002;padding:10px;word-break:keep-all}
 .editor-info[aria-expanded=true] svg { transform:rotate(180deg); }
 .editor-alert { flex:1 1 180px; min-width:0; overflow-wrap:anywhere; }
 .editor-status.warn { color:var(--bad); background:var(--bad-bg); }
@@ -364,11 +365,11 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
   .editor-status .use-selection svg { display:none; }
   .editor-status .quote-selection {font-size:0;gap:0;width:34px}
   .editor-status .quote-selection svg {display:block}
-  .editor-status > .editor-info[aria-expanded=false]:has(.stored-version) {flex-basis:36px;container:save-status / inline-size}
+  .editor-status > .editor-info:has(.stored-version) {flex-basis:36px;container:save-status / inline-size}
 }
 @container save-status (max-width:90px) {
-  .editor-info > span:not(:has(.save-summary)) {font-size:0}
-  .stored-version::before {content:attr(data-short);font-size:12px}
+  .editor-info[aria-expanded=false] > span:not(:has(.save-summary)) {font-size:0}
+  .editor-info .status-brief .stored-version::before {content:attr(data-short);font-size:12px}
   .save-summary {white-space:normal;word-break:keep-all;}
   .editor-info > svg {display:none}
 }

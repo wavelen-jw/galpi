@@ -19,7 +19,7 @@ type Props = VersionActions & {
 function confirmation(row:Doc,history:Doc[]){
   const latest=Math.max(row.version,...history.map(r=>r.version));
   const current=history.find(r=>r.final);
-  return [latest>row.version?"최신 v"+latest+"보다 이전 판본입니다. 본문 비교에서 차이를 확인하세요.":"",
+  return [latest>row.version?"최신 v"+latest+"보다 이전 버전입니다. 본문 비교에서 차이를 확인하세요.":"",
     row.sharedAuthor?"저장자 "+row.sharedAuthor:"",
     row.liveRoom?"공동편집 진행 중 · 공동 작업본은 별도입니다.":"",
     row.unresolved?"미해결 의견 "+row.unresolved+"건":"",

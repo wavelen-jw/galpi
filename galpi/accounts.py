@@ -138,12 +138,19 @@ class Accounts:
         return {"ok": True}, (token, device, age)
 
     def set_improvement(self, session, workspace, enabled):
+        return self._save_preference(session, workspace, "work.improvement.", "1" if enabled else "0")
+
+    def acknowledge_privacy_notice(self, session, workspace):
+        # Acknowledging the explanation is independent of all three preferences.
+        return self._save_preference(session, workspace, "work.privacy-notice.v1.", "1")
+
+    def _save_preference(self, session, workspace, prefix, value):
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
             if not workspace or access.identify(db, session) != workspace:
                 return False
             db.execute("INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)",
-                       ("work.improvement." + workspace, "1" if enabled else "0"))
+                       (prefix + workspace, value))
             return True
 
     def describe(self, name, device):
@@ -157,20 +164,25 @@ class Accounts:
             local_id = False
             verified = False
             improvement = True
+            notice = False
             if uid:
                 row = db.execute("""SELECT email,display_name,signup_browser,s.value,
-                                           pref.value AS improvement, verified.name AS verified
+                                           pref.value AS improvement, verified.name AS verified,
+                                           notice.value AS notice
                                     FROM galpi_accounts
                                     JOIN settings s ON s.name=? AND substr(s.value,1,33)=workspace||':'
                                     LEFT JOIN settings pref ON pref.name=?
                                     LEFT JOIN settings verified ON verified.name=?
+                                    LEFT JOIN settings notice ON notice.name=?
                                     WHERE workspace=? AND first_login IS NOT NULL""",
-                                 (name, "work.improvement."+uid, "work.verified."+uid, uid)).fetchone()
+                                 (name, "work.improvement."+uid, "work.verified."+uid,
+                                  "work.privacy-notice.v1."+uid, uid)).fetchone()
                 if row:
                     email = row["email"]
                     local_id = self.otp and "@" not in email and read(db, "work.local-id." + uid) == "1"
                     verified = self.otp and row["verified"] is not None
                     improvement = row["improvement"] in (None, "1")
+                    notice = row["notice"] != "1"
                     allowed = self.models.for_workspace(db, uid)
                     shared.ensure(db, uid, allowed)
                     now = int(time.time())
@@ -184,6 +196,7 @@ class Accounts:
                             (f"{uid}:{now + REGISTERED_AGE}", name, row["value"])).rowcount)
             return dict(workspace=uid if email else None, email=email, emailLogin=self.otp, verified=verified,
                         modelImprovement=improvement,
+                        **({"showPrivacyNotice": True} if notice else {}),
                         **({"idSignup": signup_mode, "localId": local_id} if self.otp else {}),
                         previous=not email and bool(_previous(db, device)),
                         delivery="email" if self.mailer else "screen",
@@ -276,7 +289,7 @@ class Accounts:
 
     def _register(self, email, display_name, code, device, link, current, buckets, peer):
         try:
-            if code is not None:
+            if code is not None and not (self.otp and code.strip().startswith("join-")):
                 self.archive.invite(code.strip(), self.db, peer)
         except HTTPException as exc:
             if exc.status_code == 429:
@@ -298,6 +311,9 @@ class Accounts:
                 from .email_login import policy, write
                 if "@" in email or link or policy(db)["mode"] != ("open" if code is None else "code"):
                     raise AccountError(403, "enrollment")
+                if code and code.strip().startswith("join-"):
+                    from .email_login import consume_signup
+                    consume_signup(db, code.strip())
                 write(db, "work.local-id." + uid, "1")
             if link:
                 previous = _previous(db, device)

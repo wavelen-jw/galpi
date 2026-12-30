@@ -66,9 +66,9 @@ class MailDelivery:
     def __call__(self, email, password):
         message = EmailMessage()
         message["From"], message["To"] = self.sender, email
-        message["Subject"] = "갈피 첫 로그인 안내"
-        message.set_content(f"갈피 임시 비밀번호는 {password} 입니다.\n\n"
-                            f"{MAIL_AGE // 60}분 안에 갈피에서 로그인해 주세요. "
+        message["Subject"] = "모두의 행정AI 첫 로그인 안내"
+        message.set_content(f"모두의 행정AI 임시 비밀번호는 {password} 입니다.\n\n"
+                            f"{MAIL_AGE // 60}분 안에 모두의 행정AI에서 로그인해 주세요. "
                             "첫 로그인 화면에 새 비밀번호가 한 번 표시됩니다.\n"
                             "직접 가입하지 않으셨다면 이 메일을 무시해 주세요.")
         self.send(message, email)

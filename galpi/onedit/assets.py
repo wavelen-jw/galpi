@@ -150,6 +150,33 @@ if (window !== parent && location.pathname === '/galpi-connect') {
   signal('galpi-pending');
 } else if (window !== parent) {
   const liveFrame = location.pathname === '/ai/live/';
+  // The host owns the save button and its status. Keep the file menu,
+  // shortcuts, download verification, failures and pending changes intact.
+  // These are presentation changes only. SDK and server enforce read access.
+  const chromeStyle = document.createElement('style');
+  if (liveFrame) {
+    chromeStyle.textContent = `
+      body[data-live-host-save] #save, #co-directory #co-sync-number {display:none!important}
+      #co-directory:has(#co-sync-number:not([hidden]))::after {
+        content:"현재 문서를 함께 보고 있는 참여자입니다.";
+        display:block; padding:6px 0; font-size:12px; line-height:1.5; word-break:keep-all
+      }
+    `;
+  } else if (location.pathname === '/ai/editor/') {
+    chromeStyle.textContent = `
+      #workspace-save-state:is([data-state="dirty"],[data-state="clean"]),
+      html[data-galpi-reader] :is(#main-menu,#format-bar) {display:none!important}
+    `;
+    // Only a dedicated viewer, after a read-only open receipt, requests
+    // compact layout. A document cannot select it via query or fragment.
+    addEventListener('message', function compact(event) {
+      if (event.source !== parent || event.origin !== host || event.data?.type !== 'galpi-reader-ready') return;
+      removeEventListener('message', compact);
+      document.documentElement.setAttribute('data-galpi-reader','');
+      dispatchEvent(new Event('resize'));
+    });
+  }
+  document.head.append(chromeStyle);
   let rememberFontSetup;
   if (liveFrame) {
     // Onedit owns the transport. This marker only selects the order of
@@ -413,7 +440,9 @@ class FrameBoundary:
             if path=='/api/onedit-ai/authorize':
                 return JSONResponse({"allowed": self.bridge.authorize(await payload(req),cookie)})
         if method == 'GET' and path in self.bridge.assets:
-            if not self.bridge.has_asset_grant(cookie):
+            grant = self.bridge.asset_status(cookie)
+            if grant != "granted":
+                req.scope["galpi.asset_denial"] = grant
                 raise HTTPException(403)
             mime = mimetypes.guess_type(path)[0] if path != '/ai/editor/' else 'text/html'
             panel = getattr(self.bridge, "team_panel", None)

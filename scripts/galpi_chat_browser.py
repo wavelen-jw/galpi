@@ -1,6 +1,8 @@
 """Small deterministic Chrome flows used with the isolated Galpi smoke site."""
 
+import asyncio
 import json
+import threading
 from pathlib import Path
 
 from playwright.sync_api import expect
@@ -8,6 +10,100 @@ from playwright.sync_api import expect
 
 def button(page, name):
     return page.get_by_role("button", name=name, exact=True)
+
+
+def check_stream_cancellation(page, first, second, output):
+    """Needs a real streaming HTTP server. The in-process client buffers SSE."""
+    draft = "## 내일 오전 청사 냉난방기 점검\n\n청사는 내일 오전 9시부터 낮 12시까지 냉난방기 사용을 중단한다."
+    ended = threading.Event()
+
+    async def delayed(inputs, tools, final, cap):
+        first.inputs.append(json.loads(json.dumps(inputs)))
+        try:
+            yield "delta", draft
+            await asyncio.sleep(45)
+            raise AssertionError("provider was not cancelled")
+        finally:
+            ended.set()
+
+    first.stream = delayed
+    model = page.get_by_role("combobox", name="대화 모델")
+    model.select_option("luna")
+    button(page, "작성 스킬").click()
+    button(page.locator(".writing-panel"), "보도자료").click()
+    button(page, "이번 요청에 사용").click()
+    msg = page.get_by_label("메시지", exact=True)
+    msg.fill("청사 냉난방기 점검으로 내일 오전 9시~12시 사용이 중단된다는 안내 보도자료를 짧게 작성해줘")
+    button(page, "전송").click()
+    expect(page.locator("article").first).to_contain_text("냉난방기 사용을 중단한다")
+    assert len(first.inputs) == 1 and "발언 주체와 서술어를 맞추고" in str(first.inputs[0])
+    msg.fill("한 줄 요약해줘")
+    # Let the read of the accepted turn race ahead of the stop acknowledgement.
+    # Both responses still come from the isolated server.
+    page.evaluate("""() => {
+        const original = window.fetch;
+        window.stopRequests = 0;
+        const stop = document.querySelector('button.send.stop');
+        stop.addEventListener('click', () => {
+          const start = performance.now();
+          const observer = new MutationObserver(() => {
+            if (!document.querySelector('button.send.primary:enabled')) return;
+            window.stopToSend = performance.now() - start;
+            observer.disconnect();
+          });
+          observer.observe(document.body, {childList:true,attributes:true,subtree:true});
+        }, {once:true,capture:true});
+        window.fetch = async (...args) => {
+          if (String(args[0]).endsWith('/stop')) {
+            window.stopRequests++;
+            await new Promise(resolve=>setTimeout(resolve, 120));
+          }
+          return original(...args);
+        };
+    }""")
+    button(page, "중지").click()
+    expect(button(page, "전송")).to_be_enabled(timeout=4000)
+    elapsed = page.evaluate("window.stopToSend")
+    assert ended.wait(2)
+    assert page.evaluate("window.stopRequests") == 1
+    expect(msg).to_have_value("한 줄 요약해줘")
+    expect(page.locator("article").first).to_contain_text("냉난방기 사용을 중단한다")
+    expect(page.locator("article").first).to_contain_text("작성 중지")
+    expect(page.locator(".error-banner")).to_have_count(0)
+    page.screenshot(path=output / "cancelled.png")
+    model.select_option("solar")
+    followup = "청사 냉난방기 점검으로 내일 오전 9시부터 12시까지 사용이 일시 중단됩니다."
+    second.replies = [followup]
+    button(page, "전송").click()
+    expect(page.locator("article").last).to_contain_text(followup)
+    assert len(second.inputs) == len(first.inputs) == 1
+    assert "냉난방기 사용을 중단한다" in str(second.inputs[-1])
+    expect(button(page, "중지")).to_have_count(0)
+    page.reload()
+    expect(page.locator("article").first).to_contain_text("냉난방기 사용을 중단한다")
+    expect(page.locator("article").last).to_contain_text(followup)
+    page.screenshot(path=output / "follow-up.png")
+    print(f"PASS stop to send {elapsed:.0f} ms (DOM), partial body, model change and reload", flush=True)
+
+    # A rejected stop must remain actionable. Only a new user click may retry.
+    ended.clear()
+    model.select_option("luna")
+    button(page, "작성 스킬").click()
+    button(page.locator(".writing-panel"), "보도자료").click()
+    button(page, "이번 요청에 사용").click()
+    msg.fill("같은 시간과 내용으로 보도자료를 다시 작성해줘")
+    button(page, "전송").click()
+    expect(page.locator("article").last).to_contain_text("냉난방기 사용을 중단한다")
+    page.route("**/runs/*/stop", lambda route: route.fulfill(status=503, json={}), times=1)
+    button(page, "중지").click()
+    expect(page.locator(".error-banner")).to_contain_text("중지 여부를 확인하지 못했습니다")
+    expect(button(page, "중지")).to_be_enabled()
+    assert not ended.is_set()
+    button(page, "중지").click()
+    expect(page.locator("article").last).to_contain_text("작성 중지")
+    expect(page.locator(".error-banner")).to_have_count(0)
+    assert ended.wait(2) and len(first.inputs) == 2
+    print("PASS stop failure shown, explicit retry without resending the question", flush=True)
 
 
 def check_turn_navigation(page, model, faults, sends):

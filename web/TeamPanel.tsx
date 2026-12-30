@@ -793,6 +793,16 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
     window.addEventListener("focus",check);
     return ()=>{document.removeEventListener("visibilitychange",visibleAgain);clearInterval(timer);controller.abort();window.removeEventListener("online",check);window.removeEventListener("focus",check);};
   },[e,expired,disconnected,pending]);
+  const original=useRef({editor:e,version:e.savedVersion});
+  const [savedToast,announceSave]=useState("");
+  useLayoutEffect(()=>{
+    const old=original.current;
+    original.current={editor:e,version:e.savedVersion};
+    if(old.editor!==e||!old.version||old.version===e.savedVersion){announceSave("");return;}
+    announceSave("v"+e.savedVersion+"가 저장되었습니다.");
+    const timeout=setTimeout(()=>announceSave(""),2200);
+    return ()=>clearTimeout(timeout);
+  },[e,e.savedVersion]);
   const status=e.live?labels[e.live.status]:e.stage;
   const synced=!expired&&e.live?.status==="online";
   useLayoutEffect(()=>{
@@ -862,8 +872,9 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {!e.ended&&!e.hostOpen&&openFile&&<button className="icon-btn" title="불러오기" aria-label="불러오기" disabled={locked||!e.ready}
           onClick={openFile}><Icon name="folder" size={16}/></button>}
         {!expired&&sharing}
+        {savedToast&&<span className="action-toast" role="status">{savedToast}</span>}
         {!e.ended&&e.canSave&&<div className="doc-save-group">
-          <button className="primary" aria-label="버전 저장" title="공동 작업본을 새 버전으로 저장" disabled={saveDisabled} onClick={save}>저장</button>
+          <button className="primary" aria-label="버전 저장" title="공동 작업본을 새 버전으로 저장" disabled={saveDisabled} onClick={save}>정식 저장</button>
         </div>}
         {controls}
       </div>

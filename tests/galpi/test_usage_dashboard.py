@@ -34,8 +34,29 @@ def test_usage_filters_links_and_escaping():
     for title in ("모델별 사용량", "기관별 사용량", "사용자별 사용량", "사용자별 모델 상세", "월별 사용량"):
         assert title in page
     for text in ("1,234", "1,264", "캐시 읽기 300", "추론 2", "토큰 미보고 1건", "미산정 1건",
-                 "공급자 보고액 1건", "단가로 추정한 금액 1건", "$0.0000123"):
+                 "공급자 보고액 1건", "단가로 추정한 금액 1건", "&lt;$0.0001"):
         assert text in page
+
+
+def test_exchange_is_display_only_and_preserved_when_filtering(monkeypatch):
+    monkeypatch.delenv("GALPI_USD_KRW", raising=False)
+    monkeypatch.delenv("GALPI_USD_KRW_DATE", raising=False)
+    data = report(cost_usd="1.04806662")
+    assert "원화 환산 기준 미설정" in dashboard(data)
+    params = dict(rate="1400", rate_date="2026-12-29")
+    page = dashboard(data, params)
+    assert "2026-12-29 기준 1달러당 1,400원" in page
+    assert page.count("약 1,467원") == 6 and "$1.0481" in page
+    assert "rate=1400&amp;rate_date=2026-12-29" in page
+    assert "rate" not in page.split("usage/data?")[1].split('"')[0]
+    assert data["total"]["cost_usd"] == "1.04806662"
+    monkeypatch.setenv("GALPI_USD_KRW", "1280.5")
+    monkeypatch.setenv("GALPI_USD_KRW_DATE", "2026-12-28")
+    assert "1원 미만" in dashboard(report())
+    for bad in (dict(rate="nan"), dict(rate="1e-99999999"), dict(rate='"><script>'),
+                dict(rate_date="invalid"), dict(rate="-1")):
+        page = dashboard(data, params | bad)
+        assert "모두 확인해 주세요" in page and "<script>" not in page and "약 1," not in page
 
 
 def test_no_usage_versus_unpriced_versus_zero_cost():
@@ -46,8 +67,8 @@ def test_no_usage_versus_unpriced_versus_zero_cost():
     page = dashboard(report(unpriced=3, reported=0, cost_usd=None))
     assert "미산정" in page and "$0" not in page
     assert "$0.00" in dashboard(report(cost_usd="0"))
-    assert "&lt;$0.00000001" in dashboard(report(cost_usd="0.000000001"))
-    assert "$0.000013" in dashboard(report(cost_usd="0.000012999999999999"))
+    assert "&lt;$0.0001" in dashboard(report(cost_usd="0.000000001"))
+    assert "&lt;$0.0001" in dashboard(report(cost_usd="0.000012999999999999"))
 
 
 def test_configured_monthly_rates_and_cost_sources():

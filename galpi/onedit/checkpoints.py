@@ -103,6 +103,26 @@ def workspace_drafts(db, owner, *, recent=False, source=None, slot=None):
     return _identities(db,[dict(row) for row in rows])
 
 
+def discard_drafts(db, owner, items):
+    """Atomically discard only the listed working heads, retaining formal sources."""
+    check(isinstance(owner, Member), "editor_account", 403)
+    check(type(items) is list and 1 <= len(items) <= 100, "editor_shape", 422)
+    heads = {}
+    for raw in items:
+        item = exact(raw, "slot version")
+        slot = ident(item["slot"])
+        check(slot not in heads, "editor_shape", 422)
+        heads[slot] = ident(item["version"])
+    if not db.in_transaction:
+        db.execute("BEGIN IMMEDIATE")
+    for slot, version in sorted(heads.items()):
+        _check(workspace_drafts(db, owner, slot=slot))
+        changed = db.execute("""UPDATE galpi_desk SET content=NULL,sha=NULL,head=NULL,write_id=NULL
+            WHERE owner=? AND slot=? AND head=?""", (owner, slot, version))
+        _check(changed.rowcount == 1)
+    return dict(discarded=len(heads))
+
+
 def list_work(db, owner, chat):
     if not isinstance(owner, Member):
         return []

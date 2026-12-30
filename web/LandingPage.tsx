@@ -145,6 +145,7 @@ function StoryPaper({scene,step}:{scene:Scene;step:number}) {
 }
 
 function WorkStories() {
+  const [trial,tryStep]=useState(0);
   const [index,setIndex]=useState(0);
   const [step,setStep]=useState(0);
   const [paused,setPaused]=useState(false);
@@ -196,6 +197,21 @@ function WorkStories() {
           </button>
           <a href="#login">시작하기</a>
         </div>
+        <div className="trial-link">
+          <button onClick={()=>{setPaused(true);tryStep(1)}} aria-haspopup="dialog">로그인 없이 대화 체험</button>
+          <small>가입은 기관 승인 사용자 대상</small>
+          {trial>0&&<Modal title="보고 문장 다듬기" close={()=>tryStep(0)}>
+            <div className="trial-chat">
+              <small>가상 자료로 준비된 예시입니다. 입력이나 외부 전송 없이 체험할 수 있습니다.</small>
+              <button disabled={trial!==1} onClick={()=>tryStep(2)}>47개 기관 중 45곳이 제출했어. 보고용으로 한 줄 요약해 줘.</button>
+              {trial>=2&&<p aria-live="polite">47개 기관 중 45곳 제출 완료{trial===4?"(미제출 2곳)":""}</p>}
+              {trial===2&&<button onClick={()=>tryStep(3)}>미제출 기관 수도 덧붙여 줘</button>}
+              {trial===3&&<><p>추가할 문구 <mark>(미제출 2곳)</mark></p>
+                <button onClick={()=>tryStep(4)}>수정 반영</button> <button onClick={()=>tryStep(2)}>취소</button></>}
+              {trial===4&&<button onClick={()=>tryStep(1)}>다시 체험하기</button>}
+            </div>
+          </Modal>}
+        </div>
       </div>
       <div className="story-art">
         <PageFlow paused={!visible || paused}/>
@@ -241,12 +257,12 @@ const collectionSteps = [
   {
     title:"중간보고", image:interim,
     detail:"30곳에서 1,035명이 교육을 받았습니다. 한 쪽 보고서에는 대체 인력을 요청한 14곳의 사정도 담겼습니다.",
-    alt:"온편집에서 연 한 쪽 중간보고서. 지원 수요에 응답한 29곳 중 14곳이 대체 인력을 요청했습니다.",
+    alt:"온편집(웹 한글 편집기)에서 연 한 쪽 중간보고서. 지원 수요에 응답한 29곳 중 14곳이 대체 인력을 요청했습니다.",
   },
   {
     title:"정정 반영", image:updated,
     detail:"17곳이 더 제출하고 2곳이 정정해 총 2,031명이 됐습니다. 직전 확정본보다 996명 늘어난 이유도 보고서에 담겼습니다.",
-    alt:"온편집에서 연 47곳의 종합보고서. 추가 제출로 986명, 정정으로 10명 증가했습니다.",
+    alt:"온편집(웹 한글 편집기)에서 연 47곳의 종합보고서. 추가 제출로 986명, 정정으로 10명 증가했습니다.",
   },
 ];
 
@@ -254,6 +270,8 @@ function CollectionExample() {
   const [index,select]=useState(0);
   const [view,setView]=useState<"preview"|"fit"|"zoom">("preview");
   const {title,image,detail,alt}=collectionSteps[index];
+  const [preview,setPreview]=useState({image:"",failed:false});
+  const loaded=preview.image===image;
   return <section className="intro-collection" id="collection-example" aria-labelledby="collection-heading" tabIndex={-1}>
     <div className="intro-wrap">
       <div>
@@ -262,7 +280,7 @@ function CollectionExample() {
         <p>메일 회신과 공동편집 제출본을 한곳에서 확인하세요. AI 작성을 켜면 새 자료가 들어올 때마다 보고서 초안도 갱신됩니다.</p>
         <div className="example-steps" role="group" aria-label="자료 취합 예시">
           {collectionSteps.map((item,i)=><button key={item.title} aria-pressed={i===index}
-            onClick={()=>select(i)}>{item.title}</button>)}
+            onClick={()=>{if(index!==i)setPreview({image:"",failed:false});select(i);}}>{item.title}</button>)}
         </div>
         <p className="collection-detail" aria-live="polite">{detail}</p>
         <a className="collection-start" href="#login">로그인하고 시작하기<Icon name="arrow" size={18}/></a>
@@ -271,7 +289,10 @@ function CollectionExample() {
         <button className="collection-preview" onClick={()=>setView("fit")} aria-label={title+" 화면 크게 보기"}
           aria-haspopup="dialog">
           <span className={image===board?"board-view":"report-view"}>
-            <img key={image} src={image} loading="lazy" alt={alt}/>
+            {(!loaded||preview.failed)&&<span className="example-loading" role="status">
+              {!loaded?"예시 화면을 불러오는 중…":"화면을 불러오지 못했습니다. "+alt}</span>}
+            <img key={image} src={image} loading="eager" alt={alt} hidden={!loaded||preview.failed}
+              onLoad={()=>setPreview({image,failed:false})} onError={()=>setPreview({image,failed:true})}/>
           </span>
           <span className="intro-enlarge"><Icon name="expand" size={16}/>크게 보기</span>
         </button>

@@ -15,7 +15,7 @@ export function Compatibility({issues=[],restoreScope="unknown"}:Report) {
         "복원 시 확인할 사항":"호환성 점검 · 알려진 문제 없음"}</summary>
       <p>{unknown?"내부 서비스는 설정이나 로그인 계정이 달라지면 이전 작업에 접근할 수 없습니다.":
         "정적 검사 결과입니다. 미리보기로 앱 동작을 확인하고 실행 후 저장한 작업을 다시 열어 복원을 시험하세요."}</p>
-      <p>비밀번호와 첨부파일은 복원하지 않습니다. 판본이 호환되지 않으면 이전 저장본은 유지됩니다.</p>
+      <p>비밀번호와 첨부파일은 복원하지 않습니다. 버전이 호환되지 않으면 이전 저장본은 유지됩니다.</p>
     </details>
     {issues.map((issue,i)=><details key={i} open={i===0}>
       <summary>{issue.reason}</summary>
@@ -43,8 +43,8 @@ function Check({account,id,version}:Props){
     return ()=>controller.abort();
   },[account,id,version,attempt]);
   if(error)return <div className="pl-compat" role="status">
-    <span>판본 호환성 정보를 확인할 수 없습니다. 이용 권한을 다시 확인하세요.</span>
+    <span>버전 호환성 정보를 확인할 수 없습니다. 이용 권한을 다시 확인하세요.</span>
     <button className="secondary" onClick={()=>{fail(false);retry(n=>n+1);}}>다시 확인</button>
   </div>;
-  return report?<Compatibility {...report}/>:<small role="status">판본 호환성을 확인하고 있습니다…</small>;
+  return report?<Compatibility {...report}/>:<small role="status">버전 호환성을 확인하고 있습니다…</small>;
 }

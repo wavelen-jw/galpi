@@ -76,7 +76,7 @@ def transfer(registry, db, actor, payload, item, data, reason):
     if (not previous or not isinstance(target,str) or target in (actor,previous)
             or data.get("confirm") is not True or data.get("previous") != previous
             or payload["members"].get(target,{}).get("org") != item["transferOrg"]):
-        raise Problem("게시 중인 판본과 같은 기관의 다른 담당자를 확인하세요.", 403)
+        raise Problem("게시 중인 버전과 같은 기관의 다른 담당자를 확인하세요.", 403)
     if kind == "skill":
         _skill(db, key, version, previous, target)
     else:

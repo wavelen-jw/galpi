@@ -41,6 +41,8 @@ export function AttachmentFormats() {
 
 export function fileStatus(doc: Doc) {
   const warnings: string[] = JSON.parse(doc.warnings);
+  if (doc.status==="empty" && /\.hwpx$/i.test(doc.name) && warnings.every(w=>w==="no_extractable_text"))
+    return {label:"작성 중 · 빈 문서",state:"empty",detail:""};
   const visualOnly = doc.status === "partial" && /\.hwpx$/i.test(doc.name)
     && warnings.includes("visual_content_not_extracted")
     && warnings.every(w => ["visual_content_not_extracted", "preview_incomplete_body_used", "hwpx_detected_by_content"].includes(w));
@@ -132,23 +134,46 @@ const scrollPositions=new WeakMap<object,Map<string,number>>();
 export function FileLibrary(p: Props) {
   const {team}=p;
   const [alerts,showAlerts]=useState(false);
+  const [onlyUnread,toggleUnread]=useState(false);
+  const [reloadAlerts,refreshAlerts]=useState(0);
+  const [alertsFailed,failAlerts]=useState(false);
+  const [binSearch,findTrash]=useState("");
+  const [binOrder,orderBin]=useState("expires");
+  const [emptying,confirmEmpty]=useState<BinItem[]>();
+  const [binRetry,reloadBin]=useState(0);
+  const [recentSearch,findRecent]=useState("");
+  const [recentFilter,filterRecent]=useState("all");
+  const [recentByName,sortRecent]=useState(false);
+  const [quickFile,chooseQuick]=useState<{anchor:HTMLButtonElement;label:string;open:()=>void;download?:()=>void;downloadOnly:boolean}>();
+  const [draftKind,filterDrafts]=useState("all");
+  const [marked,markDrafts]=useState<Set<string>>(new Set());
+  const [discarding,confirmDiscard]=useState<WorkspaceDraft[]>([]);
+  const [sortDrafts,orderDrafts]=useState(false);
   const [events,setEvents]=useState<AlertItem[]>([]);
+  const [alertOrder,orderAlerts]=useState("latest");
+  const [alertsReady,readyAlerts]=useState(false);
   useEffect(()=>{
     if(!p.teams||p.picking||team)return;
     let active=true;
-    const client=p.teams;
-    const check=()=>{if(!document.hidden)void request(client,"/notifications").then(items=>{
-      if(active)setEvents(items);
-    }).catch(()=>{if(active)setEvents([]);});};
+    let expired=false,checking=false;
+    const client={...p.teams,onExpired:()=>{expired=true;p.teams?.onExpired?.();}};
+    const check=()=>{
+      if(document.hidden||expired||checking)return;
+      checking=true;
+      void request(client,"/notifications").then(items=>{
+        if(active){failAlerts(false);setEvents(items);}
+      }).catch(()=>{if(active){failAlerts(true);setEvents([]);}}).finally(()=>{if(active)readyAlerts(true);checking=false;});
+    };
     check();
     const timer=window.setInterval(check,60000);
     window.addEventListener("focus",check);
     return ()=>{active=false;clearInterval(timer);window.removeEventListener("focus",check);};
-  },[p.teams,p.picking,!!team,alerts]);
+  },[p.teams,p.picking,!!team,alerts,reloadAlerts]);
   const unread=events.filter(e=>e.unread).length+p.invitations.count;
   const [bin,showBin]=useState(false);
   const [restoredLocation,showLocation]=useState<string>();
   const [binItems,listBin]=useState<BinItem[]>();
+  const [binDays,setBinDays]=useState<number>();
   const prefs=p.picking?p.filters.current.picker:p.filters.current.view;
   const [basket,pick]=useState<Doc[]>([]);
   const live=useRef(false);
@@ -160,7 +185,7 @@ export function FileLibrary(p: Props) {
       if(!live.current)return;
       const valid=basket.every(item=>docs.some(d=>d.id===item.id && d.version===item.version &&
         fileAccess(p,d).canAttach));
-      if(!valid)throw Error("접근 권한이나 판본이 바뀐 파일이 있습니다. 선택을 다시 확인하세요.");
+      if(!valid)throw Error("접근 권한이나 버전이 바뀐 파일이 있습니다. 선택을 다시 확인하세요.");
       p.remember(docs);
       p.attach(...basket.map(d=>d.id));
     });
@@ -171,12 +196,29 @@ export function FileLibrary(p: Props) {
   const filtered=kind!=="all"||status!=="all";
   function clearFilters(){filter("all");filterStatus("all");}
   useEffect(()=>{
-    if(!bin)return;
+    if(!bin){confirmEmpty(undefined);return;}
     let active=true;
-    p.read("/workspace-bin","GET",undefined).then(rows=>{if(active)listBin(rows as BinItem[]);})
+    listBin(undefined);
+    p.read("/workspace-bin?policy=true","GET",undefined).then(rows=>{
+      if(!active)return;
+      if(Array.isArray(rows)){setBinDays(undefined);listBin(rows);return;}
+      const {days,items}=rows as {days:number;items:BinItem[]};
+      setBinDays(days);listBin(items);
+    })
       .catch(()=>{if(active)setError("휴지통을 불러오지 못했습니다.");});
     return ()=>{active=false;};
-  },[bin,p.revision,p.read]);
+  },[bin,p.revision,p.read,binRetry]);
+  const displayedBin=binItems?.filter(item=>item.name.toLowerCase().includes(binSearch.trim().toLowerCase()))
+    .sort((a,b)=>binOrder==="name"?a.name.localeCompare(b.name,"ko"):binOrder==="recent"?b.expires-a.expires:a.expires-b.expires);
+  async function emptyBin(){
+    if(!emptying?.length)return;
+    try{
+      const {removed}=await p.read("/workspace-bin/empty","POST",{items:emptying.map(item=>item.id)}) as {removed:number};
+      showLocation(undefined);
+      setNotice("휴지통에서 "+removed+"개를 비웠습니다.");
+      findTrash("");
+    }finally{confirmEmpty(undefined);reloadBin(n=>n+1);}
+  }
   const [draftBox,setDraftBox]=useState(false);
   const [draftQuery,setDraftQuery]=useState("");
   const [recent,setRecent]=useState(false);
@@ -285,7 +327,8 @@ export function FileLibrary(p: Props) {
   const [draftStatus,setDraftStatus]=useState<"loading"|"ready"|"failed">("loading");
   const [draftRetry,retryDrafts]=useState(0);
   const needle=(draftBox?draftQuery:term).trim().normalize("NFC").toLowerCase();
-  const folderDrafts=drafts.filter(item=>(draftBox||scope===undefined||item.workspace===scope) &&
+  const folderDrafts=drafts.filter(item=>
+    (!draftBox||draftKind==="all"||(draftKind==="new"?!item.edition:!!item.edition))&&(draftBox||scope===undefined||item.workspace===scope) &&
     (!needle||[item.name,item.originalName].some(name=>name?.normalize("NFC").toLowerCase().includes(needle))));
   const showDrafts=recovery&&!filtered&&folderDrafts.length>0;
   function openDraftBox(){
@@ -293,10 +336,27 @@ export function FileLibrary(p: Props) {
     setDraftQuery(term);
     setDraftBox(true);
   }
-  const draftRow=(d:WorkspaceDraft)=><div key={d.slot}>
+  const selectedDrafts=folderDrafts.filter(d=>d.version&&marked.has(d.version));
+  useEffect(()=>{markDrafts(new Set());confirmDiscard([]);},[draftBox,draftQuery,draftKind,team]);
+  async function discardSelected(){
+    try{
+      await p.read("/onedit/workspace-drafts-discard","POST",{items:discarding.map(({slot,version})=>({slot,version}))});
+      setNotice("선택한 임시본 "+discarding.length+"개를 삭제했습니다.");
+    }catch{
+      throw Error("삭제 결과를 확인할 수 없습니다. 최신 임시본 목록을 다시 확인해 주세요.");
+    }finally{
+      confirmDiscard([]);markDrafts(new Set());retryDrafts(n=>n+1);
+    }
+  }
+  const draftRow=(d:WorkspaceDraft)=><div key={d.slot} className={draftBox?"draft-choice":undefined}>
+    {draftBox&&d.version&&<input type="checkbox" aria-label={(d.originalName??d.name)+" 임시본 선택"}
+      checked={marked.has(d.version)} disabled={blocked||(!marked.has(d.version)&&marked.size>=100)}
+      onChange={e=>{const next=new Set(marked);if(e.target.checked)next.add(d.version!);else next.delete(d.version!);markDrafts(next);}}/>}
     <button className="doc-line" disabled={blocked} onClick={()=>p.resumeDraft?.(d)}>
-      <Icon name="editor"/><span>{d.originalName??d.name}<small>임시본 · {d.originalName?"개인 복구 · ":""}{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {localTime(d.touched)} · {workspaceTitle(spaces,d.workspace)}</small></span>
+      <Icon name="editor"/><span title={d.originalName??d.name}><span className="draft-title">{d.originalName??d.name}</span><small>임시본 · {d.originalName?"개인 복구 · ":""}{d.edition?"v"+d.edition+" 기준":"첫 저장 전"} · {localTime(d.touched)} · {workspaceTitle(spaces,d.workspace)}</small></span>
     </button>
+    {draftBox&&d.version&&<button className="icon-btn" title="임시본 삭제" aria-label={(d.originalName??d.name)+" "+localTime(d.touched)+" 임시본 삭제"}
+      disabled={blocked||draftStatus!=="ready"} onClick={()=>confirmDiscard([d])}><Icon name="trash" size={16}/></button>}
     {d.originalName&&<RecoveryDetails slot={d.slot}/>}
   </div>;
   useEffect(()=>{
@@ -469,9 +529,19 @@ export function FileLibrary(p: Props) {
   const {failed,loading}=page;
   const allRows=Array.from(histories(scoped).values());
   const visible=recent?allRows.slice(0,20):allRows;
-  const recentWork=p.historyFiles?.filter(d=>d.recent!==false)??[];
-  const registered=recent?visible.map(group=>group[0]).filter(d=>!recentWork.some(r=>
-    r.source===d.id || (r.team&&r.team===d.sharedTeam))):[];
+  const matchesRecent=(name:string)=>name.toLowerCase().includes(recentSearch.trim().toLowerCase());
+  const recentMatch=(name:string,shared:boolean)=>matchesRecent(name)&&
+    (recentFilter==="all"||(recentFilter==="shared"?shared:!shared));
+  const recentWork=p.historyFiles?.filter(d=>d.recent!==false&&recentMatch(d.name,!!d.team))??[];
+  const registered=recent?visible.map(group=>group[0]).filter(d=>recentMatch(d.name,!!d.sharedTeam)&&!recentWork.some(r=>
+    r.source===d.id || (r.team&&r.team===d.sharedTeam&&r.doc===d.sharedDoc))):[];
+  if(recentByName){
+    recentWork.sort((a,b)=>a.name.localeCompare(b.name,"ko"));
+    registered.sort((a,b)=>a.name.localeCompare(b.name,"ko"));
+  }
+  const recentActions=(label:string,open:()=>void,download?:(()=>void),downloadOnly=false)=>
+    <button className="icon-btn" aria-label={label+" 빠른 작업"} disabled={blocked} aria-haspopup="menu"
+      onClick={e=>chooseQuick({anchor:e.currentTarget,label,open,download,downloadOnly})}><Icon name="dots"/></button>;
   const searchBoth=p.teams&&paged&&term&&scope===undefined;
   const caption=term?(searchBoth?"내 파일 ":"")+(latest?"최신 버전 검색 결과":"검색 결과"):filtered?"필터 결과":"문서";
   const pageError=failed&&<p role="alert">{page.more?"다음 파일을":term?"검색 결과를":"파일 목록을"} 불러오지 못했습니다. <button className="secondary" onClick={page.next}>다시 시도</button></p>;
@@ -604,7 +674,7 @@ export function FileLibrary(p: Props) {
         {folder("","미분류",total(""))}
         <button className={"workspace-folder"+(recent&&!team?" selected":"")} onClick={()=>personal(undefined,"recent")}><Icon name="clock" size={17}/><span>최근 파일</span></button>
         {p.resumeDraft&&!p.picking&&<button className={"workspace-folder"+(draftBox&&!team?" selected":"")} aria-pressed={draftBox&&!team}
-          aria-label="임시 문서함" onClick={()=>{if(!draftBox||team)openDraftBox();}}><Icon name="editor" size={17}/><span>임시 문서함</span>{recovery&&draftStatus==="ready"&&<small>{drafts.length}</small>}</button>}
+          aria-label="임시 문서함" onClick={()=>{if(!draftBox||team)openDraftBox();}}><Icon name="editor" size={17}/><span>임시 문서함</span><small>{recovery&&draftStatus==="ready"?drafts.length:""}</small></button>}
         {p.teams&&<button aria-label="공유 문서함" className={"workspace-folder"+(team?" selected":"")} onClick={()=>inbox()}>
           <Icon name="people" size={17}/><span>공유 문서함</span>{!!p.invitations.count&&<small>초대 {p.invitations.count}</small>}</button>}
         {p.teams&&!p.picking&&<button aria-label="알림함" className={"workspace-folder"+(alerts&&!team?" selected":"")} onClick={()=>{personal(undefined,"open");showAlerts(true);}}>
@@ -637,7 +707,7 @@ export function FileLibrary(p: Props) {
       {pins.map(pin=><button className="workspace-folder" key={pin.id} onClick={()=>inbox(pin.id)}><Icon name="people" size={17}/><span>{pin.title}</span><small>바로가기</small></button>)}
 
     </>}</nav>}
-    {team&&p.teams?<Teams backToSearch={origin?()=>p.switchLibrary(false):undefined} key={view+":"+(p.link?.source??"")} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
+    {team&&p.teams?<Teams backToSearch={origin?()=>p.switchLibrary(false):undefined} key={JSON.stringify([view,p.link?.team,p.link?.doc,p.link?.source])} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
     draftBox&&recovery?<div className="workspace-files">
       <div className="file-toolbar">
         <h3>임시 문서함</h3>
@@ -652,14 +722,51 @@ export function FileLibrary(p: Props) {
         <p>임시본은 파일명으로만 검색됩니다. 연결된 대화나 원본을 영구 삭제하면 함께 삭제됩니다.</p>
         {draftStatus==="failed"&&<button className="secondary" onClick={()=>retryDrafts(n=>n+1)}>임시본 다시 불러오기</button>}
         {draftStatus==="ready"&&!folderDrafts.length&&<p>{needle?"일치하는 임시본이 없습니다.":"임시본이 없습니다."}</p>}
-        {folderDrafts.map(draftRow)}
+        <div className="draft-tools">
+        <select aria-label="임시본 구분" value={draftKind} onChange={e=>filterDrafts(e.target.value)}>
+          <option value="all">전체</option><option value="new">첫 저장 전</option><option value="saved">저장본 기반</option>
+        </select>
+        <button disabled={blocked||!folderDrafts.some(d=>d.version)||draftStatus!=="ready"}
+          onClick={()=>markDrafts(marked.size?new Set():new Set(folderDrafts.flatMap(d=>d.version?[d.version]:[]).slice(0,100)))}>
+          {marked.size?"선택 해제":folderDrafts.length>100?"앞 100개 선택":"전체 선택"}</button>
+        <button disabled={blocked||!selectedDrafts.length||draftStatus!=="ready"} onClick={()=>confirmDiscard(selectedDrafts)}>선택 삭제 ({selectedDrafts.length})</button>
+        <button onClick={()=>orderDrafts(old=>!old)}>{sortDrafts?"최근순으로 보기":"파일명순으로 보기"}</button>
+        </div>
+        {discarding.length>0&&<Modal title="임시본 삭제" close={()=>{if(!blocked)confirmDiscard([])}}>
+          <div className="panel-body">
+            <p>임시본 {discarding.length}개를 영구 삭제합니다. 저장한 버전과 대화는 유지됩니다. 열려 있는 문서는 먼저 저장하세요.</p>
+            <ul>{discarding.map(d=><li key={d.slot}>{d.originalName??d.name} · {localTime(d.touched)}</li>)}</ul>
+          </div>
+          <div className="draft-tools">
+            <button className="secondary" disabled={blocked} onClick={()=>confirmDiscard([])}>취소</button>
+            <button className="primary" disabled={blocked} onClick={()=>void perform(discardSelected)}>영구 삭제</button>
+          </div>
+        </Modal>}
+        {(sortDrafts?[...folderDrafts].sort((a,b)=>a.name.localeCompare(b.name,"ko")):folderDrafts).map(draftRow)}
       </div>
     </div>:
     alerts&&p.teams?<div className="workspace-files">
       <h3>알림함</h3>
+      <div className="team-bar">
+        <button aria-pressed={!onlyUnread} onClick={()=>toggleUnread(false)}>전체</button>
+        <button aria-pressed={onlyUnread} onClick={()=>toggleUnread(true)}>읽지 않음</button>
+        <select aria-label="알림 정렬" value={alertOrder} onChange={e=>orderAlerts(e.target.value)}>
+          <option value="latest">최신순</option><option value="oldest">오래된순</option><option value="name">파일명순</option>
+        </select>
+        <button onClick={()=>refreshAlerts(n=>n+1)}>새로고침</button>
+        <button disabled={blocked||!events.some(e=>e.unread)} onClick={()=>void perform(async()=>{
+          try{await request(p.teams!,"/notifications/read","POST",{ids:events.filter(e=>e.unread).map(e=>e.id)});}
+          finally{refreshAlerts(n=>n+1);}
+        })}>모두 읽음</button>
+      </div>
+      {alertsFailed&&<p role="alert">알림을 불러오지 못했습니다. 새로고침해 주세요.</p>}
       {!!p.invitations.count&&<button className="hub-line" onClick={()=>inbox()}><Icon name="people"/>받은 초대 {p.invitations.count}건 확인</button>}
-      {!events.length&&!p.invitations.count&&<p>새로운 알림이 없습니다.</p>}
-      {events.map(e=><button key={e.id} className="hub-line" onClick={()=>void perform(async()=>{
+      {!alertsReady&&<p role="status">알림을 불러오는 중…</p>}
+      {alertsReady&&!alertsFailed&&!events.some(e=>!onlyUnread||e.unread)&&!p.invitations.count&&<p>{onlyUnread?"읽지 않은 알림이 없습니다.":"알림이 없습니다."}</p>}
+      {!onlyUnread&&events.some(e=>!e.unread)&&<small>읽은 알림을 포함해 최근 알림을 최대 80개까지 표시합니다.</small>}
+      {events.filter(e=>!onlyUnread||e.unread)
+        .sort((a,b)=>alertOrder==="name"?a.name.localeCompare(b.name,"ko"):alertOrder==="oldest"?a.created-b.created:b.created-a.created)
+        .map(e=><button key={e.id} className="hub-line" onClick={()=>void perform(async()=>{
         await request(p.teams!,"/notifications/"+e.id,"PUT");
         setEvents(old=>old.map(item=>item.id===e.id?{...item,unread:false}:item));
         showAlerts(false);p.switchLibrary(true,{team:e.team,doc:e.doc,source:e.source});
@@ -669,22 +776,53 @@ export function FileLibrary(p: Props) {
       {error&&<p role="alert">{error}</p>}
     </div>:
     bin?<div className="workspace-files hub-bin">
-      <h3>휴지통</h3><p>파일은 표시된 삭제 예정일까지 복구할 수 있습니다. 한 판본을 삭제해도 다른 판본은 남습니다.</p>
+      <h3>휴지통</h3><p>{binDays&&"새로 삭제한 항목은 "+binDays+"일 동안 보관합니다. "}각 항목의 삭제 예정 시각 전까지 복구할 수 있습니다. 휴지통에 없는 버전은 유지됩니다.</p>
       {error&&<p role="alert">{error}</p>}
       {notice&&<p role="status">{notice}</p>}
       {notice&&restoredLocation!==undefined&&<button className="team-link" onClick={()=>personal(restoredLocation,"open")}>복구 위치 열기</button>}
+      <div className="draft-tools">
+        <input type="search" aria-label="휴지통 검색" placeholder="이름 검색" value={binSearch} onChange={e=>findTrash(e.target.value)}/>
+        <select aria-label="휴지통 정렬" value={binOrder} onChange={e=>orderBin(e.target.value)}>
+          <option value="expires">삭제 예정일 빠른순</option><option value="recent">삭제 예정일 늦은순</option><option value="name">이름순</option>
+        </select>
+        <button className="danger" disabled={blocked||!binItems?.length||!!binSearch.trim()} onClick={()=>confirmEmpty(binItems)}>휴지통 비우기</button>
+      </div>
+      {binSearch.trim()&&!!binItems?.length&&<small>전체를 비우려면 검색어를 지우세요.</small>}
+      {!binItems&&(error?<button onClick={()=>{setError("");reloadBin(n=>n+1);}}>다시 불러오기</button>:<p role="status">휴지통을 불러오는 중…</p>)}
       {binItems?.length===0&&<p>휴지통이 비어 있습니다.</p>}
-      {binItems?.map(item=><div key={item.id} className="hub-line">
+      {!!binItems?.length&&!displayedBin?.length&&<p>이름이 일치하는 항목이 없습니다.</p>}
+      {emptying&&<Modal title="휴지통 비우기" close={()=>{if(!blocked)confirmEmpty(undefined);}}>
+        <div className="panel-body">
+          <p>아래 {emptying.length}개와 포함된 업무 메모, 파일 버전 {emptying.reduce((n,i)=>n+i.count,0)}개를 영구 삭제합니다. 복구할 수 없습니다.</p>
+          <ul>{emptying.map(i=><li key={i.id}>{i.name}{i.folder?" · 업무공간":""}</li>)}</ul>
+        </div>
+        <div className="draft-tools">
+          <button data-initial-focus className="secondary" disabled={blocked} onClick={()=>confirmEmpty(undefined)}>취소</button>
+          <button className="danger" disabled={blocked} onClick={()=>void perform(emptyBin)}>모두 영구 삭제</button>
+        </div>
+      </Modal>}
+      {displayedBin?.map(item=><div key={item.id} className="hub-line">
         <Icon name={item.folder?"folder":"file"}/><span>{item.name}
         <small>원래 위치 · {item.originalPath?.join(" › ")||workspaceTitle(spaces,item.space)}</small>
-        <small>{item.folder?"판본 "+item.count+"개 · ":""}{new Date(item.expires*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})} 삭제 예정</small></span>
+        <small>{item.folder?"버전 "+item.count+"개 · ":""}{localTime(item.expires*1000)} 삭제 예정</small></span>
         <button className="secondary" disabled={blocked} onClick={()=>void perform(async()=>{
           await p.manage("/workspace-bin/"+item.id+"/restore","POST",{});
-          showLocation(item.space);setNotice(item.name+" 복구 완료");
+          showLocation(item.space);setNotice(item.name+" 복구 완료");reloadBin(n=>n+1);
         })}>복구</button></div>)}
     </div>:
     recent&&p.historyFiles&&!p.picking?<div className="workspace-files">
-      <h3>최근 파일</h3>
+      <h3>최근 파일</h3><div className="draft-tools">
+        <input type="search" aria-label="최근 파일 검색" placeholder="목록에서 파일명 검색" value={recentSearch} onChange={e=>findRecent(e.target.value)}/>
+        <select aria-label="최근 파일 구분" value={recentFilter} onChange={e=>filterRecent(e.target.value)}>
+          <option value="all">전체</option><option value="personal">내 문서</option><option value="shared">공유 문서</option>
+        </select>
+        <button onClick={()=>sortRecent(v=>!v)}>{recentByName?"최근순으로 보기":"파일명순으로 보기"}</button>
+      </div>
+      {quickFile&&<Popover anchor={quickFile.anchor} label={quickFile.label+" 빠른 작업"} close={()=>chooseQuick(undefined)}>
+        <button onClick={quickFile.open}>{quickFile.downloadOnly?"원본 다운로드":"문서 열기"}</button>
+        {quickFile.download&&<button onClick={quickFile.download}>원본 다운로드</button>}
+        <button onClick={()=>{personal(undefined);setQuery(quickFile.label);showSearch(true);}}>모든 파일에서 찾기</button>
+      </Popover>}
       {!!term&&!failed&&!loading&&!scoped.length&&<div className="batch-tools">
         {latest&&<button className="secondary" onClick={()=>setLatest(false)}>이전 버전 포함</button>}
         {scope!==undefined&&<button className="secondary" onClick={()=>personal(undefined)}>모든 업무공간에서 다시 검색</button>}
@@ -693,13 +831,18 @@ export function FileLibrary(p: Props) {
       {!recentWork.length&&!registered.length&&!loading&&!failed&&<div className="files-empty"><strong>최근 파일이 없습니다</strong>
         <button className="secondary" onClick={()=>personal(undefined)}>모든 파일로 이동</button></div>}
       {recentWork.length>0&&<h4>최근 편집</h4>}
-      {recentWork.map(d=><button key={d.key} className="hub-line" disabled={blocked} onClick={()=>p.visitFile(d)}>
-        <FileIcon name={d.name}/><span>{d.name}<small>{d.team?"공동편집":"내 문서"} · {localTime(d.touched)}</small></span><Icon name="right"/></button>)}
+      {recentWork.map(d=><div key={d.key} className="hub-line">
+        <button className="recent-open" title={d.name} disabled={blocked} onClick={()=>p.visitFile(d)}>
+          <FileIcon name={d.name}/><span>{d.name}<small>{d.team?"공동편집":"내 문서"} · {localTime(d.touched)}</small></span>
+        </button>{recentActions(d.name,()=>p.visitFile(d))}</div>)}
       {registered.length>0&&<><h4>최근 등록</h4>
         {registered.map(d=>{
           const edit=p.open&&/\.hwpx?$/i.test(d.name);
-          return <button key={d.id} className="hub-line" disabled={blocked} onClick={()=>edit?openFile(p,d):p.download(d)}>
-            <FileIcon name={d.name}/><span>{d.name}</span><small>v{d.version}</small><Icon name={edit?"editor":"download"}/></button>;
+          const open=()=>edit?openFile(p,d):p.download(d);
+          return <div key={d.id} className="hub-line">
+            <button className="recent-open" title={d.name} disabled={blocked} onClick={open}>
+              <FileIcon name={d.name}/><span>{d.name}</span><small>v{d.version}</small><Icon name={edit?"editor":"download"}/></button>
+            {recentActions(d.name,open,edit?()=>p.download(d):undefined,!edit)}</div>;
         })}</>}
     </div>:
     <div className="workspace-files" onDragOver={e=>{if(e.dataTransfer.types.includes("Files"))dragOver(e,scope===null?null:uploadScope,"files");}}
@@ -779,7 +922,7 @@ export function FileLibrary(p: Props) {
           {scope!==null&&<button className={empty&&home?"secondary":"primary"} disabled={!canUpload} onClick={()=>filePicker.current?.click()}><Icon name="plus" size={17}/>파일 올리기</button>}
         </div>
         {p.picking&&p.paged&&<div className="batch-tools">
-          <span>여러 판본 선택 · {basket.length}개</span>
+          <span>여러 버전 선택 · {basket.length}개</span>
           {basket.map(d=><button key={d.id} disabled={blocked} onClick={()=>toggle(d)} aria-label={d.name+" v"+d.version+" 선택 해제"}>{d.name} v{d.version} ×</button>)}
           <button className="primary" disabled={blocked||!basket.length||p.web} onClick={addBatch}>선택한 {basket.length}개 첨부</button>
         </div>}
@@ -790,6 +933,7 @@ export function FileLibrary(p: Props) {
           {paged && term && <label><input type="checkbox" checked={latest} disabled={failed} onChange={e=>setLatest(e.target.checked)}/> 최신본 기준 검색</label>}
         </div>}
       </div>
+      {recovery&&!filtered&&draftStatus==="loading"&&!showDrafts&&<div className="workspace-drafts draft-pending" role="status">임시본 확인 중…</div>}
       {recovery&&draftStatus==="failed"&&<button className="team-link" onClick={()=>retryDrafts(n=>n+1)}>임시본 조회 실패 · 다시 시도</button>}
       {showDrafts&&<details className="workspace-drafts" key={JSON.stringify([scope,!!term])} open={!!term}>
         <summary>{term?"임시본 · 파일명 일치":"임시본 이어서 편집"} · {folderDrafts.length}개</summary>
@@ -797,8 +941,8 @@ export function FileLibrary(p: Props) {
         {folderDrafts.length>5&&<button className="team-link" onClick={openDraftBox}>모든 업무공간의 임시본 보기</button>}
       </details>}
       {searchBoth&&filtered&&<small>필터를 해제하면 공유 문서함도 함께 검색합니다.</small>}
-      {paged && term && latest && <small>최신본에서만 검색합니다. 이전 판본은 버전 기록에서 열거나 첨부할 수 있습니다.</small>}
-      {p.teams && searchBoth && !filtered && <SharedHits key={JSON.stringify([term,latest])}
+      {paged && term && latest && <small>최신본에서만 검색합니다. 이전 버전은 버전 기록에서 열거나 첨부할 수 있습니다.</small>}
+      {p.teams && searchBoth && !filtered && <SharedHits listed={new Set(visible.map(group=>group[0]).filter(d=>d.sharedTeam&&d.sharedDoc).map(d=>d.id))} key={JSON.stringify([term,latest])}
         origin={origin} restored={()=>setOrigin(undefined)} drafts={showDrafts} clear={clearSearch} personal={loading||failed?undefined:visible.length+(page.more?"+":"")} client={p.teams} term={term} latest={latest} open={(target,offset)=>{setOrigin({source:target.source,offset});p.switchLibrary(true,target);}}/>}
       {!!progress.length && <p role="status">파일 등록 중 · {progress.filter(i=>i.id||i.error).length}/{progress.length}</p>}
       {failures && <div role="alert" className="workspace-feedback">
@@ -934,7 +1078,7 @@ function FileHistory({history:initial,hit,...props}:Row & {history:Doc[];hit?:Li
       </button>}
     </FileRow>
     {expanded && multiple && <div className="version-list">
-      <small className="history-label">{d.id===d.newest?"이전 판본":"다른 판본"}{hit?" · 검색 결과와 별도":""}</small>
+      <small className="history-label">{d.id===d.newest?"이전 버전":"다른 버전"}{hit?" · 검색 결과와 별도":""}</small>
       {error && <p role="alert">{error}</p>}
       {!error && history.length<count && <p role="status">버전 불러오는 중…</p>}
       {d.historyToken && history.length===count && <div className="version-review">
@@ -964,7 +1108,7 @@ function fileAccess(p:Props,d:Doc){
   const direct=attached?"첨부됨":!canAttach?"불가":p.blocked?"잠시 대기":"가능";
   const summary="AI 사용 "+permission+" · 자동 검색 "+search+" · 직접 첨부 "+direct;
   const reason=otherModel?(p.modelName(onlyModel)||"원래 모델")+"에서만 사용할 수 있습니다.":p.web?"웹 검색 중에는 첨부할 수 없습니다.":scopeIssue;
-  return {restricted,attached,canAttach,summary,reason};
+  return {restricted,attached,canAttach,summary,reason,scopeIssue};
 }
 
 const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStart, dragEnd, history, children, versions}:
@@ -987,10 +1131,10 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
   const multiple=(d.editions??history.length)>1;
   const [tool,selectTool]=useState<"version"|"info"|"move">();
   const toggleTool=(next:typeof tool)=>selectTool(old=>old===next?undefined:next);
-  const {attached,restricted,canAttach,summary,reason}=fileAccess(p,d);
+  const {attached,restricted,canAttach,summary,reason,scopeIssue}=fileAccess(p,d);
   const disabled=p.blocked || attached || !canAttach;
   const attach=()=>{if(p.batch?.items.length){p.batch.toggle(d);return;}p.remember([d]);p.attach(d.id);};
-  const label = attached ? "첨부됨" : d.newest && d.newest!==d.id ? "대화에 첨부 (이전 판본 v"+d.version+")" : "대화에 첨부";
+  const label = attached ? "첨부됨" : d.newest && d.newest!==d.id ? "대화에 첨부 (이전 버전 v"+d.version+")" : "대화에 첨부";
   const {label:status, detail} = fileStatus(d);
   const subtitle=p.paged||d.status!=="extracted"?status:d.pending?"첨부 시 사용":d.approved?"AI 검색가능":status;
   return <div className={"data-row file-entry"+(p.picking?" attachment-choice":"")}>
@@ -1008,7 +1152,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
           </button> : <b title={d.name}>{d.name}</b>}
         <div className="file-caption-meta">
           {children}
-          {!p.picking&&d.sharedTeam&&<button className="team-link" onClick={()=>p.switchLibrary(true,{team:d.sharedTeam!,doc:"",source:""})}>공유 문서함 열기</button>}
+          {!p.picking&&d.sharedTeam&&<button className="team-link" onClick={()=>p.switchLibrary(true,{team:d.sharedTeam!,doc:d.sharedDoc??"",source:d.id})}>공유 문서함 열기</button>}
           {!!d.archived&&<span className="hub-state">보관</span>}
           {!d.final&&d.id===d.newest&&((!d.archived&&(d.saved||/\.hwpx?$/i.test(d.name)))||!!d.reviewing)&&<span className="hub-state">{d.reviewing?"검토 중":"작성 중"}</span>}
           {d.final && <span className="version-final">확정본</span>}
@@ -1022,7 +1166,8 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
       </div>
       <div className={p.picking?"file-quick picking":"file-quick"}>
         {!p.picking&&quickActions(p,d)}
-        {p.picking&&restricted&&p.directChat&&<button disabled={p.blocked} onClick={()=>p.permit(d.id,true)}>사용 차단 해제</button>}
+        {p.picking&&scopeIssue&&d.workspace&&p.spaces?.some(s=>s.name===d.workspace)&&<button className="team-link" onClick={()=>p.ask(d.workspace!)}>{p.spaces?.find(s=>s.name===d.workspace)?.name}에서 새 대화 시작</button>}
+        {p.picking&&restricted&&p.directChat&&<button title={scopeIssue||undefined} disabled={p.blocked||!!scopeIssue} onClick={()=>p.permit(d.id,true)}>사용 차단 해제</button>}
         {!p.batch?.items.length&&<button className="file-attach" aria-label={label+" · "+d.name+" v"+d.version} title={reason||d.name+" · "+label}
           disabled={disabled} onClick={attach}><Icon name={attached ? "check" : "clip"} size={17}/>
           <span>{label}</span></button>}

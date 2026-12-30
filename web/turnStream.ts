@@ -294,10 +294,11 @@ export async function postTurn(
   url: string, auth: Record<string,string>,
   payload: {text:string; files:string[]; onedit?:unknown; [key:string]:unknown},
   options: {preview:boolean; common:boolean; opening?:boolean; receipt?:ReturnType<typeof openingReceipt>;
-            commonOpenings?:string[]},
+            commonOpenings?:string[];signal?:AbortSignal},
 ) {
   const body=JSON.stringify(payload);
   const request:RequestInit = {
+    signal:options.signal,
     method: "POST",
     headers: {...auth, "Content-Type":"application/json"},
     body,
@@ -342,7 +343,7 @@ export async function postTurn(
     if (failure.detail==="conflicting_source_scope") throw Error("지정한 자료 범위와 문서·답변 선택이 충돌합니다. 사용할 자료만 선택해 주세요.");
     if (failure.detail==="retry_unavailable") throw Error("다시 답변받을 질문을 확인할 수 없습니다. 대화를 다시 열어 주세요.");
     if (failure.detail==="target_unavailable") throw Error("참조할 답변을 사용할 수 없습니다. 현재 대화에서 다시 선택하세요.");
-    if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 업무공간에서 해당 판본의 연결을 확인하세요.");
+    if (failure.detail==="different_work_scope") throw Error("자료의 업무 범위가 다릅니다. 업무공간에서 해당 버전의 연결을 확인하세요.");
     if(payload.onedit) {
       if(typeof failure.detail==="string" && /^(editor_|form_)/.test(failure.detail))throw Error(failure.detail);
     }

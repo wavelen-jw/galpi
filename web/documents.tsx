@@ -15,7 +15,7 @@ import {restriction} from "./selectionStatus";
 import {useSelectionLink} from "./useSelectionLink";
 import {flushSync} from "react-dom";
 import {GuestLink} from "./Coauthor";
-import {bindShare,type TeamLink as SharingTarget} from "./Teams";
+import {bindShare,SharedReview,type TeamLink as SharingTarget} from "./Teams";
 type ShareAction={share?:(link:SharingTarget)=>void};
 import {friendly} from "./editorErrors";
 import {quotedChange} from "./composeHints";
@@ -43,6 +43,7 @@ type Intent = "compose" | "report" | "file" | "form" | "working" | WritingChoice
 type Send = { automatic?:boolean; context?: ModelSelection; pin?: Pin; exactReplacement?:string; editor?: Editor; shared?:SharedEditor; writingMode?:"off"|"auto"; layoutPin?:string };
 type Options = WindowOptions & {
   restoreScope:(scope:string)=>void;
+  createFolder:(title:string,parent?:string)=>Promise<Space>;
   importLocal:(file:File,space:string)=>Promise<string>;
   read:Parameters<typeof useLibraryPages>[0];
   remember:(files:Doc[])=>void;
@@ -648,6 +649,7 @@ export function useDocuments(o: Options) {
   const needsGrant = (!!pin || intent === "file" || intent === "form" || intent === "working") &&
     !!e?.source && !current?.approved && !current?.pending;
   const canPick = !automatic && !shared?.pin && !pin && (!intent || !!writing || intent==="compose");
+  const canSwitchToSkill = !!e && !pin && !automatic && !shared && !stale && intent==="working";
   const pickSkill = () => choose("skill");
   function chooseMode(disabled:boolean) {
     if (!canPick) return;
@@ -862,7 +864,7 @@ export function useDocuments(o: Options) {
     frame: e ?? standby, standby,
     visible: available && visible,
     show,
-    chooser, dropped:dialog instanceof File?dialog:undefined, trialOrigin, rememberTrial, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, chooseMode, off, accepted,
+    chooser, dropped:dialog instanceof File?dialog:undefined, trialOrigin, rememberTrial, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, canSwitchToSkill, chooseMode, off, accepted,
     shelf:{current:templates,error:templateError,busy:starting || !!e?.working,refresh:reloadTemplates,
       layoutSource,
       open:(file:TemplateFile,turn?:Turn)=>void open({id:file.id,name:file.name,template:file,from:turn})},
@@ -917,6 +919,7 @@ export function useDocuments(o: Options) {
     automatic, automaticPending, attached, stale, invalidRange,
     needsGrant,
     current,saveSpace:e?.draftLocation?.place??o.saveSpace, destination:workspaceTitle(o.spaces,current?.workspace),
+    createFolder:o.createFolder,
     blocked: starting || !!shared?.checkingExit || !!e?.working || !!e?.review || !!e?.operation || !!shared?.busy || !!shared?.review,
     starting,
     changeMode: (mode: Pin["mode"]) => {
@@ -1150,6 +1153,7 @@ function OpenDocument({d}:{d:Control}){
               <small>업로드 위치 · {workspaceTitle(d.spaces,localSpace)}</small></span>
           </button>
         </>}
+        {!d.editor&&<button className="doc-line" disabled={uploading} onClick={()=>{d.choose(false);void d.open("blank");}}><Icon name="plus"/>새 빈 문서로 시작하기</button>}
         <button className="doc-line workspace-open" disabled={uploading} onClick={()=>setLibrary(true)}>
           <Icon name="folder"/><span><b>업무공간에서</b><small>저장한 한글 문서를 찾아 엽니다.</small></span><Icon name="right" size={16}/>
         </button>
@@ -1177,6 +1181,15 @@ function OpenDocument({d}:{d:Control}){
 }
 function DocumentChooser({ d }: { d: Control }) {
   const [skills, showSkills] = useState(false);
+  if(d.chooser==="skill" && d.canSwitchToSkill)return <Modal title="작성 스킬" close={()=>d.choose(false)}>
+    <div className="panel-body">
+      <p>스킬로 새 글을 쓰려면 편집 중인 문서를 질문에서 제외해야 합니다. 문서와 편집 내용, 따로 첨부한 자료는 그대로 유지됩니다.</p>
+      <div className="team-bar">
+        <button className="secondary" onClick={()=>d.choose(false)}>취소</button>
+        <button className="primary" disabled={d.blocked} onClick={d.unpin}>연결 해제하고 스킬 선택</button>
+      </div>
+    </div>
+  </Modal>;
   if (d.chooser==="weekly") return <Modal title="파일 합치기" variant="writing-panel" close={()=>d.choose(false)}>
     <div className="panel-body">
       <WeeklyCompilation auth={d.auth} files={d.writingFiles} pick={d.compose}
@@ -1308,6 +1321,21 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
   const [place,pickPlace]=useState("");
+  const [folderTitle,nameFolder]=useState<string>();
+  const [folderFailure,folderError]=useState("");
+  const [creatingFolder,creating]=useState(false);
+  useEffect(()=>{if(saveName===undefined){nameFolder(undefined);folderError("");}},[saveName]);
+  async function addFolder(){
+    if(!folderTitle?.trim()||creatingFolder||e.working||e.pendingSave||e.templateCopy)return;
+    folderError("");creating(true);
+    try{
+      const space=await d.createFolder(folderTitle.trim(),place||undefined);
+      pickPlace(space.name);
+      nameFolder(undefined);
+    }catch(error){
+      folderError(error instanceof Error?error.message:"업무공간을 만들지 못했습니다.");
+    }finally{creating(false);}
+  }
   const sharedPlace=!!d.spaces?.find(s=>s.name===place)?.shared;
   const [saveMode,setSaveMode]=useState<"first"|"copy"|"rename">("first");
   const separate=saveMode==="copy";
@@ -1419,8 +1447,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
   const destination = d.current ? d.destination : "업무공간";
   const confirmed=d.current?.final ? d.current : d.docs.find(f=>f.id===d.current?.confirmed);
   const versionLabel = !e.name ? "" : e.needsSave ? "복원한 임시본 · 정식 저장 전" :
-    newer ? (stored?"현재 v"+stored.version:"기존 판본")+(e.unsaved?" 편집 중":"") :
-    e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "저장 전"+(stored?" · 마지막 저장본 v"+stored.version:"")
+    newer ? (stored?"현재 v"+stored.version:"기존 버전")+(e.unsaved?" 편집 중":"") :
+    e.unchanged ? (stored?"v"+stored.version+" · ":"")+"저장본과 변경 없음" : e.unsaved ? "편집 중"+(stored?" · 마지막 저장본 v"+stored.version:"")
     : stored ? destination+" · v"+stored.version+" 저장됨"+(d.current?.final?" · 확정본":"") : "";
   const notice = e.working ? "문서를 확인하고 있습니다." : e.message;
   const saveSummary = e.name && !e.working && (!selected || !e.selection?.hint) &&
@@ -1492,7 +1520,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             {e.saving?<span title={e.saving}>저장 중</span>:warning ? <>{warning} {e.invalid&&
               (d.handoffTrace?<small>공동편집 작업번호 {d.handoffTrace}</small>:e.trace&&<small>작업번호 {e.trace}</small>)}</> : <>
               {selected&&e.selection?.hint&&<small>{e.selection.hint} </small>}
-              {versionLabel && <span className="stored-version" data-short={e.unchanged?"변경 없음":e.unsaved?"미저장":"v"+stored?.version}>
+              {versionLabel && <span className="stored-version" data-short={e.unchanged?"변경 없음":e.unsaved?"미저장":stored?"v"+stored.version:"새 문서"}>
                 {versionLabel}{(e.draftLabel||(!newer && notice))?" · ":""}</span>}
               {e.draftLabel && <small className="checkpoint-note">{e.draftLabel}{notice?" · ":""}</small>}
               {!e.draftIssue && (!newer || e.working) && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
@@ -1613,9 +1641,10 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           d.changedHistory(rows,restored);
         }}/>
       </Modal>}
-      {saveName!==undefined && <Modal title={separate?"사본으로 저장":saveMode==="rename"?"이름 변경":"문서 저장"} variant="organize" close={()=>{if(!e.working)setSaveName(undefined);}}>
+      {saveName!==undefined && <Modal title={separate?"사본으로 저장":saveMode==="rename"?"이름 변경":"문서 저장"} variant="organize" close={()=>{if(!e.working&&!creatingFolder)setSaveName(undefined);}}>
         <form className="panel-body" onSubmit={async ev=>{
           ev.preventDefault();
+          if(folderTitle!==undefined){await addFolder();return;}
           if(saveMode!=="first" && !renamed && !e.pendingSave)return;
           const original=separate&&openAfterCopy?e.source:undefined;
           if(await d.save(saveName,renamed && !separate,d.importLocal&&saveMode!=="rename"?{workspace:place,shared:sharedPlace}:undefined)){
@@ -1634,17 +1663,29 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
             onFocus={ev=>ev.target.select()}/></label>
           {d.importLocal&&saveMode!=="rename"&&<>
-            <label>저장 위치<select className="save-location" value={place} disabled={e.working||!!e.pendingSave||e.templateCopy}
+            <label>저장 위치<select className="save-location" value={place} disabled={e.working||!!e.pendingSave||e.templateCopy||creatingFolder}
               onChange={ev=>pickPlace(ev.target.value)}><WorkspaceOptions spaces={d.spaces??[]}/></select></label>
-            {sharedPlace&&<p role="status">이 업무공간 구성원에게 문서와 이후 저장본이 공유됩니다.</p>}
+            {!e.templateCopy&&!e.pendingSave&&(folderTitle===undefined?
+              <button type="button" className="team-link" disabled={e.working} onClick={()=>nameFolder("")}>+ 새 폴더</button>:
+              <div className="new-save-folder">
+                <label>새 폴더 이름<input maxLength={200} autoFocus value={folderTitle} disabled={creatingFolder}
+                  onChange={ev=>{nameFolder(ev.target.value);folderError("");}}/></label>
+                <small>{place?workspaceTitle(d.spaces,place)+" 아래":"최상위"}에 개인 업무공간으로 만듭니다. 공유 권한은 물려받지 않습니다.</small>
+                {folderFailure&&<p role="alert">{folderFailure}</p>}
+                <div className="organize-actions">
+                  <button type="button" className="secondary" disabled={creatingFolder} onClick={()=>{nameFolder(undefined);folderError("");}}>폴더 만들기 취소</button>
+                  <button type="submit" className="primary" disabled={creatingFolder||!folderTitle.trim()}>폴더 만들기</button>
+                </div>
+              </div>)}
+            {sharedPlace&&folderTitle===undefined&&<p role="status">이 업무공간 구성원에게 문서와 이후 저장본이 공유됩니다.</p>}
           </>}
           {stored && saveMode==="rename" && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
           {separate && <small>기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
           {saveMode!=="first" && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}
           {e.saving?<p role="status">{e.saving}</p>:e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
-            <button className="secondary" type="button" disabled={e.working} onClick={()=>setSaveName(undefined)}>취소</button>
-            <button className="primary" type="submit" disabled={e.working || !saveName.trim() || (saveMode!=="first" && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
+            <button className="secondary" type="button" disabled={e.working||creatingFolder} onClick={()=>setSaveName(undefined)}>취소</button>
+            <button className="primary" type="submit" disabled={folderTitle!==undefined||e.working || !saveName.trim() || (saveMode!=="first" && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
           </div>
         </form>
       </Modal>}
@@ -1691,7 +1732,10 @@ export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: b
       {d.chooser==="open"||d.chooser==="library"?<OpenDocument d={d}/>:d.chooser && <DocumentChooser d={d} />}
       {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d}/>}
       {panel && <TeamPanel key={panel.sessionId} editor={panel}
-        sharing={d.shared?.target.owner && !d.shared.ended && <GuestLink key={d.shared.target.doc.id} client={d.teamClient} target={d.shared.target}/>}
+        sharing={d.shared && !d.shared.ended && <>
+          {d.visible&&d.shared.live?.status==="online"&&<SharedReview key={d.shared.sessionId} client={d.teamClient} target={d.shared.target}/>}
+          {d.shared.target.owner&&<GuestLink key={d.shared.target.doc.id} client={d.teamClient} target={d.shared.target}/>}
+        </>}
         controls={d.shared&&<DocumentControls d={d} shared closeDisabled={d.blocked}/>} visible={d.visible&&!d.candidate} busy={busy}
         openFile={d.shared?.target.handoff&&!d.chooser?()=>d.choose("open"):undefined}
         hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.leaveTeam()}

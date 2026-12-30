@@ -86,6 +86,9 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
             label, default, limit = fields[k]
             value = values.get(k, default)
             group = _category(step, k)
+            key_labels = {"web":"웹 검색","sources":"업무 자료 검색","memory":"기억 활용","writing_method":"작성 방식","search":"자료 찾기","request_tools":"추가 기능 선택"}
+            base, sep, suffix = label.partition(" · ")
+            label = key_labels.get(base, base) + sep + key_labels.get(suffix, suffix)
             short = label.removeprefix("자동 선택 설명 · ").replace("추가 도구 안내 · ", "도구 · ")
             short = short.split(" · ")[0] if not short.startswith("도구 · ") else short
             heading, _, detail = label.partition(" · ")
@@ -103,7 +106,7 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
             <div class="texts"><textarea aria-label="{escape(label)}" id="{k}" name="{k}" maxlength="{limit}"
                 placeholder="추가 지침 없음" spellcheck="false">{escape(value)}</textarea>
             <section hidden><b>기본값</b><pre>{escape(default)}</pre></section></div>
-            <div class="meta"><label><input type="checkbox" name="reset_{k}" value="1">저장 시 기본값으로 복원</label>
+            <div class="meta"><input hidden type="checkbox" name="reset_{k}" value="1"><button class="restore-default" type="button">기본값으로 되돌리기</button>
             <span><output></output> / {limit:,}자</span></div></article>''')
 
     notice = f'<p role="alert" class="{"bad" if status != 200 else "notice"}">{escape(message)}</p>' if message else ""
@@ -127,4 +130,8 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
     <div class="editor">{"".join(entries)}</div></div>
     <dialog aria-label="지침 크게 편집"><button class="close" type="button">닫기</button></dialog>
     <footer>저장한 지침은 모든 사용자의 다음 요청부터 적용됩니다. 외부 모델에 전달되므로 개인정보와 비밀값을 입력하지 마세요.</footer>
-    </form></main><script type="module">{SCRIPT}</script></body></html>'''
+    </form><dialog id="restore-confirm" aria-labelledby="restore-title">
+    <form method="dialog"><h2 id="restore-title">이 지침을 기본값으로 되돌릴까요?</h2>
+    <p>변경 사항을 저장하면 적용됩니다.</p>
+    <button value="cancel" autofocus>취소</button> <button value="restore">기본값으로 되돌리기</button></form>
+    </dialog></main><script type="module">{SCRIPT}</script></body></html>'''

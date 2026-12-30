@@ -44,7 +44,7 @@ async function attachments(auth:HostAccess, candidates:Doc[], ids:string[]) {
     const current=available.find(d=>d.id===id);
     if(!prior || !current || current.archived || !(current.approved||current.pending) ||
       current.version!==prior.version || current.workspace!==prior.workspace)
-      throw Error("첨부파일의 판본이나 사용 권한을 확인하세요.");
+      throw Error("첨부파일의 버전이나 사용 권한을 확인하세요.");
     const pieces:string[]=[];
     let start=1;
     for(;;){

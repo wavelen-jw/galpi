@@ -37,6 +37,11 @@ def test_institution_switch(browsers, site, tmp_path, monkeypatch):
     with closing(TestClient(verified,base_url=HOST,headers={"Origin":HOST,"X-Galpi-Workspace":uid})) as s:
         s.cookies.update(c.cookies)
         assert s.get(SESSION).json()["institutionLogin"]
+        monkeypatch.delenv("GALPI_CLOSED_ATTACHMENTS_APPROVED", raising=False)
+        assert not s.get(SESSION).json().get("closedAttachmentsApproved")
+        monkeypatch.setenv("GALPI_CLOSED_ATTACHMENTS_APPROVED", "1")
+        assert s.get(SESSION).json()["closedAttachmentsApproved"]
+        assert not c.get(SESSION).json().get("closedAttachmentsApproved")
         assert not s.get(SESSION).json()["workspace"]
         for url in [LOGIN, REGISTER, "/work/account/recover", "/work/account/recovery-code"]:
             assert s.post(url, json={}).status_code == 403

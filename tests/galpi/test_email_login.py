@@ -451,3 +451,30 @@ def test_local_signup_honors_policy(browsers):
             write(db,"work.enrollment",'{"mode":"'+mode+'","domains":[]}')
         r = a.post(BASE+"register", json=dict(method="id",email="local",name="시험"))
         assert r.status_code == (201 if mode == "open" else 403)
+
+
+def test_managed_enrollment_codes(browsers, monkeypatch):
+    admin, local, mail, other = (browsers() for _ in range(4))
+    outbox = enable(admin)
+    args = verify(admin, EMAIL, outbox)
+    assert admin.post(BASE+"complete", json=dict(args, name="관리", code=admin.invite)).is_success
+    uid = admin.get(SESSION).json()["workspace"]
+    admin.headers["X-Galpi-Workspace"] = uid
+    monkeypatch.setenv("GALPI_OPS_ADMINS", uid)
+
+    def manage(action, **fields):
+        return admin.post(BASE+"manage", json=dict(action=action, **fields))
+
+    assert manage("issue-code", days=0, uses=5).status_code == 400
+    code = manage("issue-code", days=1, uses=2).json()["issued"]
+    form = dict(method="id", email="local_test", name="가상", code=code)
+    assert local.post(BASE+"register", json=form).status_code == 201
+    info = manage("members")
+    assert code not in info.text and info.json()["codes"][0]["remaining"] == 1
+    proof = verify(mail, SECOND, outbox)
+    assert mail.post(BASE+"complete", json=dict(proof, name="가상", code=code)).is_success
+    assert other.post(BASE+"register", json=dict(form,email="third_test")).status_code == 403
+    revoked = manage("issue-code", days=1, uses=1).json()["issued"]
+    ident = manage("members").json()["codes"][0]["id"]
+    assert manage("discard-code", id=ident).is_success
+    assert other.post(BASE+"register", json=dict(form,email="third_test",code=revoked)).status_code == 403

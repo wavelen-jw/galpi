@@ -193,7 +193,7 @@ def test_worker_query_preload_runs_off_request_path(tmp_path, monkeypatch):
     assert not started.is_set()
 
 
-@pytest.mark.parametrize("status", ["completed", "incomplete"])
+@pytest.mark.parametrize("status", ["completed", "incomplete", "failed"])
 def test_luna_stops_only_on_terminal_event_and_closes(monkeypatch, status):
     import asyncio
     from contextlib import asynccontextmanager
@@ -215,7 +215,8 @@ def test_luna_stops_only_on_terminal_event_and_closes(monkeypatch, status):
             yield SimpleNamespace(type="response.output_text.delta", delta="검토")
             yield SimpleNamespace(type="response.output_text.done")
             yield SimpleNamespace(type="response.output_text.delta", delta=" 결과")
-            yield SimpleNamespace(type=f"response.{status}", response=final)
+            response = SimpleNamespace(usage=final["usage"]) if status=="failed" else final
+            yield SimpleNamespace(type=f"response.{status}", response=response)
             pytest.fail("waited for redundant trailer")
 
     sent = []
@@ -236,6 +237,12 @@ def test_luna_stops_only_on_terminal_event_and_closes(monkeypatch, status):
     async def collect():
         return [event async for event in runtime.Luna().stream([], [], False, 1000)]
 
+    if status == "failed":
+        with pytest.raises(runtime.ProviderFailure) as exc:
+            asyncio.run(collect())
+        assert exc.value.usage == {"total_tokens":77}
+        assert exits == ["stream","client"]
+        return
     assert asyncio.run(collect()) == [
         ("delta", "검토"), ("delta", " 결과"), ("response", final | {"request_id": "test-only"})]
     assert exits == ["stream", "client"]
@@ -370,3 +377,43 @@ def test_report_timing_separates_stages_without_counting_progress_as_answer():
     row = clock.sample({"status":"completed"}, True)
     assert row["draftMs"] >= 0 and row["formatMs"] >= 0
     assert row["firstTextMs"] is None
+
+
+@pytest.mark.parametrize("failure,reason", [
+    (None,"upstream_eof"), (TimeoutError(),"upstream_timeout"),
+    (ConnectionResetError(),"upstream_disconnect"),
+])
+def test_interruption_code(browsers, site, monkeypatch, capsys, failure, reason):
+    c = browsers()
+    register(c)
+    async def broken(*args):
+        yield "delta", "PRIVATE content"
+        if failure:
+            raise failure
+    monkeypatch.setattr(site.models[0], "stream", broken)
+    c.post(_thread(c)+"/send",json=dict(text="검증", approve=True, model="luna")).raise_for_status()
+    row, = samples(capsys)
+    assert row["termination"] == reason and row["missingUsage"] == 1
+    assert row["usageReports"] == 0 and "PRIVATE" not in str(row)
+
+
+def test_skill_finalization_failure_keeps_provider_accounting(browsers,site,monkeypatch,capsys):
+    from galpi import runtime
+    from tests.galpi.test_policy_stages import selected
+    c=browsers()
+    register(c)
+    async def success(*args):
+        yield "delta", "가상 교육 안내"
+        yield "response", dict(status="completed", output=[], usage=dict(input_tokens=20, output_tokens=7))
+    def broken(*args):
+        raise RuntimeError("PRIVATE-postprocess")
+    monkeypatch.setattr(site.models[0],"stream",success)
+    monkeypatch.setattr(runtime.speech,"record",broken)
+    c.post(_thread(c)+"/send", json=dict(text="가상의 교육 안내 보도자료",model="luna",
+           approve=True, auto_tools=True,onedit=selected("press-release"))).raise_for_status()
+    row,=samples(capsys)
+    assert row["termination"]=="skill_postprocess" and row["status"]=="interrupted"
+    assert row["usageReports"]==1 and row["inputTokens"]==20 and row["outputTokens"]==7
+    assert "PRIVATE" not in str(row)
+    with c.web.db() as db:
+        assert tuple(db.execute("SELECT calls,total_tokens,missing_usage FROM galpi_model_usage").fetchone())==(1,27,0)

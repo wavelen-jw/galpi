@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 import importlib.util
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -199,13 +200,26 @@ class Site:
             return await self.ops.observe(self.dispatch,scope,receive,send)
         return await self.dispatch(scope,receive,send)
 
-    def _asset_sender(self, send, event):
+    def _asset_sender(self, send, event, request=None):
         # Keep frame headers unchanged and never copy a URL, cookie or supplied trace.
         async def observed(message):
             if message["type"] == "http.response.start":
                 status = message["status"]
                 if status == 403 or 500 <= status < 600:
-                    self.ops.record(event, status=status)
+                    data = {}
+                    if request is not None:
+                        # Only a matched static manifest entry. Strip all URL parameters.
+                        ref = request.headers.get("referer") or request.headers.get("origin","")
+                        caller = "other" if ref else "unknown"
+                        for origin, name in ((self.config.host,"host"),(self.config.editor,"editor")):
+                            if ref == origin or ref.startswith(origin+"/"):
+                                caller = name
+                        if not ref and request.headers.get("sec-fetch-site")=="same-origin":
+                            caller = "same_origin"
+                        path = request.scope["path"]
+                        data = dict(caller=caller, denial=request.scope.get("galpi.asset_denial"),
+                                    assetPath=path, assetId=hashlib.sha256(path.encode()).hexdigest()[:12])
+                    self.ops.record(event, status=status, data=data)
             await send(message)
         return observed
 
@@ -228,7 +242,7 @@ class Site:
         if origin == self.config.editor:
             # FrameBoundary has its own cookie, one-time ticket, CSP and operation checks.
             if self.ops.enabled and req.method == "GET" and path in self.work.state.onedit.assets:
-                send = self._asset_sender(send, "editor.asset.GET")
+                send = self._asset_sender(send, "editor.asset.GET", req)
             return await self.work(scope, receive, send)
         archive_path = path == "/api/demo/archive" or path.startswith("/api/demo/archive/")
         # The archive still uses its original login and protected downloads.
@@ -397,6 +411,15 @@ class Site:
                     response = await self.operations(req,name)
                 elif path == "/work/model-improvement":
                     response = await self.model_improvement_request(req, name)
+                elif path == "/work/privacy-notice":
+                    if not self.accounts or not name:
+                        raise HTTPException(401)
+                    if req.method != "PUT":
+                        raise HTTPException(405)
+                    if not await asyncio.to_thread(self.accounts.acknowledge_privacy_notice,
+                                                   name, req.headers.get("x-galpi-workspace")):
+                        raise HTTPException(403)
+                    response = Response(status_code=204)
                 elif path == "/work/sidebar":
                     response = await self.sidebar_request(req, name, browser)
                 elif archive_path:
@@ -641,7 +664,7 @@ class Site:
                 usage = await asyncio.to_thread(self.usage.report, req.query_params, download=download)
                 if download:
                     return await asyncio.to_thread(JSONResponse, usage)
-                return Response(await asyncio.to_thread(usage_dashboard, usage), media_type="text/html")
+                return Response(await asyncio.to_thread(usage_dashboard, usage, req.query_params), media_type="text/html")
             from .ops_log import dashboard
             trace=req.query_params.get("trace","")
             hours=int(req.query_params.get("hours","24"))
@@ -708,6 +731,8 @@ class Site:
                 details["operations"] = True
             if self.institution:
                 details.update(institutionLogin=True, previous=False, signupDevice=False)
+                if os.getenv("GALPI_CLOSED_ATTACHMENTS_APPROVED") == "1":
+                    details["closedAttachmentsApproved"] = True
                 renew = False
             details["archiveOpen"] = bool(grant and await asyncio.to_thread(
                 self.archive_allowed, archive_name, browser))

@@ -25,7 +25,7 @@ doc.free();
     (out/"letter.hwpx").write_bytes(letter)
     dialog = page.get_by_role("dialog", name="자료 취합", exact=True)
     field = dialog.get_by_label("대상 기관", exact=True)
-    modal = page.get_by_role("dialog", name="대상 기관 확인", exact=True)
+    modal = page.get_by_role("region", name="대상 기관 확인", exact=True)
     total = dialog.locator(".collection-total")
 
     def shot(label):
@@ -64,7 +64,8 @@ doc.free();
         field.focus()
         page.keyboard.press("Control+v")
         expect(modal).to_contain_text("대상 47곳")
-        btn(modal,"닫기").click()
+        expect(page.get_by_role("dialog")).to_have_count(1)
+        btn(modal,"취합 작성으로 돌아가기").click()
         expect(field).to_have_value("")
         table = "번호\t기관명\t담당자\t이메일\n"+"\n".join(
             f"{i}\t{name}\t담당\t{email}" for i,(name,email) in enumerate((*AGENCIES,AGENCIES[0]),1))
@@ -105,7 +106,7 @@ doc.free();
 
     btn(page,"자료 취합").click()
     btn(dialog,"이전 취합의 명단·서식으로 새로 시작").click()
-    reuse=page.get_by_role("dialog",name="이전 취합에서 가져오기")
+    reuse=page.get_by_role("region",name="이전 취합에서 가져오기")
     reuse.locator(".collection-job").filter(has_text="교육 조사 1차").click()
     reuse.get_by_role("checkbox").uncheck()
     btn(reuse,"명단만 가져오기").click()
@@ -121,7 +122,7 @@ doc.free();
     page.get_by_label("메시지", exact=True).fill("지난번 교육 조사와 같은 명단과 서식으로 금요일까지 받아 줘")
     btn(page,"전송").click()
     btn(page,"취합 내용 확인").click()
-    reuse=page.get_by_role("dialog",name="이전 취합에서 가져오기")
+    reuse=page.get_by_role("region",name="이전 취합에서 가져오기")
     reuse.locator(".collection-job").filter(has_text="교육 조사 1차").click()
     expect(reuse).to_contain_text("대상 47곳")
     shot("04-reuse")

@@ -282,18 +282,18 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         </details>
         {task==="create" && <div className="studio-line"><span role="status">초안을 작성하고 있습니다…</span>
           <button className="secondary" onClick={cancel}>중지</button></div>}
-        <h3 ref={review} tabIndex={-1}>지침 검토와 편집</h3>
+        <h3 ref={review} tabIndex={-1}>지침 검토와 편집</h3><small>* 필수 · 스킬 이름과 작성 지침을 입력하세요.</small>
         <p>근거를 확인하고 일회성 조건, 실명, 수치와 철회한 요청은 지워 주세요.</p>
         <fieldset className="skill-form" disabled={locked}>
           {!original && !fields.prompt && !draft.title && !draft.description && <div className="studio-presets">
             {starters.map(s=><button className="secondary" type="button" key={s.key} onClick={()=>void perform("loading",async()=>{
               const skill=await hostApi<Skill>(auth,"personal-get",{key:s.key});
-              if(skill.sha256!==s.sha256){issue("판본이 변경됐습니다. 스킬 목록을 다시 열어 주세요.");return;}
+              if(skill.sha256!==s.sha256){issue("버전이 변경됐습니다. 스킬 목록을 다시 열어 주세요.");return;}
               edit({...initial(skill),title:"나의 "+s.title});
               setExpand(false);
               setMarket(metadata(skill));changed();
             })}><b>{s.title} 지침으로 시작</b>
-              <small>{s.documentStyle==="public-report"?"집필 후 Gemma 4 편집":"선택 모델로 한 번에 집필"}</small>
+              <small>{s.documentStyle==="public-report"?"집필 후 Gemma 4 편집 · 초안의 구성과 서식을 정돈합니다":"선택 모델로 한 번에 집필"}</small>
             </button>)}
           </div>}
           <label>한/글 서식
@@ -366,6 +366,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
           {(request || turns.length>0 || materials.length>0 || fields.prompt || trial.question || market.connection
             || market.tags?.length || market.outputType) && <button className="secondary" disabled={locked} onClick={reset}>{original?"편집 초기화":"새 초안"}</button>}
           <button className="secondary" disabled={locked} onClick={()=>void perform("loading",checkpoint)}>임시저장</button>
+          {(!validFields(fields)||invalidReport||editing||blocked||locked)&&<small role="status">{locked?"처리 중입니다.":editing?"편집 중인 항목을 확정하세요.":invalidReport?"보고서 서식을 확인하세요.":blocked?"현재 작업을 마친 후 저장하세요.":"필수 항목과 글자 수를 확인하세요."}</small>}
           <button className="primary" disabled={locked || !!editing || blocked || invalidReport || !validFields(fields)} onClick={()=>void perform("saving",save)}>
             {original?.sharingPaused?"나만 사용으로 저장":original?"변경 사항 저장":"내 스킬로 저장"}</button>
         </div>

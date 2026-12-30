@@ -280,9 +280,13 @@ def test_scoped_invitation_link(browsers, site, monkeypatch):
     redeem = API+"/redeem-link"
     link = path+"/invite-link"
     assert b.post(link, json={}).status_code == 404
+    status = path+"/invite-status"
+    assert b.post(status, json={}).status_code == 404
+    assert a.post(status,json={}).json()==dict(active=True, matches=False, role="edit", expires=invitation["expires"])
     assert b.post(redeem,json=dict(invitation,accept=False)).json()["title"]=="one.txt"
     assert b.get(path).status_code == 404
     assert a.delete(link).is_success
+    assert a.post(status,json={}).json()==dict(active=False, matches=False)
     assert b.post(redeem,json=dict(invitation,accept=True)).status_code == 410
     token = a.post(link, json={}).json()
     fresh = a.post(link, json={}).json()
@@ -291,8 +295,10 @@ def test_scoped_invitation_link(browsers, site, monkeypatch):
         from galpi import teams
         later = teams.now()+86401
         patch.setattr(teams, "now", lambda: later)
+        assert a.post(status,json={}).json()==dict(active=False, matches=False)
         assert b.post(redeem,json=dict(fresh,accept=True)).status_code == 410
     assert b.post(redeem,json=dict(fresh,accept=True)).is_success
+    assert a.post(status,json={}).json()==dict(active=False, matches=False)
     token = fresh
     assert c.post(redeem,json=dict(token,accept=True)).status_code == 410
     assert b.get(path).json()["role"]=="edit"

@@ -350,7 +350,7 @@ function previews(records) {
     const block = node('details');
     block.open = record===records[0];
     block.append(node('summary', record.title), node('p',record.body));
-    if (record.version) block.append(node('small','판본 · '+record.version));
+    if (record.version) block.append(node('small','버전 · '+record.version));
     if (record.updated) block.append(node('small','자료 갱신 · '+new Date(record.updated*1000)
       .toLocaleString('ko-KR',{timeZone:'Asia/Seoul'})+' (한국 시간)'));
     if (record.url) {
@@ -434,7 +434,7 @@ async function send(action, extra={}) {
     if (action === 'test') {
       if (result.records?.length) {
         el('records').append(node('h4','사용자와 모델에 보일 검색 결과 미리보기'),
-          node('small','자료원 · '+item.name+'　사용자가 고른 자료의 제목·본문·출처·판본이 전달됩니다.'));
+          node('small','자료원 · '+item.name+'　사용자가 고른 자료의 제목·본문·출처·버전이 전달됩니다.'));
       }
       previews(result.records || []);
       if (result.read_record) {
@@ -732,7 +732,7 @@ def dashboard(uid: str, data: dict) -> str:
 <article id="detail" hidden>
 <div class="line split"><h2 id="title" tabindex="-1"></h2><span id="status"></span></div>
 <p id="descriptionText"></p>
-<p id="builtin" hidden>갈피 기본 제공 커넥터입니다. 회원이 조회하거나 관리자가 연결을 시험할 때만 조회 조건을 전송합니다.
+<p id="builtin" hidden>모두의 행정AI 기본 제공 커넥터입니다. 회원이 조회하거나 관리자가 연결을 시험할 때만 조회 조건을 전송합니다.
 수정·삭제는 할 수 없으며 사용을 중지하거나 다시 활성화할 수 있습니다. 시험 오류가 있으면 다시 시험한 뒤 활성화하세요.</p>
 <p id="managed" hidden>서버 설정 파일에서 등록한 커넥터입니다. 수정과 삭제는 설정 파일에서 진행하세요.</p>
 <p id="blocked" class="error" hidden>현재 서버 설정에서 허용한 주소가 아닙니다. 연결 주소와 내부망 허용 목록을 확인하세요.</p>

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect
 
 from galpi_panel_181 import explicit_room_status, room_row, sync
-from galpi_panel_browser import btn, find, title
+from galpi_panel_browser import btn, find, text as document_text, title
 from galpi_file_menu_check import check_frame_policy, check_guest_commands
 
 
@@ -200,11 +200,11 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         if password:
             d.get_by_label("입장 암호 설정").check()
             d.get_by_label("입장 암호", exact=True).fill(password)
-        btn(d, "초대 링크 만들기").click()
-        url = d.get_by_label("공동작성 초대 링크").input_value()
+        btn(d, "게스트 참여 링크 만들기").click()
+        url = d.get_by_label("함께 쓰기 초대 링크").input_value()
         assert url.startswith(host + "/#join=")
         expect(d).to_contain_text("종료")
-        d.screenshot(path=out / (name + "-invite.png"), mask=[d.get_by_label("공동작성 초대 링크")])
+        d.screenshot(path=out / (name + "-invite.png"), mask=[d.get_by_label("함께 쓰기 초대 링크")])
         btn(d, "문서 열기").click()
         return url, editor(a)
 
@@ -231,7 +231,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         if guest:
             expect(p.locator(".guest-editor")).to_be_visible()
             expect(btn(p, "업무공간")).to_have_count(0)
-        expect(btn(p, "공동작성 링크")).to_have_count(0)
+        expect(btn(p, "함께 쓰기 링크")).to_have_count(0)
         return frame
 
     def inbox(p, side):
@@ -260,6 +260,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         btn(d, "문서 관리").click()
         with tab.expect_response(lambda r: "action=end" in r.url) as ended:
             btn(d, "저장하고 모두의 편집 종료").click()
+            btn(tab, "저장 후 편집 종료").click()
         assert ended.value.ok
         expect(btn(d, "문서 관리")).to_have_count(0)
         return tab, d
@@ -416,6 +417,25 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     g.screenshot(path=out / "guest.png")
     print("PASS two signed-in accounts and guest, password rejection, guest edit and sync")
 
+    if "--same-position" in sys.argv:
+        participants = [(a, fa), (b, fb), (g, fg)]
+        expect(btn(g, "공유 문서 의견")).to_have_count(0)
+        for p, frame in participants:
+            title(p, frame)
+        for _, frame in participants:
+            expect(frame.locator("#co-peers span:visible")).to_have_count(2, timeout=12000)
+        g.screenshot(path=out / "same-cursors.png")
+        # Key events in separate tabs. Do not wait for a peer ack before typing.
+        for (p, _), symbol in zip(participants, "甲乙丙"):
+            p.keyboard.insert_text(symbol)
+        for p, frame in participants:
+            for symbol in "甲乙丙":
+                find(p, frame, symbol)
+        marks = [re.findall("[甲乙丙]", document_text(frame)) for _, frame in participants]
+        assert all(m == marks[0] and len(m) == 3 for m in marks), marks
+        g.screenshot(path=out / "same-result.png")
+        print("PASS 3 simultaneous inputs at the same caret, 2 peer labels in each, common order", marks[0])
+
     tokens = []
     if "--download-during-edit" in sys.argv:
         tab, dialog = manage(name)
@@ -425,7 +445,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         tokens.extend(edit_across_expiry(site, [(a, fa), (b, fb), (g, fg)]))
 
     a.bring_to_front()
-    btn(a, "공동작성 링크").click()
+    btn(a, "함께 쓰기 링크").click()
     btn(a, "링크 해제").click()
     expect(a.get_by_role("dialog")).to_contain_text("해제했습니다")
     expect(a.get_by_role("dialog")).to_contain_text("현재 사용 중인 초대 링크가 없습니다")
@@ -465,12 +485,25 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     print("PASS link revoked, guest blocked, member returns via inbox in a fresh login")
 
     a.bring_to_front()
-    btn(a, "공동작성 링크").click()
+    btn(a, "함께 쓰기 링크").click()
     a.get_by_label("입장 방식").select_option("open")
     btn(a, "링크 만들기").click()
-    second_url = a.get_by_label("공동작성 초대 링크").input_value()
+    second_url = a.get_by_label("함께 쓰기 초대 링크").input_value()
     assert second_url.startswith(host + "/#join=") and second_url != url
+    invitation = a.get_by_role("dialog", name="함께 쓰기 링크")
+    btn(invitation, "게스트 링크 재발급").click()
+    invitation.get_by_label("입장 방식").select_option("protected")
+    btn(invitation, "취소").click()
+    assert invitation.get_by_label("함께 쓰기 초대 링크").input_value() == second_url
+    btn(invitation, "게스트 링크 재발급").click()
+    expect(invitation.get_by_label("입장 방식")).to_have_value("open")
+    btn(invitation, "링크 새로 만들기").click()
+    previous = second_url
+    second_url = invitation.get_by_label("함께 쓰기 초대 링크").input_value()
+    assert second_url != previous
     a.keyboard.press("Escape")
+    denied(g, previous)
+    print("PASS guest link replacement cancellation, new link and previous guest link refusal")
     # A blocked module cannot be replayed as a transient asset failure.
     blocked = page()
     blocked.bring_to_front()
@@ -522,6 +555,8 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         assert doc.testzip() is None
         text = doc.read("Contents/section0.xml")
         assert text.count(b"GuestDraft") == text.count(b"MemberDraft") == 1
+        if "--same-position" in sys.argv:
+            assert all(text.count(symbol.encode()) == 1 for symbol in "甲乙丙")
         if tokens:
             assert all(text.count(token.encode()) == 1 for token in tokens)
             if "--download-during-edit" in sys.argv:
@@ -529,6 +564,23 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
                 print("PASS final download after re-entry", hashlib.sha256(download.value.path().read_bytes()).hexdigest())
             print("PASS all", len(tokens), "edits retained exactly once after revocation and re-entry")
     tab.screenshot(path=out / "ended-saved.png")
+    if not tokens:
+        heading = d.locator(".team-title").filter(has_text=name)
+        if heading.get_attribute("aria-expanded") == "false":
+            heading.click()
+        history = d.locator(".team-history")
+        expect(history.locator("summary")).to_have_text("버전 기록 2개")
+        if not history.evaluate("el=>el.open"):
+            history.locator("summary").click()
+        with tab.expect_download() as original:
+            btn(d, "v1 원본 다운로드").click()
+        btn(d, "v1 새 버전으로 복원").click()
+        expect(history.locator("summary")).to_have_text("버전 기록 3개")
+        with tab.expect_download() as restored:
+            btn(d, name + " 저장본 다운로드").click()
+        assert restored.value.path().read_bytes() == original.value.path().read_bytes()
+        tab.screenshot(path=out / "restored-v3.png")
+        print("PASS restored v1 as v3 after closing room, identical downloaded bytes",flush=True)
     tab.close()
     denied(g, second_url)
     denied(b, second_url)
@@ -604,7 +656,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     find(a, fa, "RetainedDraft")
     print("PASS all tabs closed, Onedit restarted, draft and original guest link retained")
 
-    btn(a, "공동작성 링크").click()
+    btn(a, "함께 쓰기 링크").click()
     btn(a, "이강민님 참여 해제").click()
     expect(a.get_by_role("dialog")).to_contain_text("참여를 해제했습니다")
     a.keyboard.press("Escape")

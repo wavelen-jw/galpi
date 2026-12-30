@@ -28,7 +28,7 @@ function status(tool:MarketItem,skills:boolean){
   if(tool.kind==="connector")return (tool.authLabel||"인증 방식 확인")+(tool.pinned?" · 고정됨":"");
   const extra=tool.requiresLogin?"인증 필요":"";
   if(tool.kind==="plugin"&&!tool.installed)return extra?"설치 필요 · "+extra:"설치 필요";
-  if(tool.updatedEdition)return "새 판본 확인";
+  if(tool.updatedEdition)return "새 버전 확인";
   if(tool.kind==="skill"&&!tool.installed&&!tool.owned)return "직접 사용 가능";
   return extra||"사용 가능";
 }
@@ -90,7 +90,7 @@ export function BundleAdd({item,items,busy,skills,submit}:BundleProps&{submit:(c
           <input type="checkbox" aria-label={tool.name} disabled={busy} checked={active}
             onChange={()=>select(active?checked.filter(k=>k!==key):[...checked,key])}/>
           <span><b>{tool.name}</b>
-            <small>{labels[tool.kind]} · {tool.author} · 판본 {tool.version.slice(0,10)}</small>
+            <small>{labels[tool.kind]} · {tool.author} · 버전 {tool.version.slice(0,10)}</small>
             {tool.kind==="skill"&&<small>추가하면 관련 질문에 자동으로 선택될 수 있습니다.</small>}
             {tool.kind==="connector"&&<small>내 도구에 고정합니다. 조회 권한은 그대로 유지됩니다.</small>}
             {tool.requiresLogin&&<small>실행 시 본인 인증 필요</small>}

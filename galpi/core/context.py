@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass, field
 
 from galpi.backend.materials import attachment
+from galpi.backend.citation_details import article_labels
 from galpi.backend.runtime import limits
 from galpi.backend.store import dump
 
@@ -70,8 +71,11 @@ def _add_files(frame, row, evidence, db, native, room, native_pdf=True):
                                  model_view=evidence.structured_documents,
                                  select=getattr(evidence, "select_passages", None))
         info["ref"] = evidence.cite(sid, "file", info["name"])
-        for part in info.get("passages", []):
+        passages = info.get("passages", [])
+        for part, label in zip(passages, article_labels(passages), strict=True):
             part["ref"] = evidence.cite(sid, part.pop("loc"), info["name"])
+            if label:
+                evidence.refs[int(part["ref"][1:])-1]["article"] = label
         frame.records.append(info)
         if native and not native_pdf and any(p["type"] == "input_file" for p in media):
             media = [p for p in media if p["type"] != "input_file"]

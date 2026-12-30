@@ -226,7 +226,7 @@ function CandidateRow({item,board,busy,act,preview}:MailActions & {item:Candidat
     <p>{item.reason}</p>
     {!!item.issues?.length&&<>
       <Issues items={item.issues}/>
-      <small>이 판본을 반영하면 보완 항목도 정상 처리됩니다.</small>
+      <small>이 버전을 반영하면 보완 항목도 정상 처리됩니다.</small>
     </>}
     <label>반영할 기관
       <select aria-label="기관 선택" disabled={busy} value={target} onChange={e=>{
@@ -245,14 +245,14 @@ function CandidateRow({item,board,busy,act,preview}:MailActions & {item:Candidat
     {prior&&selected?.id===item.target&&item.difference&&<div className="version-diff">
       <b>현재 반영본과 후보의 본문 차이</b><DiffSummary result={item.difference}/>
     </div>}
-    {prior&&<small>반영하면 현재 판본은 이전 제출본으로 남습니다. 제외하면 현재 반영본을 유지합니다.</small>}
+    {prior&&<small>반영하면 현재 버전은 이전 제출본으로 남습니다. 제외하면 현재 반영본을 유지합니다.</small>}
     {changed&&<div role="alert">검토 중 반영본이 바뀌었습니다. 새 반영본과 다시 비교해 주세요.
       <button className="secondary" onClick={()=>{select({target,previous:selected.applied});fail("");}}>새 반영본 기준으로 검토</button>
     </div>}
     {error&&<div role="alert">{error}</div>}
     <div className="collection-mail-actions">
       <button className="secondary" disabled={busy} onClick={()=>void decide("ignore")}>제외</button>
-      <button className="primary" disabled={busy||!selected||changed} onClick={()=>void decide("apply")}>이 판본 반영</button>
+      <button className="primary" disabled={busy||!selected||changed} onClick={()=>void decide("apply")}>이 버전 반영</button>
     </div>
   </article>;
 }
@@ -274,7 +274,7 @@ export function MailDraft({target,submission,busy,act,preview,live,close}:Pick<M
     <div className="panel-body">
       <h3>{target.name} · {stamp(submission.mailTime??submission.time)}{weekly?" 제출":" 메일 발송"}</h3>
       {weekly&&<p><b>같은 작성 링크로 참여한 사람도 수정 내용을 볼 수 있습니다.</b> 혼자 검토할 내용은 취합한 주간계획에서 고치세요.</p>}
-      <p>{original}을 같은 링크의 새 작성본으로 사용합니다. 기존 판본은 보존하고, 수정 제출하기 전까지 현재 반영본을 유지합니다.</p>
+      <p>{original}을 같은 링크의 새 작성본으로 사용합니다. 기존 버전은 보존하고, 수정 제출하기 전까지 현재 반영본을 유지합니다.</p>
       <div className="collection-mail-actions">
         <button className="secondary" onClick={()=>preview({
           ...submitted(target,submission),title:target.name+" · "+original,time:submission.mailTime??submission.time
@@ -283,7 +283,7 @@ export function MailDraft({target,submission,busy,act,preview,live,close}:Pick<M
           title:target.name+" · 작성본 마지막 저장본",filename:target.name+"_작성본.hwpx"})}>마지막 저장본 열기</button>}
         {target.opened&&<button className="secondary" onClick={live}>작성본 보기</button>}
       </div>
-      {target.dirty&&<p>작성한 내용이 있습니다. 두 판본의 내용을 확인한 뒤 적용하세요.</p>}
+      {target.dirty&&<p>작성한 내용이 있습니다. 두 버전의 내용을 확인한 뒤 적용하세요.</p>}
       {target.opened&&<div role="alert">공동편집이 열려 있습니다. 모두 동기화한 뒤 적용하세요. 적용하면 현재 작업을 저장하고 공동편집을 종료합니다. 같은 링크로 다시 참여할 수 있습니다.</div>}
       {error&&<div role="alert">{error}</div>}
       <button className="primary" disabled={busy} onClick={()=>void apply()}>{busy?"적용 중…":"작성본에 적용"}</button>

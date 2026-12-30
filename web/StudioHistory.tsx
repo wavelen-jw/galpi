@@ -32,7 +32,7 @@ export function StudioCitation({auth,turn}:{auth:HostAccess;turn:Turn}) {
   const row=turn.refs[index];
   return <details className="trial-citation" onToggle={e=>toggle(e.currentTarget.open)}>
     <summary>외부 조회 포함 · [S{index+1}] {row.title}
-      {row.version && <> · 판본 {row.version}</>}</summary>
+      {row.version && <> · 버전 {row.version}</>}</summary>
     {expanded && <CitationBody auth={auth} turn={turn.id} number={index+1}/>}
   </details>;
 }

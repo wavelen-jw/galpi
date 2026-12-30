@@ -428,10 +428,17 @@ class Policy:
         return s
 
     def has_asset_grant(self, cookie):
+        return self.asset_status(cookie) == "granted"
+
+    def asset_status(self, cookie):
+        if not isinstance(cookie, str) or not cookie:
+            return "no_session"
         if self.distributed:
-            from .transient import asset
+            from .transient import asset_status
             with self.store.db() as db:
-                return asset(self,db,cookie)
+                return asset_status(self,db,cookie)
+        reason = "expired" if any(s.expires<=ms() and matches(cookie,s.cookie)
+                                  for s in self.sessions.values()) else "unknown_session"
         self.prune()
         with self.store.db() as db:
             for s in self.sessions.values():
@@ -439,10 +446,10 @@ class Policy:
                     continue
                 try:
                     validate_access(db,s)
-                    return True
+                    return "granted"
                 except HTTPException:
-                    continue
-        return False
+                    reason = "permission_denied"
+        return reason
 
     def admit(self, ticket, cookie):
         if self.distributed:

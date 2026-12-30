@@ -95,7 +95,7 @@ def verify_collection(browser, host, code, site, out, fixture):
             expect(p.locator(".guest-editor")).to_be_visible()
             expect(btn(p, "버전 저장")).to_have_count(0)
             expect(btn(p, "자료 취합")).to_have_count(0)
-        expect(btn(p, "공동작성 링크")).to_have_count(0)
+        expect(btn(p, "함께 쓰기 링크")).to_have_count(0)
         return frame
 
     manager = account("manager@example.org", "김하늘")

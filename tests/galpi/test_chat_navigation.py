@@ -1,16 +1,105 @@
 """Set GALPI_TEST_WEB_DIST to the built web directory to exercise Chrome navigation."""
 
+import json
 import os
-import pytest
-from pathlib import Path
-from tests.galpi.test_accounts import browsers, site, HOST, EMAIL
-
 import shutil
+import time
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from galpi.institution import VerifiedIdentity
+from galpi.website import Site
+from tests.galpi.test_accounts import browsers, site, register, HOST, EMAIL
 
 
-@pytest.mark.skipif(
+pytestmark = pytest.mark.skipif(
     not os.getenv("GALPI_TEST_WEB_DIST"), reason="requires built frontend and Chrome"
 )
+
+
+def route_site(t, c, stops):
+    def serve(route):
+        q = route.request
+        if not q.url.startswith(HOST + "/"):
+            return route.abort()
+        if q.method == "POST" and q.url.endswith("/stop"):
+            stops.append(q.url)
+        h = {
+            k: v
+            for k, v in q.headers.items()
+            if k in ("x-galpi-workspace", "x-galpi-request", "content-type", "x-filename",
+                     "x-reuse-identical", "x-library-delta")
+        }
+        r = c.request(
+            q.method,
+            q.url,
+            headers=h,
+            content=q.post_data_buffer,
+            follow_redirects=False,
+        )
+        route.fulfill(
+            status=r.status_code,
+            headers={
+                **{k: r.headers[k] for k in ("x-galpi-chat", "x-galpi-turn") if k in r.headers},
+                "content-security-policy": r.headers.get(
+                    "content-security-policy", ""
+                ),
+                "content-type": r.headers.get(
+                    "content-type", "application/octet-stream"
+                ),
+            },
+            body=r.content,
+        )
+
+    t.route("**/*", serve)
+
+
+def test_attachment_notice_matches_session(browsers, site, tmp_path, monkeypatch):
+    """Only an institution session with explicit network approval may use the permissive copy."""
+    from playwright.sync_api import sync_playwright, expect
+
+    shutil.copytree(Path(os.environ["GALPI_TEST_WEB_DIST"]), "dist", dirs_exist_ok=True)
+    member = browsers()
+    register(member)
+    links = tmp_path / "links.json"
+    links.write_text(json.dumps({"issuer": "office", "links": [
+        {"subject": "member", "workspace": member.headers["X-Galpi-Workspace"]}
+    ]}))
+    monkeypatch.setenv("GALPI_AUTH_MODE", "institution")
+    monkeypatch.setenv("GALPI_INSTITUTION_LINKS", str(links))
+    app = Site.members(site.web.legacy, site.web.work, site.web.archive)
+    identity = VerifiedIdentity("office", "member", "local-test", int(time.time()) + 300)
+
+    async def trusted(scope, receive, send):
+        await app({**scope, "galpi.verified_identity": identity}, receive, send)
+
+    restricted = "질문과 자료가 외부 AI에 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요."
+    approved = "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."
+    with closing(TestClient(trusted, base_url=HOST, headers={"Origin": HOST})) as s, sync_playwright() as p:
+        assert s.post("/work/account/institution", json={}).status_code == 200
+        browser = p.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
+        try:
+            for client, flag, expected in (
+                (s, "0", restricted), (s, "1", approved), (member, "1", restricted)
+            ):
+                monkeypatch.setenv("GALPI_CLOSED_ATTACHMENTS_APPROVED", flag)
+                t = browser.new_page()
+                route_site(t, client, [])
+                t.goto(HOST + "/")
+                expect(t.locator(".bottom-note")).to_have_text(expected + " 이용 안내")
+                t.get_by_label("메시지", exact=True).fill("검토 자료")
+                t.get_by_role("button", name="첨부", exact=True).click()
+                expect(t.locator(".attach-notice")).to_have_text(expected)
+                expect(t.locator(".bottom-note")).to_have_text(expected + " 이용 안내")
+                expect(t.get_by_text(approved if expected == restricted else restricted, exact=False)).to_have_count(0)
+                t.close()
+        finally:
+            browser.close()
+
+
 def test_chat_navigation_and_copy(browsers, site):
     from playwright.sync_api import sync_playwright, expect
 
@@ -24,40 +113,7 @@ def test_chat_navigation_and_copy(browsers, site):
 
         stops = []
 
-        def serve(route):
-            q = route.request
-            if not q.url.startswith(HOST + "/"):
-                return route.abort()
-            if q.method == "POST" and q.url.endswith("/stop"):
-                stops.append(q.url)
-            h = {
-                k: v
-                for k, v in q.headers.items()
-                if k in ("x-galpi-workspace", "x-galpi-request", "content-type", "x-filename",
-                         "x-reuse-identical", "x-library-delta")
-            }
-            r = c.request(
-                q.method,
-                q.url,
-                headers=h,
-                content=q.post_data_buffer,
-                follow_redirects=False,
-            )
-            route.fulfill(
-                status=r.status_code,
-                headers={
-                    **{k: r.headers[k] for k in ("x-galpi-chat", "x-galpi-turn") if k in r.headers},
-                    "content-security-policy": r.headers.get(
-                        "content-security-policy", ""
-                    ),
-                    "content-type": r.headers.get(
-                        "content-type", "application/octet-stream"
-                    ),
-                },
-                body=r.content,
-            )
-
-        t.route("**/*", serve)
+        route_site(t, c, stops)
         try:
             t.goto(HOST + "/")
             t.get_by_role("link", name="회원가입").click()

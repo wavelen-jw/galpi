@@ -635,3 +635,42 @@ def test_member_selection_checks_saved_edition_outside_retrieval(draft, site, mo
     else:
         assert len(provider.inputs) == 1
         assert done["status"] == "cancelled" and done["error"] == "editor_changed"
+
+
+def test_discard_workspace_drafts_exact_heads_and_owner(draft, browsers):
+    c, _, s = draft
+    s.released = s.current
+    blob = transport("임시본")
+    assert put(c, meta(s, blob), blob).is_success
+    path = LUNA + "/onedit/workspace-drafts"
+    row, = c.post(path, json={}).json()
+    item = {k: row[k] for k in ("slot", "version")}
+    def discard(client, *items):
+        return client.post(path + "-discard", json=dict(items=items))
+    other = browsers()
+    register(other, SECOND)
+    assert discard(other, item).status_code == 409
+    assert discard(c, item, item).status_code == 422
+    assert discard(c, dict(item, version="old")).status_code == 409
+    assert discard(c, item, dict(slot="zzzzzzz", version="absent")).status_code == 409
+    assert c.post(path, json={}).json() == [row]
+    assert discard(c, item).json() == {"discarded": 1}
+    assert c.post(path, json={}).json() == []
+    assert discard(c, item).status_code == 409
+
+
+def test_discard_draft_keeps_formal_version_and_stale_editor_cannot_replace_it(draft):
+    c, _, s = draft
+    sid, folder = _formal(draft)
+    blob = transport("검토 문장")
+    s.released = s.current
+    version = put(c, dict(meta(s, blob), context=dict(place=folder, scope="")), blob).json()["version"]
+    path = LUNA + "/onedit/workspace-drafts"
+    ref = dict(slot=s.active["slot"], version=version)
+    assert c.post(path+"-discard", json=dict(items=[ref])).is_success
+    assert c.post(path, json={}).json() == []
+    with c.web.db() as db:
+        assert shared.latest(db,s.owner,"회의안.hwpx",sid) == sid
+        assert db.execute("SELECT source FROM galpi_desk WHERE slot=?", (ref["slot"],)).fetchone()[0] == sid
+    s.released = s.current
+    assert put(c, meta(s, blob), blob).status_code == 409

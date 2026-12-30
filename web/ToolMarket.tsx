@@ -44,12 +44,12 @@ const headings={notifications:"업무도구 알림",addSelected:"도구 선택 �
 const tabs=["둘러보기","내 도구","공유받음"] as const;
 const orders=["인기순","관리자 추천","신규순"] as const;
 const kinds:Kind[]=["skill","agent","plugin","connector","bundle"];
-const empty={agent:"여러 단계의 업무를 이어서 진행합니다.",bundle:"같은 업무에 필요한 도구를 한곳에서 확인합니다.",skill:"질문에 지침과 자료를 적용합니다.",plugin:"파일 합치기 같은 갈피 기능과 격리된 웹앱을 직접 실행합니다.",connector:"자료를 검색하고 원문과 출처를 확인합니다."};
+const empty={agent:"여러 단계의 업무를 이어서 진행합니다.",bundle:"같은 업무에 필요한 도구를 한곳에서 확인합니다.",skill:"질문에 지침과 자료를 적용합니다.",plugin:"파일 합치기 같은 모두의 행정AI 기능과 격리된 웹앱을 직접 실행합니다.",connector:"자료를 검색하고 원문과 출처를 확인합니다."};
 const compact=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/\s/g,"");
 const mine=(it:MarketItem)=>it.installed||(!it.removed&&it.owned);
 const newer=(it:MarketItem)=>it.latest && it.latest!==it.version;
 const audience=(it:MarketItem)=>(it.live??it).scope==="org"?"기관 마켓":"전체 마켓";
-const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"갈피 전체";
+const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"모두의 행정AI 전체";
 function matches(item:MarketItem,words:string[]){
   if(!words.length)return true;
   const text=[item.name,item.description,item.author,...item.tags,...(item.aliases??[]),item.short||"",item.example||"",item.field||"",labels[item.kind]]
@@ -94,7 +94,7 @@ function Tags({item,automatic,continued,detail=false}:{item:MarketItem;automatic
     {item.draftChanged&&!reviewShown&&<strong>미제출 변경</strong>}
     {item.blocked&&<strong>긴급 차단</strong>}
     {newer(item)&&<strong>업데이트</strong>}
-    {item.updatedEdition&&<strong>새 판본 확인</strong>}
+    {item.updatedEdition&&<strong>새 버전 확인</strong>}
     {continued&&<strong>이어서 작업</strong>}
     {!item.available&&!item.blocked&&<strong>이용 조건 확인</strong>}
   </span>;
@@ -134,12 +134,12 @@ function Publish({catalog,item,submit,busy}:FormProps){
   }}>
     <ReviewStatus item={item} publish/>
     <dl className="tm-facts">
-      <div><dt>공개 판본</dt><dd><span><b>{item.name}</b> · {version(item)}</span></dd></div>
+      <div><dt>공개 버전</dt><dd><span><b>{item.name}</b> · {version(item)}</span></dd></div>
       {item.published&&item.marketVersion&&<div><dt>현재 게시</dt><dd>{scopeName(live)} · {version(item,item.marketVersion)}</dd></div>}
       <Permissions item={item} publish/>
     </dl>
     {item.kind==="skill"&&<fieldset className="tm-assets"><legend>포함 자료</legend>
-      {item.draftChanged&&!!item.assetChoices?.length&&<small>편집본에서 게시할 자료를 다시 확인하세요. 선택하지 않은 자료는 새 판본에 포함되지 않습니다.</small>}
+      {item.draftChanged&&!!item.assetChoices?.length&&<small>편집본에서 게시할 자료를 다시 확인하세요. 선택하지 않은 자료는 새 버전에 포함되지 않습니다.</small>}
       {item.assetChoices?.length?item.assetChoices.map(asset=>
         <label key={asset.id}><input type="checkbox" aria-label={asset.name+" 포함"} checked={assets.includes(asset.id)}
           onChange={e=>{check(false);setAssets(e.target.checked?[...assets,asset.id]:assets.filter(id=>id!==asset.id));}}/>{asset.name}</label>):
@@ -154,13 +154,13 @@ function Publish({catalog,item,submit,busy}:FormProps){
       "지침과 여기서 선택한 자료만 게시합니다. 직접 공유 설정은 그대로 유지됩니다. 개인 대화와 메모리는 제외됩니다. 복제된 사본은 회수할 수 없습니다.":
       "등록한 앱과 앱 내부의 자료가 공개됩니다. 파일에 인증정보나 개인 자료가 없는지 확인하세요. 이용자는 각자 본인 권한으로 실행합니다."}
       {" "}원본은 도구 관리에서 수정할 수 있습니다.
-      {(item.kind==="skill"||item.kind==="plugin")&&" 관리자가 검수를 위해 신청 판본의 공개 내용을 열람할 수 있습니다. 게시 중지 후에도 별도 직접 공유는 유지됩니다."}</p>
+      {(item.kind==="skill"||item.kind==="plugin")&&" 관리자가 검수를 위해 신청 버전의 공개 내용을 열람할 수 있습니다. 게시 중지 후에도 별도 직접 공유는 유지됩니다."}</p>
     <div className="tm-pair">
       <label className="tm-field">게시 범위
         <select aria-label="게시 범위" value={scope} required onChange={e=>{setScope(e.target.value as Scope);check(false);}}>
           <option disabled value="">공개 대상 선택</option>
           {catalog.org&&<option value="org">우리 기관 · {catalog.org}</option>}
-          <option value="all">갈피 전체 이용자</option>
+          <option value="all">모두의 행정AI 전체 이용자</option>
         </select>
       </label>
       <label className="tm-field">업무 분야
@@ -178,13 +178,13 @@ function Publish({catalog,item,submit,busy}:FormProps){
       <textarea required value={example} rows={3} onChange={e=>setExample(e.target.value)} maxLength={300} placeholder="어떤 상황에서 어떻게 사용하는지 적어 주세요."/>
     </label>
     <label className="tm-check"><input type="checkbox" required checked={checked} onChange={e=>check(e.target.checked)}/>
-      공개 판본과 포함 자료, 게시 범위를 확인했습니다.</label>
+      공개 버전과 포함 자료, 게시 범위를 확인했습니다.</label>
     {item.published&&<>
       {narrow&&<p role="alert">{changedOrg?"신청 즉시 이전 기관의 마켓 게시가 종료됩니다.":"신청 즉시 새 범위 밖의 마켓 접근 권한이 회수됩니다."} 반려하거나 요청을 취소해도 공개 범위는 복원되지 않습니다.</p>}
       {approval&&!changedOrg&&<p>{narrow?"새 범위 안에 남는 사용자는":"기존 마켓 사용자는"} 심사 대기 중이거나 반려된 경우에도 기존 승인본을 계속 이용합니다.</p>}
-      {item.kind==="plugin"?<p>기존 사용자는 업데이트를 선택할 때까지 설치한 판본으로 계속 작업할 수 있습니다.</p>:
-        item.kind==="skill"?<p>새 판본이 게시되면 마켓의 지침과 포함 자료가 교체됩니다. 기존 사용자는 변경된 판본을 확인하고 다시 추가할 수 있습니다.</p>:
-        <p>새 판본이 게시되면 마켓의 묶음이 교체됩니다. 개별 설치와 인증은 유지됩니다.</p>}
+      {item.kind==="plugin"?<p>기존 사용자는 업데이트를 선택할 때까지 설치한 버전으로 계속 작업할 수 있습니다.</p>:
+        item.kind==="skill"?<p>새 버전이 게시되면 마켓의 지침과 포함 자료가 교체됩니다. 기존 사용자는 변경된 버전을 확인하고 다시 추가할 수 있습니다.</p>:
+        <p>새 버전이 게시되면 마켓의 묶음이 교체됩니다. 개별 설치와 인증은 유지됩니다.</p>}
     </>}
     {approval&&<p>관리자가 승인하면 마켓에 공개됩니다.</p>}
     <div className="tm-actions"><button className="primary" disabled={busy||!checked||!scope||!field||!example.trim()||invalid}>
@@ -290,7 +290,7 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
       </>}
       {kind==="plugin"&&!native&&<button className="secondary" disabled={!usable} onClick={()=>act("preview",kind,item)}>미리보기</button>}
       {kind==="plugin"&&!native&&!mine(item)&&<button className="primary" disabled={!usable}
-        onClick={()=>act("add",kind,item)}>{item.updatedEdition?"새 판본으로 다시 추가":"내 도구에 추가"}</button>}
+        onClick={()=>act("add",kind,item)}>{item.updatedEdition?"새 버전으로 다시 추가":"내 도구에 추가"}</button>}
       {kind==="skill"&&!item.removed&&<button className="primary" disabled={!usable} onClick={()=>act("apply",kind,item)}>대화에 적용</button>}
       {kind==="plugin"&&!native&&item.installed&&<button className="primary" disabled={!usable} onClick={()=>act("run",kind,item)}>대화에서 실행</button>}
       {kind==="connector"&&!item.features?.length&&<button className="primary" disabled={!usable}
@@ -301,12 +301,12 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
     {kind==="bundle"&&item.owned&&item.version!==(item.reviewVersion??item.marketVersion)&&(item.reviewVersion||item.marketVersion)&&
       <p className="tm-help">편집본 v{item.version}은 아직 제출하지 않았습니다.
         {!item.live&&item.marketVersion&&" 마켓에는 v"+item.marketVersion+"이 게시 중입니다."}
-        {!item.live&&item.reviewVersion&&" 이전 신청 판본은 v"+item.reviewVersion+"입니다."}</p>}
+        {!item.live&&item.reviewVersion&&" 이전 신청 버전은 v"+item.reviewVersion+"입니다."}</p>}
     {kind==="bundle"&&(item.live?<p className="tm-help">v{item.live.version}은 {scopeName(item.live)}에 계속 게시 중입니다.
       {" "}v{item.reviewVersion} 신청({scopeName(item)})은 {item.status==="pending"?"승인 대기 중입니다.":"반려됐습니다."}</p>:
       item.owned&&<>
         {item.status==="pending"&&<p className="tm-help">승인 대기 중입니다. 관리자가 승인한 뒤 마켓에 공개됩니다.</p>}
-        {item.status==="rejected"&&<p className="tm-help">게시 요청이 반려됐습니다. 판본과 공개 범위를 검토한 뒤 다시 요청하세요.</p>}
+        {item.status==="rejected"&&<p className="tm-help">게시 요청이 반려됐습니다. 버전과 공개 범위를 검토한 뒤 다시 요청하세요.</p>}
       </>)}
     {canPublish&&<div className="tm-owner" inert={busy}>
       <div><strong>마켓 게시</strong><p>{kind==="bundle"?"직접 공유한 동료·조직과 마켓 공개 범위는 따로 관리합니다.":
@@ -439,7 +439,7 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
       if(data.action==="market.addSelected")notify("선택한 도구를 내 도구에 추가했습니다. 로그인은 실행 시 진행합니다.");
       if(data.action==="market.report")notify("신고를 접수했습니다. 관리자가 검토합니다.");
       if(data.action==="market.stop")notify("마켓 게시를 중지했습니다. 직접 공유 설정은 유지됩니다.");
-      if(data.action==="market.withdraw")notify("신청을 취소했습니다. 현재 게시 중인 판본과 범위가 유지됩니다.");
+      if(data.action==="market.withdraw")notify("신청을 취소했습니다. 현재 게시 중인 버전과 범위가 유지됩니다.");
     }catch{
       if(!controller.signal.aborted)fail(data.action==="market.list"?
         "업무도구에 연결할 수 없습니다. 다시 시도하세요.":"처리 결과를 확인할 수 없습니다. 다시 시도하기 전에 목록을 새로고침하세요.");
@@ -492,7 +492,7 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
         onClick={()=>{go("notifications");void send(undefined,undefined,undefined,0,true);}}><Icon name="mail" size={17}/>알림
         {!!catalog.unread&&<strong>{catalog.unread>99?"99+":catalog.unread}</strong>}</button>}
       {page==="list"&&catalog?.marketDuty&&<button className="tm-link" disabled={busy}
-        onClick={()=>onAction("manage","connector")}>게시 검수</button>}
+        onClick={()=>window.open("/work/ops/connectors#market-review","_blank","noopener")}>게시 검수</button>}
       {page==="list"&&catalog&&<button className="tm-link" disabled={busy} onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}><Icon name="plus" size={17}/>등록·관리</button>}
       {page==="manage"&&catalog&&<button className="icon-btn" disabled={busy} aria-label="심사 현황 새로고침"
         title="심사 현황 새로고침" onClick={()=>void send()}><Icon name="refresh" size={17}/></button>}
@@ -532,9 +532,12 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
           <div className="tm-order" role="group" aria-label="도구 정렬">
             {orders.map(label=><button key={label} aria-pressed={order===label} onClick={()=>sort(label)}>{label}</button>)}
           </div>
-          <span role="status">{busy||stale&&!error?"권한 확인 중…":(catalog.total??items.length)+"개 도구"}</span>
+          <span className={busy||stale&&!error?"tm-checking":undefined} role="status">{busy||stale&&!error?"권한 확인 중…":(catalog.total??items.length)+"개 도구 · 현재 탭과 권한 기준"}</span>
           {filtered&&<button onClick={reset}>초기화</button>}
         </div>
+        {tab==="둘러보기"&&catalog.marketDuty&&<small className="tm-help">
+          둘러보기에는 이용할 수 있는 에이전트도 표시하며, 같은 공공 자료원의 검색·조회 기능은 하나로 셉니다.
+        </small>}
         <div className="tm-grid" aria-busy={busy||stale&&!error}>
           {items.map(it=><button className="tm-card" aria-label={it.name} aria-description={labels[it.kind]+" · "+it.author+" · "+it.description} key={identity(it)} data-key={identity(it)}
             disabled={busy} onClick={()=>{backTo.current=identity(it);void send(undefined,identity(it));}}>
@@ -559,7 +562,7 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
             onlyPinned(false);onlyMine(false);sort("인기순");changeTab("둘러보기");
           }}>{type?labels[type]+" 둘러보기":"마켓 둘러보기"}</button>}
           {filtered?<button className="secondary" onClick={reset}>검색과 필터 지우기</button>:
-            tab!=="내 도구"&&<button className="secondary" onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}>도구 등록하기</button>}
+            tab!=="내 도구"&&tab!=="공유받음"&&<button className="secondary" onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}>도구 등록하기</button>}
         </div>}
       </>}
       {catalog?.toolBundles&&(page==="create"||page==="edit")&&<BundleEditor item={page==="edit"?item:undefined} items={bundleItems(catalog)} busy={busy}
@@ -580,6 +583,8 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
         </div>
       </section>}
       {catalog&&page==="manage"&&<>
+        <div className="tm-owner"><strong>에이전트</strong><p>기관이 제공하는 업무를 마켓에서 내 도구에 등록하거나 제거합니다.</p>
+          <button onClick={()=>{go("list");changeTab("둘러보기");filter("agent");search("");setField("");onlyMine(false);onlyPinned(false);}}>에이전트 보기</button></div>
         <Register admin={catalog.admin} skills={skills} act={(action,kind)=>{
           if(action==="manage"&&kind==="skill"){
             reset();changeTab("내 도구");filter("skill");go("list");

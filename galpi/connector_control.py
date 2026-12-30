@@ -295,7 +295,7 @@ def _publish(reg, db, uid, org, item, action):
     _save(db,item)
     db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (item["id"],))
     connector_logins.revoke(db,item["id"])
-    detail = "판본 변경 · 기존 개인 위임 해제" if item.get("personal") else "판본 변경"
+    detail = "버전 변경 · 기존 개인 위임 해제" if item.get("personal") else "버전 변경"
     trust = ca.current(reg, item)
     detail += " · " + ca.LABELS[trust["mode"]]
     if trust["mode"] == "pem":

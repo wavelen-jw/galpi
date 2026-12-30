@@ -97,7 +97,7 @@ export function useMailbox(client:TeamClient){
     try{
       const result:Status=await request(client,path+"/works/disconnect","POST");
       update(result);wait(undefined);
-      if(result.works.revokeFailed)show("갈피에서 연결을 해제했습니다. 네이버웍스에서 앱 접근 권한이 해제됐는지 확인하세요.");
+      if(result.works.revokeFailed)show("모두의 행정AI에서 연결을 해제했습니다. 네이버웍스에서 앱 접근 권한이 해제됐는지 확인하세요.");
     }catch{fail("네이버웍스 연결을 해제하지 못했습니다. 다시 시도해 주세요.");}
     finally{lock(false);}
   }
@@ -114,7 +114,7 @@ export function WorksButton({mailbox,busy}:Controls){
   const step=mailbox.works?.step;
   return <>
     {mailbox.pending&&<small role="status">
-      {step==="returned"?"네이버웍스 응답을 받았습니다. 갈피 로그인을 확인하고 있습니다.":
+      {step==="returned"?"네이버웍스 응답을 받았습니다. 모두의 행정AI 로그인을 확인하고 있습니다.":
         step==="exchange"?"네이버웍스 메일 권한을 확인하고 있습니다.":
           "인증 결과를 기다리고 있습니다. 다시 시작하면 새 탭이 열리고 이전 요청은 취소됩니다."}
     </small>}

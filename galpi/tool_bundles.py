@@ -18,7 +18,7 @@ def edition(db, uid, key, version):
     row = db.execute("""SELECT name,description,members,questions FROM galpi_market_bundles
         WHERE id=? AND owner=? AND version::text=?""", (key, uid, version)).fetchone()
     if not row:
-        raise Problem("묶음 판본을 다시 확인하세요.", 409)
+        raise Problem("묶음 버전을 다시 확인하세요.", 409)
     return {field: row[field] for field in ("name", "description", "members", "questions")}
 
 

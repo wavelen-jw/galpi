@@ -369,7 +369,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
           </>
         )}
         {!edit && e.name && (
-          <p>현재 편집기를 새 문서로 전환합니다. 저장된 이전 판본은 업무공간에 그대로 남습니다.</p>
+          <p>현재 편집기를 새 문서로 전환합니다. 저장된 이전 버전은 업무공간에 그대로 남습니다.</p>
         )}
         {e.invalid && (
           <div className="doc-warning" role="alert">

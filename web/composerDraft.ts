@@ -19,11 +19,24 @@ export function draftFiles(ids:string[],restored:ReadonlyMap<string,DraftFile>,c
   });
 }
 
+export function draftFileIssue<T extends DraftFile & {approved:number;pending?:boolean}>(
+  file:T|undefined, prior:DraftFile|undefined, direct:boolean, scopeIssue:(file:T)=>string,
+) {
+  if(!file)return "파일에 접근할 수 없습니다. 업무공간에서 권한을 확인하거나 첨부에서 제외하세요.";
+  if(prior && (prior.id!==file.id || prior.version!==file.version))
+    return "선택한 버전을 확인할 수 없습니다. 원하는 버전을 다시 첨부하거나 제외하세요.";
+  const scope=scopeIssue(file);
+  if(scope)return scope;
+  if(!file.approved && !(direct && file.pending))
+    return direct ? "AI 사용이 차단됐습니다. 업무공간에서 차단을 해제하거나 첨부에서 제외하세요." :
+      "첨부한 자료의 전송을 먼저 허용해 주세요.";
+  return "";
+}
+
 export function unavailableFile<T extends DraftFile & {approved:number;pending?:boolean}>(
   file:T|undefined, prior:DraftFile|undefined, direct:boolean, scopeIssue:(file:T)=>string,
 ) {
-  return !file || !!prior && (prior.id!==file.id || prior.version!==file.version) ||
-    !file.approved && !(direct && file.pending) || !!scopeIssue(file);
+  return !!draftFileIssue(file,prior,direct,scopeIssue);
 }
 
 function hasContents(text:string,context:DraftContext) {

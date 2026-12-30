@@ -28,7 +28,7 @@ type Props={
 
 const states={
   pending:"연결 요청 중",waiting:"요청 대기",ready:"작성 전",draft:"작성 중",submitted:"제출 완료",
-  review:"보완 필요",changed:"수정 필요",replaced:"다른 판본 반영 중",closed:"마감"
+  review:"보완 필요",changed:"수정 필요",replaced:"다른 버전 반영 중",closed:"마감"
 };
 function inputLevel(item:Route):PlanEntry["level"]{
   if(item.inputLevel)return item.inputLevel==="personal"?"mine":item.inputLevel;

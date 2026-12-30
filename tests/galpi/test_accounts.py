@@ -634,6 +634,24 @@ def test_account_file_change_while_generating(browsers,site,affected,delete):
     assert pc.get(SOLAR+"/turns/"+parent+"/references/1").is_success!=affected
 
 
+def test_privacy_notice_is_one_time_per_account_and_does_not_grant_consent(browsers):
+    a, b, other = browsers(), browsers(), browsers()
+    path = "/work/privacy-notice"
+    assert a.put(path).status_code in (401, 403)
+    password = register(a)
+    register(other, SECOND)
+    assert a.put("/work/model-improvement", content="false").status_code == 204
+    assert a.put(path, headers={"Origin": "https://other.invalid"}).status_code == 403
+    assert a.put(path, headers={"X-Galpi-Workspace": other.headers["X-Galpi-Workspace"]}).status_code == 403
+    assert a.get(SESSION).json()["showPrivacyNotice"]
+    assert a.put(path).status_code == a.put(path).status_code == 204
+    login(b, password)
+    session = b.get(SESSION).json()
+    assert not session.get("showPrivacyNotice")
+    assert session["modelImprovement"] is False
+    assert other.get(SESSION).json()["showPrivacyNotice"]
+
+
 def test_model_improvement_account_preference(browsers):
     a, b, other = browsers(), browsers(), browsers()
     path = "/work/model-improvement"

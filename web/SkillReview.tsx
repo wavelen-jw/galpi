@@ -40,7 +40,7 @@ export function SkillReview({auth,draft,fields,original,available,baseline,chang
     change({rules:[...rules.slice(0,head),...lines.slice(head,lines.length-tail).map(t=>rule(t)),...rules.slice(rules.length-tail)]});
   }
   return <>
-    <label>스킬 이름<input value={draft.title} maxLength={80} onChange={e=>change({title:e.target.value})}
+    <label>스킬 이름 *<input required value={draft.title} maxLength={80} onChange={e=>change({title:e.target.value})}
       placeholder="예) 현장 점검 결과 정리"/></label>
     <label>사용 시점<input value={draft.description} maxLength={240} onChange={e=>change({description:e.target.value})}
       placeholder="자동 선택에 쓸 업무나 요청을 간단히 적으세요"/></label>

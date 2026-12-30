@@ -302,7 +302,7 @@ def install(app, routes, auth, account):
                       grant=owner["grant_id"])
         db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
                    ("galpi.invite."+team, json.dumps(record)))
-        return dict(team=team, token=token)
+        return dict(team=team, token=token, expires=record["expires"])
 
     def link_state(db, team, user, key, change):
         owner = member(db, team, user, ("owner",))
@@ -312,7 +312,11 @@ def install(app, routes, auth, account):
         active = item.get("grant") == owner["grant_id"] and (
             expiry is None if key.startswith("galpi.guest.") else type(expiry) is int and expiry > now()
         )
-        return dict(active=active, matches=active and item.get("hash") == digest(change.token.encode()))
+        state: dict[str, object] = dict(active=active, matches=active and item.get("hash") == digest(change.token.encode()))
+        if active and key.startswith("galpi.invite."):
+            # A manager returning in another tab needs the terms, never the bearer token.
+            state.update(expires=expiry, role=item["role"])
+        return state
 
     @routes.post("/teams/{team}/invite-status")
     def invite_status(team: str, user: Annotated[str, user_auth], change: LinkStatus):

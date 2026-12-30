@@ -40,7 +40,7 @@ def _submitted(registry, db, rows):
         author = row["owner"]
         source = {"skill": skills, "plugin": apps, "bundle": bundles}[kind].get(key)
         item = entry(kind, key, row["version"], source["title" if kind == "skill" else "name"]
-                      if source else "판본 변경으로 게시 종료", source["description"] if source else "",
+                      if source else "버전 변경으로 게시 종료", source["description"] if source else "",
                       authors.get(author, "사용 불가"), available=bool(source and author in authors))
         decorate(item, row, "", admin=True)
         if item.get("live"):
@@ -69,7 +69,7 @@ def _submitted(registry, db, rows):
                 item["available"] = False
             if source["blocked"]:
                 item.update(available=False, blocked=True)
-                item["conditions"].append("긴급 차단된 판본입니다. 해제 전에는 승인하거나 실행할 수 없습니다.")
+                item["conditions"].append("긴급 차단된 버전입니다. 해제 전에는 승인하거나 실행할 수 없습니다.")
         item["inspectable"] = (kind in ("skill", "plugin") and item["available"]
                                and item["status"] in ("pending", "public"))
         yield item
@@ -144,7 +144,7 @@ def _dashboard(registry, db, uid):
     for i in items:
         if (live := i.get("live")) and live.get("name"):
             names[i["kind"], i["id"], live["version"]] = live["name"]
-    reports = [dict(r, name=names.get((r["kind"],r["source"],r["version"]), "삭제되었거나 변경된 판본"))
+    reports = [dict(r, name=names.get((r["kind"],r["source"],r["version"]), "삭제되었거나 변경된 버전"))
                for r in db.execute("""SELECT id,kind,source,version,created,reason,resolved IS NOT NULL AS resolved
                    FROM galpi_market_reports WHERE ?=1 OR kind<>'bundle'
                    ORDER BY resolved NULLS FIRST, created DESC""", (int(store.bundles_enabled()),))]
@@ -225,7 +225,7 @@ def admin(registry, db, uid, data, name):
         if action == "market.sharing":
             field, setting, label = "allowGlobalSharing", "market.allow_global_sharing", "스킬 전체 직접 공유"
         elif data.get("scope") == "all":
-            field, setting, label = "approval", "market.approval_all", "갈피 전체 게시 승인제"
+            field, setting, label = "approval", "market.approval_all", "모두의 행정AI 전체 게시 승인제"
         elif data.get("scope") == "org":
             field, setting, label = "approval", "market.approval", "기관 게시 승인제"
             # A site which only had the old common switch keeps the previous

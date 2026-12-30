@@ -995,3 +995,70 @@ def test_missing_attachment_recovers_without_reupload(browsers, site):
     finally:
         offline.rename(folder)
     assert pc.get(url).content == b"synthetic"
+
+
+@pytest.mark.parametrize("marked",[True,False])
+def test_stopped_visible_fragment_on_model_switch(browsers,site,marked):
+    c=browsers()
+    register(c)
+    first,second=site.models
+    path=_thread(c,LUNA)
+    first.replies=["PUBLIC_FRAGMENT_372"]
+    prior=say(c,path,"luna","합성 질문")
+    with c.web.db() as db:
+        db.execute("UPDATE turns SET status='cancelled',receipts=? WHERE id=?",
+                   ('[{"operation":"visible_fragment"}]' if marked else '[]',prior))
+        c.web.work.state.store.add_items(db,prior,"output",[{"type":"reasoning","encrypted_content":"PRIVATE_348"}])
+    second.replies=["검증"]
+    say(c,path,"solar","앞의 내용은?")
+    assert ("PUBLIC_FRAGMENT_372" in str(second.inputs)) == marked
+    assert "PRIVATE_348" not in str(second.inputs)
+
+
+def test_terminal_event_does_not_wait_for_transport_trailer():
+    import asyncio
+    from galpi.core.engine import Run
+    async def run():
+        async def events():
+            yield "response", {"status":"completed"}
+            await asyncio.sleep(30)
+        result,_,_=await asyncio.wait_for(Run.consume_stream(object.__new__(Run),events(),False),1)
+        assert result["status"]=="completed"
+    asyncio.run(run())
+
+
+def test_stop_press_release_then_summarize(browsers, site, monkeypatch, capsys):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from tests.galpi.test_policy_stages import selected
+
+    c=browsers()
+    register(c)
+    path=_thread(c,LUNA)
+    first,second=site.models
+    entered=Event()
+
+    async def stall(*args, **kwargs):
+        yield "delta","가상청사 냉방 중단 9시부터 12시까지"
+        entered.set()
+        await asyncio.sleep(15)
+        yield "delta","LATE_TEXT"
+
+    monkeypatch.setattr(first,"stream",stall)
+    with ThreadPoolExecutor(1) as pool:
+        job=pool.submit(c.post,path+'/send',json=dict(text="가상청사 보도자료",model="luna",
+            approve=True,auto_tools=True,onedit=selected("press-release")))
+        assert entered.wait(6), job.result().text[:200]
+        tid=c.get(path).json()["head"]
+        c.post(LUNA+'/runs/'+tid+'/stop').raise_for_status()
+        assert '"cancelled"' in job.result(timeout=4).text
+    from tests.galpi.test_chat_latency import samples
+    row, = samples(capsys)
+    assert row["termination"]=="client_stop" and row["missingUsage"]==1
+    saved=c.get(path).json()["turns"][-1]
+    assert saved["answer"]=="가상청사 냉방 중단 9시부터 12시까지"
+    second.replies=["요약"]
+    say(c,path,"solar","한 줄로 요약해 줘")
+    assert saved["answer"] in str(second.inputs)
+    assert "LATE_TEXT" not in str(second.inputs)

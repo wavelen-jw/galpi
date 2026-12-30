@@ -7,7 +7,7 @@ from .writing import directory, personal
 
 FIELDS = ["보고서·문서작성", "법령·제도", "예산·회계", "인사·복무", "회의·일정", "민원·상담", "데이터 분석", "업무 자동화", "기타"]
 ROLES = {"knowledge": "지식 자료", "example": "모범 사례", "template": "출력 서식"}
-STALE = "판본이나 게시 상태가 변경되었습니다. 다시 열어 확인하세요."
+STALE = "버전이나 게시 상태가 변경되었습니다. 다시 열어 확인하세요."
 
 FIELD_WORDS = [(word, field) for field in FIELDS[:-1] for word in field.split("·")]
 
@@ -178,7 +178,7 @@ def _plugins(registry, db, uid):
         included = {"zip": "ZIP 안의 앱과 모든 리소스", "html": "HTML 전체", "url": "등록한 내부 서비스 주소"}
         conditions = ["격리된 화면에서 실행", "개인 저장값과 실행 내역은 공유되지 않습니다."]
         if app.get("blocked"):
-            conditions.insert(0, "관리자가 이 판본의 실행을 긴급 차단했습니다. 저장한 작업은 유지됩니다.")
+            conditions.insert(0, "관리자가 이 버전의 실행을 긴급 차단했습니다. 저장한 작업은 유지됩니다.")
         if mode == "url":
             conditions.append("내부 서비스 접근 권한과 필요한 경우 본인 로그인이 필요합니다.")
             conditions.append(app["url"])

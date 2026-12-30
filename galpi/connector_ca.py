@@ -203,7 +203,7 @@ def restore(db, reg, org, old, revision):
     from .connectors import Problem
 
     if type(revision) is not int or not 0 < revision < old["revision"]:
-        raise Problem("복구할 판본을 확인하세요.")
+        raise Problem("복구할 버전을 확인하세요.")
     row = db.execute(
         """SELECT config,route FROM galpi_connector_history
                         WHERE connector=? AND org=? AND revision=?""",

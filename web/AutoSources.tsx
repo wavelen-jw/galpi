@@ -8,6 +8,18 @@ type Settings={groups:Group[];consent:"pending"|"granted"|"denied";chatGroups:So
 type Change={consent:"granted"|"denied"}|{group:SourceGroup;enabled:boolean}|{chatGroups:SourceGroup[]|null};
 const destinations={law:"www.law.go.kr",data:"www.data.go.kr",kosis:"kosismcp2026.vercel.app"};
 
+export function KosisNotice({host,compact=false}:{host:string;compact?:boolean}) {
+  if(host!==destinations.kosis)return null;
+  return <small className="kosis-notice">
+    {compact ? "KOSIS 통계표 생성 시범서비스를 사용합니다. " : <>
+      국가데이터처는 <a href="https://mgmk.kosis.kr/serviceInfo/noticeDetail.do?boardIdx=2553" target="_blank" rel="noreferrer">AI 기반 이용자 맞춤형 KOSIS 통계표 생성 시범서비스</a>를 안내하고 있습니다.{" "}
+      <a href={"https://"+destinations.kosis+"/"} target="_blank" rel="noreferrer">연결 서버 안내</a>에는
+      “국가통계포털(KOSIS) OpenAPI를 Model Context Protocol 도구로 제공합니다.”라고 명시돼 있습니다.{" "}
+    </>}
+    통계 조회 조건은 외부 연결 서버로 전송됩니다. 업무에 인용하기 전에 KOSIS 원 통계표와 대조하세요.
+  </small>;
+}
+
 const sourceBinding=(account:string,workspace:string,chat?:string)=>JSON.stringify([account,workspace,chat]);
 
 export function useAutoSources(account:string,workspace:string,model:string,chat?:string) {
@@ -85,9 +97,9 @@ function Consent({auto,composer}:{auto:AutoSources;composer?:()=>void}) {
   return <div className="auto-consent">
     <span>{!permitted&&<b>AI 자동 검색{consent==="denied"?" 꺼짐":""} · </b>}
       {!permitted&&"허용하면 "}AI가 필요할 때 {composer?"외부 자료원("+names+")":"선택한 외부 자료원"}에
-      검색어와 조회 조건을 보냅니다. 동의는 모든 대화에 적용됩니다.
-      {groups.some(g=>g.id==="kosis"&&g.enabled)&&" 국가통계는 외부 중계 서버를 거칩니다."}</span>
+      검색어와 조회 조건을 보냅니다. 동의는 모든 대화에 적용됩니다.</span>
     {!composer&&<small>{groups.map(g=>g.name+" ("+destinations[g.id]+")").join(" · ")}</small>}
+    {groups.some(g=>g.id==="kosis"&&(!composer||g.enabled))&&<KosisNotice host={destinations.kosis} compact={!!composer}/>}
     <div className="auto-row">
       {composer&&<button type="button" disabled={saving} onClick={composer}>세부 설정</button>}
       {consent!=="denied"&&<button type="button" className="secondary" disabled={saving}
@@ -100,9 +112,10 @@ function Consent({auto,composer}:{auto:AutoSources;composer?:()=>void}) {
 
 export function FirstUseNotice({auto,open}:{auto:AutoSources;open:()=>void}) {
   if(!auto.saveFailed&&(auto.settings?.consent!=="pending"||!(auto.selected??auto.enabled).length))return null;
-  return <div className="auto-sources auto-first" role="group" aria-label="외부 자료원 자동 검색 동의">
+  return <details className="auto-sources auto-first" open={!!auto.saveFailed}>
+    <summary>AI 자동 검색 · {auto.saveFailed?"설정 오류 확인":"외부 자료원 꺼짐"}</summary>
     <Consent auto={auto} composer={open}/>
-  </div>;
+  </details>;
 }
 
 export function AutoChatSettings({auto}:{auto:AutoSources}) {

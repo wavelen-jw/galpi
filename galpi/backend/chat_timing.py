@@ -1,8 +1,43 @@
 """One content-free timing sample per admitted Galpi send, even after disconnect."""
+from contextvars import ContextVar
 import json
 import os
 import sys
 import time
+
+
+active_timing: ContextVar["ChatTiming | None"] = ContextVar("active_timing", default=None)
+REASONS = frozenset("""
+completed client_stop task_cancelled permissions_changed editor_changed memory_changed
+time_budget token_budget max_output_tokens upstream_timeout upstream_disconnect upstream_failed
+upstream_eof upstream_rate_limit upstream_protocol provider_incomplete stream_error
+skill_postprocess postprocess storage_unavailable finalization_error turn_inactive
+generation_error worker_interrupted empty_body
+""".split())
+
+
+def failure_reason(exc):
+    import asyncio
+    import httpx
+    import openai
+    from .runtime import ProviderFailure
+    if isinstance(exc, asyncio.CancelledError):
+        return "task_cancelled"
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException, openai.APITimeoutError)):
+        return "upstream_timeout"
+    if isinstance(exc, (httpx.TransportError, ConnectionError, openai.APIConnectionError)):
+        return "upstream_disconnect"
+    if isinstance(exc, openai.RateLimitError):
+        return "upstream_rate_limit"
+    if isinstance(exc, (ProviderFailure, openai.APIStatusError)):
+        return "upstream_failed"
+    if isinstance(exc, PermissionError):
+        return "permissions_changed"
+    if isinstance(exc, RuntimeError) and exc.args == ("stream_interrupted",):
+        return "upstream_eof"
+    if isinstance(exc, RuntimeError) and exc.args in (("events_after_end",), ("invalid_response",), ("invalid_text_delta",)):
+        return "upstream_protocol"
+    return "stream_error"
 
 
 def _ms(seconds):
@@ -16,6 +51,8 @@ class ChatTiming:
         self.model = model if model in ("luna", "solar", "inkling") else "other"
         self.admitted = self.first_text = None
         self.finished = False
+        self.failure: str | None = None
+        self.fallback = []
         self.draft_started = self.format_started = None
 
     def admit(self):
@@ -40,6 +77,8 @@ class ChatTiming:
         # Never serialize a request, a provider key, an exception or a receipt.
         # Even provider response ids and content digests are deliberately absent.
         try:
+            if not data.get("receipts") and self.fallback:
+                data = dict(data, receipts=self.fallback)
             row = self.sample(data, listening)
             from ..ops_log import emit
             usages=[r["usage"] for r in data.get("receipts") or [] if isinstance(r.get("usage"),dict)]
@@ -49,13 +88,13 @@ class ChatTiming:
             counts=[d["reasoning_tokens"] for d in reasoning if isinstance(d,dict) and type(d.get("reasoning_tokens")) is int]
             if counts:
                 metrics["reasoningTokens"]=sum(counts)
-            for key,field in (("input_tokens","inputTokens"),("output_tokens","outputTokens")):
+            for key,field in (("input_tokens","inputTokens"),("output_tokens","outputTokens"),("total_tokens","totalTokens")):
                 counts=[u[key] for u in usages if type(u.get(key)) is int]
                 if counts:
                     metrics[field]=sum(counts)
             emit("chat.timing",status={"completed":200,"cancelled":499}.get(str(row["status"]),500),
                  model=self.model,ms=row["totalMs"],data=metrics)
-            sys.stderr.write(json.dumps(row, separators=(",", ":"), allow_nan=False) + "\n")
+            sys.stderr.write(json.dumps(metrics, separators=(",", ":"), allow_nan=False) + "\n")
         except (OSError, TypeError, ValueError, AttributeError, OverflowError):
             # A closed log sink or a malformed optional metric cannot break SSE.
             pass
@@ -70,8 +109,27 @@ class ChatTiming:
         status = data.get("status")
         if status not in ("completed", "failed", "cancelled", "incomplete", "interrupted"):
             status = "unknown"
+        error = data.get("error")
+        reason = self.failure or last.get("failureReason")
+        if status == "completed":
+            reason = "completed"
+        elif error == "time_budget":
+            # Legacy clients receive the same error for local and network deadlines.
+            reason = "upstream_timeout" if reason == "upstream_timeout" else "time_budget"
+        elif error in ("editor_changed","permissions_changed","memory_changed","token_budget","max_output_tokens","empty_body"):
+            reason = error
+        elif status == "cancelled":
+            reason = "client_stop" if error == "stopped" else "task_cancelled"
+        elif status == "incomplete" and not reason:
+            reason = "provider_incomplete"
+        elif status == "interrupted" and not reason:
+            reason = "worker_interrupted"
+        reports = sum(isinstance(c.get("usage"),dict) and all(type(c["usage"].get(k)) is int
+                      and c["usage"][k]>=0 for k in ("input_tokens","output_tokens")) for c in calls)
         return dict(
             event="galpi.chat.timing", time=int(time.time()), model=self.model,
+            termination=reason if isinstance(reason,str) and reason in REASONS else "generation_error",
+            usageReports=reports, missingUsage=len(calls)-reports,
             status=status, detached=not listening, totalMs=_ms(end - self.start),
             draftMs=_ms((self.format_started or end) - self.draft_started if self.draft_started is not None else None),
             formatMs=_ms(end - self.format_started if self.format_started is not None else None),
@@ -87,7 +145,7 @@ class ChatTiming:
             historyMs=_ms(r.get("historySearchSeconds")), searchMs=_ms(r.get("sourceSearchSeconds")),
             prepMs=_ms(first.get("modelStartSeconds")), calls=len(calls),
             interruptedCalls=sum(c.get("operation") == "stream_interrupted" for c in calls),
-            modelMs=_ms(sum(c["seconds"] for c in calls)) if calls else None,
+            modelMs=_ms(sum(c.get("seconds",0) for c in calls)) if calls else None,
             modelFirstTextMs=_ms(first.get("modelFirstTextSeconds")),
             terminalWaitMs=_ms(last.get("terminal_wait_seconds")),
             streamCloseMs=_ms(last.get("stream_close_seconds")),

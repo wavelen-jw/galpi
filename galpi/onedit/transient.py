@@ -71,21 +71,26 @@ def load(bridge, db, sid):
     return s
 
 
-def asset(bridge, db, cookie):
-    if not isinstance(cookie, str) or not cookie:
-        return False
+def asset_status(bridge, db, cookie):
     from fastapi import HTTPException
 
+    reason = "unknown_session"
     for row in db.execute(
-        "SELECT data FROM editor_transient WHERE cookie=? AND expires>?",
-        (digest(cookie.encode()), ms()),
+        "SELECT data,expires FROM editor_transient WHERE cookie=?",
+        (digest(cookie.encode()),),
     ):
+        if row[1] <= ms():
+            if reason == "unknown_session":
+                reason = "expired"
+            continue
         try:
             if matches(cookie, decode(bridge, db, row[0]).cookie):
-                return True
-        except HTTPException:
-            continue
-    return False
+                return "granted"
+            reason = "permission_denied"
+        except HTTPException as exc:
+            reason = "release_changed" if exc.detail == "editor_release_changed" else (
+                "expired" if exc.detail == "editor_session" else "permission_denied")
+    return reason
 
 
 def admit(bridge, ticket, cookie):
@@ -101,7 +106,7 @@ def admit(bridge, ticket, cookie):
         check(row)
         s = load(bridge, db, row[0])
         check(matches(ticket, s.ticket))
-        key = cookie if asset(bridge, db, cookie) else secrets.token_urlsafe(32)
+        key = cookie if cookie and asset_status(bridge, db, cookie) == "granted" else secrets.token_urlsafe(32)
         s.ticket = ""
         s.cookie = digest(key.encode())
         return key

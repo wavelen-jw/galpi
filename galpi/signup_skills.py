@@ -35,7 +35,7 @@ async def handle(req, store, url):
     cards = []
     for key, (pin, title, author) in options.items():
         checked = "checked" if picks.get(key) == pin else ""
-        note = " · 새 판본" if key in picks and not checked else ""
+        note = " · 새 버전" if key in picks and not checked else ""
         cards.append(f'<label><input type="checkbox" name="pick" value="{escape(key)}" {checked}>'
                      f'<b>{escape(title)}</b>  {escape(author)} · {escape(pin[:10])}{note}</label>')
     message = "저장했습니다." if req.query_params.get("saved") else ""
@@ -45,7 +45,7 @@ async def handle(req, store, url):
     <a href="{url}">← AI 지침 관리</a><h1>신규 가입 스킬</h1>
     <p>새 회원의 내 도구에 등록할 스킬을 선택하세요. 기존 회원의 설정은 유지됩니다.</p>
     <p>첨부자료와 연결된 자료원이 없는 전체 공개 스킬만 표시합니다.
-    새 판본이 공개되면 다시 선택해야 합니다. 지침은 스킬 만들기에서 복사·수정한 뒤 마켓에 게시하세요.</p>
+    새 버전이 공개되면 다시 선택해야 합니다. 지침은 스킬 만들기에서 복사·수정한 뒤 마켓에 게시하세요.</p>
     <form method="post" action="{action}"><input type="hidden" name="revision" value="{token}">
     {''.join(cards) or '등록 가능한 스킬이 없습니다.'}
     <button>선택 저장</button> <span role="status">{message}</span></form></main></body></html>""")

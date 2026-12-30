@@ -30,6 +30,10 @@ def test_edition_selection_keeps_identifiers_private_and_flattens_article():
     assert row["id"] == hit["id"] and row["version"] == "MST 1234"
     assert "제3조의2(시험)\n1. 시험\n가. 대상" in row["body"]
     assert unquote(row["url"]) == ENTRY["출처"]
+    assert law.reference_detail(hit) == {"legalKind": "index"}
+    assert law.reference_detail(row) == {"legalKind": "article", "article":"제3조의2"}
+    assert law.reference_detail({**row, "title":"가상법 제1조"}) == {}
+    assert law.reference_detail({**row, "url":row["url"].replace("law.go.kr", "example.test")}) == {}
     with pytest.raises(ops.InvalidInput):
         ops.values(read, dict(mst="4321"), locator=hit["id"])
 

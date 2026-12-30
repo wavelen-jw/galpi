@@ -92,11 +92,12 @@ def documents(db, owner, ids, *, heads=False, history=False):
             else:
                 meta[sid].setdefault("collectionRoles", []).append(kind)
     if meta and db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():
-        for source,team,reviewing in db.execute("""SELECT d.head,d.team,
+        for source,team,document,reviewing in db.execute("""SELECT d.head,d.team,d.id,
                 EXISTS(SELECT 1 FROM settings w WHERE w.name=('galpi.review.' || d.id) AND w.value=d.head)
                 FROM team_docs d JOIN galpi_shares a ON a.doc=d.id
                 WHERE a.owner=? AND d.head IN (SELECT value FROM json_each(?))""",(owner,source_ids)):
             meta[source]["sharedTeam"]=team
+            meta[source]["sharedDoc"]=document
             if reviewing: meta[source]["reviewing"]=True
         if history:
             for item in db.execute("""SELECT v.source, v.point, v.restored, coalesce(nullif(a.display_name,''),a.email,'게스트') AS display_name,

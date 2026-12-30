@@ -116,7 +116,12 @@ function inline(n:Node):string {
 // Preserve line-oriented correspondence as separate editable paragraphs.
 export function plainDocument(source:string):Spec|undefined {
   const nodes=reader.parse(source).children;
-  if (!nodes.length || nodes.some(n=>n.type!=="paragraph" || n.children.some(c=>c.type!=="text" && c.type!=="break"))) return;
+  // Concatenate the actual inline nodes. A code span is not a word boundary.
+  // Leave formulas, escapes and multiline code with the Markdown importer.
+  if (!nodes.length || nodes.some(n=>n.type!=="paragraph" || n.children.some(c=>{
+    if(c.type!=="inlineCode")return c.type!=="text" && c.type!=="break";
+    return /[$\\]/.test(c.value) || c.position?.start.line!==c.position?.end.line;
+  }))) return;
   const lines=nodes.flatMap(n=>inline(n).split("\n")).filter(s=>s.trim());
   if (!lines.length) return;
   return {templateId:"public-report",templateVersion:"1",

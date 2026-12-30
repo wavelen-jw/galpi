@@ -47,9 +47,9 @@ const examples={
     task:"가상 접수번호로 민원을 등록하고 처리 단계를 변경하거나 상태별로 필터링할 수 있게 해 주세요. 개인정보는 수집하지 마세요.",
   },
   bridge:{
-    label:"갈피 연계 HTML",title:"업무 인계",
+    label:"모두의 행정AI 연계 HTML",title:"업무 인계",
     help:"HTML을 등록한 뒤 대화에서 실행하세요. 업무 인계 예제의 일곱 기능 중 허용한 기능만 쓸 수 있습니다.",
-    task:"메모를 편집하고 인계문을 작성·검토할 수 있게 해 주세요. 갈피 연계가 없어도 직접 작성할 수 있어야 합니다. 허용된 기능을 해당 업무 단계에 연결하세요.",
+    task:"메모를 편집하고 인계문을 작성·검토할 수 있게 해 주세요. 모두의 행정AI 연계가 없어도 직접 작성할 수 있어야 합니다. 허용된 기능을 해당 업무 단계에 연결하세요.",
   },
   url:{
     label:"내부 서비스 URL",title:"내부 업무대장 연결 설정",
@@ -69,7 +69,7 @@ const calls:Record<string,string>={
   "chat.read":"await window.galpi.call('chat.read', {}) → {messages:[{role,text}]}. 사용자가 선택한 질문과 답변만 받습니다.",
   "files.read":"await window.galpi.call('files.read', {}) → {files:[{name,version,text}]}. 선택한 첨부에서 추출한 텍스트는 합계 100,000자까지 받습니다.",
   "chat.write":"await window.galpi.call('chat.write', {text}) → true. 최대 60,000자를 대화 입력창에 넣습니다. 실제 전송은 사용자가 결정합니다.",
-  "sources.read":"await window.galpi.call('sources.read', {}) → {source,title,body,version,url}. 사용자가 선택한 API·MCP 자료 한 건의 출처와 판본을 보존하세요.",
+  "sources.read":"await window.galpi.call('sources.read', {}) → {source,title,body,version,url}. 사용자가 선택한 API·MCP 자료 한 건의 출처와 버전을 보존하세요.",
   "document.propose":'await window.galpi.call("document.propose", {action,title,markdown}) → true. "create"는 새 문서 Markdown 최대 60,000자, "edit"은 선택 영역을 바꿀 일반 텍스트 최대 4,000자로 문단 수를 유지합니다. 온편집에서 사용자 승인을 거칩니다.',
   storage:"await window.galpi.call('storage.get', {key}) → JSON 값 또는 null. await window.galpi.call('storage.set', {key,value}) → true. await window.galpi.call('storage.delete', {key}) → 삭제 여부. 사용자별로 키 1~128자, 값당 64 KiB, 전체 512 KiB입니다. 덮어쓰기와 삭제 전에 사용자에게 확인하세요.",
 };
@@ -80,7 +80,7 @@ const serviceSpec=`내부 서비스 연결
 - 서비스에서 계정별 권한을 확인하고 인증이 만료되면 401을 반환하세요. 리디렉션, 팝업 로그인, WebSocket, 스트리밍, 파일 전송은 지원하지 않습니다.`;
 
 const workSpec=`작업 결과 이어가기
-- 갈피는 사용자가 직접 편집한 일반 입력란을 현재 탭에 임시저장합니다. 앱이 관리하는 목록·순서·작업 단계·계산의 원본 값은 별도로 저장하세요. window.galpiWork는 별도 권한 없이 등록 후 실행할 때만 제공되므로 미리보기와 일반 브라우저에서도 앱이 동작하도록 선택적 호출을 사용하세요.
+- 모두의 행정AI는 사용자가 직접 편집한 일반 입력란을 현재 탭에 임시저장합니다. 앱이 관리하는 목록·순서·작업 단계·계산의 원본 값은 별도로 저장하세요. window.galpiWork는 별도 권한 없이 등록 후 실행할 때만 제공되므로 미리보기와 일반 브라우저에서도 앱이 동작하도록 선택적 호출을 사용하세요.
 - 앱을 시작할 때 복원 함수를 한 번 등록하세요. 형식과 버전, 각 값의 자료형·범위를 모두 확인한 뒤 상태를 적용하고 화면과 합계를 다시 그리세요. 동기 함수에서 성공 시 true, 적용할 수 없으면 변경 없이 false를 반환하세요.
   window.galpiWork?.onRestore(state => {
     if (state?.v !== 1 || !validRows(state.rows)) return false;
@@ -88,31 +88,31 @@ const workSpec=`작업 결과 이어가기
     render();
     return true;
   }, {versions: [1]});
-- v는 작업 형식 번호입니다. 앱을 업데이트해도 같은 형식이면 유지하고 versions에는 실제로 복원 가능한 형식 번호만 적으세요. 이전 작업을 읽을 때 먼저 형식과 값을 검증하세요. 미완성 입력란에는 판본 간 의미와 종류가 같은 고유 id 또는 name을 유지하세요.
+- v는 작업 형식 번호입니다. 앱을 업데이트해도 같은 형식이면 유지하고 versions에는 실제로 복원 가능한 형식 번호만 적으세요. 이전 작업을 읽을 때 먼저 형식과 값을 검증하세요. 미완성 입력란에는 버전 간 의미와 종류가 같은 고유 id 또는 name을 유지하세요.
 - 사용자가 추가·삭제·정렬·상태 변경을 마칠 때마다 화면과 입력란 초기화까지 마치고 window.galpiWork?.save({v:1, rows})를 호출하세요. rows, validRows, render는 앱에 맞게 구현하세요. 첫 실행이나 복원 중에는 저장하지 마세요.
 - 임시저장은 일반 입력값과 작업 상태를 합쳐 메타데이터 포함 256 KiB 이내의 JSON 객체로 구성하세요. v는 1 이상의 정수이며 일반 입력란은 최대 128개입니다. 로그인 정보·비밀번호·토큰·개인정보·파일·원문 문서·대화·HTML·전송 대기 요청은 담지 마세요. 앱 상태에서 직접 관리하는 동적 입력과 민감한 입력은 data-galpi-private 속성으로 자동 입력 저장에서 제외하세요.
 - 복원 중에는 조회·전송·제출·AI 호출·문서 생성·이벤트 재실행을 하지 마세요. 모델·대화 전환 후 앱을 다시 열어 목록과 순서, 계산 결과를 확인하고 복원한 내용에 이어서 작업할 수 있어야 합니다.
-- 사용자가 갈피 카드의 저장에서 여러 작업에 이름을 붙여 보관하고 이어서 작업에서 하나씩 엽니다. 작업이 바뀌면 새 앱 화면에서 목록과 미완성 입력이 독립적으로 복원되어야 합니다. 이를 위해 개인 저장소 권한을 요청하지 마세요. 앱 자체의 별도 저장·불러오기가 필요한 경우에만 개인 저장소 권한을 사용하세요.`;
+- 사용자가 모두의 행정AI 카드의 저장에서 여러 작업에 이름을 붙여 보관하고 이어서 작업에서 하나씩 엽니다. 작업이 바뀌면 새 앱 화면에서 목록과 미완성 입력이 독립적으로 복원되어야 합니다. 이를 위해 개인 저장소 권한을 요청하지 마세요. 앱 자체의 별도 저장·불러오기가 필요한 경우에만 개인 저장소 권한을 사용하세요.`;
 
 function materials(kind:Kind,selected:string[]){
   const example=examples[kind];
   const format=kind==="url"?"내부 HTTPS 웹앱과 관리자용 경로·인증 설정 예제":
     kind==="zip"?"index.html과 모든 JS·CSS·리소스를 포함한 빌드 완료 ZIP":"CSS와 JavaScript를 포함한 UTF-8 단일 HTML";
   const scope=selected.length?selected.map(key=>pluginPermissions[key]+" ("+key+")").join(", "):"없음";
-  const rules=`갈피 앱 개발 규격 · ${example.label}
+  const rules=`모두의 행정AI 앱 개발 규격 · ${example.label}
 - 결과물은 ${format}입니다.
 - 앱은 스크립트만 허용한 격리 화면에서 실행됩니다. 외부 CDN, 상위 화면 접근, 브라우저 저장소, 새 창을 사용하지 마세요.
 - 폼 제출은 차단됩니다. type="button"과 클릭 이벤트로 처리하고 submit 이벤트에 의존하지 마세요.
 - 입력란에 고유한 id와 label을 붙이세요. 민감한 입력에는 autocomplete="off"를 지정하세요. 불러온 값은 textContent 또는 value로 표시하세요.
 ${kind==="url"?serviceSpec:`- 외부 통신과 서버 실행 없이 동작해야 합니다. 업로드는 최대 8 MiB입니다.${kind==="zip"?" ZIP 안에서 리소스는 상대 경로로 참조하고, 압축 해제 후 24 MiB·폴더 포함 512개 이내로 구성하세요.":""}`}
-갈피 연계 권한 · ${scope}`;
+모두의 행정AI 연계 권한 · ${scope}`;
   const integration=selected.length?
     `- 선택된 권한 범위에서만 사용자가 버튼을 누를 때 한 번에 하나씩 실행하세요. 화살표 오른쪽은 성공한 경우의 반환값입니다.
 ${selected.map(key=>"- "+calls[key]).join("\n")}
 - 일반 브라우저와 미리보기에는 연계 객체가 없습니다. typeof window.galpi?.call === "function"을 확인하세요. 개인 저장소 외의 호출은 사용자 확인이 필요합니다. 취소·권한 거절·만료 시 입력을 유지하고 오류를 표시하세요. 자동으로 재시도하지 마세요.`:
-    "- 갈피 연계가 선택되지 않았습니다. window.galpi 호출 없이 동작하도록 만드세요.";
+    "- 모두의 행정AI 연계가 선택되지 않았습니다. window.galpi 호출 없이 동작하도록 만드세요.";
   const spec=rules+"\n"+integration+"\n\n"+workSpec;
-  const prompt=`갈피에서 사용할 ‘${example.title}’ 앱을 만들어 주세요.
+  const prompt=`모두의 행정AI에서 사용할 ‘${example.title}’ 앱을 만들어 주세요.
 ${example.task}
 좁은 대화 카드에서는 입력을 세로로 배치하고 전체화면에서도 쓸 수 있게 하세요. 가상 데이터만 사용하고 계정·인증키·실제 업무 자료를 넣지 마세요.
 완성 파일과 함께 등록 방법, 필요한 권한, 미리보기와 실제 실행에서 각각 확인할 사항을 알려 주세요.

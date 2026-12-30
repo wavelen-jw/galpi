@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Modal} from "./ui";
+
 import {request,type TeamClient} from "./Teams";
 import {failure,agency,type Recipient} from "./CollectionMail";
 import type {Doc} from "./chatTypes";
@@ -62,10 +62,13 @@ export function RosterPicker({client,files,source,excluded,hasForm,apply,close}:
   function accept(original?:PriorForm){
     apply({rows:keep?rows:rows.map(({name})=>({name,email:""})),previous:original});
   }
-  return <Modal title={source==="previous"?"이전 취합에서 가져오기":"대상 기관 확인"} close={close} variant="collection">
-    <div className="panel-body roster-picker">
+  return <div className="panel-body roster-picker" role="region" aria-label={source==="previous"?"이전 취합에서 가져오기":"대상 기관 확인"} onKeyDown={event=>{
+      if(event.key==="Escape"){event.preventDefault();event.stopPropagation();close();}
+    }}>
+      <button type="button" autoFocus className="secondary" onClick={close}>취합 작성으로 돌아가기</button>
+      <h3>{source==="previous"?"이전 취합에서 가져오기":"대상 기관 확인"}</h3>
       {source==="previous"&&!result&&<>
-        <p>기존 명단을 가져옵니다. 새 업무에는 제출본과 작성 링크가 복사되지 않습니다.</p>
+        <p>{hasForm?"기관 명단만 추가하고 현재 서식은 유지합니다.":"명단만 가져오거나 이전 원본 서식까지 함께 가져올 수 있습니다."} 새 업무에는 제출본과 작성 링크가 복사되지 않습니다.</p>
         {jobs?.map(job=><button className="collection-job" key={job.id} disabled={loading} onClick={()=>void choose(job)}>
           <span><strong>{job.title}</strong><small>{job.total}곳 · 기한 {job.deadline}</small></span>
         </button>)}
@@ -96,6 +99,5 @@ export function RosterPicker({client,files,source,excluded,hasForm,apply,close}:
         {result.rows.length>rows.length&&<small>대화에서 제외한 기관은 가져오지 않습니다.</small>}
         {previous&&<button className="collection-more" onClick={()=>show(undefined)}>다른 취합 선택</button>}
       </>}
-    </div>
-  </Modal>;
+    </div>;
 }

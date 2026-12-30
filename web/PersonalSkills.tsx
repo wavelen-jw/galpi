@@ -1,5 +1,5 @@
 import {SkillControls} from "./SkillControls";
-import {useEffect, useRef, useState} from "react";
+import {lazy, Suspense, useEffect, useRef, useState} from "react";
 import type {Doc} from "./chatTypes";
 import {workspaceTitle} from "./workspace";
 import {explain, hostApi, type HostAccess} from "./onedit";
@@ -177,7 +177,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
   const sharedFiles=skill?.attachments.filter(a=>a.share)??[];
   const team=library.teams.find(t=>t.id===skill?.team);
   const target=skill?.audience==="people"?`특정인 ${recipients.length}명`:
-    skill?.audience==="workspace"?(team?`${team.title} 구성원`:"업무공간 미선택"):"갈피 전체 회원";
+    skill?.audience==="workspace"?(team?`${team.title} 구성원`:"업무공간 미선택"):"모두의 행정AI 전체 회원";
   const unavailable=skill?.attachments.some(a=>a.available===false);
   const blocked=skill && blockedFiles(files,skill.attachments);
   const ready=skill && !paused && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
@@ -207,7 +207,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
             <small>기존 대상 중 직접 공유가 제한된 계정이 있습니다. 받는 사람을 확인하세요.</small>}
           {skill.audience==="people" && <label>공유할 이메일
             <textarea aria-label="공유할 이메일" value={emails} onChange={e=>{addresses(e.target.value);touched(true);issue("");}}
-              placeholder="갈피에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>
+              placeholder="모두의 행정AI에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>
             <small>중복을 제외한 공유 대상 {recipients.length}명</small>
           </label>}
           {skill.audience==="workspace" && <label>공유할 업무공간
@@ -243,7 +243,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
               onClick={catalog.retry}>다시 확인</button></small> :
             <small>현재 계정과 모델에서는 이 자료원을 이용할 수 없습니다.{!skill.connection.required && " 조회 없이 사용할 수 있습니다."}</small>}
         </section>}
-        <h4>지침</h4><p className="skill-text">{skill.prompt}</p>
+        <h4>지침</h4><Suspense fallback={<p>지침을 불러오는 중…</p>}><SkillPreview text={skill.prompt}/></Suspense>
         {!!skill.attachments.length && <><h4>참고 자료</h4>{skill.attachments.map(a=>
           <p key={a.id}>{a.name} · {roles[a.role]}{a.available===false && " · 사용 불가"}{skill.owned&&sharing && (a.share?" · 공유":" · 나만 사용")}</p>)}</>}
         <SkillControls {...skill} installed={!skill.removed&&(skill.owned||skill.added)} busy={busy}
@@ -275,3 +275,5 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
     </div>
   </Modal>;
 }
+
+const SkillPreview=lazy(()=>import("./NotePreview"));

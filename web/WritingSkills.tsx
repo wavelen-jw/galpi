@@ -327,7 +327,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
       <small>{matchText(m.description,query)}</small>
       {skill ? <span className="market-meta">
         <span>{origin(skill)}</span><span>{labels[sharedBy(skill)]}</span>
-        {skill.updatedEdition && <span className="market-update">새 판본 검토</span>}
+        {skill.updatedEdition && <span className="market-update">새 버전 검토</span>}
         {skill.outputType && <span>{matchText(skill.outputType,query)}</span>}
         {skill.tags?.map(t=><span key={t}>#{matchText(t,query)}</span>)}
         {skill.attached && <span>참고 자료</span>}

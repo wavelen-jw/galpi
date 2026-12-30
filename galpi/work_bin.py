@@ -5,7 +5,7 @@ from itertools import batched
 from typing import Annotated
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import edition_pages, editions, file_access, sharing, workspace, work_memo
 from .backend.store import dump, now, uid
@@ -16,6 +16,19 @@ PREFIX = "galpi.bin."
 class Target(BaseModel):
     source: str = ""
     workspace: str = ""
+
+
+class EmptyBin(BaseModel):
+    # Never accept an unqualified "delete everything", even on an empty page.
+    items: list[str] = Field(min_length=1)
+
+
+def available(db, owner, at):
+    key_prefix = prefix(owner)
+    for key, raw in db.execute("SELECT name,value FROM settings WHERE name LIKE ? ORDER BY rowid DESC",
+                               (key_prefix+"%",)):
+        if key.startswith(key_prefix) and (item := json.loads(raw))["expires"] > at:
+            yield item
 
 
 def prefix(owner):
@@ -35,6 +48,10 @@ def _remember_versions(db, owner, source_ids):
         changes = [(name,str(v)) for name,v in marks.items() if name not in previous or previous[name]<v]
         if changes:
             db.executemany("INSERT OR REPLACE INTO settings VALUES(?,?)",changes)
+
+
+def retention_days():
+    return max(1, int(os.getenv("GALPI_FILE_TRASH_DAYS", "30")))
 
 
 def archive(db, owner, target):
@@ -88,7 +105,7 @@ def archive(db, owner, target):
         file_access.revoke_many(db,owner,ids)
         db.execute("UPDATE sources SET owner=? WHERE owner=? AND id IN (SELECT value FROM json_each(?))",
                    (key,owner,source_ids))
-    days = max(1,int(os.getenv("GALPI_FILE_TRASH_DAYS","30")))
+    days = retention_days()
     record = dict(id=token,name=name,space=space,originalPath=original_path,folder=folder,count=len(ids),expires=now()+days*86400)
     db.execute("INSERT INTO settings VALUES(?,?)",(key,dump(record)))
     return record
@@ -161,11 +178,27 @@ def install(routes,store,auth):
             return archive(db,o,target)
 
     @routes.get("/workspace-bin")
-    def listing(o:Annotated[str,auth]):
+    def listing(o:Annotated[str,auth], policy:bool=False):
         edition_pages.member(o)
         with store.db() as db:
-            return [item for key,raw in db.execute("SELECT name,value FROM settings WHERE name LIKE ? ORDER BY rowid DESC",
-                    (prefix(o)+"%",)) if key.startswith(prefix(o)) and (item:=json.loads(raw))["expires"]>now()]
+            items = list(available(db, o, now()))
+            return {"days":retention_days(),"items":items} if policy else items
+
+    @routes.post("/workspace-bin/empty")
+    def empty(snapshot:EmptyBin, o:Annotated[str,auth]):
+        edition_pages.member(o)
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            at = now()
+            entries = list(available(db, o, at))
+            if len(snapshot.items) != len(entries) or set(snapshot.items) != {i["id"] for i in entries}:
+                raise HTTPException(409, "bin_changed")
+            # End recovery atomically. Reuse the scheduled purge for physical
+            # cleanup so blob sharing, notes and indexing stay consistent.
+            db.executemany("UPDATE settings SET value=? WHERE name=?", [
+                (dump(dict(i, expires=at)), prefix(o)+i["id"]) for i in entries
+            ])
+            return {"removed":len(entries)}
 
     @routes.post("/workspace-bin/{token}/restore")
     def undo(token:str,o:Annotated[str,auth]):

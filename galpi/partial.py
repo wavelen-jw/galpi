@@ -15,7 +15,16 @@ def stream(run):
     marker = {"operation": "partial_answer"}
     if getattr(run.params, "resume_of", None):
         marker["resumeOf"] = run.params.resume_of
-    eligible = not (run.current_input_only() or run.params.onedit or run.params.web
+    context = run.params.onedit or {}
+    writing = context.get("writing") or {}
+    # A plain draft can be quoted as visible text, but cannot resume a
+    # document operation or replay the skill's instructions on another model.
+    draft = (context.get("mode") == "compose" and not writing.get("submissions")
+             and (not writing or writing.get("kind") == "builtin"
+                  or getattr(run.store, "plain_starter", False)))
+    if draft:
+        marker["operation"] = "partial_compose"
+    eligible = not (run.current_input_only() or (context and not draft) or run.params.web
                     or getattr(run.store, "connector_records", None))
 
     async def emit(kind, value):
@@ -48,8 +57,8 @@ def stream(run):
             if getattr(run.store, "connector_records", None):
                 # Public results may have arrived after a preamble. A partial
                 # answer cannot be resumed without its committed snapshots.
-                receipts = [r for r in receipts if r.get("operation") != "partial_answer"]
-            elif eligible and not any(r.get("operation") == "partial_answer" for r in receipts):
+                receipts = [r for r in receipts if r.get("operation") != marker["operation"]]
+            elif eligible and not getattr(run,"active_plan",None) and not any(r.get("operation") == marker["operation"] for r in receipts):
                 # A crashed run never reaches commit(). Keep its source grants
                 # with the first visible text, including inherited restrictions.
                 from .shared import inherit_turn

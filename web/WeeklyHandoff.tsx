@@ -54,7 +54,7 @@ function problem(e:unknown,fallback:string){
 function deliveryNote(sent:Delivery,current?:number){
   const prior="내 제출본 v"+sent.number+" ("+stamp(sent.time)+")";
   const saved=current?" · 현재 저장본 v"+current:"";
-  if(sent.state==="replaced")return prior+saved+" · 다른 판본이 접수됐습니다. 총괄자에게 확인하세요.";
+  if(sent.state==="replaced")return prior+saved+" · 다른 버전이 접수됐습니다. 총괄자에게 확인하세요.";
   if(sent.state==="review")return prior+saved+" · 보완 후 수정 제출하세요.";
   if(!sent.same)return prior+saved+" · 저장본이 다릅니다. 변경 내용을 보내려면 수정 제출하세요.";
   return prior+saved+" · "+(sent.state==="applied"?"반영 중":"같은 내용으로 제출한 기록이 있습니다.");
@@ -187,7 +187,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel,items,preferredRoute,
   async function send(destination:string,{confirm=false,url=link,reuse=remember,secret=password}={}){
     if(busy||pending.current||preview?.sent||confirm&&!preview)return;
     const key=destination?{route:destination}:invitation(url);
-    if(!key){fail("이 갈피에서 받은 전용 작성 링크 전체를 붙여 넣으세요.");return;}
+    if(!key){fail("모두의 행정AI에서 받은 전용 작성 링크 전체를 붙여 넣으세요.");return;}
     pending.current=true;lock(true);check(confirm?"confirm":"preview");fail("");
     try{
       const result:Receipt=await request(client,"/weekly/handoff","POST",{

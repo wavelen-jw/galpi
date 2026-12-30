@@ -50,13 +50,13 @@ def add_selected(registry, db, uid, model, payload, bundle, selected):
                 db.execute("INSERT INTO galpi_market_pins VALUES(?,?,?) ON CONFLICT DO NOTHING",
                            (uid, "connector", key))
     except HTTPException as exc:
-        raise Problem("도구를 추가하지 못했습니다. 이용 권한과 판본을 다시 확인하세요.", exc.status_code) from None
+        raise Problem("도구를 추가하지 못했습니다. 이용 권한과 버전을 다시 확인하세요.", exc.status_code) from None
 
 
 def plugin(db, uid, item, enabled):
     if (item["kind"] != "plugin" or not item.get("builtin") or type(enabled) is not bool
             or item["id"] not in native_plugins.OPERATIONS):
-        raise Problem("갈피 플러그인 등록 설정을 확인하세요.")
+        raise Problem("모두의 행정AI 플러그인 등록 설정을 확인하세요.")
     setting = native_plugins.removed_setting(uid, item["id"])
     if enabled:
         db.execute("DELETE FROM settings WHERE name=?", (setting,))

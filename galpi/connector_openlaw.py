@@ -62,6 +62,20 @@ def citation(profile, raw):
     return prefix + quote(title, safe="") + ("/" + quote(section, safe="") if section else "")
 
 
+def reference_detail(record):
+    """A law search hit does not prove that an article was read."""
+    url = record.get("url")
+    if not isinstance(url, str) or not url.startswith(_BASE):
+        return {}
+    if verified := citation("openlaw-read", url):
+        section = unquote(verified[len(_BASE + _LINKS["openlaw"]):]).partition("/")[2]
+        if section and record["title"].endswith(" " + section):
+            return {"legalKind": "article", "article": section}
+        if not section:
+            return {"legalKind": "index"}
+    return {}
+
+
 def _text(row, field):
     value = row.get(field)
     if not isinstance(value, str) or not value.strip():

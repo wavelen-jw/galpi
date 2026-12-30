@@ -13,7 +13,7 @@ def capture(db, uid, key, version, assets):
         FROM galpi_writing_skills p LEFT JOIN settings x ON x.name='galpi.skill.market.'||p.id
         WHERE p.id=? AND p.pin=? AND p.owner='@account-'||?""", (uid, key, version, uid)).fetchone()
     if not source:
-        raise Problem("스킬 판본이 변경됐습니다. 다시 확인하세요.", 409)
+        raise Problem("스킬 버전이 변경됐습니다. 다시 확인하세요.", 409)
     db.execute("""INSERT INTO galpi_market_skills(skill,version,owner,title,description,prompt,cost,meta,updated)
         VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING""", tuple(source))
     db.execute("""INSERT INTO galpi_market_skill_assets(skill,version,id,position,role,name,source,material)

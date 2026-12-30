@@ -168,6 +168,7 @@
   border-radius:1.1em; box-shadow:0 13px 38px #24236220,0 1px 5px #39358212;
   padding:1.02em 1.22em; transition:transform .25s;
 }
+.intro-hero[data-scene="report"] .story-paper {padding-bottom:6.8em}
 .story-notice:hover { transform:translateY(-3px); }
 .story-icon {
   display:grid; place-items:center; flex:none; width:2.96em; height:2.96em; color:#5d46dc;
@@ -359,3 +360,7 @@ button[aria-pressed=true] .story-track { background:#dcd8fa; }
   .story-track i { animation:none; }
   [aria-pressed=true] .story-track { background:var(--accent); }
 }
+.trial-link{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-top:12px;font-size:14px}
+.trial-link>button{background:none;border:none;padding:5px 0;font:inherit;font-weight:600;color:#483dc0;cursor:pointer}
+.trial-chat{display:grid;gap:18px;padding:22px;line-height:1.65;word-break:keep-all}
+.trial-chat button{text-align:left;background:var(--well);color:var(--ink);padding:12px 16px;border-radius:14px;cursor:pointer}

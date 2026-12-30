@@ -90,7 +90,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
         {action:"open-native",id:item.id,version:item.version});
       if(current!==generation.current)return;
       if(!compilation(entry)||entry.version!==item.version){
-        fail("플러그인 등록 상태나 판본이 변경됐습니다. 업무도구에서 다시 확인하세요.");
+        fail("플러그인 등록 상태나 버전이 변경됐습니다. 업무도구에서 다시 확인하세요.");
         return;
       }
       if(matching&&latestText()===text)setText("");

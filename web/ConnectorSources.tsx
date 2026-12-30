@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useRef, useState, type ReactNode} from "react";
 import type {StatisticsPreview} from "./chatTypes";
 import {StatisticsSummary} from "./StatisticsEvidence";
+import {KosisNotice} from "./AutoSources";
 import {Icon, Modal, useAction} from "./ui";
 import "./connectorSources.css";
 
@@ -108,7 +109,7 @@ function Provenance({host, row, compact}:{host:string; row:Passage;compact?:bool
     {link ? <a href={link.href} target="_blank" rel="noopener noreferrer" title={link.href}>
       출처 {link.host} <Icon name="external" size={14}/>
     </a> : <span>출처 {host}</span>}
-    {row.version && <span title={compact?row.version:undefined}>판본 {compact?row.version.slice(0,12):row.version}</span>}
+    {row.version && <span title={compact?row.version:undefined}>버전 {compact?row.version.slice(0,12):row.version}</span>}
     {row.updated>0 && <span>갱신 {new Date(row.updated*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</span>}
   </div>;
 }
@@ -124,7 +125,7 @@ export function ConnectorPicks({items,blocked,review,remove}:{
       {items.map(item=>{
         const title=selectionTitle(item);
         return <div className="source-chip" key={item.token}>
-          <button type="button" title={title+" · 판본 "+item.version} disabled={blocked}
+          <button type="button" title={title+" · 버전 "+item.version} disabled={blocked}
             aria-label={title+" 확인"} onClick={()=>review(item.token)}>
             <span>{title}</span>
           </button>
@@ -282,7 +283,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         link.href=URL.createObjectURL(file);link.download=file.name;
         link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);return;
       }
-      const text=[source.name,row.title,row.url,row.version&&"판본 "+row.version,"",row.body].join("\n");
+      const text=[source.name,row.title,row.url,row.version&&"버전 "+row.version,"",row.body].join("\n");
       link.href=URL.createObjectURL(new Blob([text],{type:"text/plain;charset=utf-8"}));
       link.download="galpi-source.txt";
       link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
@@ -428,6 +429,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         {!source && <p className="connector-description">자료원을 선택한 뒤 검색할 내용을 직접 입력하세요. 검색을 실행할 때만 조회 조건을 보냅니다.</p>}
         {source && <>
           <p className="connector-description">{source.description}</p>
+          <KosisNotice host={source.host}/>
           {source.personal && (signedIn ? <div className="connector-actions">
             <span>{source.oauth?"기관 계정 연결 · 자동 갱신":"본인 인증값 사용"} · {new Date((source.credentialExpires??0)*1000).toLocaleTimeString("ko-KR")}까지</span>
             <button className="secondary" type="button" disabled={!!busy} onClick={()=>{
@@ -466,7 +468,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
           </div>}
           <div className="connector-destination"><Icon name="shield" size={18}/>
             <span><b>{source.host}</b>{source.clovanote ? "에서 본인 계정의 내 노트만 조회합니다. 검색어를 입력하면 해당 기관에 검색어를 보냅니다." :
-              aggregate ? "에 조회 조건을 보내고, 갈피가 모든 행을 집계합니다. 질문을 보내면 갈피가 필요한 계산 결과를 골라 모델에 전달합니다." :
+              aggregate ? "에 조회 조건을 보내고, 모두의 행정AI가 모든 행을 집계합니다. 질문을 보내면 모두의 행정AI가 필요한 계산 결과를 골라 모델에 전달합니다." :
               source.inputs?.length ? "에 검색 조건을 보냅니다." :
               source.fixed || source.inputs ? "에서 등록된 주소의 자료를 불러옵니다." :
               source.kind==="worldbank" ? "에 연도 조건만 보냅니다." : "에 검색어만 보냅니다."} {!aggregate && source.can_read && <>
@@ -614,7 +616,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
                 </>}
               </details>
               <small>{unavailable?"만료되었거나 권한이 변경되었습니다. 제거 후 다시 검색하세요.":
-                <>사용 가능<span className="review-version"> · 판본 {item.version}</span></>}</small>
+                <>사용 가능<span className="review-version"> · 버전 {item.version}</span></>}</small>
               <button type="button" className="icon-btn" aria-label={selectionTitle(item)+" 첨부 해제"} onClick={()=>remove(item)}>
                 <Icon name="cross" size={16}/>
               </button>

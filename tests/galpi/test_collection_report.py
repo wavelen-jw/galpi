@@ -1523,3 +1523,18 @@ def test_collection_output_roles(manager, project, job, monkeypatch):
     info = manager.get(LUNA+"/teams/"+target["team"]).json()["collectionInfo"]
     assert info["applied"]["number"] == target["history"][0]["number"]
     assert info["review"] is None
+
+
+def test_recalculate_automatic_report_preserves_manual_text(job, project):
+    status, change, refresh = job
+    project[-1](form("교육 20명"), 1)
+    refresh()
+    assert change("save", edits=dict(metrics="정기 교육 20명")).is_success
+    before = refresh()
+    assert not before["aiRequested"]
+    assert change("save", version=before["version"]).is_success
+    after = refresh()
+    assert not after["aiUsed"] and not after["aiRequested"]
+    assert after["audit"] == before["audit"]
+    assert any(line["edited"] and line["text"] == "정기 교육 20명" for line in after["lines"])
+    assert change("save", version=before["version"]).status_code == 409

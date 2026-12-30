@@ -70,11 +70,17 @@ def test_review_grants(browsers):
     event=b.get(notice).json()[0]
     assert event["kind"]=="검토 요청" and event["unread"]
     assert a.put(notice+"/"+event["id"]).status_code==404
+    assert a.post(notice+"/read",json={"ids":[event["id"]]}).status_code==404
+    assert b.post(notice+"/read",json={"ids":[event["id"],"stale"]}).status_code==404
+    assert b.get(notice).json()[0]["unread"]
+    assert b.post(notice+"/read",json={"ids":[event["id"]]}).is_success
     assert b.put(notice+"/"+event["id"]).is_success
     assert not b.get(notice).json()[0]["unread"]
     assert a.post(url+"/versions",json={"base":sid,"action":"confirm","source":sid,"final":None}).is_success
     assert not b.get(path).json()["docs"][0]["reviewing"]
     assert b.get(notice).json()[0]["kind"]=="문서 확정"
+    assert b.post(notice+"/read",json={"ids":[event["id"]]}).is_success
+    assert b.get(notice).json()[0]["unread"]
     assert a.put(grant,json={"action":"remove"}).is_success
     assert not b.get(notice).json()
 
@@ -97,6 +103,43 @@ def test_reupload_and_marks(browsers):
     result=a.post(page,json={}).json()["docs"][0]
     assert result["id"]==latest and result["version"]==2 and not result["archived"]
     assert a.post(page,json={"archived":True}).json()["docs"][0]["id"]==sid
+
+
+def test_empty_bin_checks_actor_and_whole_confirmed_snapshot(browsers,site,monkeypatch):
+    from galpi import work_bin
+    a,b=browsers(),browsers()
+    register(a,EMAIL)
+    register(b,SECOND)
+    trash=LUNA+"/workspace-bin"
+    empty=trash+"/empty"
+    folder=a.post(LUNA+"/workspaces",json={"title":"임시 폴더"}).json()["name"]
+    nested=upload(a,"note.txt","removed",folder)
+    gone=upload(a,"file.txt","v1")
+    keep=upload(a,"file.txt","v2")
+    other=upload(b,"file.txt","v1")
+    first=a.post(trash,json={"source":gone}).json()["id"]
+    theirs=b.post(trash,json={"source":other}).json()["id"]
+    old=a.get(trash).json()
+    monkeypatch.setenv("GALPI_FILE_TRASH_DAYS","9")
+    assert a.get(trash+"?policy=true").json()=={"days":9,"items":old}
+    assert b.post(empty,json={"items":[first]}).status_code==409
+    assert a.post(empty,json={"items":[]}).status_code==422
+    second=a.post(trash,json={"workspace":folder}).json()["id"]
+    for stale in ([first],[first,first],[first,theirs],[second,first,theirs]):
+        assert a.post(empty,json={"items":stale}).status_code==409
+        assert len(a.get(trash).json())==2
+    assert a.post(empty,json={"items":[first,second]}).json()=={"removed":2}
+    assert a.get(trash).json()==[]
+    assert a.post(trash+"/"+first+"/restore").status_code==404
+    assert a.post(empty,json={"items":[first,second]}).status_code==409
+    store=site.web.work.state.store
+    work_bin.purge(store)
+    assert b.post(trash+"/"+theirs+"/restore").is_success
+    with store.db() as db:
+        for sid in (gone,nested):
+            assert not db.execute("SELECT 1 FROM sources WHERE id=?",(sid,)).fetchone()
+        for sid in (keep,other):
+            assert db.execute("SELECT 1 FROM sources WHERE id=?",(sid,)).fetchone()
 
 
 def test_expire_only_removed(browsers, site, monkeypatch):

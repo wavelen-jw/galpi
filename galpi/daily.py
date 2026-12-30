@@ -73,12 +73,43 @@ def slot(stamp):
 
 
 def status(db, owner):
-    row = db.execute("SELECT model,slot,state,added,merged,skipped,calls FROM galpi_daily WHERE owner=?",
+    row = db.execute("SELECT model,slot,state,added,merged,skipped,calls,destination,generation FROM galpi_daily WHERE owner=?",
                      (owner,)).fetchone()
     if not row:
         return None
     previous = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.daily.last."+str(owner),)).fetchone()
-    return dict(row, lastSuccess=int(previous[0]) if previous else None)
+    result: dict = dict(row, lastSuccess=int(previous[0]) if previous else None)
+    destination = result.pop("destination")
+    generation = result.pop("generation")
+    active = next((digest(k.encode()) for k,m in getattr(owner,"destinations",{}).items()
+                   if m==row["model"]), None)
+    if active is None:
+        result["pause"] = "unavailable"
+    elif active != destination:
+        result["pause"] = "connection"
+        if row["state"] != "running" or row["slot"] < slot(now()):
+            # Bind consent to this generation and this exact endpoint. Never expose either key.
+            result["confirmation"] = digest(dump([generation, active]).encode())
+    elif row["state"] != "done" and row["slot"] and not db.execute(
+            """SELECT 1 FROM galpi_daily_input i JOIN turns t ON t.id=i.turn AND t.owner=i.owner
+               WHERE i.owner=? AND i.done=0 AND t.status<>'trashed' LIMIT 1""",(owner,)).fetchone():
+        result["state"] = "idle"
+    elif row["state"] == "running" and row["slot"] < slot(now()):
+        result["state"] = "incomplete"
+    return result
+
+
+def reconnect(db, owner, key, confirmation):
+    from fastapi import HTTPException
+    current = status(db, owner)
+    if (not current or not confirmation or current.get("confirmation") != confirmation
+            or current["model"] != owner.model or owner.destinations.get(key) != owner.model
+            or not shared.options(db,owner)["autoMemory"]
+            or not db.execute("SELECT 1 FROM users WHERE id=? AND personalize=1",(owner,)).fetchone()):
+        raise HTTPException(409,"memory_connection_changed")
+    # Preserve pending pointers and the once-per-day fence. No model call on confirmation.
+    db.execute("""UPDATE galpi_daily SET destination=?,generation=?,state='ready'
+                  WHERE owner=?""",(digest(key.encode()),uid(),owner))
 
 
 def bind(db,owner,key):
@@ -318,10 +349,14 @@ class Daily:
                       WHERE u.id=? AND d.generation=? AND d.slot=? AND d.state='running'
                       AND a.first_login IS NOT NULL AND a.delivering=0""",
                             (job.owner,job.generation,job.slot)).fetchone()
-        if (not config or tuple(config)!=(job.epoch,1) or not job.destination
-                or not shared.options(db,job.owner)["autoMemory"]
-                or self.models.get(job.owner).key!=job.destination):
-            raise PermissionError
+        if not config or tuple(config)!=(job.epoch,1) or not shared.options(db,job.owner)["autoMemory"]:
+            raise PermissionError("settings")
+        allowed = self.models.for_workspace(db,str(job.owner).removeprefix("@account-"))
+        provider = allowed.get(job.owner.model)
+        if not provider:
+            raise PermissionError("unavailable")
+        if not job.destination or provider.key != job.destination:
+            raise PermissionError("connection")
 
     def _page(self, job):
         with self.store.db() as db:
@@ -348,9 +383,9 @@ class Daily:
             self._guard(db,job)
             if db.execute("SELECT 1 FROM turns WHERE owner=? AND status='running'", (job.owner,)).fetchone():
                 # Updating personalization invalidates an in-flight response. Leave the chat alone.
-                raise PermissionError
+                raise PermissionError("busy")
             if packet!=_snapshot(db,job,ids,scope,self.store.live_sources):
-                raise PermissionError
+                raise PermissionError("sources")
             added,merged,skipped=_write(db,job,scope,packet,items)
             db.executemany("UPDATE galpi_daily_input SET done=1 WHERE turn=? AND owner=?",[(k,job.owner) for k in ids])
             db.execute("""UPDATE galpi_daily SET added=added+?,merged=merged+?,skipped=skipped+?
@@ -374,6 +409,7 @@ class Daily:
             count+=1
             started=asyncio.get_running_loop().time()
             state="incomplete"
+            reason = ""
             try:
                 while (page:=await asyncio.to_thread(self._page,job)):
                     ids,scope,packet=page
@@ -389,15 +425,17 @@ class Daily:
                             await record_calls(self.store, job.owner, provider, receipts, issued)
                     await asyncio.to_thread(self._commit,job,ids,scope,packet,items)
                 state="done"
-            except PermissionError:
+            except PermissionError as exc:
                 state="changed"
+                if exc.args and exc.args[0] in ("settings","unavailable","connection","busy","sources"):
+                    reason = "." + exc.args[0]
             except Exception:
                 # No exception messages or provider output in general logs.
                 state="failed"
             finally:
                 await asyncio.to_thread(self._finish,job,state)
                 if (ops:=getattr(self.store,"ops",None)):
-                    ops.record("memory.daily."+state,status=500 if state=="failed" else 200,
+                    ops.record("memory.daily."+state+reason,status=500 if state=="failed" else 200,
                                ms=(asyncio.get_running_loop().time()-started)*1000)
         return count
 

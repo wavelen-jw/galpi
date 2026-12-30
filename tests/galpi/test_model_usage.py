@@ -441,7 +441,9 @@ def test_settlement_uses_the_dispatch_group_and_existing_pricing_threshold(brows
                         (org, "solar", False, 1, n+1)]
 
 
-def test_usage_received_before_stream_cleanup_failure_survives(browsers, site, monkeypatch):
+@pytest.mark.parametrize("failed_event",[False,True])
+def test_usage_received_before_stream_cleanup_failure_survives(browsers, site, monkeypatch, failed_event):
+    from galpi.backend.runtime import ProviderFailure
     c = browsers()
     admin(c, monkeypatch)
     attempts = []
@@ -449,11 +451,18 @@ def test_usage_received_before_stream_cleanup_failure_survives(browsers, site, m
     async def interrupted_after_response(*args):
         attempts.append(1)
         yield "delta", "일부 응답"
+        if failed_event:
+            raise ProviderFailure({**LUNA_USAGE, "secret":"DO_NOT_LOG"})
         yield "response", dict(status="completed", usage=LUNA_USAGE, output=[])
         raise RuntimeError("end of stream unavailable")
 
     site.models[0].stream = interrupted_after_response
-    c.post(_thread(c)+"/send", json=dict(text="확인",approve=True,model="luna")).raise_for_status()
+    path=_thread(c)
+    c.post(path+"/send", json=dict(text="확인",approve=True,model="luna")).raise_for_status()
+    saved=c.get(path).json()["turns"][-1]
+    assert "DO_NOT_LOG" not in str(saved)
+    assert any(r.get("operation")=="stream_interrupted" and r["usage"]["output_tokens"]==LUNA_USAGE["output_tokens"]
+               for r in saved["receipts"])
     assert attempts == [1]
     total = c.get(DATA).json()["total"]
     assert (total["calls"],total["total_tokens"],total["missing_usage"]) == (1,1250,0)

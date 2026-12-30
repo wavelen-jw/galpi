@@ -61,16 +61,25 @@ export function QuickStart({report,open,join,collections,disabled,draft,hasForm}
 
 export const chatTime=(seconds:number)=>localTime(seconds*1000);
 
+export function searchableChats(rows:Chat[], drafts:ReadonlyMap<string,string>):Chat[] {
+  // Opening a document can allocate an empty chat. Keep actual unsent work discoverable.
+  return rows.flatMap(row=>{
+    if(row.head||row.preview||row.title!=="새 대화")return [row];
+    const draft=drafts.get(row.id);
+    return draft?[{...row,title:draft+" · 작성 중",match:undefined}]:[];
+  });
+}
+
 export function SearchRow({row,open,disabled,space}:{row:Chat;space?:string;open:()=>void;disabled:boolean}) {
   const m=row.match, body=m&&m.kind!=="title";
   const date=body?m.created:row.updated;
-  const show=(value:string)=>m?.kind==="answer"?noticeExcerpt(value):value;
+  const show=(value:string)=>noticeExcerpt(value).replace(/\*\*|`/g,"").replace(/\[([^\]]+)\]\([^)]+\)/g,"$1");
   const snippet=m&&<>{show(m.before)}<mark>{show(m.hit)}</mark>{show(m.after)}</>;
   return <button disabled={disabled} className="chat-row search-row" onClick={open}>
     <Icon name="chat" size={17}/>
     <div className="search-content">
-      <b>{body||!m?row.title:snippet}</b>
-      {body?<div className="search-excerpt">{snippet}</div>:row.preview&&<div className="search-preview">{noticeExcerpt(row.preview)}</div>}
+      <b>{body||!m?show(row.title):snippet}</b>
+      {body?<div className="search-excerpt">{snippet}</div>:row.preview&&<div className="search-preview">{show(row.preview)}</div>}
       {space&&<span className="search-workspace" title={space}>{space}</span>}
       <small>{!m?"":body?m.kind==="question"?"내 질문 · ":"AI 답변 · ":"대화 제목 · "}
         {!!date&&chatTime(date)}</small>

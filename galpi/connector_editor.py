@@ -80,7 +80,7 @@ EDITOR_HTML = """
 
 EDITOR_SCRIPT = r"""
 const roles = {search:'검색', read:'원문 조회'};
-const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'판본', updated:'갱신 시각',cursor:'다음 페이지 커서 경로'};
+const fieldLabels = {list:'목록 경로', id:'식별자', title:'제목', body:'본문', url:'출처 URL', version:'버전', updated:'갱신 시각',cursor:'다음 페이지 커서 경로'};
 const statLabels = {subject:'대상', period:'시점', value:'값', indicator:'지표', unit:'단위', source:'출처 기관',
   total:'전체 건수', pages:'전체 페이지 수'};
 const statMetadata = key=>key==='total' || key==='pages';

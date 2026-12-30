@@ -24,7 +24,7 @@ function download(item:Content){
   const file=new Blob([JSON.stringify(data,null,2)],{type:"application/json;charset=utf-8"});
   const link=document.createElement("a");
   link.href=URL.createObjectURL(file);
-  link.download="갈피-"+item.name.replace(/[\\/:*?"<>|]/g,"_")+"-"+item.updated+".json";
+  link.download="모두의 행정AI-"+item.name.replace(/[\\/:*?"<>|]/g,"_")+"-"+item.updated+".json";
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }

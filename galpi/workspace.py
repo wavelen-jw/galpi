@@ -42,6 +42,11 @@ class ChatLink(Link):
     head: str
 
 
+class MemoryReconnect(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    confirmation: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class Automatic(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     enabled: bool
@@ -506,6 +511,15 @@ def install(app):
         if not isinstance(o, accounts.Member):
             raise HTTPException(404)
         return memory_import.save(store, o, batch)
+
+    @routes.put("/account/auto-memory/reconnect")
+    def reconnect_memory(control: MemoryReconnect, o: Annotated[str, authenticated]):
+        if not isinstance(o, accounts.Member):
+            raise HTTPException(404)
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            daily.reconnect(db,o,app.state.turn_models.get(o).key,control.confirmation)
+            return accounts.options(db,o)
 
     @routes.put("/account/auto-memory")
     def automatic(control: Automatic, o: Annotated[str, authenticated]):

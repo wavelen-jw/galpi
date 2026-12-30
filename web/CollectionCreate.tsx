@@ -41,7 +41,7 @@ function LibraryPicker({read,spaces,choose,close}:Pick<Props,"read"|"spaces"|"cl
       <input type="search" data-initial-focus aria-label="HWPX 검색" placeholder="파일명 또는 본문 검색" value={query}
         onChange={e=>search(e.target.value)}/>
       {files.map(f=><button key={f.id} className="collection-job" onClick={()=>choose(f)}>
-        <Icon name="file"/><span><b>{f.name}</b><small>{workspaceTitle(spaces,f.workspace)} · v{f.version} · {collectionRole(f)||"일반 문서"}</small>
+        <Icon name="file"/><span><b>{f.name}</b><small>{workspaceTitle(spaces,f.workspace)} · v{f.version} · {collectionRole(f)||"일반 문서"}</small>{!f.approved&&<small>AI 자동 검색 제외 · 직접 서식 선택 가능</small>}
           {query.trim()&&page.hits?.[f.id]&&<small>{page.hits[f.id].kind==="name"?"파일명 일치":"본문 일치"}</small>}</span>
       </button>)}
       {page.failed?<button className="secondary" onClick={page.reload}>다시 불러오기</button>:
@@ -247,10 +247,27 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
           </div>
           <small role="status">{openAi?"시작 후 모델과 전송 범위에 동의하면 AI가 제출 자료를 분석해 작성합니다.":"제출 현황과 수치를 정리합니다. AI 전송은 없습니다."}</small>
         </fieldset>;
+  const sample=<section className="result-example" aria-label="가상 결과 미리보기">
+            <strong>{openAi?"한 쪽 보고서":"기관별 합계"} · 가상 예시</strong>
+            {openAi?<p>두 기관에서 교육 인원 25명을 신청했습니다. 동부 12명, 서부 13명으로 예산은 총 75만 원입니다.</p>:
+              <table><thead><tr><th>기관</th><th>인원</th><th>예산</th></tr></thead>
+              <tbody><tr><td>동부</td><td>12명</td><td>36만 원</td></tr><tr><td>서부</td><td>13명</td><td>39만 원</td></tr></tbody>
+              <tfoot><tr><th>합계</th><td>25명</td><td>75만 원</td></tr></tfoot></table>}
+          </section>;
+  const mailOptions=!!mail&&!weeklyToday&&!first;
   const unnamed=recipients.filter(r=>r.name===r.email).length;
+  if(roster&&!mailPicker)return <RosterPicker source={roster} client={client} files={files} excluded={excluded}
+      hasForm={!!(source||selected||previous)} close={()=>openRoster(undefined)}
+      apply={({rows,previous:old})=>{
+        addRows(rows);
+        if(old&&!source&&!selected&&!previous){setPrior(old);chooseSource("previous");}
+      }}/>;
   return <>
     <form className={"collection-create collection-setup"+(plan?" from-chat":"")+(first?" pick-first":"")} onSubmit={e=>{e.preventDefault();void submit();}}>
       <div className="panel-body">
+    <div className="collection-stages"><span aria-current={first?"step":undefined}>① 서식 선택</span> → <span aria-current={!first&&!!(missing.length||past)?"step":undefined}>② 항목·기관 설정</span> → <span aria-current={!first&&!missing.length&&!past?"step":undefined}>③ 취합 시작</span>
+      {!weeklyToday&&first&&<small>결과 예시 · 자동 집계는 기관별 인원과 합계 표를, AI 한 쪽 작성은 주요 결과와 후속 조치를 담은 초안을 제공합니다.</small>}
+    </div>
         <div className="collection-tools">
           <Back home={home} disabled={busy}/>
           {dirty&&<button type="button" className="collection-more" disabled={busy} onClick={discard}>작성 내용 지우기</button>}
@@ -270,11 +287,12 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
             <button className="collection-more" type="button" onClick={()=>loadMail()}>선택 해제</button>
             {stale?<small role="alert">{stale}</small>:<small>취합을 시작하면 지금까지 온 회신과 이후 회신을 자동으로 확인합니다.</small>}
           </div>}
+          {mailOptions&&reportOptions}
           {first?<div className="collection-intro">
             <h3>{weeklyToday?"매주 사용할 주간업무보고 서식을 골라 주세요":"기관에 보낼 한글 서식을 골라 주세요"}</h3>
             <p>{weeklyToday?"한글(HWPX) 원본은 그대로 두고 담당자나 부서마다 전용 작성 링크를 만듭니다.":"HWPX 원본은 그대로 두고 기관마다 작성할 사본을 만듭니다."}</p>
           </div>:<strong className="source-heading">원본 HWPX</strong>}
-          {!weeklyToday&&<details><summary>서식 작성 시 유의사항</summary><small>실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요. 서식의 숫자도 그대로 제출하면 집계됩니다. 예시는 행 첫 칸에 ‘예시’ 또는 숫자 앞에 ‘예:’를 표시하세요.</small></details>}
+          {!weeklyToday&&<details open><summary>서식 작성 시 유의사항</summary><small>실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요. 서식의 숫자도 그대로 제출하면 집계됩니다. 예시는 행 첫 칸에 ‘예시’ 또는 숫자 앞에 ‘예:’를 표시하세요.</small></details>}
           <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
             const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
           }}/>
@@ -285,7 +303,7 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
                 <option value="">원본으로 쓸 HWPX 선택</option>
                 {options.map(o=><option key={o.value} disabled={o.expired} value={o.value}>{o.label}</option>)}
               </select>:
-              options.length===1?<b><Icon name="file"/>{options[0].label}</b>:null}
+              options.length===1?<b><Icon name="file"/><span>{options[0].label.replace(/ · 직접 선택$/,"")}</span>{options[0].value==="manual"&&<span className="source-method"> · 직접 선택</span>}</b>:null}
             {mail&&!mail.files.length&&!source&&!previous&&<small>메일에 HWPX가 없어 직접 선택해야 합니다.</small>}
             {mail?.files.some(f=>f.expired)&&<small>만료된 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
             {plan&&choice.startsWith("chat:")&&mail?.files.some(f=>!f.expired)&&
@@ -298,8 +316,10 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
           <div className="collection-fields">
             <label>취합명<input required aria-label="취합명" value={title} onChange={e=>rename(e.target.value)} placeholder="파일명으로 제안합니다"/></label>
             <div className="collection-due">
-              <label>제출 기한<input type="date" required aria-label="제출 기한" min={today} max="9999-12-31" aria-invalid={past}
-                aria-describedby={past||holiday?"due-hint":undefined} value={deadline} onChange={e=>{due(e.target.value);fail("");}}/></label>
+              <label>제출 기한<span className="due-date">
+                <input type="date" lang="ko-KR" required aria-label="제출 기한" min={today} max="9999-12-31" aria-invalid={past}
+                aria-describedby={past||holiday?"due-hint":undefined} value={deadline} onChange={e=>{due(e.target.value);fail("");}}/>
+                <span aria-hidden="true">{deadline?deadline.replace(/^(\d+)-(\d+)-(\d+)$/,"$1년 $2월 $3일"):"연도 · 월 · 일"}</span></span></label>
               {suggested&&<button className="collection-more" type="button" onClick={()=>{requestId.current="";due(suggested);fail("");}}>
                 다음 영업일 {Number(suggested.slice(5,7))}/{Number(suggested.slice(8))}
               </button>}
@@ -344,8 +364,8 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
         {weeklyToday?<details className="weekly-report-option">
           <summary>별도 한 쪽 보고서 · {openAi?"AI 작성 설정":"자동 집계"}</summary>
           <small>과·국·실·기관의 주간계획 초안은 취합을 시작한 뒤 ‘자동 작성 예약’에서 설정하세요.</small>
-          {reportOptions}
-        </details>:reportOptions}
+          {reportOptions}{sample}
+        </details>:<>{!mailOptions&&reportOptions}{sample}</>}
         {composer?.text.trim()&&<details className="collection-draft">
           <summary>{plan?"대화에서 요청한 내용":"입력한 요청 확인"}</summary>
           <p>{composer.text}</p>
@@ -368,12 +388,6 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
       current={names.flatMap(name=>[...new Set([...(contacts.get(name)??[]),...recipients.filter(r=>r.name===name).map(r=>r.email)])]
         .map(email=>({name,email})).concat(!contacts.has(name)&&!recipients.some(r=>r.name===name)?[{name,email:""}]:[]))}
       close={()=>setDirectory(false)} apply={rows=>{addRows(rows);setDirectory(false);}}/>}
-    {roster&&!mailPicker&&<RosterPicker source={roster} client={client} files={files} excluded={excluded}
-      hasForm={!!(source||selected||previous)} close={()=>openRoster(undefined)}
-      apply={({rows,previous:old})=>{
-        addRows(rows);
-        if(old&&!source&&!selected&&!previous){setPrior(old);chooseSource("previous");}
-      }}/>}
     {selecting&&<LibraryPicker read={read} spaces={spaces} choose={choose} close={()=>select(false)}/>}
   </>;
 }

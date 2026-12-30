@@ -58,8 +58,13 @@ export function Collections(props:Props){
   const [period,startWeek]=useState("");
   const [weeklyDraft]=useState(()=>collectionDrafts());
   const draft=weekly?weeklyDraft:creating==="hwpx"?props.drafts.file:props.drafts.mail;
+  const [discarding,confirmDiscard]=useState<"clear"|"new">();
   function discard(){
-    if(!confirm("작성 중인 취합 요청을 지울까요? 원본 파일은 유지됩니다."))return;
+    confirmDiscard("clear");
+  }
+  function clearDraft(){
+    confirmDiscard(undefined);
+    if(discarding==="new"){props.drafts.file.save();resume(undefined);create("hwpx");return;}
     draft.save();
     reset(n=>n+1);
   }
@@ -125,7 +130,11 @@ export function Collections(props:Props){
       void mailbox.connect();
     }
   }
+  const discardDialog=discarding&&<Modal title="작성 중인 취합 요청을 지울까요?" close={()=>confirmDiscard(undefined)}>
+    <div className="panel-body"><p>원본 파일과 기존 취합은 유지됩니다.</p>
+    <button onClick={()=>confirmDiscard(undefined)}>취소</button> <button className="danger" onClick={clearDraft}>작성 내용 지우기</button></div></Modal>;
   return <Modal title="자료 취합" variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
+    {discardDialog}
     {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
       creating?<Create weeklyToday={weekly?period:undefined} key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{if(creating!=="previous"&&(!entry||chatStep!=="form"))draft.save();props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
@@ -134,7 +143,7 @@ export function Collections(props:Props){
         {error&&<div role="alert">{error}</div>}</>:
       <div className="panel-body collection-jobs">
         {jobs?.some(j=>!j.closed)&&<div className="collection-resume">
-          <b>진행 중인 취합 {jobs.filter(j=>!j.closed).length}건</b>
+          <b>제출 진행 {jobs.filter(j=>!j.closed&&(!j.total||j.applied<j.total)).length}건 · 제출 완료 {jobs.filter(j=>!j.closed&&j.total>0&&j.applied===j.total).length}건</b>
           <button className="collection-more" onClick={()=>document.querySelector(".collection-task:not([data-closed])")?.scrollIntoView({block:"start"})}>업무 이어보기 ↓</button>
         </div>}
         <h3>{savedFile||props.drafts.mail.current?"취합 요청":jobs?.length?"새 취합 시작":"어떻게 시작할까요?"}</h3>
@@ -151,10 +160,7 @@ export function Collections(props:Props){
         <button className="weekly-open" aria-label="주간업무보고" disabled={loading}
           onClick={()=>{resume(undefined);showWeekly(true);}}>주간업무보고 · 개인부터 기관까지 주간계획 취합·작성<Icon name="right" size={16}/></button>
         {savedFile&&<button type="button" className="collection-more" disabled={loading} onClick={()=>{
-          if(!confirm("작성 중인 취합 요청을 지우고 새로 시작할까요? 원본 파일과 이미 시작한 취합은 유지됩니다."))return;
-          props.drafts.file.save();
-          resume(undefined);
-          create("hwpx");
+          confirmDiscard("new");
         }}>새 취합 요청 만들기</button>}
         {!!jobs?.length&&<button type="button" className="collection-more" disabled={loading}
           onClick={()=>{resume(undefined);create("previous");}}>이전 취합의 명단·서식으로 새로 시작<Icon name="right" size={16}/></button>}
@@ -446,7 +452,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
     <div className="collection-overview">
       <Back home={home} disabled={busy}/>
       <div><h3>{board.title}</h3><span>제출 기한 {board.deadline}{board.weekly&&" "+board.weekly.time+" · 주간업무보고"}</span></div>
-      {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> {board.weekly?"제출 반영":"기관 반영"}</div>}
+      {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> {board.weekly?"제출 반영":"기관 제출 반영"}</div>}
     </div>
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
     {board.closed&&<div className="collection-notice" role="status">취합 마감 · {hhmm.format(board.closed.time*1000)} 기준 · 제출과 회신 확인이 중지됐습니다.</div>}
@@ -607,7 +613,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
       {viewed&&<ReportComparison board={board} view={view}/>}
       {preview.report&&(!viewed||!latest)&&
         <div className="collection-old-report" role="status">
-          <span>{historical?"이전 확정본":"이전 판본 또는 검토 중인 초안"}을 보고 있습니다.
+          <span>{historical?"이전 확정본":"이전 버전 또는 검토 중인 초안"}을 보고 있습니다.
             {stale?" 최신 상태를 확인하지 못했습니다.":!latest&&" 현황판에서 갱신 상태를 확인하세요."}</span>
           {!stale&&latest&&
             <button className="secondary" disabled={busy} onClick={()=>void viewReport(reportPreview(board,latest))}>최신 보고서 열기</button>}
@@ -656,8 +662,11 @@ function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"
       if(!active){e.close();return;}
       await e.connect(frame.current!);
       await e.prepare({id:source,name,readonly:true,openDirect:true});
-      if(e.source!==source||!e.state?.readonly)throw Error("선택한 판본을 확인할 수 없습니다.");
-      if(active)show(true);
+      if(e.source!==source||!e.state?.readonly)throw Error("선택한 버전을 확인할 수 없습니다.");
+      if(active){
+        frame.current?.contentWindow?.postMessage({type:"galpi-reader-ready"},e.session.editorOrigin);
+        show(true);
+      }
     }
     void load().catch(e=>{if(active){fail(explain(e));editor?.close();}});
     return ()=>{active=false;editor?.close();};
@@ -687,7 +696,7 @@ function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"
     </details>}
     {issue&&<div role="alert">{issue}</div>}
     {error?<div role="alert">{error} 원본 HWPX를 내려받아 확인할 수 있습니다.</div>:
-      !ready&&<div role="status">온편집에서 문서를 여는 중…</div>}
+      !ready&&<div role="status" className="document-opening">온편집에서 문서를 여는 중…</div>}
     {item.report?<div ref={sheet} className="collection-sheet" data-fit={!large}>{viewer}</div>:viewer}
   </Modal>;
 }

@@ -195,6 +195,14 @@ def test_two_sites_share_chat_and_editor_authorization(
             assert not editor.authorize(
                 dict(**data, method="getState", binding=LOCAL), "bad"
             )
+            assert editor.asset_status("") == "no_session"
+            assert editor.asset_status("invalid") == "unknown_session"
+            with hosts[0].work.state.store.db() as db:
+                db.execute("UPDATE users SET epoch=epoch+1")
+            assert editor.asset_status(cookie) == "permission_denied"
+            with hosts[0].work.state.store.db() as db:
+                db.execute("UPDATE editor_transient SET expires=1")
+            assert editor.asset_status(cookie) == "expired"
         finally:
             pg.rollback()
             pg.execute(statement("DROP SCHEMA {} CASCADE", ns))

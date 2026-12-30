@@ -158,7 +158,9 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
       {step==="backup"&&<label>일회용 복구 코드<input type="password" name="recovery" autoComplete="off" maxLength={128} required/></label>}
       {(step==="signup"||step==="id")&&<><label>이름<input autoFocus={!local} name="name" maxLength={80} required autoComplete="name"/></label>
         {(code||(step==="id"&&idSignup==="code"))&&<label>가입코드<input name="code" type="password" autoComplete="off" required/></label>}
-        <small><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a>과 <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a>을 확인하세요. 모델 개선 참여는 개인화에서 끌 수 있습니다.</small></>}
+        { (code||step==="id"&&idSignup==="code")&&<small>필수 · 소속 기관 담당자에게 받은 가입코드를 입력하세요.</small>}</>}
+      {step==="email"&&signup&&<small>{idSignup==="domain"?"기관이 허용한 도메인의 이메일만 등록할 수 있습니다.":idSignup==="invite"?"초대받은 이메일만 등록할 수 있습니다.":idSignup==="code"?"가입코드가 필요합니다. 기관 메일과 일반 메일 모두 인증할 수 있습니다.":"인증번호를 받을 수 있는 이메일을 입력하세요."}</small>}
+      {(step==="signup"||step==="id"||step==="email"&&signup)&&<><small><a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a>과 <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a>을 확인하세요. 기억 활용·자동 기억 생성·모델 개선 참여는 기본으로 켜지며 개인화에서 끌 수 있습니다.</small></>}
       {!local&&step!=="trial"&&step!=="email"&&<div className="auth-options">
         <label><input type="checkbox" name="remember"/> 90일간 로그인 유지</label>
         {step==="password"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset(email&&!email.includes("@")?"backup":"recover")}>비밀번호를 잊으셨나요?</button>}
@@ -175,7 +177,7 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
 }
 
 type Member={name:string;email:string;id:string;models:string[];last:string;created:number;admin:boolean;verified:boolean;suspended:boolean};
-type Listing={devices?:{label:string;expires:number;id:string;current:boolean}[];members?:Member[];models?:string[];mode:string;domains:string[]};
+type Listing={codes?:{id:string;label:string;remaining:number;expires:number}[];devices?:{label:string;expires:number;id:string;current:boolean}[];members?:Member[];models?:string[];mode:string;domains:string[]};
 const date=(t:string|number)=>localTime(Number(t)*1000);
 const policies:Record<string,string>={code:"가입코드",invite:"초대 전용",domain:"허용 도메인",open:"자유 가입"};
 const memberStatus=(m:Member)=>m.suspended?"이용 정지":m.verified?"인증 완료":m.email.includes("@")?"이메일 미인증":"아이디 가입";
@@ -201,8 +203,8 @@ export function AccountManager({admin,close,workspace,operations}:{operations?:b
   async function change(data:object){
     lock(true);notify("");
     try{
-      await post("manage",data,workspace);
-      try{show(await post("manage",{action},workspace));notify("처리했습니다.");}catch(e){unavailable(e);}
+      const result=await post("manage",data,workspace);
+      try{show(await post("manage",{action},workspace));notify(result.issued?"한 번만 표시됩니다. 안전하게 전달하세요. "+result.issued:"처리했습니다.");}catch(e){unavailable(e);}
     }catch(e){if(e instanceof LoginRequired)unavailable(e);else notify(e instanceof Error?e.message:"요청을 처리하지 못했습니다.");}finally{lock(false);}
   }
   return <Modal variant={admin?"member-panel":""} title={admin?"회원 관리":"로그인 기기"} close={close}>
@@ -233,6 +235,14 @@ export function AccountManager({admin,close,workspace,operations}:{operations?:b
           <label hidden={(policy||list.mode)!=="domain"}>허용 도메인 (쉼표로 구분)<input name="domains" placeholder="korea.kr" defaultValue={list.domains.join(", ")}/></label>
           <button className="secondary">가입 방식 저장</button>
         </form>
+        {(policy||list.mode)==="code"&&<section><h3>가입코드 관리</h3>
+          <small>관리자 발급분만 표시합니다. 설치 시 지정한 공통 코드는 별도 관리합니다. 공개 게시하지 마세요.</small>
+          {list.mode!=="code"?<p>가입 방식을 먼저 저장하세요.</p>:<form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void change({action:"issue-code",days:Number(f.get("days")),uses:Number(f.get("uses"))});}}>
+          <label>유효 일수<input type="number" required min="1" max="90" defaultValue="1" name="days"/></label>
+          <label>사용 횟수<input type="number" required min="1" max="500" defaultValue="1" name="uses"/></label><button>가입코드 생성</button></form>}
+          {!list.codes?.length&&<p>유효한 관리자 발급 코드가 없습니다.</p>}
+          {list.codes?.map(c=><p key={c.id}>…{c.label} · {date(c.expires)} 만료 · {c.remaining}회 남음 <button onClick={()=>{if(confirm("이 가입코드를 폐기할까요?"))void change({action:"discard-code",id:c.id});}}>폐기</button></p>)}
+        </section>}
         </div>:<>
         <div className="member-counts">
           <span>전체 회원<b>{members.length}명</b></span>

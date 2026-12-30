@@ -53,7 +53,7 @@ MESSAGES = {
     "mapping": "응답 필드와 실제 자료가 다릅니다. 시험 원본을 보고 경로를 수정하세요.",
     "invalid_path_input": "경로 입력은 한 구간의 문자, 숫자, 점, 밑줄, 하이픈만 사용할 수 있습니다.",
     "statistics_duplicate": "같은 대상·시점·지표의 중복 행이 있어 집계하지 않았습니다. 조건과 페이지 설정을 확인하세요.",
-    "statistics_incomplete": "전체 건수·페이지·판본 또는 요청 범위가 일치하지 않아 집계하지 않았습니다.",
+    "statistics_incomplete": "전체 건수·페이지·버전 또는 요청 범위가 일치하지 않아 집계하지 않았습니다.",
     "statistics_format": "대상·시점·숫자 형식과 단위 등 통계 항목을 확인하세요.",
     "statistics_size": "집계 범위나 요약표가 너무 큽니다. 조건을 좁히거나 집계 기준을 바꿔 주세요.",
     "busy": "현재 조회 요청이 많습니다. 잠시 뒤 다시 시도하세요.",
@@ -1116,10 +1116,12 @@ def _sources(turn, records):
 
 
 def add_passages(run, frame, records):
+    from .connector_openlaw import reference_detail
+
     for source, record in _sources(run.turn, records):
         title = record["name"] + " · " + record["title"]
         ref = run.evidence.cite(source, "자료원 조회", title)
-        run.evidence.refs[int(ref[1:])-1]["version"] = record["version"]
+        run.evidence.refs[int(ref[1:])-1].update(version=record["version"], **reference_detail(record))
         passage = dict(_reference(record), source_name=record["name"], ref=ref)
         if "statistics" in record:
             # The citation retains the complete query URL. Avoid repeating

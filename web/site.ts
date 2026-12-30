@@ -24,7 +24,7 @@ export function preferredModel(catalog?: ModelInfo[]): Model {
     window.history.replaceState(null, "", "/" + location.hash);
   }
   const saved = sessionStorage.getItem("galpi-model");
-  return catalog.find(m => m.id === saved)?.id ?? catalog[0].id;
+  return catalog.find(m => m.id === saved)?.id ?? catalog.find(m=>m.id==="solar")?.id ?? catalog[0].id;
 }
 
 export const apiFor = (storage: Model) => hosted ? "/work/" + storage + "/api" : "/api";

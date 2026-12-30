@@ -384,6 +384,12 @@ def btn(p, label):
     return p.get_by_role("button", name=label, exact=True)
 
 
+def file_action(scope, label, name=".+"):
+    import re
+    pattern = re.escape(name) if name != ".+" else ".+"
+    return scope.get_by_label(re.compile("^" + pattern + r" v[1-9][0-9]* " + re.escape(label) + "$"))
+
+
 def watch(p):
     p.set_default_timeout(13500)
     p.on("pageerror", lambda e: print("pageerror", str(e)[:130]))
@@ -527,7 +533,7 @@ def run(kit, host, code, site, browser):
         )
         assert r == 201, r
         p.goto(host + "/", wait_until="domcontentloaded")
-        if existing or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv or "--editor-drop" in sys.argv:
+        if existing or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv or "--editor-drop" in sys.argv or "--stream-cancel" in sys.argv:
             return p
         launcher = btn(p, "업무공간")
         launcher.press("Enter")
@@ -550,6 +556,17 @@ def run(kit, host, code, site, browser):
         expect(shared.locator(".team-panel")).to_be_visible()
         expect(shared.locator(".workspace-rail")).to_be_visible()
         return p
+
+    if "--stream-cancel" in sys.argv:
+        from scripts.galpi_chat_browser import check_stream_cancellation
+        if not TEST_PG or set(sys.argv[2:]) - {"--open", "--stream-cancel"}:
+            raise ValueError("Run --stream-cancel alone with isolated PostgreSQL")
+        page = user("a")
+        try:
+            check_stream_cancellation(page, *site.recorders, OUT)
+        finally:
+            page.context.close()
+        return
 
     if TEAM_TIMINGS:
         if not TEST_PG or set(sys.argv[2:]) - {"--open"}:
@@ -689,7 +706,8 @@ def run(kit, host, code, site, browser):
             expect(panel.locator(".workspace-folder").filter(has_text="미분류")).to_contain_text("1")
             expect(panel.locator(".file-attach span").first).to_be_visible()
             panel.locator(".file-attach").first.click()
-            expect(a.locator(".uploads")).to_contain_text("미분류 · v1")
+            expect(a.locator(".uploads")).to_contain_text("참고용 첨부 · 미분류")
+            expect(a.locator(".uploads").get_by_text("v1",exact=True)).to_be_visible()
             a.locator(".uploads .remove-attachment").click()
             if "--note-flow" in sys.argv:
                 btn(a,"첨부").click()
@@ -947,7 +965,7 @@ def run(kit, host, code, site, browser):
             name="행정AX 추진계획.hwpx"
             picker.set_input_files({"name":name,"mimeType":"application/octet-stream","buffer":(kit/"공동작성.hwpx").read_bytes()})
             expect(btn(panel,"공동편집 · "+name)).to_be_visible()
-            panel.get_by_label(name+" 상세 정보 및 관리",exact=True).click()
+            file_action(panel,"상세 정보 및 관리",name).click()
             btn(panel,"주요 문서 고정").click()
             for i,file_title in enumerate(["부서별 시범과제.txt","현장 의견 정리.txt","회의 준비.txt"],2):
                 expect(btn(panel,"파일 올리기")).to_be_enabled()
@@ -964,8 +982,8 @@ def run(kit, host, code, site, browser):
             a.keyboard.press("Escape")
             expect(invite).to_have_count(0)
             print("PASS text sharing")
-            panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
-            btn(panel,"삭제").click()
+            file_action(panel,"상세 정보 및 관리",file_title).click()
+            file_action(panel,"삭제",file_title).click()
             expect(panel.locator(".file-entry")).to_have_count(3)
             btn(panel,"휴지통").click()
             expect(btn(panel,"복구")).to_be_visible()
@@ -976,14 +994,14 @@ def run(kit, host, code, site, browser):
             btn(panel,"복구 위치 열기").click()
             print("PASS restore to original workspace")
             expect(panel.locator(".file-entry")).to_have_count(4)
-            panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
+            file_action(panel,"상세 정보 및 관리",file_title).click()
             a.protect_private=True
             btn(panel,"보관").click()
             assert "접근 권한" in a.private_prompt and "AI 검색" in a.private_prompt
             a.protect_private=False
             expect(panel.locator(".hub-state").filter(has_text="보관")).to_have_count(0)
             if not btn(panel,"보관").is_visible():
-                panel.get_by_label(file_title+" 상세 정보 및 관리",exact=True).click()
+                file_action(panel,"상세 정보 및 관리",file_title).click()
             print("PASS cancel archive")
             btn(panel,"보관").click()
             expect(panel.locator(".hub-state").filter(has_text="보관")).to_be_visible()
@@ -1126,10 +1144,10 @@ def run(kit, host, code, site, browser):
                 a.bring_to_front()
                 btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
                 row=panel.locator(".file-entry").filter(has_text=name)
-                row.get_by_label(name+" 상세 정보 및 관리",exact=True).click()
-                expect(btn(row,"삭제")).to_have_count(0)
+                file_action(row,"상세 정보 및 관리",name).click()
+                expect(file_action(row,"삭제")).to_have_count(0)
                 expect(btn(row,"이름 변경")).to_have_count(0)
-                btn(row,"버전 관리").click()
+                file_action(row,"버전 관리").click()
                 expect(btn(row,"새 버전 추가")).to_be_disabled()
                 btn(row,"보관").click()
                 expect(row).to_contain_text("보관")
@@ -1148,8 +1166,8 @@ def run(kit, host, code, site, browser):
                 expect(label).to_contain_text("공동편집 저장 · 이강민")
                 stamp=label.locator("small").first.inner_text()
                 btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
-                row.get_by_label(name+" 상세 정보 및 관리",exact=True).first.click()
-                btn(row,"버전 관리").first.click()
+                file_action(row,"상세 정보 및 관리",name).first.click()
+                file_action(row,"버전 관리").first.click()
                 meta=row.locator(".version-metadata").first
                 expect(meta).to_contain_text("공동편집 저장 · 이강민")
                 expect(meta).to_contain_text(stamp)
@@ -1191,9 +1209,9 @@ def run(kit, host, code, site, browser):
             expect(panel.locator(".file-entry").filter(has_text=name)).to_contain_text("확정본")
             a.screenshot(path=OUT/"final-hub.png")
             file=panel.locator(".file-entry").filter(has_text=name)
-            file.get_by_label(name+" 상세 정보 및 관리",exact=True).click()
+            file_action(file,"상세 정보 및 관리",name).click()
             expect(file).to_contain_text("이동·삭제하려면")
-            btn(file,"버전 관리").click()
+            file_action(file,"버전 관리").click()
             expect(file.locator(".version-metadata")).to_contain_text("검토 완료")
             expect(file.locator(".version-metadata")).to_contain_text("김하늘")
             a.protect_private=True
@@ -1228,7 +1246,7 @@ def run(kit, host, code, site, browser):
             invitation.get_by_label("링크 참여 권한").select_option("view")
             assert invitation.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
             invitation.screenshot(path=OUT/"workspace-link-mobile.png")
-            btn(invitation,"초대 링크 만들기").click()
+            btn(invitation,"회원 1회 초대 링크 만들기").click()
             url=invitation.get_by_label("초대 링크",exact=True).input_value()
             assert url.startswith(host+"/#invite=")
             assert requests==["POST"]
@@ -1288,8 +1306,8 @@ def run(kit, host, code, site, browser):
             btn(panel,"만들기").click()
             expect(panel.get_by_role("heading",name="현장 의견 수렴")).to_be_visible()
             picker.set_input_files({"name":"nested.txt","mimeType":"text/plain","buffer":b"nested"})
-            panel.get_by_label("nested.txt 상세 정보 및 관리",exact=True).click()
-            btn(panel,"삭제").click()
+            file_action(panel,"상세 정보 및 관리","nested.txt").click()
+            file_action(panel,"삭제","nested.txt").click()
             btn(panel,"휴지통").click()
             expect(panel.locator(".hub-bin")).to_contain_text("원래 위치 · 행정AX 추진 › 현장 의견 수렴")
             btn(panel,"복구").click()
@@ -1317,7 +1335,7 @@ def run(kit, host, code, site, browser):
             panel.locator(".workspace-folder").filter(has_text="미분류").first.click()
             row=panel.locator(".file-entry").filter(has_text="첫 자료.txt")
             expect(row).to_be_visible()
-            row.get_by_label("첫 자료.txt 상세 정보 및 관리",exact=True).click()
+            file_action(row,"상세 정보 및 관리","첫 자료.txt").click()
             btn(row,"이동").click()
             move=row.get_by_label("첫 자료.txt 업무공간 이동",exact=True)
             move.select_option(label="정책 검토")
@@ -1368,7 +1386,7 @@ def run(kit, host, code, site, browser):
             btn(p,"함께 쓰기").click()
             btn(p,"새 문서").click()
             p.get_by_placeholder("예시  1월 업무계획").fill("부서별 업무계획")
-            btn(p,"초대 링크 만들기").click()
+            btn(p,"게스트 참여 링크 만들기").click()
             btn(p,"문서 열기").click()
             expect(p.locator(".shared-pane .editor-status")).to_contain_text("동기화됨",timeout=25000)
             btn(p,"문서 닫기").click()
@@ -1408,7 +1426,8 @@ def run(kit, host, code, site, browser):
             p.get_by_placeholder("업무공간 이름").fill("행정AX")
             btn(p,"만들고 이동").click()
             section=rail.locator(".section-threads")
-            expect(section.locator(".nested-file")).to_have_count(1)
+            expect(section.locator(".recent-file")).to_have_count(1)
+            expect(section.locator(".recent-file")).to_contain_text("행정AX 추진계획.hwpx")
             section.locator("[data-anchor] .chat-row").click()
             linked=btn(p,"연결 문서 1개")
             expect(linked).to_have_attribute("aria-expanded","false")
@@ -1459,15 +1478,18 @@ def run(kit, host, code, site, browser):
                 btn(p,"문서 닫기").click()
             for name in ["민원처리 현황","시범사업 추진일정","부서별 역할"]:
                 save_report(name)
-            expect(section.locator(".nested-file")).to_have_count(3)
-            expect(btn(section,"문서 1개 더 보기")).to_be_visible()
+            expect(section.locator(".recent-file,[data-anchor]")).to_have_count(3)
+            expect(btn(section,"더 보기")).to_be_visible()
             p.mouse.move(600,50)
             rail.screenshot(path=OUT/"rail-more.png")
-            btn(section,"문서 1개 더 보기").click()
-            expect(section.locator(".nested-file")).to_have_count(4)
-            btn(section,"문서 접기").click()
-            expect(section.locator(".nested-file")).to_have_count(3)
+            btn(section,"더 보기").click()
+            expect(section.locator(".recent-file")).to_have_count(4)
+            expect(section.locator("[data-anchor]")).to_have_count(1)
+            btn(section,"간략히 보기").click()
+            expect(section.locator(".recent-file,[data-anchor]")).to_have_count(3)
             btn(rail,"문서").click()
+            expect(section.locator(".recent-file")).to_have_count(3)
+            btn(section,"더 보기").click()
             expect(section.locator(".recent-file")).to_have_count(4)
             expect(history).to_have_count(5)
             expect(history.first).to_contain_text("부서별 역할")
@@ -1533,7 +1555,7 @@ def run(kit, host, code, site, browser):
         zone=dialog.locator(".coauthor-drop")
         zone.drop({"files":[FIXTURE,FIXTURE]})
         expect(dialog.get_by_role("alert")).to_contain_text("한 개")
-        expect(btn(owner,"초대 링크 만들기")).to_be_disabled()
+        expect(btn(owner,"게스트 참여 링크 만들기")).to_be_disabled()
         with owner.expect_file_chooser() as chooser:
             zone.click()
         chooser.value.set_files(str(FIXTURE))
@@ -1546,10 +1568,10 @@ def run(kit, host, code, site, browser):
         expect(owner.get_by_placeholder("예시  1월 업무계획")).to_have_value("합동계획")
         owner.get_by_label("입장 암호 설정").check()
         owner.get_by_label("입장 암호",exact=True).fill("      ")
-        expect(btn(owner,"초대 링크 만들기")).to_be_disabled()
+        expect(btn(owner,"게스트 참여 링크 만들기")).to_be_disabled()
         owner.get_by_label("입장 암호 설정").uncheck()
-        btn(owner, "초대 링크 만들기").click()
-        dialog.screenshot(path=OUT/"guest-invite-ready.png",mask_color="#e9e7f9",mask=[dialog.get_by_label("공동작성 초대 링크")])
+        btn(owner, "게스트 참여 링크 만들기").click()
+        dialog.screenshot(path=OUT/"guest-invite-ready.png",mask_color="#e9e7f9",mask=[dialog.get_by_label("함께 쓰기 초대 링크")])
         expect(btn(owner,"초대 문구 복사")).to_have_count(0)
         btn(owner, "링크 복사").click()
         expect(owner.get_by_text("링크를 복사했습니다.",exact=True)).to_be_visible()
@@ -1565,12 +1587,12 @@ def run(kit, host, code, site, browser):
             bar.screenshot(path=OUT/f"bar-{width}.png")
         frame = owner.frame_locator(".shared-pane iframe")
         def issue(password=""):
-            btn(owner,"공동작성 링크").click()
+            btn(owner,"함께 쓰기 링크").click()
             if password:
                 owner.get_by_label("입장 방식").select_option("protected")
                 owner.get_by_label("입장 암호").fill(password)
             btn(owner,"링크 만들기").click()
-            url = owner.get_by_label("공동작성 초대 링크").input_value()
+            url = owner.get_by_label("함께 쓰기 초대 링크").input_value()
             owner.keyboard.press("Escape")
             return url
 
@@ -1590,8 +1612,8 @@ def run(kit, host, code, site, browser):
 
         url=owner.evaluate("navigator.clipboard.readText()")
         assert url.startswith(host+"/#join=")
-        btn(owner,"공동작성 링크").click()
-        assert owner.get_by_label("공동작성 초대 링크").input_value()==url
+        btn(owner,"함께 쓰기 링크").click()
+        assert owner.get_by_label("함께 쓰기 초대 링크").input_value()==url
         owner.keyboard.press("Escape")
         b=guest(url,"나래")
         c=guest(url,"한울")
@@ -1604,7 +1626,7 @@ def run(kit, host, code, site, browser):
         owner.bring_to_front()
         btn(owner,"버전 저장").click()
         expect(owner.locator(".shared-pane .editor-status")).to_contain_text("v2",timeout=15000)
-        btn(owner,"공동작성 링크").click()
+        btn(owner,"함께 쓰기 링크").click()
         btn(owner,"링크 해제").click()
         expect(owner.get_by_role("dialog")).to_contain_text("해제했습니다")
         owner.keyboard.press("Escape")
@@ -1625,8 +1647,8 @@ def run(kit, host, code, site, browser):
         expect(owner.get_by_placeholder("예시  1월 업무계획")).to_have_value(FIXTURE.stem)
         owner.get_by_label("입장 암호 설정").check()
         owner.get_by_label("입장 암호",exact=True).fill("sample-987")
-        btn(owner,"초대 링크 만들기").click()
-        uploaded=owner.get_by_label("공동작성 초대 링크").input_value()
+        btn(owner,"게스트 참여 링크 만들기").click()
+        uploaded=owner.get_by_label("함께 쓰기 초대 링크").input_value()
         expect(btn(owner,"문서 열기")).to_be_visible()
         btn(owner,"링크 복사").click()
         expect(owner.get_by_text("링크를 복사했습니다.",exact=True)).to_be_visible()
@@ -1771,7 +1793,7 @@ def run(kit, host, code, site, browser):
                 if "--invite-link" in sys.argv:
                     panel.get_by_text("링크로 초대",exact=True).click()
                     expect(panel.get_by_label("링크 참여 권한")).to_have_value("edit")
-                    btn(panel,"초대 링크 만들기").click()
+                    btn(panel,"회원 1회 초대 링크 만들기").click()
                     url=panel.get_by_label("초대 링크",exact=True).input_value()
                     b.goto("about:blank")
                     b.goto(url)
@@ -1824,6 +1846,7 @@ def run(kit, host, code, site, browser):
                 btn(a,"문서 닫기").click()
                 btn(a,"문서 관리").click()
                 btn(a,"저장하고 모두의 편집 종료").click()
+                btn(a,"저장 후 편집 종료").click()
                 expect(btn(a,"저장하고 모두의 편집 종료")).to_have_count(0)
                 with a.expect_download() as dl:
                     btn(a,"공동작성.hwpx 저장본 다운로드").click()
@@ -2285,7 +2308,7 @@ def run(kit, host, code, site, browser):
         file.locator("summary.icon-btn").click()
         expect(file.locator(".account-index")).to_be_hidden()
         p.screenshot(path=OUT / "file-options.png")
-        btn(file, "버전 관리").click()
+        file_action(file, "버전 관리").click()
         expect(btn(file, "확정본 지정")).to_be_visible()
         btn(file, "파일 정보").click()
         expect(file.locator(".account-index")).to_contain_text("개 구간")
@@ -2343,6 +2366,48 @@ def run(kit, host, code, site, browser):
             page.screenshot(path=OUT / "personal-error.png")
             print(page.locator("body").inner_text()[-440:])
             raise
+    if "--link-renewal" in sys.argv:
+        a, b = user("a"), user("b")
+        seed_team(a)
+
+        def members(page):
+            page.locator(".team-open").filter(has_text="행정혁신팀").click()
+            page.get_by_role("button", name="구성원", exact=False).click()
+            page.locator(".invite-link summary").click()
+            return page.locator(".invite-link")
+
+        invitation = members(a)
+        invitation.get_by_label("링크 참여 권한").select_option("view")
+        btn(invitation, "회원 1회 초대 링크 만들기").click()
+        url = invitation.get_by_label("초대 링크", exact=True)
+        original = url.input_value()
+        deadline = invitation.locator(".team-bar small").filter(has_text="만료")
+        expect(deadline).to_be_visible()
+        initial = deadline.inner_text()
+        tab = a.context.new_page()
+        watch(tab)
+        tab.goto(host + "/")
+        btn(tab, "업무공간").click()
+        btn(tab.get_by_role("dialog"), "공유 문서함").click()
+        again = members(tab)
+        expect(again.locator(".team-bar small").filter(has_text="만료")).to_have_text(initial)
+        expect(again).to_contain_text("열람자 초대 링크")
+        again.screenshot(path=OUT / "expiry.png")
+        expect(again.get_by_label("초대 링크", exact=True)).to_have_count(0)
+        btn(again, "재발급").click()
+        refreshed = again.get_by_label("초대 링크", exact=True).input_value()
+        assert original != refreshed
+        expect(url).to_have_count(0)
+        b.goto(original)
+        expect(b.get_by_text("유효하지 않거나 이미 사용한 초대 링크입니다.")).to_be_visible()
+        btn(b, "목록으로").click()
+        b.goto(refreshed)
+        expect(b.get_by_text("이 업무공간에 열람자로 참여합니다.")).to_be_visible()
+        btn(b, "초대 수락").click()
+        expect(b.locator(".team-panel")).to_contain_text("행정혁신팀")
+        print("PASS one-time invitation expiry across tabs, reissue and rejection of old link")
+        return
+
     if "--saved-live" in sys.argv:
         from galpi_panel_browser import enter, title, find
 
@@ -2362,12 +2427,27 @@ def run(kit, host, code, site, browser):
         a.locator(".team-open").filter(has_text="행정혁신팀").click()
         a.get_by_label("팀 파일 선택").set_input_files(str(kit / "공동작성.hwpx"))
         a.get_by_text("공동작성.hwpx", exact=True).click()
+        a.get_by_label("검토 의견", exact=True).fill("수정 전 확인할 의견입니다.")
+        btn(a, "등록").click()
+        expect(a.get_by_text("수정 전 확인할 의견입니다.",exact=True)).to_be_visible()
         frame = enter(a)
+        expect(frame.locator("#save")).to_be_hidden()
+        frame.locator("#co-people").click()
+        expect(frame.locator("#co-directory")).to_be_visible()
+        expect(frame.locator("#co-sync-number")).to_be_hidden()
+        a.keyboard.press("Escape")
+        btn(a, "공유 문서 의견").click()
+        review = a.get_by_role("dialog", name="공유 문서 의견")
+        expect(review).to_contain_text("수정 전 확인할 의견입니다.")
+        a.screenshot(path=OUT / "review.png")
+        a.keyboard.press("Escape")
+        expect(review).to_have_count(0)
         title(a, frame)
         a.keyboard.type("Together42", delay=35)
         find(a, frame, "Together42")
         btn(a, "버전 저장").click()
         expect(a.locator(".shared-pane .editor-status")).to_contain_text("v2 저장됨", timeout=18000)
+        expect(a.locator(".shared-pane .action-toast")).to_have_text("v2가 저장되었습니다.")
         a.screenshot(path=OUT / "saved-live.png")
         assert len(site.team_link.channels) == int(expect_https)
         btn(a, "문서 닫기").click()
@@ -2384,19 +2464,28 @@ def run(kit, host, code, site, browser):
         assert handshakes == ([handshake, handshake] if expect_https else []), handshakes
         a.screenshot(path=OUT / "reopened.png")
         if "--ops" in sys.argv:
+            from galpi.ops_log import FLUSH_SECONDS
+
             transport = "https" if expect_https else "ws"
-            for _ in range(20):
-                records = site.ops.report()["latest"]
-                joins = [r[1] for r in records if r[2] == "teams.join.POST"]
-                if sum(r[2] == "browser.live.startup" for r in records) == 2:
+            expected = ("live.redeem", f"live.{transport}.ready", "browser.live.startup")
+            # Join and readiness can straddle a five-second write batch.
+            started = time.monotonic()
+            while True:
+                report = site.ops.report()
+                records = report["latest"]
+                joins = [r[1] for r in records if r[2] == "teams.join.POST" and r[3] == 200]
+                by_join = [[r[2] for r in records if r[1] == key and r[3] == 200] for key in joins]
+                if len(joins) == 2 and all(set(expected).issubset(events) for events in by_join):
                     break
-                a.wait_for_timeout(200)
+                if time.monotonic() - started > 2 * FLUSH_SECONDS + 1:
+                    raise AssertionError(("incomplete entry traces", by_join, report["dropped"], report["failures"]))
+                a.wait_for_timeout(300)
             assert len(set(joins)) == len(joins) == 2
-            for trace in joins:
-                events = [r[2] for r in records if r[1] == trace and r[3] == 200]
-                for event in ("live.redeem", f"live.{transport}.ready", "browser.live.startup"):
+            for events in by_join:
+                for event in expected:
                     assert events.count(event) == 1, (event, events)
-            print("PASS both entry traces, one redemption and transport each", transport)
+            print("PASS both entry traces, one redemption and transport each", transport,
+                  "report wait in seconds", round(time.monotonic() - started, 2))
         print("PASS shared inbox v1, synchronized edit, v2 save and re-entry")
         return
     a, b, c = user("a"), user("b"), user("c")
@@ -2424,7 +2513,7 @@ def run(kit, host, code, site, browser):
         a.bring_to_front()
         a.get_by_role("button", name="구성원", exact=False).click()
         a.locator(".invite-link summary").click()
-        btn(a,"초대 링크 만들기").click()
+        btn(a,"회원 1회 초대 링크 만들기").click()
         expect(a.get_by_label("초대 링크",exact=True)).to_be_visible()
         tab=a.context.new_page()
         watch(tab)
@@ -2791,10 +2880,10 @@ def run(kit, host, code, site, browser):
             check=a.get_by_label("최신본 기준 검색")
             check.uncheck()
             hits=a.get_by_label("공유 문서 검색 결과")
-            expect(hits).to_contain_text("문서 1개 · 판본 2개")
+            expect(hits).to_contain_text("문서 1개 · 버전 2개")
             expect(hits.locator(".doc-line")).to_have_count(2)
             check.check()
-            expect(hits).to_contain_text("문서 1개 · 판본 1개")
+            expect(hits).to_contain_text("문서 1개 · 버전 1개")
             expect(hits.locator(".doc-line")).to_have_count(1)
             print("PASS shared counts")
             hits.locator(".doc-line").first.press("Enter")

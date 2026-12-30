@@ -10,7 +10,17 @@ export function workspaceTitle(spaces:Space[]|undefined,name:string|null|undefin
   return name ? spaces?.find(s=>s.name===name)?.title || name : "미분류";
 }
 export function WorkspaceOptions({spaces,defaultLabel="미분류"}:{spaces:Space[];defaultLabel?:string}) {
-  return <><option value="">{defaultLabel}</option>{spaces.map(s=><option key={s.name} value={s.name}>{s.title||s.name}</option>)}</>;
+  const index=new Map(spaces.map(s=>[s.name,s]));
+  function path(space:Space){
+    const seen=new Set<string>(),titles:string[]=[];
+    let item:Space|undefined=space;
+    while(item&&!seen.has(item.name)){
+      seen.add(item.name);titles.unshift(item.title||item.name);
+      item=item.parent?index.get(item.parent):undefined;
+    }
+    return titles.join(" › ");
+  }
+  return <><option value="">{defaultLabel}</option>{spaces.map(s=><option key={s.name} value={s.name}>{path(s)}</option>)}</>;
 }
 export type Decision = {
   id:string; scope:string; source:string; side:"question"|"answer"|"manual"; updated:number;
@@ -59,7 +69,7 @@ export function Decisions({chat,items,docs,spaces,save,home,enabled,disabled,ori
         {d.proposal&&<small>연결한 제안 · {turns.find(t=>t.id===d.proposal)?.answer.slice(0,100) || "별도 원문 참조"}</small>}
         {d.reason&&<p>이유 · {d.reason}</p>}
         {previous&&<small>이전 결정 · {previous.quote.slice(0,100)}</small>}
-        {d.applied&&<small>반영 확인 · {version?version.name+" v"+version.version:"확인할 수 없는 판본"}</small>}
+        {d.applied&&<small>반영 확인 · {version?version.name+" v"+version.version:"확인할 수 없는 버전"}</small>}
         {edit?.id===d.id && !!d.active && <form className="preference-form" onSubmit={e=>{
           e.preventDefault();
           if(disabled||!edit.quote.trim())return;

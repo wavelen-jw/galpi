@@ -18,7 +18,7 @@ export function SkillControls({installed,automatic,removed,updatedEdition,busy,a
       removed?"다시 등록하면 이전 사용 방식이 복원됩니다.":"등록하면 대화에서 빠르게 선택할 수 있습니다."}</small>
     <button type="button" className="secondary" disabled={busy||(!installed&&available===false)}
       onClick={()=>register(!installed)}>
-      {installed?"내 스킬에서 제거":updatedEdition?"새 판본으로 다시 등록":"내 스킬에 등록"}</button>
+      {installed?"내 스킬에서 제거":updatedEdition?"새 버전으로 다시 등록":"내 스킬에 등록"}</button>
     {installed&&<small>제거해도 원본과 공유 권한은 유지됩니다.</small>}
   </div>;
 }

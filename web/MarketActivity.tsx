@@ -5,12 +5,12 @@ import {Icon} from "./ui";
 export type MarketNotice={
   id:string;kind:Kind;source:string;version:string;name:string;action:string;message:string;created:number;read:boolean;
 };
-export const statuses={private:"미게시",public:"게시 중",pending:"승인 대기",stopped:"게시 중지",rejected:"반려",outdated:"판본 변경"};
+export const statuses={private:"미게시",public:"게시 중",pending:"승인 대기",stopped:"게시 중지",rejected:"반려",outdated:"버전 변경"};
 export function version(it:{kind:Kind;version:string},v=it.version){
-  return it.kind==="skill"||/^[a-f0-9]{64}$/.test(v)?"판본 "+(/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v):
-    it.kind==="connector"?"판본 "+v:"v"+v;
+  return it.kind==="skill"||/^[a-f0-9]{64}$/.test(v)?"버전 "+(/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v):
+    it.kind==="connector"?"버전 "+v:"v"+v;
 }
-const scopeName=(it:{scope?:string;org?:string})=>it.scope==="org"?it.org:"갈피 전체";
+const scopeName=(it:{scope?:string;org?:string})=>it.scope==="org"?it.org:"모두의 행정AI 전체";
 
 export function ReviewStatus({item,publish=false}:{item:MarketItem;publish?:boolean}){
   if(!item.owned||item.kind==="bundle")return null;
@@ -23,8 +23,8 @@ export function ReviewStatus({item,publish=false}:{item:MarketItem;publish?:bool
     {item.published&&!publish&&<p>현재 게시 중 · {scopeName(current)} · {version(item,item.live?.version??item.marketVersion)}</p>}
     {(pending||rejected)&&<p><b>{version(item,last)} 신청 · {pending?"승인 대기":"반려"}</b> · {scopeName(item)}</p>}
     {item.feedback&&<div className="tm-feedback"><b>관리자 의견</b><p>{item.feedback}</p></div>}
-    {rejected&&!publish&&<p>{item.blocked?"차단된 판본은 신청할 수 없습니다. 플러그인 관리에서 수정한 새 버전을 등록하세요.":
-      "필요한 내용을 원본에서 수정한 뒤 공개할 판본과 자료를 확인하고 다시 신청하세요."}</p>}
+    {rejected&&!publish&&<p>{item.blocked?"차단된 버전은 신청할 수 없습니다. 플러그인 관리에서 수정한 새 버전을 등록하세요.":
+      "필요한 내용을 원본에서 수정한 뒤 공개할 버전과 자료를 확인하고 다시 신청하세요."}</p>}
     {draft&&<p>현재 편집본 {version(item)}은 마켓에 제출하지 않았습니다. 직접 공유 설정은 별도로 적용됩니다.</p>}
   </section>;
 }

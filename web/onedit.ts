@@ -311,6 +311,7 @@ export class Editor {
   private endMetrics?:ReturnType<typeof diagnostics>;
   private clock = 0;
   private renewing = false;
+  private releaseChanged = false;
   private renewedAt = 0;
   private renewWarning = "";
   opened(ms:number) {
@@ -408,8 +409,23 @@ export class Editor {
     return !this.templateCopy && ["listTargets","pinTarget","readSelection","previewEdits","applyProposal"].every(
       m => (this.caps?.methods as string[]|undefined)?.includes(m));
   }
-  private call<T>(method: string, body: object = {}) {
-    return hostApi<T>(this.auth, method, { sessionId: this.session.sessionId, ...body });
+  private async call<T>(method: string, body: object = {}) {
+    if(this.releaseChanged)throw Error("editor_release_changed");
+    try{
+      return await hostApi<T>(this.auth, method, { sessionId: this.session.sessionId, ...body });
+    }catch(error){
+      // The server pins an editor session to its runtime. No background
+      // renewal can migrate that session. Leave the working copy on screen.
+      if(error instanceof Error && error.message==="editor_release_changed"&&!this.closed){
+        this.releaseChanged=true;
+        this.connected=false;
+        window.clearInterval(this.clock);
+        this.clearSavedMatch();
+        this.invalid=explain(error);
+        this.changed();
+      }
+      throw error;
+    }
   }
   get printAllowed(){
     return __ONEDIT_HOST_OPEN__ && this.session.permissions.includes("read") && this.session.permissions.includes("edit");
@@ -421,7 +437,7 @@ export class Editor {
   }
   private connectionLost(error: unknown) {
     const code = (error as {code?:string;message?:string})?.code || (error as Error)?.message || "";
-    return ["editor_session", "editor_access_changed", "login_required"].includes(code);
+    return ["editor_session", "editor_access_changed", "editor_release_changed", "login_required"].includes(code);
   }
   connect(frame: HTMLIFrameElement) {
     const { editorOrigin, permissions, sessionId } = this.session;
@@ -541,6 +557,7 @@ export class Editor {
     window.removeEventListener("pageshow", this.resume);
     window.removeEventListener("online", this.resume);
     window.removeEventListener("offline", this.offline);
+    if(this.releaseChanged)return;
     this.retiring = fetch(this.auth.apiRoot + "/onedit/close", {
       method: "POST",
       headers: { ...this.auth.headers, "Content-Type": "application/json" },
@@ -702,7 +719,7 @@ export class Editor {
       const titled=/^##[ \t]+/.test(copy) && !/\n#{1,2}[ \t]+/.test(copy) ? copy.slice(1) : copy;
       const markdown=report ? reportSource(report.markdown) : literalMarkdown(documentMarkdown.documentStructure(titled));
       if (!spec && !markdown.trim()) throw Error("문서로 열 본문이 없습니다.");
-      const plain=!spec && !report && (markdown!==choice.answer || choice.answer.includes("\n"))
+      const plain=!spec && !report && (markdown!==choice.answer || /[\n\x60]/.test(choice.answer))
         ? documentMarkdown.plainDocument(markdown) : undefined;
       let supersedesPreparedId:string|undefined;
       if (report) {
@@ -1348,7 +1365,7 @@ export class Editor {
       item.kind === "form" ? "서식 " + item.values.length + "건을 한 번에 적용했습니다. " +
         (item.values.length<item.draft.items.length ? "선택 제외 "+(item.draft.items.length-item.values.length)+"건은 그대로입니다. " : "") +
         (item.draft.holds.length ? retained(item.draft.holds).summary+". " : "") +
-        "저장하면 새 판본이 남습니다."
+        "저장하면 새 버전이 남습니다."
       : item.kind === "edit"
         ? "문서에 반영했습니다. 업무공간에 저장하려면 저장을 누르세요."
         : item.kind === "open"
@@ -1486,7 +1503,7 @@ export class Editor {
         // must advance hostVersion, so just release and let watch() compare.
         await this.releaseExport({exportId,binding,sha256,exportRevision});
         this.pendingSave=undefined;
-        this.message=same(live.binding,binding) ? "저장본과 같아 새 판본을 만들지 않았습니다." :
+        this.message=same(live.binding,binding) ? "저장본과 같아 새 버전을 만들지 않았습니다." :
           "저장 중 추가한 변경은 아직 저장되지 않았습니다.";
         return saved;
       }
@@ -1528,7 +1545,7 @@ export class Editor {
       binding.hostVersion !== this.source ||
       !this.name.toLowerCase().endsWith(".hwpx")
     )
-      throw Error("문서의 현재 판본을 저장하고 다시 참조하세요.");
+      throw Error("문서의 현재 버전을 저장하고 다시 참조하세요.");
     return { mode: "file", binding, sessionId: this.session.sessionId };
   }
 }

@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import connector_aggregate, connector_auto_inputs as inputs, connector_preferences as preferences
 from .connectors import Problem, _arguments, _reference, _snapshot, _sources
 from .connector_projection import project
+from .connector_openlaw import reference_detail
 
 TOOLS = frozenset(("search_public", "read_public", "kosis_values"))
 
@@ -166,7 +167,7 @@ class PublicLookup:
             ref = access.evidence.cite(source, "자료원 조회", title)
             if ref != expected_ref:
                 raise PermissionError("source_changed")
-            access.evidence.refs[-1]["version"] = record["version"]
+            access.evidence.refs[int(ref[1:])-1].update(version=record["version"], **reference_detail(record))
             self.hits[ref] = key, hit
         view.connector_records = records
         access.public_only = True

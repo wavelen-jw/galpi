@@ -60,11 +60,11 @@ def market_panel():
 <div class="line" role="group" aria-label="마켓 관리">
 <button id="market-items-tab" class="secondary" aria-pressed="true">게시 관리</button>
 <button id="market-reports-tab" class="secondary" aria-pressed="false">신고 관리</button>
-<button id="market-editions-tab" class="secondary" aria-pressed="false">판본 차단</button>
+<button id="market-editions-tab" class="secondary" aria-pressed="false">버전 차단</button>
 <button id="market-history-tab" class="secondary" aria-pressed="false">처리 이력</button>
 </div>
 <div id="market-site-controls" hidden><label><input type="checkbox" id="market-approval">기관 마켓 · 스킬·플러그인{'·묶음' if bundles else ''} 게시 전 관리자 승인</label>
-<label id="market-all-label" hidden><input type="checkbox" id="market-all-approval">갈피 전체 마켓 · 게시 전 관리자 승인</label>
+<label id="market-all-label" hidden><input type="checkbox" id="market-all-approval">모두의 행정AI 전체 마켓 · 게시 전 관리자 승인</label>
 <label><input type="checkbox" id="market-sharing">스킬 전체 회원 직접 공유 허용</label>
 <p>마켓 승인은 새 게시 신청부터 적용됩니다. 전체 회원 직접 공유를 끄면 기존 전체 공유도 중단됩니다. 특정인·업무공간 공유와 마켓 게시는 유지됩니다.</p></div>
 </div>
@@ -74,7 +74,7 @@ def market_panel():
 <small>최근 30일 이용 집계 기준입니다. 용량은 계정별 플러그인 작업과 개인 저장값의 합계입니다.</small></details>
 <div id="market-resume-box" hidden>
 <b>복구 확인 대기</b>
-<p>사용자 실행과 공유를 일시 중지했습니다. 백업 이후의 계정 정지, 위임, 게시 중지, 판본 차단, 자료원과 직접 공유 변경을 대조하세요. 재개 전에 누락된 제한을 다시 설정하세요.</p>
+<p>사용자 실행과 공유를 일시 중지했습니다. 백업 이후의 계정 정지, 위임, 게시 중지, 버전 차단, 자료원과 직접 공유 변경을 대조하세요. 재개 전에 누락된 제한을 다시 설정하세요.</p>
 <label>확인 기록<input id="market-resume-note" maxlength="500"></label>
 <button id="market-resume">확인 후 재개</button>
 </div>
@@ -109,6 +109,7 @@ def market_panel():
 <aside>
 <div class="line split"><h2><span id="market-section">업무도구</span> <span id="market-count"></span></h2>
 <button class="secondary" id="market-refresh">새로고침</button></div>
+<small class="block" id="market-count-scope" hidden></small>
 <input type="search" id="market-search" aria-label="게시 도구 찾기" placeholder="이름, 등록자, 키워드 검색">
 <div class="market-filters">
 <select id="market-kind" aria-label="도구 유형">
@@ -126,7 +127,7 @@ def market_panel():
 <article id="market-edition" hidden>
 <div class="line split"><h2 id="market-edition-title" tabindex="-1"></h2><span id="market-edition-state"></span></div>
 <dl id="market-edition-info"></dl>
-<p class="block">긴급 차단은 해당 판본의 실행과 갈피 연계를 중단합니다. 제작자와 직접 공유·마켓 사용자에게 모두 적용되며 다른 판본과 개인 저장 데이터는 유지됩니다.</p>
+<p class="block">긴급 차단은 해당 버전의 실행과 모두의 행정AI 연계를 중단합니다. 제작자와 직접 공유·마켓 사용자에게 모두 적용되며 다른 버전과 개인 저장 데이터는 유지됩니다.</p>
 <label><span id="market-block-label">차단 사유</span>
 <textarea id="market-block-reason" rows="2" maxlength="500" required placeholder="처리 이력에 남길 사유를 입력하세요."></textarea></label>
 <small>관리자에게만 보입니다. 개인정보나 인증정보는 적지 마세요.</small>
@@ -145,7 +146,7 @@ def market_panel():
 <label class="block" id="market-report-memo">처리 사유 (선택)
 <input maxlength="500" id="market-resolution" placeholder="개인정보나 인증정보를 제외하고 입력하세요."></label>
 <div class="line end">
-<button class="secondary" id="market-report-edition">신고 판본 차단 관리</button>
+<button class="secondary" id="market-report-edition">신고 버전 차단 관리</button>
 <button class="secondary" id="market-review-current">현재 게시 정보 보기</button>
 <button id="market-resolve">신고 처리 완료</button>
 </div>
@@ -157,7 +158,7 @@ def market_panel():
 <div id="market-inspection" class="block" hidden>
 <button type="button" id="market-inspect" class="secondary">검수 자료 확인</button>
 <div id="market-review-content" hidden>
-<h3>판본 검수</h3>
+<h3>버전 검수</h3>
 <p id="market-review-summary"></p>
 <div id="market-review-warnings" class="bad"></div>
 <section id="market-comparison" hidden>
@@ -180,7 +181,7 @@ def market_panel():
 </div>
 </div>
 <div class="line"><button id="market-review-preview" class="secondary" hidden>격리 미리보기</button>
-<small id="market-preview-note" hidden>실제 개인정보를 입력하지 마세요. 갈피 연계와 외부 연결은 제공되지 않습니다.</small></div>
+<small id="market-preview-note" hidden>실제 개인정보를 입력하지 마세요. 모두의 행정AI 연계와 외부 연결은 제공되지 않습니다.</small></div>
 <div id="market-review-frame"></div>
 <label id="market-review-confirm-label" class="line"><input type="checkbox" id="market-review-confirm">공개할 내용과 필요 권한, 게시 범위를 확인했습니다.</label>
 </div>
@@ -191,7 +192,7 @@ def market_panel():
 <label class="block" id="market-memo" hidden>관리자 전용 메모 (선택)
 <input maxlength="500" id="market-reason" placeholder="개인정보나 인증정보를 제외하고 입력하세요."></label>
 <div class="line end">
-<button class="secondary" id="market-manage-edition">판본 차단 관리</button>
+<button class="secondary" id="market-manage-edition">버전 차단 관리</button>
 <button id="market-approve">게시 승인</button>
 <button class="delete" id="market-reject">반려</button>
 <button class="secondary" id="market-recommend"></button>
@@ -213,7 +214,7 @@ def market_panel():
 <label>키워드<input id="market-tags" placeholder="쉼표로 구분 · 8개까지" maxlength="256"></label>
 <label class="span">사용 예<input id="market-example" required maxlength="300" placeholder="연도별 예산 집행 자료 찾기"></label>
 <label>게시 범위<select id="market-scope" required>
-<option value="">범위 선택</option><option value="org">특정 기관</option><option value="all">갈피 전체</option>
+<option value="">범위 선택</option><option value="org">특정 기관</option><option value="all">모두의 행정AI 전체</option>
 </select></label>
 <label id="market-org-box" hidden>게시 기관<select id="market-org" required disabled></select></label>
 </div>
@@ -232,7 +233,7 @@ MARKET_SCRIPT = r"""
 (function marketAdmin() {
   const get = id => el('market-'+id);
   const editor = get('editor');
-  const states = {private:'미게시',public:'게시 중',pending:'승인 대기',rejected:'반려',stopped:'게시 중지',outdated:'판본 변경'};
+  const states = {private:'미게시',public:'게시 중',pending:'승인 대기',rejected:'반려',stopped:'게시 중지',outdated:'버전 변경'};
   let catalogue, currentItem, requested;
 
   function versionOf(item, edition=item) {
@@ -266,9 +267,9 @@ MARKET_SCRIPT = r"""
     return values.length ? values.map(p=>Object.hasOwn(permissions,p)?permissions[p]:p).join(' · ') : '없음';
   }
   function scopeLabel(item) {
-    return item.scope==='org' ? item.org : '갈피 전체';
+    return item.scope==='org' ? item.org : '모두의 행정AI 전체';
   }
-  const tabs = {items:'업무도구', reports:'신고', editions:'플러그인 판본', history:'처리 이력'};
+  const tabs = {items:'업무도구', reports:'신고', editions:'플러그인 버전', history:'처리 이력'};
   let tab = 'items';
   function filters(next) {
     tab = next;
@@ -279,7 +280,7 @@ MARKET_SCRIPT = r"""
     get('kind').hidden = tab==='editions';
     get('kind').querySelector('[value=policy]').hidden = tab!=='history';
     get('search').placeholder = {items:'이름, 등록자, 키워드 검색', reports:'도구 이름, 신고 사유 검색',
-      editions:'앱 이름, 판본, 등록자 검색',history:'이름, 처리자, 처리 사유 검색'}[tab];
+      editions:'앱 이름, 버전, 등록자 검색',history:'이름, 처리자, 처리 사유 검색'}[tab];
     const menu = get('filter');
     menu.replaceChildren(new Option(tab==='history'?'전체 처리':'전체 상태',''));
     const entries = tab==='items' ? {...states,recommended:'추천'} :
@@ -340,6 +341,15 @@ MARKET_SCRIPT = r"""
     const list = get('list');
     list.replaceChildren();
     get('count').textContent = items.length;
+    get('count-scope').hidden = tab!=='items';
+    if (tab==='items') {
+      const parts=['관리 권한과 필터 기준'];
+      for (const [key,label] of [['skill','스킬'],['plugin','플러그인'],['connector','커넥터'],['bundle','묶음']]) {
+        const n=items.filter(item=>item.kind===key).length;
+        if(n) parts.push(label+' '+n+'건');
+      }
+      get('count-scope').textContent=parts.join(' · ')+'. 게시 전 신청도 포함하며 커넥터는 기능별로 셉니다. 기본 에이전트는 검수 대상에서 제외합니다.';
+    }
     if (!items.length) list.append(node('p','표시할 항목이 없습니다.','empty'));
     for (const item of items) {
       const button = actionButton('', () => change(() => view(item,true)), 'connection');
@@ -390,7 +400,7 @@ MARKET_SCRIPT = r"""
     line('유형',item.mode.toUpperCase(),target);
     line('앱 ID',item.id,target);
     const paths = [item.direct?'직접 공유':'',item.market?'마켓':''].filter(Boolean);
-    line('공유 경로',paths.join(' · ') || '이전 판본',target);
+    line('공유 경로',paths.join(' · ') || '이전 버전',target);
     line('필요 권한',pluginPermissions(item.permissions),target);
     line('최근 사유',item.reason,target);
     get('block-reason').value = '';
@@ -411,7 +421,7 @@ MARKET_SCRIPT = r"""
     line('유형',kinds[item.kind],target);
     line('대상',item.name,target);
     line('식별자',item.source,target);
-    line('판본',item.version,target);
+    line('버전',item.version,target);
     line('범위',item.scope,target);
     line('제작자 전달',item.feedback,target);
     line('관리자 메모',item.reason || '입력하지 않음',target);
@@ -549,7 +559,7 @@ MARKET_SCRIPT = r"""
     get('review-warnings').replaceChildren(...result.warnings.map(text=>node('div',text)));
     compare(result.comparison);
     get('review-instructions').hidden = !result.instructions;
-    get('review-title').textContent = item.kind==='skill'?'공개 지침':'판본 변경 내용';
+    get('review-title').textContent = item.kind==='skill'?'공개 지침':'버전 변경 내용';
     get('review-instructions').lastElementChild.textContent = result.instructions;
     get('review-files').hidden = !result.files.length;
     result.files.forEach((file,index) => {
@@ -569,7 +579,7 @@ MARKET_SCRIPT = r"""
     if (!/^\/work\/plugin-frame\/[\w-]+\/index\.html$/.test(result.src))
       return notice('미리보기 주소를 확인할 수 없습니다.',true);
     const frame = node('iframe');
-    frame.title = item.name+' 판본 검수';
+    frame.title = item.name+' 버전 검수';
     frame.setAttribute('sandbox','allow-scripts');
     frame.referrerPolicy = 'no-referrer';
     frame.src = result.src;
@@ -596,7 +606,7 @@ MARKET_SCRIPT = r"""
       '을 긴급 차단할까요? 모든 이용자에게 적용됩니다.';
     if (confirm(item.name+' v'+item.version+question))
       request(item.blocked?'unblock':'block',{...reference(item),reason},
-        item.blocked?'해당 판본의 차단을 해제했습니다.':'해당 판본을 긴급 차단했습니다.');
+        item.blocked?'해당 버전의 차단을 해제했습니다.':'해당 버전을 긴급 차단했습니다.');
   };
   get('sharing').onchange = event => {
     const allowGlobalSharing = event.target.checked;
@@ -612,12 +622,12 @@ MARKET_SCRIPT = r"""
   function reportDetail(item, jump) {
     const title = get('report-title');
     title.textContent = item.name || '삭제된 도구';
-    get('report-info').textContent = [kinds[item.kind], '신고 판본 '+item.version,
+    get('report-info').textContent = [kinds[item.kind], '신고 버전 '+item.version,
       when(item.created)+' (한국 시간)',item.resolved?'처리 완료':'미처리'].join(' · ');
     get('report-reason').textContent = item.reason;
     const found = catalogue.items.find(row=>row.kind===item.kind && row.id===item.source);
     get('report-note').textContent = !found ? '현재 마켓에 등록되어 있지 않습니다.' :
-      (found.live || found).version!==item.version ? '신고 판본과 현재 판본이 다릅니다. 처리 전에 변경 내용을 확인하세요.' :
+      (found.live || found).version!==item.version ? '신고 버전과 현재 버전이 다릅니다. 처리 전에 변경 내용을 확인하세요.' :
       found.live ? '신고된 '+versionOf(found,found.live)+'이 현재 게시 중입니다. 게시를 중지하면 변경 신청도 함께 종료됩니다.' :
       '게시 중지는 게시 관리에서 별도로 선택하세요. 신고 처리 상태만 변경됩니다.';
     get('review-current').hidden = !found;
@@ -657,8 +667,8 @@ MARKET_SCRIPT = r"""
       const live = item.live;
       line('현재 게시',versionOf(item,live)+' · '+live.name+' · '+scopeLabel(live));
       if (live.permissions && item.kind!=='bundle') line('현재 권한',pluginPermissions(live.permissions));
-      line('신청 판본',versionOf(item)+' · '+states[item.status]);
-    } else line('판본',item.version);
+      line('신청 버전',versionOf(item)+' · '+states[item.status]);
+    } else line('버전',item.version);
     line('이용 조건',item.conditions);
     line('필요 권한',item.kind==='plugin' ? pluginPermissions(item.permissions) : item.permissions);
     if (item.live?.permissions && item.kind!=='bundle') {
@@ -696,7 +706,7 @@ MARKET_SCRIPT = r"""
     if (item.transferOrg) {
       get('handover-summary').textContent = item.transferOrg+' · '+item.author+' · '+
         (item.live?'변경 신청을 종료하고 기존 게시본 '+item.live.name+' '+versionOf(item,item.live)+'만 이전합니다.':versionOf(item))+
-        (item.kind==='skill'?' · 이전 작성자의 편집본은 비공개 사본으로 남습니다.':' · 이전 작성자의 비공개 판본은 새 담당자가 열 수 없습니다.');
+        (item.kind==='skill'?' · 이전 작성자의 편집본은 비공개 사본으로 남습니다.':' · 이전 작성자의 비공개 버전은 새 담당자가 열 수 없습니다.');
       const choices = Object.entries(catalogue.members).filter(([id,m])=>
         m.org===item.transferOrg && id!==item.custodian && id!==root.dataset.uid);
       get('successor').replaceChildren(new Option('담당자 선택',''),...choices.map(([id,m])=>new Option(m.label,id)));
@@ -713,9 +723,9 @@ MARKET_SCRIPT = r"""
     get('recommend').textContent = item.recommended?'추천 해제':'관리자 추천';
     get('recommend').setAttribute('aria-pressed',String(!!item.recommended));
     get('unavailable').hidden = item.available && !item.blocked;
-    get('unavailable').textContent = item.blocked ? '이 판본은 긴급 차단 중입니다.' :
+    get('unavailable').textContent = item.blocked ? '이 버전은 긴급 차단 중입니다.' :
       connector ? '커넥터의 연결 상태와 활성화 여부를 확인한 뒤 게시하세요.' :
-      '원본과 게시 판본의 상태를 확인하세요.';
+      '원본과 게시 버전의 상태를 확인하세요.';
     editor.hidden = !connector || !item.available;
     editor.reset();
     options('field',catalogue.fields,item.field,'분야 선택');
@@ -724,7 +734,7 @@ MARKET_SCRIPT = r"""
     get('scope').value = item.status==='private' ? '' : item.scope;
     options('org',catalogue.orgs,item.org,'기관 선택');
     get('scope').querySelector('[value=org]').disabled = catalogue.orgs.length===0;
-    get('confirm-text').textContent = '판본 '+item.version+'의 게시 정보와 범위를 확인했습니다.';
+    get('confirm-text').textContent = '버전 '+item.version+'의 게시 정보와 범위를 확인했습니다.';
     get('publish').textContent = item.status==='public' ? '게시 정보 변경' : '마켓에 게시';
     audience();
     if (jump) focus(title);
@@ -796,7 +806,7 @@ MARKET_SCRIPT = r"""
     get('delegation').hidden=duty!=='root';
     const scope=get('policy-org'), chosen=scope.value;
     scope.replaceChildren(...[...new Set([...(duty==='root'?['']:[]),...value.orgs,
-      ...Object.keys(value.policies).filter(Boolean)])].map(org=>new Option(org||'갈피 전체',org)));
+      ...Object.keys(value.policies).filter(Boolean)])].map(org=>new Option(org||'모두의 행정AI 전체',org)));
     if ([...scope.options].some(opt=>opt.value===chosen)) scope.value=chosen;
     policyFields();
     get('policy-reason').value=get('role-reason').value=get('resume-note').value='';
@@ -819,7 +829,7 @@ MARKET_SCRIPT = r"""
   get('policy-save').onclick=()=> {
     const reason=get('policy-reason').value.trim(), org=get('policy-org').value;
     if (!reason) return focus(get('policy-reason'));
-    if (confirm((org||'갈피 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
+    if (confirm((org||'모두의 행정AI 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
       request('policy',{org,reason,policyRevision:catalogue.policyRevision,
         skill:get('policy-skill').value,plugin:get('policy-plugin').value,sheet:get('policy-sheet').value},'직접 공유 정책을 저장했습니다.');
   };
@@ -871,7 +881,7 @@ MARKET_SCRIPT = r"""
   get('export').onclick = ()=>{
     if(tab!=='history'||!catalogue?.history)return;
     const quote=v=>'"'+String(v??'').replace(/^\s*([=+@-])/,"'$1").replaceAll('"','""')+'"';
-    const rows=[['처리 시각(KST)','유형','판본','조치','처리자','대상 ID'],
+    const rows=[['처리 시각(KST)','유형','버전','조치','처리자','대상 ID'],
       ...matches().map(i=>[when(i.created),kinds[i.kind],i.version,i.action,i.actor,i.source])];
     const file=document.createElement('a');
     file.href=URL.createObjectURL(new Blob(['\ufeff'+rows.map(r=>r.map(quote).join(',')).join('\r\n')],{type:'text/csv'}));
@@ -884,7 +894,7 @@ MARKET_SCRIPT = r"""
   });
   for (const [id,scope] of [['approval','org'],['all-approval','all']]) get(id).onchange = event => {
     const approval = event.target.checked;
-    const label = scope==='org'?'기관':'갈피 전체';
+    const label = scope==='org'?'기관':'모두의 행정AI 전체';
     if ((dirty && !confirm('저장하지 않은 변경 사항을 버릴까요?')) ||
         (!approval && !confirm(label+' 마켓의 새 신청은 관리자 검수 없이 게시됩니다. 승인제를 끌까요?'))) {
       event.target.checked = !approval;
@@ -905,8 +915,8 @@ MARKET_SCRIPT = r"""
       '현재 게시 중인 묶음을 확인한 v'+currentItem.version+'으로 교체할까요?' :
       currentItem.live && currentItem.kind==='skill' ?
       '현재 게시 중인 스킬을 검수한 지침과 자료로 교체할까요?' : currentItem.live ?
-      'v'+currentItem.version+'을 신청 범위로 게시할까요? 기존 사용자는 업데이트할 때까지 설치한 판본으로 작업할 수 있습니다.' :
-      '확인한 판본과 범위로 마켓에 게시할까요?';
+      'v'+currentItem.version+'을 신청 범위로 게시할까요? 기존 사용자는 업데이트할 때까지 설치한 버전으로 작업할 수 있습니다.' :
+      '확인한 버전과 범위로 마켓에 게시할까요?';
     if (confirm(question+(feedback().feedback?' 검수 의견을 제작자에게 전달합니다.':'')))
       request('approve',{...reference(currentItem),...memo(),...feedback(),...(currentItem.inspectable?{reviewToken}:{})},'게시를 승인했습니다.');
   };
@@ -954,6 +964,7 @@ MARKET_SCRIPT = r"""
     get('detail').hidden = get('report').hidden = get('edition').hidden = get('history-detail').hidden = get('nav').hidden = true;
     get('list').replaceChildren();
     filters('items');
+    if(location.hash==='#market-review') get('filter').value='pending';
     request('list');
   }, () => {
     resetReview();
@@ -964,6 +975,6 @@ MARKET_SCRIPT = r"""
     requested = {kind:'connector',id:current.id};
     get('tab').click();
   };
-  if (data.marketOnly || location.hash==='#market') get('tab').click();
+  if (data.marketOnly || ['#market','#market-review'].includes(location.hash)) get('tab').click();
 })();
 """

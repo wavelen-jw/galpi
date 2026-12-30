@@ -18,13 +18,15 @@ export function NumericAudit({board,view,busy}:{board:Board;view:(p:Preview)=>vo
   const targets=new Map(board.targets.map(t=>[t.id,t]));
   const pending=rows.filter(r=>r.pending).length;
   const keys=new Set(rows.flatMap(r=>r.metrics));
-  const complete=rows.filter(r=>!r.pending&&!r.problems.length&&r.metrics.length===keys.size).length;
+  const complete=keys.size?rows.filter(r=>!r.pending&&!r.problems.length&&r.metrics.length===keys.size).length:0;
   const incomplete=rows.length-pending-complete;
   return <details className="collection-audit">
-    <summary>수치 집계 · {keys.size?complete+"/"+rows.length+"곳 집계":"공통 수치 미확인"}
-      {pending>0&&" · "+pending+"곳 집계 대기 또는 보고서 갱신 필요"}
+    <summary>자동 수치 집계 · {keys.size?complete+"/"+rows.length+"곳 집계":"공통 수치 미확인"}
+      {pending>0&&" · "+pending+"곳의 최신 제출본과 집계 근거가 아직 연결되지 않았습니다. 제출 상태와 별도로 확인하세요."}
       {incomplete>0&&" · ⚠ "+incomplete+"곳 확인 필요"} · 근거 보기</summary>
-    {incomplete>0&&<p role="alert">항목이 빠졌거나 합계가 다른 곳이 있습니다. 전체 합계로 사용하기 전에 제출본을 확인하세요.</p>}
+    {pending>0&&<p>{board.report?.status==="pending"?"보고서를 작성하고 있습니다. 완료 후 집계 근거가 표시됩니다.":"최신 제출본의 집계 기록이 없거나 이전 집계 방식으로 작성됐습니다. 보고서 갱신 상태와 작성 방식을 확인하세요."} 기관에 다시 제출을 요청할 필요는 없습니다.</p>}
+    {!keys.size&&pending<rows.length&&<p>공통으로 집계할 수치가 확인되지 않았습니다. 기관별 제출본의 항목명과 단위, 빈칸을 확인하세요. 0은 실적 없음으로 집계합니다.</p>}
+    {incomplete>0&&keys.size>0&&<p role="alert">항목이나 단위가 다르거나 합계 확인이 필요한 곳이 있습니다. 전체 합계로 사용하기 전에 제출본을 확인하세요.</p>}
     {rows.map(r=>{
       const target=targets.get(r.target);
       const source=target?.history.find(h=>h.id===r.applied&&target.applied===r.applied);
@@ -96,7 +98,7 @@ export function ReportComparison({board,view}:Pick<Actions,"board"|"view">){
         {changes.map(([group,names])=>names.length>0&&<div key={group}>
           <dt>{group} {names.length}곳</dt><dd>{names.join(", ")}</dd>
         </div>)}
-      </dl>:<span>반영 기관과 제출 판본이 같습니다.</span>}
+      </dl>:<span>반영 기관과 제출 버전이 같습니다.</span>}
     </div>
   </details>;
 }
@@ -154,12 +156,12 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
   async function combine(source:string){
     wait(true);fail("");
     try{await props.bundle(source);}
-    catch{fail("판본이 바뀌었거나 제출 서식에 보고서를 한 쪽으로 합칠 수 없습니다. 최신 판본을 확인하고 보고서와 전체취합본을 따로 받을 수 있습니다.");}
+    catch{fail("버전이 바뀌었거나 제출 서식에 보고서를 한 쪽으로 합칠 수 없습니다. 최신 버전을 확인하고 보고서와 전체취합본을 따로 받을 수 있습니다.");}
     finally{wait(false);}
   }
-  async function retry(version:number){
+  async function retry(version:number, rebuild=false){
     fail("");
-    try{await act("/report",{version,action:"retry"});}
+    try{await act("/report",{version,action:rebuild?"save":"retry"});}
     catch(e){fail(failure(e));}
   }
   const settings=!board.closed&&<button className="collection-more report-settings" aria-label="보고 지침"
@@ -180,6 +182,10 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
           onClick={()=>props.view(reportPreview(board,current,reading))}>{reading} 열기</button>}
         {!board.closed&&(current||report.lines.length>0)&&<button className={status==="review"?"primary":"secondary"}
           disabled={busy||pending} onClick={()=>show("review")}>보고서 검토</button>}
+        {!board.closed&&latest&&status==="ready"&&!current?.confirmed&&!report.aiRequested&&!report.aiUsed&&!report.oncePending&&
+          report.audit?.some(r=>r.pending||!r.metrics.length||r.problems.length>0)&&
+          <button className="secondary" disabled={busy} onClick={()=>void retry(report.version,true)}>
+            <Icon name="refresh" size={15}/>보고서 다시 집계</button>}
         {status==="failed"&&<button className="secondary" disabled={busy} onClick={()=>void retry(report.version)}>
           <Icon name="refresh" size={15}/>다시 작성</button>}
       </div>
@@ -188,7 +194,7 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
       {stamp(report.requested)} 기준 · {status==="failed"?
         <>{waiting>0&&waiting+"곳 변경 미반영 · "}{current?"이전 보고서 유지":"보고서 생성 안 됨"}</>:
         waiting?waiting+"곳 반영 대기":"보고서 갱신 대기"}
-      {pending&&!report.recovery&&<div>{mismatch?"현재 반영본과 보고서가 달라 최신 판본을 확인하고 있습니다.":"작성이 끝나면 이 화면에서 바로 열 수 있습니다."}</div>}
+      {pending&&!report.recovery&&<div>{mismatch?"현재 반영본과 보고서가 달라 최신 버전을 확인하고 있습니다.":"작성이 끝나면 이 화면에서 바로 열 수 있습니다."}</div>}
     </div>}
     {needsConsent?<small>보고 지침에서 AI 모델과 전송 범위를 다시 확인하세요.</small>:
       status==="waiting"&&<small>{report.ai?"첫 제출이 반영되면 AI가 보고서를 작성합니다.":"첫 제출이 반영되면 자동 집계로 보고서를 만듭니다."}</small>}
@@ -231,7 +237,7 @@ function Evidence({file,board,view,archive}:Pick<Actions,"board"|"view">&{file:R
   return <details className="report-history" onToggle={e=>show(e.currentTarget.open)}>
     <summary>{archive?"확정 당시 근거":"반영 근거"} {file.inputs.length}곳</summary>
     {open&&summary&&<div className="report-grid"><table aria-label="반영본 수치 대조">
-      <thead><tr><th scope="col">기관</th>{summary.head.map(k=><th key={k} scope="col">{k}</th>)}<th scope="col">판본</th></tr></thead>
+      <thead><tr><th scope="col">기관</th>{summary.head.map(k=><th key={k} scope="col">{k}</th>)}<th scope="col">버전</th></tr></thead>
       <tbody>{file.inputs.map(i=>{
         const version=targets.get(i.target)?.history.find(s=>s.id===i.applied&&s.source===i.source);
         return <tr key={i.target}><th scope="row">{i.name}</th>
@@ -367,7 +373,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
             {(!line.proposal||draft.status==="failed")&&<button className="collection-more" disabled={blocked||dirty||copying}
               onClick={()=>void action("reset",line.id)}>자동 문장 복원</button>}
           </div>}
-          {reloaded&&line.id in edits&&<div className="report-update">새 판본의 문장 · {line.text}</div>}
+          {reloaded&&line.id in edits&&<div className="report-update">새 버전의 문장 · {line.text}</div>}
           {line.grid?<><ComparisonTable line={line}/>
             <details><summary>표 대신 직접 쓴 문장 사용</summary>
               <textarea aria-label={line.id==="breakdown"?"기관별 집계 문장":"비교 문장"} rows={2} disabled={busy||copying}
@@ -418,7 +424,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
           </ol>}
         </details>}
       </div>:<>
-        {reloaded&&instruction!==draft.instruction&&<div className="report-update">새 판본의 지침 · {draft.instruction||"없음"}</div>}
+        {reloaded&&instruction!==draft.instruction&&<div className="report-update">새 버전의 지침 · {draft.instruction||"없음"}</div>}
         {starting?<h3>{board.title}</h3>:<>
           <h3>한 쪽 보고서 작성 방식</h3>
           {report.status==="pending"&&report.recovery&&<p>자동 복구 중에는 AI 작성을 해제해 자동 집계로 전환할 수 있습니다.</p>}
@@ -450,8 +456,8 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
       </>}
     </div>
     <div className="report-footer">
-      {changed&&<div role="alert">{providerChanged?"AI 연결이 변경되었습니다. ":"새 판본이 도착했습니다. "}{canRebase?"입력한 문장을 유지하며 새 판본을 확인할 수 있습니다.":"새 판본에서 빠진 문장이 있습니다. 필요한 입력을 복사한 뒤 다시 불러오세요."}
-        <button className="secondary" disabled={busy||report.status==="pending"} onClick={reload}>새 판본 불러오기</button>
+      {changed&&<div role="alert">{providerChanged?"AI 연결이 변경되었습니다. ":"새 버전이 도착했습니다. "}{canRebase?"입력한 문장을 유지하며 새 버전을 확인할 수 있습니다.":"새 버전에서 빠진 문장이 있습니다. 필요한 입력을 복사한 뒤 다시 불러오세요."}
+        <button className="secondary" disabled={busy||report.status==="pending"} onClick={reload}>새 버전 불러오기</button>
       </div>}
       {invalid&&<div role="alert">각 문장은 한 줄로 입력하세요. 조사 개요만 비워 둘 수 있습니다.</div>}
       {error&&<div role="alert">{error}</div>}
@@ -460,7 +466,7 @@ function ReportDialog(props:Actions & {report:Report;mode:ReportMode;close:()=>v
           source:item.source,filename:board.title+"_보고서.hwpx",title:board.title+" · 보고서",report:scope(item,board.total,draft)
         })}>저장본 열기</button>}
         {editing&&item&&!item.confirmed&&draft.status==="ready"&&isCurrentReport(board)&&
-          <button className="secondary" disabled={blocked||dirty||copying} onClick={()=>void action("confirm")}>현재 판본 확정</button>}
+          <button className="secondary" disabled={blocked||dirty||copying} onClick={()=>void action("confirm")}>현재 버전 확정</button>}
         {starting?<>
           <button className="secondary" disabled={dirty?blocked:busy}
             onClick={()=>dirty?void action("save",undefined,false):close()}>자동 집계만 사용</button>

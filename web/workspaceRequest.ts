@@ -13,7 +13,7 @@ export async function workspaceRequest(
   const moving=method==="PUT"&&/^\/files\/[^/]+\/workspace$/.test(path);
   // Bound metadata reads, including response bodies. Never automatically replay a write.
   const libraryRead=(method==="GET" && (/^\/files\/[^/]+\/(versions|index)$/.test(path) ||
-    path==="/workspace-bin" || path.startsWith("/workspace-hub?"))) ||
+    path==="/workspace-bin" || path==="/workspace-bin?policy=true" || path.startsWith("/workspace-hub?"))) ||
     (method==="POST" && (path.startsWith("/account/library/") || /^\/files\/[^/]+\/versions\/compare$/.test(path)));
   const deadline=signal ?? (moving || libraryRead ? AbortSignal.timeout(20000) : undefined);
   const failure=(error:unknown):never=>{
@@ -51,6 +51,7 @@ export async function workspaceRequest(
       if(moving&&detail==="history_changed")throw Error("버전이 변경되어 이동하지 않았습니다. 최신 버전을 확인한 뒤 다시 이동하세요.");
       if(moving&&detail==="work_link_changed")throw Error("파일 위치가 이미 변경됐습니다. 현재 위치를 확인하세요.");
       if(detail==="workspace_name_exists")throw Error("같은 이름의 업무공간이 있습니다.");
+      if(detail==="bin_changed")throw Error("휴지통 내용이 바뀌어 비우지 않았습니다. 목록을 다시 확인하세요.");
       if(detail==="history_draft")throw Error("미저장 임시본을 먼저 저장하세요.");
       if(detail==="shared_history")throw Error("공유 중인 문서입니다. 공유 관리에서 권한을 먼저 확인하세요.");
       if(detail==="workspace_has_children")throw Error("하위 업무공간이 남아 있어 삭제할 수 없습니다.");

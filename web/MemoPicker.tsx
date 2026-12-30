@@ -30,7 +30,7 @@ export function MemoPicker({client,disabled,pick,initial,openedOnce,create}:{cre
   },[initial,disabled,opened,openedOnce,client]);
   return <>
     <button className="icon-btn memo-edit" aria-label="메모로 수정" title="메모로 수정" disabled={disabled} onClick={()=>void load(0)}><Icon name="memoEdit" size={17}/></button>
-    {opened&&<Modal title="메모로 수정" close={close}>
+    {opened&&<Modal title="메모로 수정" variant="memo-picker" close={close}><p>온편집(웹 한글 편집기)의 문서 안 메모를 사용합니다. 공동 문서 검토 의견은 공유 문서함에서 확인하세요.</p>
       <p>메모를 선택하고 대화에서 수정 요청을 보내세요. 수정안을 승인하면 해당 원문만 바뀌고 메모는 남습니다.</p>
       {create&&<button className="secondary" onClick={()=>{close();create();}}>선택한 글에 메모 추가</button>}
       {error?<p role="alert">최신 메모를 확인할 수 없습니다. <button onClick={()=>void load(0)}>다시 읽기</button></p>:

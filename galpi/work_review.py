@@ -2,7 +2,7 @@
 import json
 from typing import Annotated
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from .backend.store import uid, now, dump
 
 
@@ -10,6 +10,10 @@ class Review(BaseModel):
     source: str
     grant: str = ""
     finish: bool = False
+
+
+class ReadEvents(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=80)
 
 
 def _items(db,key):
@@ -61,20 +65,32 @@ def install(routes,store,auth):
             db.execute("BEGIN")
             return inbox(db,user)
 
-    @routes.put("/teams/notifications/{event}")
-    def acknowledge(event:str,user:Annotated[str,auth]):
+    def mark_read(user, ids):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            remaining=set(ids)
             for key,raw in db.execute("""SELECT h.name,h.value FROM team_members m JOIN settings h
                 ON h.name=('galpi.inbox.' || m.grant_id) WHERE m.account=? AND m.joined=1""",(user,)).fetchall():
                 entries=json.loads(raw)
-                if any(e["id"]==event for e in entries):
-                    for e in entries:
-                        if e["id"]==event:
-                            e["unread"]=False
+                changed=False
+                for entry in entries:
+                    if entry["id"] in remaining:
+                        remaining.remove(entry["id"])
+                        entry["unread"]=False
+                        changed=True
+                if changed:
                     db.execute("UPDATE settings SET value=? WHERE name=?",(dump(entries),key))
+                if not remaining:
                     return {}
-        raise HTTPException(404)
+            raise HTTPException(404)
+
+    @routes.post("/teams/notifications/read")
+    def acknowledge_visible(op:ReadEvents,user:Annotated[str,auth]):
+        return mark_read(user,op.ids)
+
+    @routes.put("/teams/notifications/{event}")
+    def acknowledge(event:str,user:Annotated[str,auth]):
+        return mark_read(user,[event])
 
     @routes.post("/teams/{team}/docs/{doc}/review")
     def request_review(team:str,doc:str,op:Review,user:Annotated[str,auth]):

@@ -17,10 +17,23 @@ import { policyFormatNotice, responseNotice } from "./turnStream";
 import { sourceLocation } from "./citationDisplay";
 export { sourceLocation };
 
+// Many paragraphs can belong to one article. Prefer the actual cited block
+// and distinguish a title-only search from the text of the law.
+function legalReferences(refs:Turn["refs"], cited:ReadonlySet<number>){
+  const groups=new Map<string,number>();
+  refs.forEach((ref,i)=>{
+    if(!ref.article && !ref.legalKind && !(ref.location==="web" && (ref.url||ref.source).startsWith("https://www.law.go.kr/")))return;
+    const key=JSON.stringify([ref.source,ref.article,ref.legalKind]);
+    const old=groups.get(key);
+    if(old===undefined || (!cited.has(old+1)&&cited.has(i+1)))groups.set(key,i);
+  });
+  return [...groups.values()];
+}
+
 function referenceLabel(ref: Turn["refs"][number], doc?:Doc) {
   if (ref.source.startsWith("T")) return ref.location.startsWith("answer") ? "이전 AI 답변" : ref.location.startsWith("question") ? "사용자 발언" : ref.title;
   if (ref.source.startsWith("M")) return ref.title;
-  if (ref.source.startsWith("C.")) return ref.title+(ref.version ? " · 판본 "+ref.version : "");
+  if (ref.source.startsWith("C.")) return ref.title+(ref.version ? " · 버전 "+ref.version : "");
   return ref.title + (doc ? " · v"+doc.version+(doc.final||doc.confirmed===doc.id?" · 확정본":"") : "") + (ref.location==="file" || ref.location==="web" ? "" : " · " + sourceLocation(ref.location));
 }
 
@@ -82,7 +95,7 @@ type Props = {
   memories?: (imported?:boolean) => void;
   importLabels?: ReadonlyMap<string,string>;
   turn: Turn; index: number; files: ReadonlyMap<string,Doc>; readOnly: boolean; archiveFiles: boolean; author: string;
-  copied: boolean; blocked: boolean;
+  copied: "original" | "report" | null; blocked: boolean;
   download: (doc: Pick<Doc, "id" | "name">, archive?: boolean) => void;
   source: (n: number) => void; showText: (value: string) => void;
   restoreDraft: (text: string) => boolean;
@@ -96,7 +109,7 @@ type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"do
   label: string;
   collectionCards?:CollectionCards;
   documents?: ReturnType<typeof useDocumentActions>;
-  copied: string | null;
+  copied: {id:string;report:boolean} | null;
   web: boolean;
   personal: boolean;
   memories: NonNullable<Props["memories"]>;
@@ -150,7 +163,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
     importLabels={p.personal ? p.importLabels : undefined}
-    copied={p.copied===t.id} blocked={p.blocked}
+    copied={p.copied?.id===t.id?(p.copied.report?"report":"original"):null} blocked={p.blocked}
     collection={card(t)}
     documentActions={p.documents && t.status==="completed" && !!t.answer &&
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
@@ -218,6 +231,7 @@ function Message(p: Props) {
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
   const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
+  const regulations=useMemo(()=>!p.readOnly && t.status==="completed" ? legalReferences(t.refs,cited) : [],[p.readOnly,t.status,t.refs,cited]);
   const referenceButton=(r:Turn["refs"][number],i:number)=>
     <button className="ref" key={i} title={r.title + " · " + sourceLocation(r.location)} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
@@ -291,8 +305,18 @@ function Message(p: Props) {
           <small>자동 선택한 스킬 · {autoSkills.join(", ")}</small>}
         {!p.readOnly && t.status==="completed" && methods?.map((m,i)=>m.connectionUse &&
           <small key={i}>{m.connectionUse.used ?
-            "연결 자료 사용 · "+m.connectionUse.name+" · 판본 "+m.connectionUse.version :
+            "연결 자료 사용 · "+m.connectionUse.name+" · 버전 "+m.connectionUse.version :
             "선택 자료원 미조회 · "+m.title}</small>)}
+        {!!regulations.length && <details className="context-sources legal-sources">
+            <summary>관련 규정·예시 더 보기</summary>
+            {regulations.map(i=>{
+              const r=t.refs[i];
+              const label=r.legalKind==="index"?"법령 목록만 조회 · 조문 미확인":cited.has(i+1)?"답변에서 인용":"참고 자료";
+              return <button className="ref" key={i} onClick={()=>p.source(i)}>
+                <span>S{i+1} · {r.title}{r.article&&!r.title.endsWith(r.article)?" · "+r.article:""}</span><small>{label}</small>
+              </button>;
+            })}
+          </details>}
         {!p.readOnly && !!gaps?.length && <details className="context-sources">
           <summary>첨부 {gaps.length}개에 전달되지 않은 원문 또는 추출 제한이 있습니다</summary>
           {gaps.map(g => <div key={g.source}>
@@ -342,8 +366,8 @@ function Message(p: Props) {
       </div>
       {full ? <div className="actions">
         {answer && <>
-          <button title="원문 복사" aria-label={p.copied ? "복사됨" : "원문 복사"}
-            onClick={() => p.copy(original)}><Icon name={p.copied ? "check" : "copy"} size={17}/></button><span className="copy-notice" role="status">{p.copied?"복사됨":""}</span>
+          <button title="원문 복사" aria-label={p.copied==="original" ? "복사됨" : "원문 복사"}
+            onClick={() => p.copy(original)}><Icon name={p.copied==="original" ? "check" : "copy"} size={17}/></button>
           {t.status==="completed"&&p.noteReview?.turn===t.id&&t.workspace&&p.noteClient&&
             <NoteReview client={p.noteClient} space={t.workspace} revision={p.noteReview.revision} text={clean}/>}
           {selection&&t.workspace&&p.noteClient&&<button onMouseUp={e=>e.stopPropagation()} onClick={async()=>{
@@ -356,12 +380,12 @@ function Message(p: Props) {
             }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
-          {clean.trim() && <button onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다.">보고용 복사</button>}
+          {clean.trim() && <button onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다."><Icon name={p.copied==="report"?"check":"copy"} size={15}/>보고용 복사</button>}
           {editorCopy!==original && editorCopy.trim() && <>
             <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 MD</button>
           </>}
           <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(original)}>
-            <Icon name="download" size={18}/>
+            <Icon name="download" size={18}/> MD 저장
           </button>
         </>}
         {p.combined && <button onClick={()=>setCombined(true)}>이어 쓴 답변 전체 보기</button>}

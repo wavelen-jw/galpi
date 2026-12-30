@@ -151,8 +151,8 @@ kbd {
   font:500 11px/1.5 system-ui,sans-serif; white-space:nowrap; color:var(--sub); letter-spacing:0;
   background:var(--canvas); border:1px solid var(--line); padding:2px 6px; border-radius:6px;
 }
-nav { flex:1; overflow:auto; padding:0 2px 16px; margin:0 -2px; overscroll-behavior:contain; }
-nav h2 { font-size:12px; padding:13px 12px 7px; font-weight:600; color:var(--sub); }
+:where(#chat-sidebar) nav { flex:1; overflow:auto; padding:0 2px 16px; margin:0 -2px; overscroll-behavior:contain; }
+:where(#chat-sidebar) nav h2 { font-size:12px; padding:13px 12px 7px; font-weight:600; color:var(--sub); }
 .empty-list p, .empty-list:not(:has(h2)) {
   color:var(--muted); margin:5px 12px; font-size:13px; word-break:keep-all; line-height:1.65;
 }
@@ -342,7 +342,6 @@ article+article { margin-top:42px; }
 .chat-row small { white-space:nowrap; flex-shrink:0; }
 .chat-search .panel-body {height:min(570px,68dvh)}
 .chat-search .panel-body .search-field { position:sticky; top:0; z-index:1; background:var(--panel,var(--well)); }
-.copy-notice {position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
 .table-view { overflow:auto; border:1px solid var(--line); border-radius:11px; }
 .markdown table { border-spacing:0; width:100%; text-align:left; font-size:.925em; line-height:1.65; }
 .markdown th,.markdown td { min-width:6.5em; padding:10px 14px; word-break:keep-all; overflow-wrap:anywhere; vertical-align:top; }

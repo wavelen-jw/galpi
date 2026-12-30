@@ -506,3 +506,36 @@ def test_daily_method_does_not_wake_cold_encoder_on_unrelated_question(browsers,
     monkeypatch.setattr(HistoryIndex,"cold_encoder",property(lambda self: False))
     say(c,_thread(c,SOLAR),"solar","간부 브리핑 자료를 작성해")
     assert seen==[True] and STYLE in dump(site.models[1].inputs[-1])
+
+
+def test_changed_connection_requires_exact_confirmation_then_recovers(browsers,site):
+    c=browsers()
+    register(c)
+    enable(c)
+    pair(c)
+    with c.web.db() as db:
+        db.execute("UPDATE galpi_daily SET destination=?",("0"*64,))
+    assert run(c)==1
+    paused=last(c)
+    assert paused["pause"]=="connection" and paused["state"]=="changed"
+    assert not site.models[1].inputs
+    path="/account/auto-memory/reconnect"
+    payload={"confirmation":paused["confirmation"]}
+    assert c.put(LUNA+path,json=payload).status_code==409
+    assert c.put(SOLAR+path,json={"confirmation":"1"*64}).status_code==409
+    assert c.put(SOLAR+path,json=payload).is_success
+    assert c.put(SOLAR+path,json=payload).status_code==409
+    assert not run(c) and not site.models[1].inputs
+    site.models[1].replies=[dump(dict(items=[proposal()]))]
+    assert run(c,2)==1
+    assert last(c)["state"]=="done" and last(c)["lastSuccess"] and not last(c).get("pause")
+    assert len(saved(c))==1
+
+
+def test_changed_guard_no_remaining_turns_is_not_a_permanent_warning(browsers,site):
+    c=browsers()
+    register(c)
+    enable(c)
+    with c.web.db() as db:
+        db.execute("UPDATE galpi_daily SET state='changed',slot=?", (daily.slot(now()),))
+    assert last(c)["state"]=="idle"
