@@ -218,6 +218,15 @@ class NetworkPolicy:
         _, ip, tls = self._routes[value]
         return ip, "server" if tls else "system"
 
+    def installed_roots(self, address):
+        tls = self._routes[address][2]
+        return tls.get_ca_certs(binary_form=True) if tls else []
+
+    def scoped_transport(self, address, tls):
+        # Retain the exact approved IP, HTTPS host, path and fixed query.
+        url, ip, _ = self._routes[address]
+        return _PinnedTransport(url, ip, tls, fixed=True)
+
     def app_policy(self, addresses, ip, trust, pem):
         """Never add app endpoints or trust roots to the shared API/MCP policy."""
         # Build route dictionaries here. No user-supplied ca_file may reach _trust.

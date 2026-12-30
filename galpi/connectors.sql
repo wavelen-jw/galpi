@@ -33,3 +33,10 @@ CREATE UNLOGGED TABLE IF NOT EXISTS galpi_oauth (
 );
 CREATE INDEX IF NOT EXISTS oauth_owner ON galpi_oauth(account,connector);
 CREATE INDEX IF NOT EXISTS oauth_expiry ON galpi_oauth(expires);
+
+-- Replaced office settings only. Public trust anchors, never private keys or grants.
+CREATE TABLE IF NOT EXISTS galpi_connector_history (
+    connector text NOT NULL REFERENCES galpi_connectors(id) ON DELETE CASCADE,
+    org text NOT NULL, revision bigint NOT NULL, changed bigint NOT NULL,
+    config text NOT NULL, route text NOT NULL, PRIMARY KEY(connector, org, revision)
+);

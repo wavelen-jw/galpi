@@ -12,7 +12,7 @@ from pathlib import Path
 
 from starlette.exceptions import HTTPException
 
-from . import shared, web_access, market_access, tool_market_store, connector_logins as logins
+from . import connector_ca, shared, web_access, market_access, tool_market_store, connector_logins as logins
 from .backend.postgres import StorageUnavailable
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
@@ -300,6 +300,8 @@ class Registry:
         with self.store.db() as db:
             db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations",
                               "galpi_connector_logins")
+            if self.configuration.admin_profiles:
+                db.require_tables("galpi_connector_history")
             if self.provider:
                 db.require_tables("galpi_oauth")
             if self.configuration.entries:
@@ -596,7 +598,7 @@ class Registry:
             if "operations" in item:
                 endpoint = item["operations"][action]["endpoint"]
                 return operations.execute(item,action,value,headers,transport_for(endpoint),preview,selected=selected), ""
-            transport = self.transport(item["endpoint"])
+            transport = connector_ca.transport(self, item, item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
         except Problem:
             raise

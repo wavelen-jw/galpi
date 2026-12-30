@@ -21,13 +21,13 @@ def run_upgrade(pg, namespace, tmp_path):
 def test_connector_upgrade_scope_repeat_and_role(pg_session, tmp_path):
     pg = pg_session.pg
     ns = pg_session.namespace
-    pg.execute("DROP TABLE galpi_oauth,galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
+    pg.execute("DROP TABLE galpi_connector_history, galpi_oauth,galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
     pg.execute("INSERT INTO turns(id,status) VALUES('test','completed')")
     result = run_upgrade(pg, ns, tmp_path)
     assert result.returncode == 0, result.stderr
     assert pg.execute("""SELECT relname, relpersistence::text FROM pg_class WHERE relnamespace=current_schema()::regnamespace
                        AND relkind='r' AND relname LIKE 'galpi_connector%' ORDER BY relname""").fetchall() == [
-        ("galpi_connector_citations", "p"), ("galpi_connector_logins", "p"), ("galpi_connector_results", "u"), ("galpi_connectors", "p")]
+        ("galpi_connector_citations", "p"), ("galpi_connector_history", "p"), ("galpi_connector_logins", "p"), ("galpi_connector_results", "u"), ("galpi_connectors", "p")]
     pg.execute("INSERT INTO galpi_connectors VALUES ('kept','{}')")
     pg.execute("INSERT INTO galpi_connector_citations VALUES ('test','kept',1,'{}')")
     assert run_upgrade(pg, ns, tmp_path).returncode == 0
@@ -40,12 +40,15 @@ def test_connector_upgrade_scope_repeat_and_role(pg_session, tmp_path):
         pg.execute(statement("CREATE ROLE {}", role))
         pg.execute(statement("GRANT USAGE ON SCHEMA {} TO {}", ns, role))
         pg.execute(statement("GRANT SELECT,INSERT,UPDATE,DELETE ON galpi_connectors,galpi_connector_logins,galpi_oauth TO {}", role))
-        pg.execute(statement("GRANT SELECT,INSERT,DELETE ON galpi_connector_results TO {}", role))
-        pg.execute(statement("GRANT SELECT,INSERT ON galpi_connector_citations TO {}", role))
+        pg.execute(statement("GRANT SELECT,INSERT,UPDATE,DELETE ON galpi_connector_results TO {}", role))
+        pg.execute(statement("GRANT SELECT,INSERT ON galpi_connector_history,galpi_connector_citations TO {}", role))
         pg.execute(statement("SET LOCAL ROLE {}", role))
         pg.execute("""INSERT INTO galpi_connectors VALUES ('kept','{"v":2}')
                       ON CONFLICT(id) DO UPDATE SET config=excluded.config""")
         pg.execute("INSERT INTO galpi_connector_results VALUES ('k','kept',1,'owner','','luna',1,10,'{}')")
+        pg.execute("UPDATE galpi_connector_results SET payload='checked' WHERE token='k'")
+        pg.execute("INSERT INTO galpi_connector_history VALUES ('kept','org',1,1,'{}','stamp')")
+        assert pg.execute("SELECT revision FROM galpi_connector_history").fetchall() == [(1,)]
         assert pg.execute("SELECT token FROM galpi_connector_results ORDER BY expires,ctid").fetchall() == [("k",)]
         pg.execute("DELETE FROM galpi_connector_results WHERE connector='kept'")
         pg.execute("DELETE FROM galpi_connector_logins WHERE connector='kept'")
@@ -66,7 +69,7 @@ def test_connector_upgrade_scope_repeat_and_role(pg_session, tmp_path):
 def test_connector_upgrade_refuses_wrong_store(pg_session, tmp_path):
     pg = pg_session.pg
     assert "galpi_schema_required" in run_upgrade(pg, "public", tmp_path).stderr
-    pg.execute("DROP TABLE galpi_oauth,galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
+    pg.execute("DROP TABLE galpi_connector_history, galpi_oauth,galpi_connector_logins, galpi_connector_citations, galpi_connector_results, galpi_connectors")
     pg.execute("UPDATE _galpi_primary SET version=2")
     result = run_upgrade(pg, pg_session.namespace, tmp_path)
     assert result.returncode != 0 and "galpi_primary_required" in result.stderr

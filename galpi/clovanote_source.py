@@ -3,7 +3,7 @@ import json
 
 from starlette.exceptions import HTTPException
 
-from . import connector_clovanote as notes, connector_logins as logins
+from . import connector_ca, connector_clovanote as notes, connector_logins as logins
 from .backend.store import digest
 from .institution_oidc import Denied, Unavailable
 from .connector_adapter import MAX_RESULTS, request_bytes
@@ -54,7 +54,7 @@ def fetch(registry, item, scope, action, value, check):
     else:
         raise ValueError("remote_format")
     address = item["_paths"][op]
-    transport = registry.transport(address)
+    transport = connector_ca.transport(registry, item, address)
     url = operation_url(address, params, transport)
     if action != "read":
         url = url.copy_set_param("count", str(MAX_RESULTS))

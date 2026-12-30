@@ -135,6 +135,10 @@ def test_boundaries(lab):
 
 @pytest.mark.skipif(not os.getenv("OFFICE_CHROME"),reason="requires local Chromium")
 def test_office_browser(lab,tmp_path):
+    office_browser(lab, tmp_path)
+
+
+def office_browser(lab, tmp_path, exercise=None):
     from playwright.sync_api import sync_playwright,expect
     from tests.galpi.test_website import HOST
     client, member, portal, model, calls, restart, draft = lab
@@ -144,6 +148,9 @@ def test_office_browser(lab,tmp_path):
         r=route.request
         if not r.url.startswith(HOST+"/"):
             issues.append("external")
+            return route.abort()
+        if "PRIVATE KEY" in (r.post_data or ""):
+            issues.append("private key upload")
             return route.abort()
         client.cookies.clear()
         headers={k:v for k,v in r.all_headers().items() if k not in ("host","content-length","accept-encoding")}
@@ -172,6 +179,10 @@ def test_office_browser(lab,tmp_path):
         try:
             page.goto(HOST+PAGE)
             expect(ui("org")).to_have_value(portal.issuer)
+            if exercise:
+                exercise(page, ui, shot)
+                assert not issues,issues
+                return
             for kind, name in [("clovanote","회의 녹취록"),("get","기관 기록물")]:
                 if kind=="get":
                     ui("new").click()

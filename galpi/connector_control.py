@@ -6,7 +6,7 @@ import secrets
 
 import httpx
 
-from . import clovanote_source, connector_logins, market_access, tool_market_store
+from . import clovanote_source, connector_ca as ca, connector_logins, market_access, tool_market_store
 from .backend.store import digest, dump, now
 from .connector_config import _credential
 from .institution_oidc import Denied, Unavailable
@@ -60,7 +60,7 @@ def profiles(config, entries):
 
 def permitted(config, item):
     profile = config.admin_profiles.get(item["_profile"])
-    if not profile or item.get("_profile_stamp") != profile.stamp:
+    if not profile or not ca.valid(item) or item.get("_profile_stamp") != profile.stamp:
         return False
     p = profile.public
     if item["endpoint"] != p["endpoint"] or item["_org"] != p["org"]:
@@ -92,12 +92,13 @@ def _public(item):
 def state(reg, db, org):
     from .connectors import _all
     opts = reg.options(db)
-    profiles = [p.public for p in reg.configuration.admin_profiles.values() if p.public["org"] == org]
-    items = [dict(_public(i), blocked=not reg.configuration.permitted(i))
+    profiles = [dict(p.public, installed=ca.installed(reg.network, p.public["endpoint"]))
+                for p in reg.configuration.admin_profiles.values() if p.public["org"] == org]
+    items = [dict(_public(i), **ca.describe(reg, i), blocked=not reg.configuration.permitted(i))
              for i in _all(db) if i.get("_org") == org]
     from .connector_install import summary
     installation = summary(reg.configuration, reg.site.institution, reg.provider, reg.organizations, org)
-    return dict(org=org, installation=installation, profiles=profiles, items=items, audit=_events(db,org), models=opts["models"],
+    return dict(org=org, warningSeconds=ca.WARNING, serverTime=now(), installation=installation, profiles=profiles, items=items, audit=_events(db,org), models=opts["models"],
                 accounts={k:v for k,v in opts["accounts"].items() if reg.organizations.get(k) == org})
 
 
@@ -111,7 +112,7 @@ def _events(db,org):
 
 def _candidate(reg, db, org, raw):
     from .connectors import Problem, _validate
-    if not isinstance(raw, dict) or raw.keys() != {
+    if not isinstance(raw, dict) or raw.keys() - {"trust"} != {
         "name", "profile", "org", "endpoint", "models", "users", "workspaceId", "search_param", "search_tool"
     } or not isinstance(raw.get("profile"), str):
         raise Problem("설정 항목을 확인하세요.")
@@ -143,6 +144,9 @@ def _candidate(reg, db, org, raw):
             raise Problem("클로바노트 경로와 workspaceId를 확인하세요.") from None
     if users:
         item.update(orgs=[], users=sorted(set(users)))
+    if "trust" in raw and not isinstance(raw["trust"], dict):
+        raise Problem("사용할 CA를 선택하세요.")
+    item["_ca"] = ca.selection(reg.network, p["endpoint"], raw.get("trust"))
     item.update(_org=org, _profile=p["ref"], _profile_stamp=profile.stamp, has_secret=bool(profile.headers))
     return item
 
@@ -160,7 +164,7 @@ def _trial(reg, item, query, stages):
                 raise Unavailable
             stages.append("기관 인증 공개키 확인")
             url = item["endpoint"]
-            transport = reg.transport(url)
+            transport = ca.transport(reg, item, url)
             from .connector_network import _PinnedTransport
             if isinstance(transport, _PinnedTransport):
                 transport.diagnostic = True
@@ -170,13 +174,13 @@ def _trial(reg, item, query, stages):
                         raise Unavailable
             stages.append("API 경로 응답 확인 · 본인 동의와 내 노트 조회는 별도")
         except (Denied, Unavailable, ValueError, httpx.HTTPError, OSError):
-            raise Problem("기관 인증 응답을 확인하세요." if len(stages)==1 else "API의 OPTIONS 응답을 확인하세요.", 502) from None
+            raise Problem("기관 인증 응답을 확인하세요." if len(stages)==1 else "서버 인증서와 API의 OPTIONS 응답을 확인하세요.", 502) from None
         finally:
             _LIMIT.release()
     else:
         rows, error = reg._remote(item, "search", _query({"query":query}, item))
         if error or not rows:
-            raise Problem("검색 응답을 확인할 수 없습니다. 주소·인증 참조·검색 조건을 확인하세요.", 502)
+            raise Problem("검색 응답을 확인할 수 없습니다. 서버 인증서·주소·인증 참조·검색 조건을 확인하세요.", 502)
         stages.extend(["API 인증 및 요청 성공" if item["has_secret"] else "API 요청 성공",
                        "검색 응답 형식 확인 · 원문 비공개"])
 
@@ -209,6 +213,16 @@ def admin(reg, name, uid, data):
         org, old = _base(reg,db,name,uid,data)
         if action == "office.list":
             return state(reg,db,org)
+        if action == "office.history" and old:
+            return dict(items=ca.history(db, org, old))
+        if action == "office.restore" and old:
+            cfg = ca.restore(db, reg, org, old, data.get("version"))
+            candidate = _candidate(reg, db, org, cfg)
+            return dict(config=cfg, **ca.describe(reg, candidate))
+        if action == "office.inspect":
+            # Preview is read-only. No network request or unvalidated material in the DB.
+            info = ca.parse(data.get("pem"))
+            return dict(certificates=info["certificates"])
         if action == "office.pause" and old:
             paused = dict(old, enabled=False, tested=False, revision=old["revision"]+1, _verified_at=0)
             return _publish(reg, db, uid, org, paused, "중지")
@@ -222,7 +236,12 @@ def admin(reg, name, uid, data):
             allowed = {"config", "action", "id", "revision", "proof" if action == "office.apply" else "query"}
             if data.keys() - allowed:
                 raise Problem("등록할 수 없는 설정 항목입니다.")
-            item = _candidate(reg,db,org,data.get("config"))
+            config = data.get("config")
+            if (old.get("_ca") and reg.network.internal(old["endpoint"])
+                    and old["_ca"]["mode"] != reg.network.binding(old["endpoint"])[1]
+                    and (not isinstance(config, dict) or "trust" not in config)):
+                raise Problem("등록한 신뢰 설정을 확인하세요.")
+            item = _candidate(reg,db,org,config)
             signature = digest(json.dumps([data["config"],item,old.get("revision",0)],sort_keys=True).encode())
             if action == "office.test":
                 # Supersede an earlier test for this draft even when the network replies out of order.
@@ -241,6 +260,7 @@ def admin(reg, name, uid, data):
                 key = key or secrets.token_hex(16)
                 item.update(id=key, revision=old.get("revision",0)+1, checked_at=row[0]-TTL,
                             enabled=True, tested=True, error="")
+                ca.remember(db, reg, old)
                 return _publish(reg, db, uid, org, item, "적용")
         except Problem as exc:
             failure = exc
@@ -275,5 +295,10 @@ def _publish(reg, db, uid, org, item, action):
     _save(db,item)
     db.execute("DELETE FROM galpi_connector_results WHERE connector=?", (item["id"],))
     connector_logins.revoke(db,item["id"])
-    _audit(db,uid,org,action,item,"판본 변경 · 기존 개인 위임 해제" if item.get("personal") else "판본 변경")
+    detail = "판본 변경 · 기존 개인 위임 해제" if item.get("personal") else "판본 변경"
+    trust = ca.current(reg, item)
+    detail += " · " + ca.LABELS[trust["mode"]]
+    if trust["mode"] == "pem":
+        detail += " · SHA-256 " + item["_ca"]["certificates"][0]["fingerprint"]
+    _audit(db, uid, org, action, item, detail)
     return dict(id=item["id"], revision=item["revision"], enabled=item["enabled"])
