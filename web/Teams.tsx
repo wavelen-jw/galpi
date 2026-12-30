@@ -575,6 +575,7 @@ type DetailProps={childrenTeams:Team[];renderRow:(t:Team)=>React.ReactNode;clien
   say:(v:string)=>void;fail:(v:string)=>void;back:()=>void};
 function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTeam,run,say,fail,back}:DetailProps){
   const [ending,endDialog]=useState<FileRow>();
+  const [restore,askRestore]=useState<{title:string;version:number;submit:()=>void}>();
   const [data,show]=useState<Library|null>();
   const [q,query]=useState("");
   const [offset,page]=useState(0);
@@ -749,6 +750,13 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
     }).catch(e=>fail(e.message));
   }
   return <>
+    {restore&&createPortal(<Modal title={`v${restore.version} 복원`} close={()=>askRestore(undefined)} variant="organize">
+      <div className="panel-body"><p>{restore.title}의 v{restore.version} 내용을 새 버전으로 복원할까요?</p>
+        <p>현재 버전과 이전 기록은 그대로 유지됩니다.</p>
+        <button className="secondary" data-initial-focus onClick={()=>askRestore(undefined)}>취소</button>{" "}
+        <button className="primary" onClick={()=>{askRestore(undefined);restore.submit();}}>v{restore.version} 복원</button>
+      </div>
+    </Modal>,document.body)}
     {ending&&<Modal title="모두의 편집을 종료할까요?" close={()=>endDialog(undefined)}>
       <div className="panel-body"><p>{ending.name} · 함께 쓰기 링크와 링크로 받은 참여 권한도 종료됩니다. 참여자 모두 입력을 마쳤는지 확인하세요.</p>
       <button onClick={()=>endDialog(undefined)}>취소</button> <button className="danger" onClick={()=>{endDialog(undefined);live(ending,"end",false,true);}}>저장 후 편집 종료</button></div></Modal>}
@@ -940,7 +948,11 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
             {owner&&["confirm",...(!d.opened&&v.source!==detail.head?["restore"]:[])].map(action=>{
               const label=action==="restore"?"새 버전으로 복원":detail.final===v.source?"확정 해제":"확정본 지정";
               return <button className="team-link" aria-label={`v${v.number} ${label}`} key={action} onClick={()=>{
-                if(confirm((action==="confirm"&&v.source!==detail.head&&v.source!==detail.final?"최신 v"+d.number+"보다 이전 버전입니다. 작업본은 포함되지 않습니다. ":"")+"v"+v.number+" · "+label+"을 진행할까요?"))void run(async()=>{await request(client,path+"/versions","POST",{base:detail.head,final:detail.final,source:v.source,action});});
+                const submit=()=>void run(async()=>{
+                  await request(client,path+"/versions","POST",{base:detail.head,final:detail.final,source:v.source,action});
+                });
+                if(action==="restore")askRestore({title:d.name,version:v.number,submit});
+                else if(confirm((v.source!==detail.head&&v.source!==detail.final?"최신 v"+d.number+"보다 이전 버전입니다. 작업본은 포함되지 않습니다. ":"")+"v"+v.number+" · "+label+"을 진행할까요?"))submit();
               }}>{label}</button>;
             })}
           </div>)}

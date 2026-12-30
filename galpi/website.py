@@ -642,7 +642,11 @@ class Site:
                 status = 503 if event in ("editor.closed", "live.drop") else 200
                 asset_status = item.pop("assetStatus", None)
                 retry = item.pop("retry", 0)
-                if event == "live.startup":
+                if event in ("editor.timeout", "editor.previewUnsupported"):
+                    status = 504 if event == "editor.timeout" else 422
+                    item = {k:item[k] for k in ("hidden", "dirty") if type(item.get(k)) is bool}
+                    ms = 0
+                elif event == "live.startup":
                     from .entry_timing import parse
                     item["retry"] = retry
                     status, ms, item = parse(item)

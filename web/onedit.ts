@@ -316,6 +316,7 @@ export class Editor {
       initial.hostVersion===current.hostVersion ? this.failedSave?.message : undefined;
   }
   working = false;
+  closingDraft = false;
   openingDirect = false;
   connected = false;
   closed = false;
@@ -732,6 +733,11 @@ export class Editor {
       }
       if ((error as {code?:string}).code === "RECOVERY_REQUIRED" ||
           (error as Error).message === "RECOVERY_REQUIRED") this.recoveryRequired=true;
+      // Fixed categories only. Never transmit the selection, replacement or SDK exception.
+      if(errorCode(error)==="TIMEOUT" || (error as Error)?.message==="TIMEOUT")
+        measureOps(this.auth.headers,"editor.timeout",{hidden:document.hidden,dirty:this.unsaved});
+      else if((error as Error)?.message==="edit_preview")
+        measureOps(this.auth.headers,"editor.previewUnsupported",{dirty:this.unsaved});
       this.invalid = explain(error);
       throw error;
     } finally {

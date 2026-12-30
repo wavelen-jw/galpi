@@ -16,7 +16,8 @@ import { readChat, recoveredTurnStatus, readOlder, recentChatPath, onAccountResu
 import { downloadFile, downloadBlob, openingReceipt, postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
+import {copyReport} from "./reportClipboard";
 import { Brand, WelcomeBook, Icon, Modal, Popover, useAction } from "./ui";
 import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
@@ -79,7 +80,7 @@ function Collections(props:CollectionProps) {
 
 function dailyStatus(d: NonNullable<Me["dailyMemory"]>) {
   if (d.pause==="unavailable") return "기억 정리에 사용하던 모델을 지금 이용할 수 없습니다. 접근 권한이 복구되면 다시 확인합니다.";
-  if (d.pause==="connection") return "기존 연결이 복구되면 자동으로 정리합니다. 변경된 연결을 사용하려면 한 번만 확인해 주세요.";
+  if (d.pause==="connection") return "기존 연결이 복구되면 자동으로 정리합니다. 새 연결로 대화를 보내려면 한 번만 확인해 주세요. 확인 전에는 새 연결로 보내지 않습니다.";
   if (d.state==="idle") return "정리할 대화가 없습니다.";
   if (d.state==="ready" && d.slot) return "연결 확인 완료 · 대기 중인 대화를 자동으로 정리합니다.";
   if (!d.slot) return "새 대화부터 정리합니다.";
@@ -2337,7 +2338,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               restoreDraft={restoreDraft}
               save={(answer,name="답변.md")=>saveBlob(new Blob([answer], {type:"text/markdown;charset=utf-8"}), name)}
               copy={(id,answer,report)=>act(async()=>{
-                if(report)await (await import("./reportClipboard")).copyReport(answer);
+                if(report)await copyReport(answer);
                 else await navigator.clipboard.writeText(answer);
                 setCopied({id,report:!!report});
               })}
@@ -2393,7 +2394,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               finally { setNoticeBusy(false); }
             }}>확인</button>
           </div>}
-        {copied&&<div role="status" className="action-toast">복사됨</div>}
+        {copied&&createPortal(<div role="status" className="action-toast copy-toast"><Icon name="check" size={18}/>복사됨</div>,document.body)}
         <div className="column">
           {empty && <div className="welcome">
             <WelcomeBook/>

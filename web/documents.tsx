@@ -1531,7 +1531,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             </button>)}
           {e.invalid===friendly.editor_reference_changed && e.connected && !e.recoveryRequired && <button className="secondary" disabled={busy}
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
-          {switching&&!warning&&!e.draftIssue ? <span className="editor-alert" role="status">문서 여는 중…</span> :
+          {e.working&&e.closingDraft ? <span className="editor-alert" role="status">닫기 전 임시 저장 확인 중…</span> :
+          switching&&!warning&&!e.draftIssue ? <span className="editor-alert" role="status">문서 여는 중…</span> :
           <EditorStatus details={[versionLabel,e.draftLabel,notice].filter(Boolean).join(" · ")} summary={saveSummary}
             alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.operation||e.pendingSave)}>
             {newer&&<strong className="new-edition">새 저장본 v{latest.version} · </strong>}
@@ -1739,7 +1740,7 @@ function DocumentControls({d,closeDisabled,shared=false}:{d:Control;closeDisable
       <Icon name={d.solo?"collapse":"expand"} size={17}/>
     </button>
     <button className={"icon-btn doc-close"+(shared?" joint-close":"")} aria-label="문서 닫기" disabled={closeDisabled}
-      title={shared?"나만 문서 닫기 · 다른 사람의 편집은 계속됩니다":"문서 닫기"}
+      title={closeDisabled?"진행 중인 작업이 끝나면 닫을 수 있습니다":shared?"나만 문서 닫기 · 다른 사람의 편집은 계속됩니다":"문서 닫기"}
       onClick={()=>void (shared?d.leaveTeam():d.departure())}>
       <Icon name="cross" size={17}/>
     </button>

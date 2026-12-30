@@ -83,6 +83,12 @@ def test_browser_editor_asset_status_and_retry(browsers):
     ops.enabled = True
     start = ops.q.qsize()
     url = "/work/ops/event"
+    for event, status in (("editor.timeout",504),("editor.previewUnsupported",422)):
+        assert c.post(url,json=dict(event=event,trace="b"*24,dirty=True,hidden="PRIVATE",queued=9)).status_code==204
+        row=list(ops.q.queue)[-1]
+        assert row[2:4]==("browser."+event,status)
+        assert json.loads(row[-1])=={"dirty":True}
+    start = ops.q.qsize()
     item = dict(event="editor.asset", trace="b"*24, path="PRIVATE", queued=9)
     assert c.post(url, json=item).status_code == 400
     for status in (403, 500, 505, "502", 502.0, True):

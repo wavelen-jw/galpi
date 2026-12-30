@@ -17,7 +17,12 @@ export function closeCondition(e:Editor|null, starting:boolean) {
 // flush and require a fresh review if the document changed during the wait.
 export async function confirmDraftClose(e:Editor, issue:(message:string)=>void, confirm:(message:string)=>boolean) {
   const matched=e.unchanged;
-  await e.run(()=>e.flushDraft());
+  e.closingDraft=true;
+  try {
+    await e.run(()=>e.flushDraft());
+  } finally {
+    e.closingDraft=false;
+  }
   if(matched && !e.unchanged){
     issue("문서 상태가 바뀌었습니다. 변경 내용을 확인한 뒤 다시 닫으세요.");
     return false;

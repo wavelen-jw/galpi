@@ -98,6 +98,7 @@ function Consent({auto,composer}:{auto:AutoSources;composer?:()=>void}) {
     <span>{!permitted&&<b>AI 자동 검색{consent==="denied"?" 꺼짐":""} · </b>}
       {!permitted&&"허용하면 "}AI가 필요할 때 {composer?"외부 자료원("+names+")":"선택한 외부 자료원"}에
       검색어와 조회 조건을 보냅니다. 동의는 모든 대화에 적용됩니다.</span>
+    {groups.some(g=>g.id==="law")&&<small>법령 검색을 허용하고 이 대화에서 선택하면 AI가 필요할 때 조회합니다. 실제 조회한 법령은 답변 아래 ‘관련 규정·예시 더 보기’에서 확인할 수 있습니다. 목록만 조회된 경우 조문은 표시되지 않습니다.</small>}
     {!composer&&<small>{groups.map(g=>g.name+" ("+destinations[g.id]+")").join(" · ")}</small>}
     {groups.some(g=>g.id==="kosis"&&(!composer||g.enabled))&&<KosisNotice host={destinations.kosis} compact={!!composer}/>}
     <div className="auto-row">

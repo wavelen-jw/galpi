@@ -4,7 +4,7 @@ export function enableOps(active:boolean){enabled=active;}
 export function traceId(){
   return Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,"0")).join("");
 }
-type Kind="live.startup"|"live.sdk"|"editor.sdk"|"editor.open"|"editor.asset"|"editor.closed"|"editor.resume"|"live.enter"|"live.sync"|"live.drop"|"live.slow"|"chat.paint";
+type Kind="live.startup"|"live.sdk"|"editor.sdk"|"editor.timeout"|"editor.previewUnsupported"|"editor.open"|"editor.asset"|"editor.closed"|"editor.resume"|"live.enter"|"live.sync"|"live.drop"|"live.slow"|"chat.paint";
 export function measureOps(headers:Record<string,string>, event:Kind, values:Record<string,number|boolean>={}){
   if(!enabled)return;
   const workspace=headers["X-Galpi-Workspace"],trace=headers["X-Galpi-Trace"];

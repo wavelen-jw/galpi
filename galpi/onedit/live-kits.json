@@ -226,5 +226,18 @@
     "transport": "parallel-redeem-v1",
     "entryMetrics": "timing-v1",
     "liveHttps": "batch-v1"
+  },
+  "2.2.3": {
+    "sdk": "da223caa16d91dd3cdb2bad807bc2338e3b8ccb912cbdfa13ae4ccb34dec1147",
+    "runtime": "385555251fa8c6653d49349938477957b30796b21917b5b3c9db1b38fe0f6ad2",
+    "server": "607857062e23a8a82c5c7edc74671c76e615d13e7b6694dddd0fb644b2fd8fb3",
+    "developmentSource": "c1e772b11ec55c2c69272b06b0efae79a73cba3d",
+    "app": "b110404f27b60bd816ac7bb28a37568fc91a797760cbcadb97cc8d77c719b0bc",
+    "inventory": "c3fd975d4c54e0b028701bbb47b85f060c4decc8dad9179889bc4a4a272804a1",
+    "sdkManifest": "6b0833d99f570dfe4927c0c6b486777564f97da6a460969236d0085f72ccddb9",
+    "coreCache": "shared-sha256-v1",
+    "transport": "parallel-redeem-v1",
+    "entryMetrics": "timing-v1",
+    "liveHttps": "batch-v1"
   }
 }

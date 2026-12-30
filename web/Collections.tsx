@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from "react";
-import {Icon,Modal} from "./ui";
+import {Icon,Modal,useAction} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {Editor,explain} from "./onedit";
 import type {PlanActions} from "./WeeklyPlan";
@@ -31,7 +31,7 @@ export type Target={emails?:string[];protected?:boolean;applied:string|null;draf
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {weekly?:{series:string;week:string;time:string;level?:PlanLevel};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
 export type Props={weekly?:boolean;resumePlan?:import("./WeeklyTasks").PlanEntry;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
-  read:(path:string,method:string,body?:unknown)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
+  read:(path:string,method:string,body?:unknown,home?:undefined,signal?:AbortSignal)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
   hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});
@@ -246,7 +246,17 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
   const [busy,lock]=useState(false);
   const [notice,say]=useState("");
   const [manual,copyByHand]=useState<{text:string;label:string}>();
-  const chat=useRef<Promise<string>|undefined>(undefined);
+  const readerChat=useRef<string>(undefined);
+  // Cache only a completed document binding. A failed or abandoned request
+  // must not strand the next preview on the same promise.
+  const bindReader=useAction(async (signal:AbortSignal)=>{
+    if(readerChat.current)return readerChat.current;
+    const data=await read("/chats?document=true","POST",undefined,undefined,signal);
+    signal.throwIfAborted();
+    const key=(data as {id?:string})?.id;
+    if(!key)throw Error("문서 열람 공간을 만들지 못했습니다.");
+    return readerChat.current=key;
+  });
   const path="/collections/"+board.id;
   const current=board.targets.find(t=>t.id===detail);
   const review=current&&pending(current);
@@ -369,10 +379,6 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
     finally{lock(false);}
   }
   function view(item:Preview){
-    // Use a document-only owner binding. Never attach the submission to the active conversation.
-    chat.current??=read("/chats?document=true","POST").then(data=>(data as {id:string}).id).catch(e=>{
-      chat.current=undefined;throw e;
-    });
     open(item);
   }
   async function save(item:Preview){
@@ -601,7 +607,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
     </Modal>}
     {repair&&<MailDraft {...repair} act={mailAction} preview={view} busy={busy} live={()=>void draft(repair.target)}
       close={()=>prepare(undefined)}/>}
-    {preview&&chat.current&&<Reader key={preview.source} label={label} client={client} chat={chat.current} save={save} close={()=>open(undefined)}
+    {preview&&<Reader key={preview.source} label={label} client={client} chat={bindReader} save={save} close={()=>open(undefined)}
       item={readingCurrent?{...preview,report:reportPreview(board,readingCurrent).report}:preview}
       review={!board.closed&&readingCurrent&&!readingCurrent.confirmed&&!reportMode&&!stale&&!busy?()=>{
         open(undefined);showReport("review");
@@ -629,7 +635,7 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
 }
 
 function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"client"|"close">&{
-  children:React.ReactNode;label?:string;chat:Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;review?:()=>void;
+  children:React.ReactNode;label?:string;chat:(signal:AbortSignal)=>Promise<string>;item:Preview;save:(item:Preview)=>Promise<void>;review?:()=>void;
 }){
   const {source,filename:name,title,time,issues,compilation}=item;
   const kind=item.report?"한 쪽 보고서":compilation?"전체취합본":"제출본";
@@ -637,6 +643,7 @@ function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"
   const frame=useRef<HTMLIFrameElement>(null);
   const sheet=useRef<HTMLDivElement>(null);
   const [large,enlarge]=useState(false);
+  const [attempt,retry]=useState(0);
   // Onedit fits the page to its viewport width. Scale the viewer, never the document.
   useEffect(()=>{
     const box=sheet.current,editor=frame.current;
@@ -646,31 +653,55 @@ function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"
     });
     observer.observe(box);
     return ()=>observer.disconnect();
-  },[large]);
+  },[large,attempt]);
   const [ready,show]=useState(false);
   const [error,fail]=useState("");
   const [issue,report]=useState("");
   useEffect(()=>{
-    let active=true,editor:Editor|undefined;
-    async function load(){
-      const key=await chat;
-      if(!active)return;
-      const e=await Editor.start(client,key,()=>{
-        if(active&&editor?.invalid&&!editor.connected)fail(editor.invalid);
-      });
-      editor=e;
-      if(!active){e.close();return;}
-      await e.connect(frame.current!);
-      await e.prepare({id:source,name,readonly:true,openDirect:true});
-      if(e.source!==source||!e.state?.readonly)throw Error("선택한 버전을 확인할 수 없습니다.");
-      if(active){
-        frame.current?.contentWindow?.postMessage({type:"galpi-reader-ready"},e.session.editorOrigin);
-        show(true);
-      }
+    const request=new AbortController();
+    const {signal}=request;
+    let editor:Editor|undefined,timer:number;
+    function stop(){
+      window.clearTimeout(timer);
+      request.abort();
+      void editor?.close();
     }
-    void load().catch(e=>{if(active){fail(explain(e));editor?.close();}});
-    return ()=>{active=false;editor?.close();};
-  },[chat,client,source,name]);
+    function reject(reason:string){
+      if(signal.aborted)return;
+      stop();
+      show(false);
+      fail(reason);
+    }
+    // Editor.connect bounds the handshake only. Also bound the work before
+    // and after it. Never replay an authorization or an open automatically.
+    function watch(stage:string){
+      window.clearTimeout(timer);
+      timer=window.setTimeout(()=>reject(stage+" 응답이 지연되고 있습니다."),45000);
+    }
+    async function load(){
+      watch("열람 준비");
+      const key=await chat(signal);
+      signal.throwIfAborted();
+      watch("온편집 세션");
+      const e=await Editor.start(client,key,()=>{
+        if(editor?.invalid&&!editor.connected)reject(editor.invalid);
+      },signal);
+      editor=e;
+      if(signal.aborted){void e.close();return;}
+      window.clearTimeout(timer);
+      await e.connect(frame.current!);
+      signal.throwIfAborted();
+      watch("문서 열기");
+      await e.prepare({id:source,name,readonly:true,openDirect:true});
+      signal.throwIfAborted();
+      if(e.source!==source||!e.state?.readonly)throw Error("선택한 버전을 확인할 수 없습니다.");
+      window.clearTimeout(timer);
+      frame.current?.contentWindow?.postMessage({type:"galpi-reader-ready"},e.session.editorOrigin);
+      show(true);
+    }
+    void load().catch(e=>reject(explain(e)));
+    return stop;
+  },[chat,client,source,name,attempt]);
   async function download(){
     report("");
     try{await save(item);}
@@ -685,7 +716,7 @@ function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"
     {review&&<button className="secondary" aria-haspopup="dialog" onClick={review}>수정·확정</button>}
     {saveButton}
   </div>;
-  const viewer=<iframe ref={frame} title={"온편집 "+kind} data-ready={ready&&!error} referrerPolicy="no-referrer"
+  const viewer=!error&&<iframe key={attempt} ref={frame} title={"온편집 "+kind} data-ready={ready&&!error} referrerPolicy="no-referrer"
     sandbox="allow-scripts allow-same-origin" allow="clipboard-read 'none'; clipboard-write 'none'"/>;
   return <Modal title={heading} navigation={navigation} variant={item.report?"collection-reader is-report":"collection-reader"}
     close={close} closeLabel={item.report?"보고서 닫기":kind+" 닫기"}>
@@ -695,7 +726,9 @@ function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"
       <summary>접수 당시 보완 위치 {issues.length}건</summary><Issues items={issues}/>
     </details>}
     {issue&&<div role="alert">{issue}</div>}
-    {error?<div role="alert">{error} 원본 HWPX를 내려받아 확인할 수 있습니다.</div>:
+    {error?<div role="alert">{error} 원본 HWPX를 내려받아 확인할 수 있습니다.{" "}
+      <button className="secondary" onClick={()=>{fail("");retry(n=>n+1);}}>다시 열기</button>
+    </div>:
       !ready&&<div role="status" className="document-opening">온편집에서 문서를 여는 중…</div>}
     {item.report?<div ref={sheet} className="collection-sheet" data-fit={!large}>{viewer}</div>:viewer}
   </Modal>;

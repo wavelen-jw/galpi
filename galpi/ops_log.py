@@ -20,7 +20,7 @@ from .ops_alerts import Alerts, classify
 
 current: ContextVar[tuple["Operations", str] | None] = ContextVar("galpi_operations", default=None)
 FLUSH_SECONDS = 5
-BROWSER = {"live.startup","live.sdk","editor.sdk","editor.open", "editor.closed", "editor.resume", "editor.asset",
+BROWSER = {"live.startup","live.sdk","editor.sdk","editor.timeout","editor.previewUnsupported","editor.open", "editor.closed", "editor.resume", "editor.asset",
            "live.enter", "live.sync", "live.drop", "live.slow", "chat.paint"}
 FIELDS = set("""totalMs admissionMs firstTextMs setupMs contextMs memoryReadMs profileMs vectorMs
 documentsMs vectorQueueMs vectorEncodeMs vectorReused vectorCold vectorMajorFaults historyMs
@@ -481,7 +481,11 @@ def dashboard(result,trace,hours,*,invalid_trace=False,view="home",status_filter
         )+"</tbody></table></section>"
     labels_by_key = {**diag.LABELS,"denial":"거절 사유","caller":"요청 출처","assetPath":"경로","assetId":"자원 구분",
                      "termination":"종료 사유","usageReports":"사용량 수신","missingUsage":"사용량 미보고"}
-    actions = {"onedit.renew.POST":"온편집 세션 갱신","editor.asset.GET":"편집기 리소스 요청",
+    actions = {"browser.editor.timeout":"편집기 응답 시간 초과 (브라우저)",
+               "browser.editor.previewUnsupported":"선택 수정 미리보기 제한 (브라우저)",
+               "browser.editor.sdk":"개인 편집기 통계 수집 구간",
+               "browser.live.sdk":"공동편집 통계 수집 구간",
+               "onedit.renew.POST":"온편집 세션 갱신","editor.asset.GET":"편집기 리소스 요청",
                "chat.timing":"채팅 응답","files.upload":"파일 업로드","editor.saved":"개인 문서 저장",
                "browser.live.enter":"공동편집 입장","browser.live.drop":"공동편집 연결 끊김",
                "onedit.save.POST":"온편집 저장","onedit.open.POST":"온편집 열기"}

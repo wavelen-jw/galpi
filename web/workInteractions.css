@@ -114,18 +114,17 @@ details.auto-first{display:block;min-width:0}
 .alert-controls button[aria-pressed=true]{color:var(--strong);background:var(--tint);border-color:var(--brand);font-weight:650}
 .member-settings button.primary{border:1px solid transparent;padding:9px 16px}
 .save-copy-hint{display:block;margin-top:10px;color:var(--sub);line-height:1.55}
+.action-toast.copy-toast{display:flex;align-items:center;gap:7px;bottom:max(32px,env(safe-area-inset-bottom));z-index:1100;font-weight:650}
 .actions button.copy-success,.actions button.copy-success:hover{background:var(--tint);color:var(--strong);font-weight:650}
 
-/* Keep the disclosure visible above the bottom composer when the picker opens. */
+/* The select is the implicit anchor. Keep the trigger in place while open. */
+.composer:has(.work-model select:open) .auto-first:not([open]){visibility:hidden}
 @supports (appearance:base-select) and (position-area:top){
-  .workspace:not(.landing) .composer .auto-first{anchor-name:--chat-sources}
-  .workspace:not(.landing) .composer:has(.auto-first) .work-model select::picker(select){
-    position-anchor:--chat-sources;position-area:top;position-try-fallbacks:flip-block;
+  .work-model select::picker(select){
+    position-area:top span-right;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;
     min-inline-size:0;inline-size:max-content;justify-self:start;
   }
-}
-@supports not ((appearance:base-select) and (position-area:top)){
-  .workspace:not(.landing) .composer:has(.work-model select:open) .auto-first:not([open]){visibility:hidden}
+  .workspace.landing .work-model select::picker(select){position-area:bottom span-right}
 }
 @supports (appearance:base-select){
   .work-model select,.work-model select::picker(select){appearance:base-select}

@@ -500,10 +500,13 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .frame-stage iframe {color-scheme:light}
 :root[data-theme=dark] .frame-stage iframe {color-scheme:dark}
 .with-document .doc-selection>div {flex-wrap:wrap;row-gap:4px}
-.with-document .doc-selection :is(.selection-mode,.selection-mode button,strong),
+.with-document .doc-selection :is(.selection-mode,.selection-mode button),
 .with-document .workspace :is(.wordmark,.identity,.send,.turn-status,.status-brief),
 .editor-status :is(button,.save-summary,.stored-version,.document-controls) {white-space:nowrap;word-break:keep-all}
-.with-document .doc-selection strong {flex:1 0 max-content}
+.with-document .doc-selection,.with-document .doc-selection>div {min-width:0;max-width:100%}
+.with-document .doc-selection strong {flex:1 1 15ch;min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+.with-document .doc-selection strong b {white-space:nowrap}
+.with-document .doc-selection>div>:is(svg,.icon-btn) {flex:none}
 .with-document .working-scope {line-height:1.55;word-break:keep-all;color:var(--sub)}
 .editor-status .editor-alert,.editor-status.warn,.editor-alert small {word-break:keep-all;overflow-wrap:anywhere}
 .editor-status .editor-alert small {display:inline-block;max-width:100%;margin-inline-start:4px}

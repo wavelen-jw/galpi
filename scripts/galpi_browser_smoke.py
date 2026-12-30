@@ -1937,12 +1937,25 @@ def check_report_copy(p, luna):
     p.get_by_role("combobox",name="대화 모델").select_option("luna")
     luna.replies=["실습 장소는 미정이며 교육 인원은 38명입니다.\n\n"
                   "[안내](https://example.test/guide?a=1&b=2) · [내부](https://staff@example.test/document)"]
+    def check_picker():
+        if not os.getenv("CHECK_MODEL_PICKER"):
+            return
+        model=p.get_by_role("combobox",name="대화 모델")
+        expect(p.locator(".auto-first")).to_be_visible()
+        model.click()
+        expect(model.locator("option").first).to_be_visible()
+        anchor=model.bounding_box()
+        choice=model.locator("option").first.bounding_box()
+        p.keyboard.press("Escape")
+        assert choice and anchor and abs(anchor["x"]-choice["x"])<16
+    check_picker()
     msg.fill("교육 계획을 간부 보고용으로 요약해 줘")
     btn(p,"전송").click()
     expect(p.locator("article .markdown").last).to_contain_text("38명",timeout=15000)
     # Check link handling separately from the document converter's supported subset.
     first=p.locator("article").first
     expect(btn(first,"재생성")).to_be_enabled(timeout=12000)
+    check_picker()
     p.context.grant_permissions(['clipboard-read','clipboard-write'])
     p.evaluate("navigator.clipboard.writeText('QA')")
     for label,marker in [("원문 복사","https://staff@example.test/document"),("보고용 복사","안내 · 내부")]:
@@ -1991,12 +2004,16 @@ def check_report_copy(p, luna):
     report.click()
     plain=wait_copy(True)
     expect(report).to_have_text("복사됨")
+    expect(report.locator("svg")).to_be_visible()
+    expect(report).to_have_accessible_description("복사됨")
     expect(p.locator(".action-toast").filter(has_text="복사됨")).to_be_visible()
     html=p.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
     assert all(x not in plain for x in ["[S1]","**","---","|"])
     assert "인원\t38명\t본문\t교육 인원으로 기재됨." in plain
     assert "[자료 1]" in plain and "[참고]" in plain and "주의사항" in plain
     assert "<table" in html and "<strong>38명</strong>" in html and "[S1]" not in html
+    expect(report).to_have_text("보고용 복사",timeout=4000)
+    expect(p.locator(".copy-toast")).to_have_count(0)
     cite=article.locator("td .inline-citation").nth(2)
     for mode in ["esc","close"]:
         cite.click()
@@ -2041,6 +2058,8 @@ def check_report_copy(p, luna):
         btn(p,"작성 스킬").click()
         btn(p,"취소").click()
         expect(p.locator(".doc-selection")).to_contain_text("본문과 검토 메모")
+        assert p.locator(".doc-selection, .doc-selection strong").evaluate_all(
+            "els=>els.every(el=>el.scrollWidth<=el.clientWidth+1)")
         expect(labels).to_have_count(5)
         print("PASS split draft, skill cancellation retains linked file",metrics)
         print("PASS iframe document visible, no horizontal clipping, named controls")
@@ -2150,6 +2169,10 @@ def run(root, browser):
             if "set-cookie" in response:
                 response["set-cookie"] = "\n".join(res.headers.get_list("set-cookie"))
             body = res.content
+            if (os.getenv("CHECK_MODEL_PICKER") and u.path=="/work/connectors" and req.method=="POST"
+                    and req.post_data_json.get("action")=="auto.get"):
+                pending=dict(groups=[dict(id="law",name="법령",enabled=True)],consent="pending",chatGroups=None)
+                return route.fulfill(status=200,headers=response,body=dump(pending))
             if os.getenv("CHECK_QUICK_START") and u.path=="/work/session" and res.status_code==200:
                 data=res.json()
                 if data.get("startup"):
@@ -2267,6 +2290,10 @@ def run(root, browser):
         print("PASS public landing, report examples and account navigation",flush=True)
         if os.getenv("CHECK_EMAIL_PASSWORD"):
             expect(btn(p, "비밀번호 발급")).to_have_attribute("aria-pressed","true")
+            expect(p.get_by_text("기관 승인 사용자 대상",exact=False)).to_be_visible()
+            btn(p,"이메일 인증").click()
+            expect(p.get_by_text("기관 승인 사용자 대상",exact=False)).to_contain_text("소속 기관 담당자")
+            btn(p,"비밀번호 발급").click()
             expect(p.get_by_text("소속 기관 담당자에게 받은",exact=False)).to_be_visible()
             for label in ["서비스 이용약관","개인정보 처리방침"]:
                 expect(p.locator("form").get_by_role("link",name=label,exact=True)).to_be_visible()
@@ -2920,7 +2947,7 @@ def run(root, browser):
             close_profile(p)
             assert not issues, issues
             return
-        if os.getenv("CHECK_REPORT_COPY") or os.getenv("CHECK_SPLIT_ATTACHMENTS"):
+        if os.getenv("CHECK_REPORT_COPY") or os.getenv("CHECK_SPLIT_ATTACHMENTS") or os.getenv("CHECK_MODEL_PICKER"):
             check_report_copy(p, luna)
             close_profile(p)
             assert not issues, issues

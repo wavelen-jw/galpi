@@ -508,6 +508,10 @@ def team_timings(p, fixture):
 
 
 def run(kit, host, code, site, browser):
+    if {"--collection-reader", "--collection-reader-retry"}.intersection(sys.argv):
+        from galpi_collection_reader_browser import verify_reader
+        verify_reader(browser, host, code, site, OUT, FIXTURE, retry="--collection-reader-retry" in sys.argv)
+        return
     def user(i, existing=None):
         c = existing.context if existing else browser.new_context(
             ignore_https_errors=True,
@@ -2871,7 +2875,11 @@ def run(kit, host, code, site, browser):
             a.screenshot(path=OUT/f"notes-{i}.png")
             print("review before history",i)
         a.locator(".team-history summary").click()
-        expect(btn(a,"v1 새 버전으로 복원")).to_be_visible()
+        btn(a,"v1 새 버전으로 복원").click()
+        restore=a.get_by_role("dialog",name="v1 복원",exact=True)
+        expect(btn(restore,"취소")).to_be_focused()
+        a.keyboard.press("Escape")
+        expect(restore).to_have_count(0)
         btn(a,"v1 확정본 지정").click()
         with a.expect_download() as before:
             btn(a,"확정본 v1 받기").click()
@@ -2908,6 +2916,7 @@ def run(kit, host, code, site, browser):
         btn(a,"v10 확정본 지정").click()
         expect(btn(a,"v10 확정 해제")).to_be_visible()
         btn(a,"v1 새 버전으로 복원").click()
+        btn(restore,"v1 복원").click()
         expect(a.locator(".team-history summary")).to_have_text("버전 기록 11개")
         print("confirm and restore passed")
         from tests.galpi.test_review import doc as memo_doc, memo, run as fragment
