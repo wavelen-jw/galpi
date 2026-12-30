@@ -312,7 +312,11 @@ process.exit(0);""")
                     log_level="warning",
                     ssl_keyfile="k.pem",
                     ssl_certfile="c.pem",
-                    lifespan="on" if WORKS or REPEAT or WEEKLY_AUTO or "--ops" in sys.argv or "--collection-mail" in sys.argv else "off",
+                    # The HTTP fallback client is created by live_proxy.attached at startup.
+                    lifespan="on" if (
+                        WORKS or REPEAT or WEEKLY_AUTO
+                        or {"--ops", "--collection-mail", "--https-only", "--stalled-ws"}.intersection(sys.argv)
+                    ) else "off",
                     ws="websockets-sansio",
                 )
             )
