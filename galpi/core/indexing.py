@@ -220,7 +220,8 @@ class HistoryIndex:
                 job = None if fill else self._take()
             try:
                 if job is None:
-                    assert backlog is not None
+                    if backlog is None:
+                        raise RuntimeError("missing_index_backlog")
                     self._enqueue(next(backlog))
                 elif job.kind == "file":
                     self._file(job)

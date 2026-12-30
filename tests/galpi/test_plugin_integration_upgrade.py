@@ -71,6 +71,7 @@ def _check_upgrade(pg, namespace, root, fresh):
         INSERT INTO galpi_plugin_work(account,plugin,work_key,version,scope,app_name,updated,payload)
             SELECT account,plugin,work_key,version,'private','시험',1,'{}' FROM galpi_plugin_installs;
         INSERT INTO galpi_connectors(id,config) VALUES('c','{}');
+        INSERT INTO galpi_connector_history VALUES('c','org',1,1,'{}','route');
         INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,example,created)
             VALUES('plugin','p',repeat('a',32),'1',1,'pending','all','','기타','{}','',1);
     """)
@@ -79,7 +80,7 @@ def _check_upgrade(pg, namespace, root, fresh):
                   ADD CONSTRAINT galpi_plugin_work_payload_check CHECK (octet_length(payload)<=65536)""")
     saved = _rows(pg, *existing, "galpi_writing_skills", "galpi_plugins", "galpi_plugin_versions",
                   "galpi_plugin_installs", "galpi_plugin_history", "galpi_plugin_work", "galpi_connectors",
-                  "galpi_market", "galpi_model_usage")
+                  "galpi_connector_history", "galpi_market", "galpi_model_usage")
     assert model_usage.upgrade(root) == 0
     result = migrate(namespace)
     assert result.returncode == 0, result.stderr
@@ -110,7 +111,7 @@ def test_plugin_upgrade_matches_fresh_install_and_preserves_members(pg_session, 
         DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins,
             galpi_skill_additions,galpi_skill_assets,galpi_skill_passages,galpi_skill_people,
             galpi_writing_skills,galpi_skill_vectors,galpi_block_windows,preview_quota,galpi_model_usage,
-            galpi_connectors,galpi_connector_results,galpi_connector_citations,
+            galpi_connector_history,galpi_connectors,galpi_connector_results,galpi_connector_citations,
             galpi_plugins,galpi_plugin_versions,galpi_plugin_installs,galpi_plugin_data,
             galpi_plugin_work,galpi_plugin_history,galpi_market,galpi_market_bundles,
             galpi_market_skills,galpi_market_skill_assets,galpi_market_inbox,galpi_market_update_reads,

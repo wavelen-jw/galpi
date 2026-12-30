@@ -42,3 +42,42 @@ def test_incomplete_and_high_findings_always_fail(query):
     report["results"][0]["issue_severity"] = "HIGH"
     with pytest.raises(ValueError, match="HIGH"):
         findings(report)
+
+
+@pytest.mark.parametrize("sibling", [False, True])
+def test_review_binds_shared_sql_fragments(query, sibling):
+    path, report = query
+    source = path.with_name("policy.py") if sibling else path
+    binding = '_ACTIVE = "owner=?"\n'
+    if sibling:
+        source.write_text(binding)
+    path.write_text(
+        ('from . import policy as rules\n' if sibling else binding)
+        + 'def lookup(db, owner):\n'
+        + '    return db.execute("SELECT title FROM files WHERE " + '
+        + ('rules.' if sibling else '') + '_ACTIVE, (owner,))\n'
+    )
+    baseline = findings(report)
+    source.write_text(source.read_text().replace("owner=?", "owner=? AND active"))
+    assert (findings(report) - baseline).total() == 1
+
+
+def test_review_binds_interpolated_helper_and_its_constant(query):
+    path, report = query
+    source = (
+        'def lookup(db, owner):\n'
+        '    field = "name"\n'
+        '    return db.execute(f"SELECT {column(field)} FROM files WHERE owner=?", (owner,))\n'
+        '_FIELD = "name"\n'
+        'def column(field):\n'
+        '    return _FIELD\n'
+        'def unrelated():\n'
+        '    return 1\n'
+    )
+    path.write_text(source)
+    baseline = findings(report)
+    for before, after in [('return _FIELD', 'return "title"'), ('_FIELD = "name"', '_FIELD = "title"')]:
+        path.write_text(source.replace(before, after))
+        assert (findings(report) - baseline).total() == 1
+    path.write_text(source.replace('return 1', 'return 2'))
+    assert findings(report) == baseline

@@ -48,7 +48,7 @@ test-accounts:
 	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/galpi/test_models.py tests/galpi/test_accounts.py
 
 test-boundaries:
-	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/test_galpi_release.py tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/backend/test_boundary_contracts.py
+	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/test_galpi_release.py tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/backend/test_boundary_contracts.py tests/test_security_limits.py tests/test_bandit_check.py tests/test_weekly_safety.py
 
 test-js:
 	node --test scripts/*_check.mjs scripts/reference_markdown.mjs

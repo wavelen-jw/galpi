@@ -107,6 +107,8 @@ def settings(host=None):
             if (
                 parsed.scheme != "https"
                 or not parsed.hostname
+                or parsed.port == 0
+                or parsed.netloc.endswith(":")
                 or parsed.username is not None
                 or parsed.query
                 or parsed.fragment
@@ -135,6 +137,16 @@ def settings(host=None):
         RecursionError,
     ):
         raise Interrupted(LOGIN) from None
+
+
+def _retry_seconds(value: str) -> int:
+    # Bound the persisted mailbox pause to one day, even for oversized
+    # provider counters. Avoid converting arbitrary-length decimal strings.
+    value = value.strip()
+    if not value.isascii() or not value.isdecimal():
+        return 60
+    digits = value.lstrip("0") or "0"
+    return 86400 if len(digits) > 5 else min(86400, max(1, int(digits)))
 
 
 def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None) -> dict | bytes:
@@ -166,7 +178,7 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
             status = response.status
             if status == 429:
                 delay = response.getheader("Retry-After") or response.getheader("RateLimit-Reset") or "60"
-                raise Limited(max(1, int(delay)) if delay.isdecimal() else 60)
+                raise Limited(_retry_seconds(delay))
             if (status == 401 and token) or (form and status in (400, 401, 403)):
                 raise Rejected(LOGIN)
             if mail is not None:

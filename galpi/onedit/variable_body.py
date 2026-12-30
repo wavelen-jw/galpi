@@ -117,7 +117,8 @@ class VariableBody:
 
     def place(self, p, grid, rule):
         if grid:
-            assert self.tables is not None
+            if self.tables is None:
+                raise ValueError("missing_template_structure")
             self.tables.insert(p, *grid)
             self.changed = True
             return
@@ -145,7 +146,8 @@ class VariableBody:
             text.text = text.text.lstrip(" ")
 
     def _outline(self, para_id, char_id, level, width):
-        assert self.root is not None
+        if self.root is None:
+            raise ValueError("missing_template_structure")
         paras = self.root.find(".//{*}paraProperties")
         if paras is None:
             return
