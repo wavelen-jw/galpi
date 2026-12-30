@@ -5,6 +5,7 @@ from collections import defaultdict
 from contextlib import asynccontextmanager
 import json
 import logging
+import os
 import re
 from typing import Any, Literal
 
@@ -708,6 +709,13 @@ async def build(bridge, job):
 
 @asynccontextmanager
 async def attached(bridge):
+    # Only elected nodes may take a lease and start a provider request.
+    role = os.environ.get("GALPI_REPORT_WORKER", "1")
+    if role not in ("0", "1"):
+        raise ValueError("GALPI_REPORT_WORKER must be 0 or 1")
+    if role == "0":
+        yield
+        return
     stop = asyncio.Event()
     await asyncio.to_thread(backfill, bridge.store)
 

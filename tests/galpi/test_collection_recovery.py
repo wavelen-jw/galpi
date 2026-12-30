@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 from galpi import collection_recovery as recovery, collection_report as report
-from tests.galpi.test_collection import browsers, manager, site
+from tests.galpi.test_collection import browsers, manager, site, ROOT
+from tests.galpi.test_collection_engine import native
 from tests.galpi.test_collection_report import (
     OUTLINE, advance_report, dump_inputs, enable, job, line, revoke, sample,
 )
@@ -280,3 +281,58 @@ def test_once_can_withdraw_before_retry(manager, project, job):
     result = refresh()
     assert result["status"] == "ready" and not result["aiUsed"] and not result["oncePending"]
     assert len(provider.inputs) == 2
+
+
+def test_sandbox_denial_stops_only_report(manager, project, job, monkeypatch):
+    status, _, refresh = job
+    project[-1](form("교육 20명"), 1)
+    ready = refresh()
+    assert ready["status"] == "ready"
+    project[-1](form("교육 25명"), 2)
+    monkeypatch.setattr(report, "render", lambda *_: {"error": "sandbox"})
+    failed = refresh()
+    assert failed["status"] == "failed" and failed["current"] == ready["current"]
+    assert failed["recovery"]["events"][-1]["code"] == "sandbox"
+    assert not failed["recovery"]["nextAt"] and status()["status"] == "failed"
+
+
+def test_report_role_handoff_with_native_download(native, manager, project, monkeypatch):
+    from io import BytesIO
+    from zipfile import ZipFile
+    from pathlib import Path
+    from galpi.backend.extraction import _xml
+
+    # The site fixture serves a dummy index in a temporary directory.
+    Path("dist/onedit.json").write_bytes((ROOT / "dist/onedit.json").read_bytes())
+    store = manager.web.work.state.store
+    bridge = SimpleNamespace(**vars(native), store=store)
+    path, _, _, deliver = project
+    deliver(form("교육 20명"), 1)
+
+    async def run():
+        monkeypatch.setenv("GALPI_REPORT_WORKER", "0")
+        async with report.attached(None):
+            assert manager.get(path).json()["report"]["status"] == "pending"
+        monkeypatch.setenv("GALPI_REPORT_WORKER", "1")
+        async with report.attached(bridge), asyncio.timeout(150):
+            while (state := manager.get(path).json()["report"])["status"] == "pending":
+                await asyncio.sleep(0.1)
+            return state
+
+    state = asyncio.run(run())
+    assert state["status"] == "ready" and state["current"]["pages"] == 1
+    response = manager.get(path + "/files/" + state["current"]["source"] + "/download")
+    assert response.status_code == 200
+    with ZipFile(BytesIO(response.content)) as package:
+        assert "20명" in "".join(_xml(package, "Contents/section0.xml").itertext())
+    assert not manager.web.models.allowed["luna"].inputs
+
+
+def test_invalid_report_role_never_claims(monkeypatch):
+    async def run():
+        async with report.attached(None):
+            pytest.fail("invalid role accepted")
+
+    monkeypatch.setenv("GALPI_REPORT_WORKER", "typo")
+    with pytest.raises(ValueError, match="GALPI_REPORT_WORKER"):
+        asyncio.run(run())
