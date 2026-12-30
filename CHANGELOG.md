@@ -2,6 +2,10 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.6.12
+
+- `b640c8658f8a` `fix: 대화·문서·취합 QA 개선과 스트리밍 사용량, 자동 기억 복구, 편집기 접근 진단 보강`
+
 ## 2.6.11
 
 - `edefadabd566` `Account for Chrome in pytest and distinguish transient PSI spikes from sustained memory stalls`
