@@ -182,6 +182,16 @@ def test_ops_db(browsers,monkeypatch):
     normalized=c.get("/work/ops/data?trace=%2073814E%20").json()["rows"]
     assert sorted(normalized)==sorted(r.json()["rows"])
     page=c.get("/work/ops?trace=73814")
+    summary=page.text.split("작업번호별 최근 오류</h2>")[1].split("</article>")[0]
+    assert summary.count("<tr><td>")==2 and "503" in summary and "409" in summary
+    paired=[[1,key,"error.editor_session",403,0,"","",{}],
+            [1,key,"onedit.renew.POST",403,1,"","",{}],
+            [2,key,"browser.editor.sdk",200,20,"","",{}]]
+    trial=dict(r.json(),rows=paired)
+    assert "세부 사유 미기록" in dashboard(trial,key,24)
+    paired[1][7]["cause"]="owner_mismatch"
+    assert "편집 세션 소유자 불일치" in dashboard(trial,key,24).split("표시 범위 내 마지막 오류")[1].split("</article>")[0]
+    assert "작업번호별 최근 오류" not in dashboard(dict(trial,rows=paired[-1:]),key[:5],24)
     assert "앞자리 일치" in page.text and f"?trace={key}&amp;hours=24#trace" in page.text
     assert c.get("/work/ops/data?trace=fffff0000000").json()["rows"]==[]
     for invalid in ("7381","7381%25",key+"0"):

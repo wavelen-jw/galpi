@@ -513,7 +513,7 @@ def dashboard(result,trace,hours,*,invalid_trace=False,view="home",status_filter
         if status==409: return "상태 충돌"
         if status>=500: return "처리 실패"
         return "요청 확인"
-    reasons={"error.response_interrupted":"응답 처리 중단","error.editor_release_changed":"온편집 버전 변경","error.editor_session":"편집 세션 종료",
+    reasons={"error.response_interrupted":"응답 처리 중단","error.editor_release_changed":"온편집 버전 변경","error.editor_session":"편집 세션 확인 실패",
              "error.editor_access_changed":"권한 변경","error.editor_changed":"문서 변경",
              "error.editor_save_verify":"저장본 확인 실패"}
     issue_rows=table(["구분","기능 또는 사유","상태","발생 건수","작업번호 수"],(
@@ -657,21 +657,41 @@ def dashboard(result,trace,hours,*,invalid_trace=False,view="home",status_filter
             heading = "작업 흐름 · 보관 기간 전체에서 최초 300건"
             hint = "시각순으로 표시합니다. 같은 요청의 상세 사유는 별도 행으로 표시됩니다."
             highlight = ""
+            # A trace can span hours of telemetry. Never combine different
+            # traces or infer expiry from a generic legacy editor_session.
+            latest_errors = {}
+            for row in result["rows"]:
+                if row[3] >= 400:
+                    rank = (row[0], bool(diag.CAUSES.get(row[7].get("cause",""))), row[2].startswith("error."))
+                    if row[1] not in latest_errors or rank > latest_errors[row[1]][0]:
+                        latest_errors[row[1]] = (rank, row)
+
+            def error_info(row):
+                stamp,_,event,status,*_ = row
+                when = datetime.fromtimestamp(stamp/1000,timezone(timedelta(hours=9))).strftime("%Y.%m.%d %H:%M:%S.%f")[:-3]
+                cause = diag.CAUSES.get(row[7].get("cause",""))
+                label = reasons.get(event, actions.get(event,category(event,status)))
+                if not cause and event == "error.editor_session":
+                    label += " · 세부 사유 미기록"
+                return when, cause or label
+
             if len(trace)<24:
                 heading = "앞자리 일치 · 보관 기간 전체에서 최근 300건"
                 hint = "여러 작업이 섞일 수 있습니다. 전체 작업번호를 선택해 한 작업만 확인하세요."
-            else:
-                last = max((r for r in result["rows"] if r[3]>=400),
-                           key=lambda r: (r[0],r[2].startswith("error.")), default=None)
-                if last:
-                    stamp,_,event,status,*_ = last
-                    when = datetime.fromtimestamp(stamp/1000,timezone(timedelta(hours=9))).strftime("%Y.%m.%d %H:%M:%S.%f")[:-3]
-                    title = reasons.get(event, actions.get(event,category(event,status)))
-                    cause = diag.CAUSES.get(last[7].get("cause",""),"")
-                    if cause:
-                        title = cause
-                    highlight = (f'<article><h2>표시 범위 내 마지막 오류 · <span class="bad">{status}</span></h2>'
-                                 f'<p>{when} (한국시간) · {safe(title)} · {safe(event)}</p></article>')
+                if latest_errors:
+                    def summaries():
+                        for _,row in sorted(latest_errors.values(),key=lambda item:item[0],reverse=True):
+                            when,label = error_info(row)
+                            ref = safe(row[1])
+                            yield (f'<tr><td><a href="?trace={ref}&amp;hours={hours}#trace">{ref}</a></td>'
+                                   f'<td>{when}</td><td class="bad">{row[3]}</td><td>{safe(label)}</td></tr>')
+                    highlight = ('<article><h2>작업번호별 최근 오류</h2><p>조회된 기록 중 작업별로 한 건씩 표시합니다.</p>'
+                                 + table(["작업번호","시각 (한국)","상태","사유"],summaries()) + '</article>')
+            elif trace in latest_errors:
+                _,last = latest_errors[trace]
+                when,title = error_info(last)
+                highlight = (f'<article><h2>표시 범위 내 마지막 오류 · <span class="bad">{last[3]}</span></h2>'
+                             f'<p>{when} (한국시간) · {safe(title)} · {safe(last[2])}</p></article>')
             body = f"""<div id="trace">{lookup}{highlight}<article><h2>{heading}</h2><p>{hint}</p>
             {table(labels,details(result['rows']))}</article></div>"""
         else:
