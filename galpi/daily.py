@@ -83,6 +83,15 @@ def status(db, owner):
     generation = result.pop("generation")
     active = next((digest(k.encode()) for k,m in getattr(owner,"destinations",{}).items()
                    if m==row["model"]), None)
+    if row["state"] == "waiting":
+        # No model was contacted. The next scheduler tick can resume this slot.
+        result["state"] = "ready" if active == destination else "changed"
+    if row["state"] != "running" and (row["state"]!="done" or active!=destination) and not db.execute(
+            """SELECT 1 FROM galpi_daily_input i JOIN turns t ON t.id=i.turn AND t.owner=i.owner
+               WHERE i.owner=? AND i.done=0 AND t.status<>'trashed' LIMIT 1""",(owner,)).fetchone():
+        if row["slot"] and row["state"] != "done":
+            result["state"] = "idle"
+        return result
     if active is None:
         result["pause"] = "unavailable"
     elif active != destination:
@@ -90,10 +99,6 @@ def status(db, owner):
         if row["state"] != "running" or row["slot"] < slot(now()):
             # Bind consent to this generation and this exact endpoint. Never expose either key.
             result["confirmation"] = digest(dump([generation, active]).encode())
-    elif row["state"] != "done" and row["slot"] and not db.execute(
-            """SELECT 1 FROM galpi_daily_input i JOIN turns t ON t.id=i.turn AND t.owner=i.owner
-               WHERE i.owner=? AND i.done=0 AND t.status<>'trashed' LIMIT 1""",(owner,)).fetchone():
-        result["state"] = "idle"
     elif row["state"] == "running" and row["slot"] < slot(now()):
         result["state"] = "incomplete"
     return result
@@ -108,7 +113,8 @@ def reconnect(db, owner, key, confirmation):
             or not db.execute("SELECT 1 FROM users WHERE id=? AND personalize=1",(owner,)).fetchone()):
         raise HTTPException(409,"memory_connection_changed")
     # Preserve pending pointers and the once-per-day fence. No model call on confirmation.
-    db.execute("""UPDATE galpi_daily SET destination=?,generation=?,state='ready'
+    db.execute("""UPDATE galpi_daily SET destination=?,generation=?,
+                  state=CASE WHEN state='waiting' THEN 'waiting' ELSE 'ready' END
                   WHERE owner=?""",(digest(key.encode()),uid(),owner))
 
 
@@ -325,23 +331,31 @@ class Daily:
     def _claim(self, boundary):
         with self.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("""SELECT a.workspace,u.epoch,d.* FROM galpi_daily d JOIN users u ON u.id=d.owner
-                JOIN galpi_accounts a ON d.owner='@account-'||a.workspace
-                WHERE u.personalize=1 AND a.first_login IS NOT NULL AND a.delivering=0
-                AND d.slot<? AND EXISTS (SELECT 1 FROM galpi_daily_input i JOIN turns t ON t.id=i.turn AND t.owner=i.owner
-                    WHERE i.owner=d.owner AND i.done=0 AND i.ready<? AND t.status<>'trashed')
-                AND NOT EXISTS(SELECT 1 FROM turns WHERE owner=d.owner AND status='running')
-                ORDER BY d.slot,d.owner LIMIT 1""",(boundary,boundary)).fetchone()
-            if not row:
-                return
-            # A single committed claim per day, including after a crash or timeout.
-            # Failed pages stay pending. No duplicate inference on the same date.
-            db.execute("""UPDATE galpi_daily SET slot=?,state='running',added=0,merged=0,skipped=0,calls=0
-                          WHERE owner=?""",(boundary,row["owner"]))
-            owner=shared.principal(row["workspace"],row["model"],self.models.for_workspace(db,row["workspace"]))
-            key=next((d for d,m in owner.destinations.items() if m==owner.model and
-                      digest(d.encode())==row["destination"]), None)
-            return Job(owner,boundary,row["epoch"],row["generation"],key)
+            # Scan only as far as the first eligible account. A disconnected
+            # account must not block other accounts waiting for the same slot.
+            after = ""
+            while True:
+                row = db.execute("""SELECT a.workspace,u.epoch,d.* FROM galpi_daily d JOIN users u ON u.id=d.owner
+                    JOIN galpi_accounts a ON d.owner='@account-'||a.workspace
+                    WHERE u.personalize=1 AND a.first_login IS NOT NULL AND a.delivering=0
+                    AND (d.slot<? OR (d.slot=? AND d.state='waiting' AND d.owner>?))
+                    AND EXISTS (SELECT 1 FROM galpi_daily_input i JOIN turns t ON t.id=i.turn AND t.owner=i.owner
+                        WHERE i.owner=d.owner AND i.done=0 AND i.ready<? AND t.status<>'trashed')
+                    AND NOT EXISTS(SELECT 1 FROM turns WHERE owner=d.owner AND status='running')
+                    ORDER BY d.slot,d.owner LIMIT 1""",(boundary,boundary,after,boundary)).fetchone()
+                if not row:
+                    return
+                owner=shared.principal(row["workspace"],row["model"],self.models.for_workspace(db,row["workspace"]))
+                key=next((d for d,m in owner.destinations.items() if m==owner.model and
+                          digest(d.encode())==row["destination"]), None)
+                if not key and row["state"]=="waiting" and row["slot"]==boundary:
+                    after = row["owner"]
+                    continue
+                # Only a pre-dispatch connection pause is retryable in this slot.
+                # A crash, timeout or revocation after dispatch retains the daily fence.
+                db.execute("""UPDATE galpi_daily SET slot=?,state='running',added=0,merged=0,skipped=0,calls=0
+                              WHERE owner=?""",(boundary,row["owner"]))
+                return Job(owner,boundary,row["epoch"],row["generation"],key)
 
     def _guard(self, db, job):
         config = db.execute("""SELECT u.epoch,u.personalize FROM users u JOIN galpi_daily d ON d.owner=u.id
@@ -433,7 +447,8 @@ class Daily:
                 # No exception messages or provider output in general logs.
                 state="failed"
             finally:
-                await asyncio.to_thread(self._finish,job,state)
+                persisted = "waiting" if not job.destination and state=="changed" else state
+                await asyncio.to_thread(self._finish,job,persisted)
                 if (ops:=getattr(self.store,"ops",None)):
                     ops.record("memory.daily."+state+reason,status=500 if state=="failed" else 200,
                                ms=(asyncio.get_running_loop().time()-started)*1000)

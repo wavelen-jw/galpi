@@ -747,17 +747,21 @@ export function FileLibrary(p: Props) {
     </div>:
     alerts&&p.teams?<div className="workspace-files">
       <h3>알림함</h3>
-      <div className="team-bar">
+      <div className="alert-controls">
+        <div role="group" aria-label="알림 필터">
         <button aria-pressed={!onlyUnread} onClick={()=>toggleUnread(false)}>전체</button>
         <button aria-pressed={onlyUnread} onClick={()=>toggleUnread(true)}>읽지 않음</button>
         <select aria-label="알림 정렬" value={alertOrder} onChange={e=>orderAlerts(e.target.value)}>
           <option value="latest">최신순</option><option value="oldest">오래된순</option><option value="name">파일명순</option>
         </select>
+        </div>
+        <div role="group" aria-label="알림 관리">
         <button onClick={()=>refreshAlerts(n=>n+1)}>새로고침</button>
         <button disabled={blocked||!events.some(e=>e.unread)} onClick={()=>void perform(async()=>{
           try{await request(p.teams!,"/notifications/read","POST",{ids:events.filter(e=>e.unread).map(e=>e.id)});}
           finally{refreshAlerts(n=>n+1);}
         })}>모두 읽음</button>
+        </div>
       </div>
       {alertsFailed&&<p role="alert">알림을 불러오지 못했습니다. 새로고침해 주세요.</p>}
       {!!p.invitations.count&&<button className="hub-line" onClick={()=>inbox()}><Icon name="people"/>받은 초대 {p.invitations.count}건 확인</button>}

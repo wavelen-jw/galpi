@@ -1680,7 +1680,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             {sharedPlace&&folderTitle===undefined&&<p role="status">이 업무공간 구성원에게 문서와 이후 저장본이 공유됩니다.</p>}
           </>}
           {stored && saveMode==="rename" && <small>{destination}에 새 버전으로 저장{confirmed?" · 확정본 v"+confirmed.version+" 유지":d.current?.confirmed?" · 기존 확정본 유지":""}</small>}
-          {separate && <small>기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
+          {separate && <small className="save-copy-hint">기존 문서와 버전은 그대로 두고 새 파일로 저장합니다.</small>}
           {saveMode!=="first" && !renamed && <small>현재 문서와 다른 이름을 입력하세요.</small>}
           {e.saving?<p role="status">{e.saving}</p>:e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">

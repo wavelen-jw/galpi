@@ -79,9 +79,9 @@ function Collections(props:CollectionProps) {
 
 function dailyStatus(d: NonNullable<Me["dailyMemory"]>) {
   if (d.pause==="unavailable") return "기억 정리에 사용하던 모델을 지금 이용할 수 없습니다. 접근 권한이 복구되면 다시 확인합니다.";
-  if (d.pause==="connection") return "모델 연결이 변경되어 기억 정리를 잠시 멈췄습니다. 기존 기억은 유지됩니다.";
+  if (d.pause==="connection") return "기존 연결이 복구되면 자동으로 정리합니다. 변경된 연결을 사용하려면 한 번만 확인해 주세요.";
   if (d.state==="idle") return "정리할 대화가 없습니다.";
-  if (d.state==="ready" && d.slot) return "연결을 확인했습니다. 다음 정리 때 대기 중인 대화를 확인합니다.";
+  if (d.state==="ready" && d.slot) return "연결 확인 완료 · 대기 중인 대화를 자동으로 정리합니다.";
   if (!d.slot) return "새 대화부터 정리합니다.";
   const date=new Date(d.slot*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",month:"long",day:"numeric"});
   const counts=[d.added && "추가 "+d.added+"건",d.merged && "통합 "+d.merged+"건"].filter(Boolean).join(" · ") || "새로 저장한 기억 없음";
@@ -2846,7 +2846,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 await req("/account/auto-memory/reconnect","PUT",{confirmation:daily.confirmation},daily.model);
                 await refresh();
               });
-            }}>{info(daily.model)?.name ?? daily.model} 연결 확인하고 정리 재개</button>}
+            }}>{info(daily.model)?.name ?? daily.model} 새 연결 사용 확인</button>}
           {threadOnly&&<p>지금 선택한 모델에는 이 계정의 기억이 전달되지 않습니다.</p>}
           {!hosted&&!me.personalize&&<p>꺼 두어도 저장된 기억은 남습니다.</p>}
           {hosted && demo?.accountLogin && <>

@@ -380,7 +380,8 @@ function Message(p: Props) {
             }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
-          {clean.trim() && <button onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다."><Icon name={p.copied==="report"?"check":"copy"} size={15}/>보고용 복사</button>}
+          {clean.trim() && <button aria-label="보고용 복사" className={p.copied==="report"?"copy-success":undefined}
+            onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다."><Icon name={p.copied==="report"?"check":"copy"} size={15}/>{p.copied==="report"?"복사됨":"보고용 복사"}</button>}
           {editorCopy!==original && editorCopy.trim() && <>
             <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 MD</button>
           </>}

@@ -1988,6 +1988,7 @@ def check_report_copy(p, luna):
     assert raw.count("[S1]")==5 and "**38명**" in raw
     report.click()
     plain=wait_copy(True)
+    expect(report).to_have_text("복사됨")
     expect(p.locator(".action-toast").filter(has_text="복사됨")).to_be_visible()
     html=p.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
     assert all(x not in plain for x in ["[S1]","**","---","|"])
@@ -2561,16 +2562,31 @@ def run(root, browser):
         composer=p.get_by_label("메시지",exact=True)
         if dest:=os.getenv("CHECK_MEMORY_RECONNECT"):
             from galpi import daily as daily_job
+            assert client.portal is not None
+            from tests.galpi.test_daily import FIRST, SECONDARY, proposal
+            btn(p.locator(".privacy-first"),"확인").click()
+            for question in (FIRST, SECONDARY):
+                if question==SECONDARY:
+                    btn(p,"새 대화 시작").click()
+                p.get_by_role("combobox",name="대화 모델").select_option("inkling")
+                inkling.replies=["다음 브리핑을 준비하겠습니다."]
+                composer.fill(question)
+                btn(p,"전송").click()
+                expect(btn(p,"재생성")).to_be_enabled(timeout=15000)
+            assert len(sends)==2
             with site.work.state.store.db() as db:
-                db.execute("""INSERT INTO galpi_daily(owner,model,destination,generation,slot,state)
-                          SELECT '@account-'||workspace,'solar',?,'fixture',?,'changed'
-                          FROM galpi_accounts WHERE first_login IS NOT NULL""",("0"*64,daily_job.slot(daily_job.now())))
+                assert db.execute("SELECT count(*) FROM galpi_daily_input WHERE done=0").fetchone()[0]==2
+                assert db.execute("SELECT model FROM galpi_daily").fetchone()[0]=="inkling"
+                db.execute("UPDATE galpi_daily SET destination=?",("0"*64,))
+            boundary=daily_job.slot(daily_job.now())+86400
+            assert client.portal.call(site.daily.run_due,boundary)==1
+            assert len(inkling.inputs)==2
             p.reload()
             p.locator("#chat-sidebar .identity").click()
             btn(p,"개인화").click()
             pause=p.locator(".memory-status")
-            expect(pause).to_contain_text("모델 연결이 변경되어")
-            action=p.get_by_role("button", name="연결 확인하고 정리 재개")
+            expect(pause).to_contain_text("기존 연결이 복구되면")
+            action=p.get_by_role("button", name="새 연결 사용 확인")
             p.screenshot(path=Path(dest)/"paused.png")
             p.once("dialog",lambda d:d.dismiss())
             action.click()
@@ -2578,12 +2594,23 @@ def run(root, browser):
             assert not any(path.endswith("/auto-memory/reconnect") for _,path in visits)
             p.once("dialog",lambda d:d.accept())
             action.click()
-            expect(pause).to_contain_text("정리할 대화가 없습니다")
+            expect(pause).to_contain_text("연결 확인 완료")
             expect(action).to_have_count(0)
             p.screenshot(path=Path(dest)/"confirmed.png")
             assert sum(path.endswith("/auto-memory/reconnect") for _,path in visits)==1
-            assert not issues and not sends
-            print("PASS changed connection, cancellation, one explicit confirmation, no send")
+            assert len(inkling.inputs)==2
+            inkling.replies=[dump(dict(items=[proposal()]))]
+            assert client.portal.call(site.daily.run_due,boundary)==1
+            assert client.portal.call(site.daily.run_due,boundary)==0
+            assert len(inkling.inputs)==3
+            p.reload()
+            p.locator("#chat-sidebar .identity").click()
+            btn(p,"개인화").click()
+            expect(pause).to_contain_text("정리 완료")
+            expect(action).to_have_count(0)
+            p.screenshot(path=Path(dest)/"completed.png")
+            assert not issues and len(sends)==2
+            print("PASS Inkling reconnect, cancellation, single consent, one job and completion after reload")
             return
         if os.getenv("CHECK_EMPTY_SEARCH"):
             p.get_by_text("한글 문서 편집",exact=True).click()

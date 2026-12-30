@@ -525,9 +525,9 @@ def test_changed_connection_requires_exact_confirmation_then_recovers(browsers,s
     assert c.put(SOLAR+path,json={"confirmation":"1"*64}).status_code==409
     assert c.put(SOLAR+path,json=payload).is_success
     assert c.put(SOLAR+path,json=payload).status_code==409
-    assert not run(c) and not site.models[1].inputs
+    assert not site.models[1].inputs
     site.models[1].replies=[dump(dict(items=[proposal()]))]
-    assert run(c,2)==1
+    assert run(c)==1 and run(c)==0
     assert last(c)["state"]=="done" and last(c)["lastSuccess"] and not last(c).get("pause")
     assert len(saved(c))==1
 
@@ -539,3 +539,52 @@ def test_changed_guard_no_remaining_turns_is_not_a_permanent_warning(browsers,si
     with c.web.db() as db:
         db.execute("UPDATE galpi_daily SET state='changed',slot=?", (daily.slot(now()),))
     assert last(c)["state"]=="idle"
+
+
+def test_connection_restored_resumes_same_slot_once(browsers,site):
+    c=browsers()
+    register(c)
+    enable(c)
+    pair(c)
+    model=site.models[1]
+    original=model.key
+    model.key="changed/destination"
+    assert run(c)==1 and run(c)==0
+    assert last(c)["pause"]=="connection" and not model.inputs
+    model.key=original
+    model.replies=[dump(dict(items=[proposal()]))]
+    assert last(c)["state"]=="ready" and not last(c).get("confirmation")
+    assert run(c)==1 and run(c)==0
+    assert last(c)["state"]=="done" and last(c)["lastSuccess"]
+    assert not last(c).get("pause") and len(model.inputs)==1
+    model.key="changed/destination"
+    assert last(c)["state"]=="done" and not last(c).get("pause")
+
+
+def test_idle_connection_change_does_not_request_consent_until_needed(browsers,site):
+    c=browsers()
+    register(c)
+    enable(c)
+    site.models[1].key="changed/destination"
+    assert not last(c).get("pause") and not last(c).get("confirmation")
+    assert not run(c)
+
+
+def test_waiting_account_does_not_block_other_reconnections(browsers,site):
+    first,second=browsers(),browsers()
+    register(first)
+    register(second,SECOND)
+    for c in (first,second):
+        enable(c)
+        pair(c)
+    with first.web.db() as db:
+        db.execute("UPDATE galpi_daily SET destination=?",("0"*64,))
+    assert run(first)==2 and run(first)==0
+    path=SOLAR+"/account/auto-memory/reconnect"
+    token={"confirmation":last(second)["confirmation"]}
+    assert first.put(path,json=token).status_code==409
+    assert second.put(path,json=token).is_success
+    site.models[1].replies=[dump(dict(items=[proposal()]))]
+    assert run(first)==1 and run(first)==0
+    assert last(first)["pause"]=="connection" and not saved(first)
+    assert last(second)["state"]=="done" and len(saved(second))==1

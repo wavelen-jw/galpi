@@ -133,5 +133,5 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
     </form><dialog id="restore-confirm" aria-labelledby="restore-title">
     <form method="dialog"><h2 id="restore-title">이 지침을 기본값으로 되돌릴까요?</h2>
     <p>변경 사항을 저장하면 적용됩니다.</p>
-    <button value="cancel" autofocus>취소</button> <button value="restore">기본값으로 되돌리기</button></form>
+    <div class="confirm-actions"><button value="cancel" autofocus>취소</button><button value="restore">기본값으로 되돌리기</button></div></form>
     </dialog></main><script type="module">{SCRIPT}</script></body></html>'''

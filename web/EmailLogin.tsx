@@ -239,7 +239,7 @@ export function AccountManager({admin,close,workspace,operations}:{operations?:b
           <small>관리자 발급분만 표시합니다. 설치 시 지정한 공통 코드는 별도 관리합니다. 공개 게시하지 마세요.</small>
           {list.mode!=="code"?<p>가입 방식을 먼저 저장하세요.</p>:<form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void change({action:"issue-code",days:Number(f.get("days")),uses:Number(f.get("uses"))});}}>
           <label>유효 일수<input type="number" required min="1" max="90" defaultValue="1" name="days"/></label>
-          <label>사용 횟수<input type="number" required min="1" max="500" defaultValue="1" name="uses"/></label><button>가입코드 생성</button></form>}
+          <label>사용 횟수<input type="number" required min="1" max="500" defaultValue="1" name="uses"/></label><button className="primary" type="submit">가입코드 생성</button></form>}
           {!list.codes?.length&&<p>유효한 관리자 발급 코드가 없습니다.</p>}
           {list.codes?.map(c=><p key={c.id}>…{c.label} · {date(c.expires)} 만료 · {c.remaining}회 남음 <button onClick={()=>{if(confirm("이 가입코드를 폐기할까요?"))void change({action:"discard-code",id:c.id});}}>폐기</button></p>)}
         </section>}

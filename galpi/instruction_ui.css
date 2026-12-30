@@ -141,3 +141,13 @@ body:has(dialog[open]) {overflow:hidden}
 .signup-skills label {display:block;background:var(--paper);padding:16px;border-bottom:1px solid var(--border)}
 .signup-skills input {accent-color:var(--accent);margin-right:12px}
 .signup-skills button {margin-top:24px;background:var(--accent);color:white;padding:12px 24px;border-radius:10px}
+
+/* Keep confirmation separate from the full-size instruction editor. */
+#restore-confirm {margin:auto;width:min(440px,calc(100vw - 32px));height:fit-content;max-height:90dvh;padding:clamp(18px,5vw,26px);box-shadow:0 16px 64px #14172e30}
+#restore-confirm h2 {margin:0;font-size:18px}
+#restore-confirm p {margin:8px 0 24px;color:var(--sub)}
+.confirm-actions {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.confirm-actions button {padding:10px 15px;border-radius:10px;border:1px solid var(--border);background:var(--paper);color:var(--ink)}
+.confirm-actions button:hover {background:var(--wash)}
+.confirm-actions [value=restore] {background:#b42a42;color:white;border-color:transparent}
+.confirm-actions [value=restore]:hover {background:#932037}
