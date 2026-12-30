@@ -4,6 +4,7 @@
 
 ## 2.6.14
 
+- `3d4ad2d3317c` `test: 온편집 저장 전·마지막 저장본·재열기 판본 표시 검증 갱신`
 - `7fdea879f8c9` `Clarify region and timing types and split HTTP dispatch from live routing`
 - `ac31945f0390` `Remove obsolete history argument from version comparison labels`
 - `60d4aec940cf` `feat: 관리자 운영 요약·작업 조회와 오류 진단 개선, 온편집 2.2.2 및 편집 복구·판본 비교 통합`
