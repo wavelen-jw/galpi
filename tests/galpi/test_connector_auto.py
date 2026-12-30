@@ -225,3 +225,58 @@ def test_kosis_search_resolves_only_the_offered_table(member):
         c.primary.replies = [call("kosis_values", **ARGS), "조회 제외"]
         say(c, _thread(c), "luna", question)
     assert len(c.calls)==2
+
+
+def test_auto_slow_public_search_stops_offering_remote_tools(member, monkeypatch):
+    import time
+    from galpi import connector_auto
+    c = member
+    user(c, "auto.set", consent="granted")
+    monkeypatch.setattr(connector_auto, "LOOKUP_SECONDS", .15)
+
+    def slow(req):
+        c.calls.append(req)
+        time.sleep(.4)
+        return httpx.Response(200, text=FORM+card("/data/12345/fileData.do"))
+
+    c.web.connectors.transport = lambda endpoint: httpx.MockTransport(slow)
+    c.primary.replies = [SEARCH, "자료원 미확인"]
+    say(c, _thread(c), "luna", QUESTION, writing_mode="off")
+    assert "public_lookup_timeout" in str(c.primary.inputs[-1])
+    assert not connector_auto.TOOLS.intersection(c.menus[-1])
+    assert len(c.calls) == 1
+
+
+def test_auto_repeated_public_query_does_not_repeat_network(member):
+    c = member
+    user(c, "auto.set", consent="granted")
+    c.primary.replies = [SEARCH, dict(SEARCH, call_id="duplicate"), "자료 [S1]"]
+    turn = say(c, _thread(c), "luna", QUESTION, writing_mode="off")
+    assert len(c.calls) == 1
+    assert "public_lookup_repeated" in str(c.primary.inputs[-1])
+    assert "합성 위치 정보" in reference(c, turn, 1)["excerpt"]
+
+
+def test_public_law_progress_and_verified_article(member, monkeypatch):
+    from tests.galpi.test_connector_openlaw import HIT, ENTRY, ops
+    c = member
+    user(c, "auto.set", consent="granted")
+
+    def tool(endpoint, name, args, headers, transport, **kwargs):
+        if name == "search_law_name":
+            return dict(query="가상법", 결과=[HIT])
+        assert name == "get_article" and args["no"] == 3
+        return ENTRY
+
+    monkeypatch.setattr(ops, "tool_output", tool)
+    c.primary.replies = [call("search_public", source="law", query="가상법"),
+                         call("read_public", result="S1", article="제3조의2"), "시험 [S2]"]
+    chat = _thread(c)
+    response = c.post(chat+"/send", json=dict(text="가상법 제3조의2를 알려줘", approve=True, parent=None,
+                                              model="luna", auto_tools=True, use_attached=True))
+    events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]
+    assert [e["value"] for e in events if e["type"]=="phase"].count("public_results") == 2
+    assert events[-1]["value"]["status"] == "completed"
+    refs = c.get(chat).json()["turns"][-1]["refs"]
+    assert refs[0]["legalKind"] == "index"
+    assert refs[1]["legalKind"] == "article" and refs[1]["article"] == "제3조의2"

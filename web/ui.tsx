@@ -10,6 +10,12 @@ export function useAction<Args extends unknown[], Result>(fn: (...args: Args) =>
 
 // Shared line icons stay local, including on networks without a font or icon CDN.
 const paths = {
+  upload:"M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5",
+  cabinet:"M3 5h18v14H3zM3 12h18M10 8h4m-4 7h4",
+  bell:"M5 10a7 7 0 0 1 14 0c0 5 2 5 2 7H3c0-2 2-2 2-7Zm5 10a2.5 2.5 0 0 0 4 0",
+  tiles:"M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
+  rows:"M4 6h16M4 12h16M4 18h16",
+
   plug:"M8 3v5m8-5v5M5 8h14v3a7 7 0 0 1-14 0V8Zm7 10v3",
   globe:"M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM3 12h18M12 3q-8 9 0 18 8-9 0-18Z",
   memoEdit:"M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M9 15l1-4 9-9 3 3-9 9-4 1Z",
@@ -73,9 +79,9 @@ export function WelcomeBook() {
   return <div className="welcome-book" aria-hidden="true">
     <svg viewBox="0 0 150 82" fill="none">
       <path d="M31 16q0 10 10 11-10 0-10 10 0-10-10-10 10-1 10-11Z" fill="#ffae69"/>
-      <path d="M123 35q1 12 13 13-12 1-13 13-1-12-13-13 12-1 13-13Z" fill="#aa9ef5"/>
-      <path d="M108 15V5m-5 5h10M37 53v8m-4-4h8" stroke="#9988ee" strokeWidth="2.4" strokeLinecap="round"/>
-      <circle cx="18" cy="47" r="2.4" fill="#b6a9f7"/>
+      <path d="M123 35q1 12 13 13-12 1-13 13-1-12-13-13 12-1 13-13Z" fill="#7db7fc"/>
+      <path d="M108 15V5m-5 5h10M37 53v8m-4-4h8" stroke="#5a98f5" strokeWidth="2.4" strokeLinecap="round"/>
+      <circle cx="18" cy="47" r="2.4" fill="#96cafa"/>
       <circle cx="131" cy="21" r="2.4" fill="#ffae69"/>
     </svg>
     <Brand size={66}/>

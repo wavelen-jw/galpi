@@ -861,7 +861,7 @@ export function useDocuments(o: Options) {
     solo: available && visible && solo && !!(e||shared),
     setSolo,
     focusShared:(memo?:boolean,batch?:boolean)=>{if(memo)o.suggestMemo(batch);useChat();},
-    frame: e ?? standby, standby,
+    frame: e ?? standby, standby, changeFileAccess:pane.changeFileAccess,
     visible: available && visible,
     show,
     chooser, dropped:dialog instanceof File?dialog:undefined, trialOrigin, rememberTrial, openPicked, importLocal:o.common?o.importLocal:undefined, read:o.read, remember:o.remember, spaces:o.spaces, pickSkill, canPick, canSwitchToSkill, chooseMode, off, accepted,

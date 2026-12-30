@@ -74,7 +74,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .press-panel.panel { width:min(760px,96vw); }
 .press-panel fieldset { margin:0; padding:0; border:none; min-inline-size:0; }
 .press-panel label.table-style { display:flex; align-items:center; gap:8px; padding:5px 0; }
-.press-panel label.table-style input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
+.press-panel label.table-style input { width:16px; height:16px; margin:0; accent-color:var(--brand); }
 .press-panel label { font-size:13px; display:grid; gap:5px; color:var(--sub); min-width:0; margin:8px 0; }
 .press-panel input,.press-panel select,.press-panel textarea {
   font-size:15px; color:var(--body); padding:9px 10px; border:1px solid var(--line); border-radius:9px;
@@ -147,7 +147,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .selection-mode { display:flex; align-items:center; gap:2px; margin:0 4px 0 -4px; }
 .selection-mode button { min-height:32px; padding:5px 10px; gap:5px; border-radius:9px; color:var(--sub); }
 .selection-mode button:hover:not(:disabled) { color:var(--strong); }
-.selection-mode [aria-pressed=true] { background:var(--canvas); color:var(--strong); font-weight:650; box-shadow:0 1px 4px #1d173215; }
+.selection-mode [aria-pressed=true] { background:var(--canvas); color:var(--strong); font-weight:650; box-shadow:var(--tab-shadow); }
 .doc-selection .icon-btn { width:27px; height:27px; }
 .doc-selection p { color:var(--body); line-height:1.55; white-space:pre-wrap; max-height:min(105px,15dvh); overflow:auto; margin:6px 0 1px; }
 .doc-selection .grant { color:var(--strong); text-decoration:underline; display:block; text-align:left; }
@@ -330,7 +330,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .skill-mode-line p {font-size:13px;line-height:1.6;margin:3px 0 0}
 .skill-mode-line .writing-modes {background:var(--well);border-radius:11px;padding:3px;gap:1px;white-space:nowrap}
 .skill-mode-line .writing-modes button {border:0;font-size:13px;padding:7px 14px;border-radius:8px;color:var(--sub)}
-.skill-mode-line .writing-modes [aria-pressed=true] {box-shadow:0 1px 4px #1913411c;background:var(--canvas);color:var(--strong);font-weight:650}
+.skill-mode-line .writing-modes [aria-pressed=true] {box-shadow:var(--tab-shadow);background:var(--canvas);color:var(--strong);font-weight:650}
 .writing-panel .panel-body>h4 {display:flex;align-items:center;gap:7px;color:var(--sub);margin:17px 0 4px;font-size:13px}
 .writing-panel .panel-body>h4 span {font-size:11px;line-height:1.65;padding:0 6px;border-radius:5px;color:var(--strong);background:var(--tint)}
 .writing-panel .stage-note {margin:16px 0;font-weight:500;color:var(--body)}
@@ -381,7 +381,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .panel .memo-choice:hover:not(:disabled) {background:var(--tint)}
 .doc-selection > small {display:block;max-height:min(84px,12dvh);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .memo-controls {display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:8px 0}
-.memo-choice[aria-pressed=true] {outline:2px solid var(--accent);background:var(--hover)}
+.memo-choice[aria-pressed=true] {outline:2px solid var(--brand);background:var(--hover)}
 .memo-choice[aria-pressed=true] small::before {content:"✓ "}
 .memo-result {padding:14px 0; border-top:1px solid var(--line); overflow-wrap:anywhere}
 

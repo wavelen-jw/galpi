@@ -1,3 +1,4 @@
+import {AlertCenter, useAlerts} from "./AlertCenter";
 import {workspaceRequest} from "./workspaceRequest";
 import type {PlanEntry} from "./WeeklyTasks";
 import type {NoteTask} from "./WorkspaceNote";
@@ -239,7 +240,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [adding, addMenu] = useState<HTMLElement|null>(null);
   const [navigation, setNavigation] = useState<Navigation>({version:0,projects:[],manual:[]});
   const [listState, setListState] = useState<"loading"|"ready"|"failed">(hosted?"loading":"ready");
-  const filters=React.useMemo(()=>({current:{query:"",latest:false,space:undefined as string|null|undefined}}),[storage,token,demo?.workspace]);
+  const filters=React.useMemo<{current:import("./FileLibrary").LibraryFilters}>(()=>({current:{query:"",latest:false,space:undefined as string|null|undefined}}),[storage,token,demo?.workspace]);
   const [libraryState, setLibraryState] = useState<"loading"|"ready"|"failed">(hosted?"loading":"ready");
   const [newProject, setNewProject] = useState<string>();
   const sidebarVersion=useRef(0);
@@ -361,6 +362,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   function resetMemory(){setEditingMemory(null);MB("");showMemoryImport(false);reportImport("");}
   const stick = useRef(true);
   const sidebarButton = useRef<HTMLButtonElement>(null);
+  const spaceDrop=useRef<import("./FileLibrary").SpaceDrop>(null);
+  const [libraryHeader,setLibraryHeader]=useState<HTMLDivElement|null>(null);
+  const [hubMode,setHubMode]=useState<"recent"|"spaces"|"space">("recent");
   const [hubKey,reopenHub]=useState(0);
   const [hubSpace,setHubSpace]=useState("");
   const [picking,setPicking]=useState(false);
@@ -573,6 +577,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   function openSettings(page: "library" | "memories",invites=false,pick=false) {
     if(settings!=="library"||page!=="library"||invites||pick)fromPlan(undefined);
     setPicking(pick);
+    if(page==="library"&&invites){setHubMode("recent");setHubSpace("");reopenHub(n=>n+1);}
     if(page==="library"&&!pick&&!mobile)setCollapsed(false);
     setTeamView(invites);
     setSharedVersion(undefined);
@@ -891,7 +896,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     if(!common)return permit(id,enabled);
     return navigate(async()=>{
       const read=writingRead.current;
-      await req("/files/"+id+"/permission","PUT",{enabled});
+      await work.changeFileAccess(()=>req("/files/"+id+"/permission","PUT",{enabled}));
       notifyLibraryChanged();
       const rows=await lookup([id]);
       if(read===writingRead.current)setDocs(old=>mergeDocs(old.filter(d=>d.id!==id),rows));
@@ -910,6 +915,20 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const attachedForms=selectedFiles.filter(f=>!f.archived&&/\.hwpx$/i.test(f.name));
   const comparing=selectedFiles.length>1 && selectedFiles.length===selected.length &&
     !!selectedFiles[0].newest && selectedFiles.every(f=>f.newest===selectedFiles[0].newest);
+  const [openingFile,setOpeningFile]=useState<Doc>();
+  const [personalCopy,askPersonalCopy]=useState<Doc>();
+  useEffect(()=>{if(settings!=="library")askPersonalCopy(undefined);},[settings]);
+  const libraryActive=useRef(false);
+  libraryActive.current=settings==="library";
+  async function openLibraryFile(doc:Doc){
+    if(openingFile||blocked||web)return;
+    askPersonalCopy(undefined);
+    libraryIssue("");
+    setOpeningFile(doc);
+    try {
+      await work.openWorkspace({id:doc.id,name:doc.name,openDirect:true},undefined,doc.workspace??undefined);
+    } finally {setOpeningFile(undefined);}
+  }
   const work:ReturnType<typeof useDocuments>=useDocuments({
     restoreScope:setWorkspace,
     createFolder:(title,parent)=>manageWorkspace("/workspaces","POST",{title,parent}) as Promise<Space>,
@@ -946,7 +965,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     },
     suggestShorter:()=>I(prev=>[prev.trimEnd(),"직전 보고서를 한 쪽 분량으로 줄여 줘. 표와 수치, 미확정 조건, 핵심 결론을 유지하고 중복된 설명부터 정리해 줘."].filter(Boolean).join("\n")),
     suggestMemo:batch=>I(prev=>prev.trim()?prev:batch?"선택한 메모를 함께 검토하고 항목별 수정안을 제시해 줘.":"검토 메모를 반영해 선택한 글만 수정해 줘."),
-    auth:editorAuth, docs, issue:editorIssue, refresh,
+    auth:editorAuth, docs, issue:message=>{
+      if(libraryActive.current)libraryIssue(message);
+      else editorIssue(message);
+    }, refresh,
     read:req, remember,
     importLocal:async (file,space)=>{
       const send=transfer(apiRoot+"/files?workspace="+encodeURIComponent(space),{...uploadHeaders,"X-Open-Personal":"1"},me?.upload_bytes);
@@ -1147,6 +1169,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     }catch{E("문서 상태와 접근 권한을 확인해 주세요.");refreshPins(n=>n+1);}
   }
   const invitations=useInvitationCount(teams);
+  const alerts=useAlerts(teams,invitations.count);
   const libraryBody=useRef<HTMLDivElement>(null);
   const inTeam=!!teams && !!teamView;
   function switchLibrary(view:boolean|Doc,link?:typeof sharedVersion) {
@@ -1804,7 +1827,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       // Refresh the search independently of the chat's attachment cache.
       // Waiting for unrelated memories and account reads must not block opening a document.
       try{
-        const result=await req(path,method,body);
+        const result=await work.changeFileAccess(()=>req(path,method,body));
         notifyLibraryChanged();
         refreshPages(n=>n+1);
         const epoch=++libraryEpoch.current;
@@ -1840,7 +1863,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     }
     NV(true);
     try {
-      const value=await req(path,method,body);
+      const changesAccess=path==="/workspace-bin"||(path==="/workspaces/discovery"&&!(body as {enabled:boolean}).enabled);
+      const value=await (changesAccess?work.changeFileAccess(()=>req(path,method,body)):req(path,method,body));
       if(method!=="GET")notifyLibraryChanged();
       if((path==="/workspaces" && method==="DELETE")||path==="/workspace-bin") {
         const removed=(body as {workspace:string}).workspace;
@@ -2162,7 +2186,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
   function permit(id: string, enabled: boolean) {
     return navigate(async () => {
-      await req("/files/" + id + "/permission", "PUT", {enabled});
+      await work.changeFileAccess(()=>req("/files/" + id + "/permission", "PUT", {enabled}));
       await refresh();
     });
   }
@@ -2251,8 +2275,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       aria-label="대화 목록" title="대화 목록" aria-controls="chat-sidebar" aria-expanded={sidebar}
       onClick={() => { if (mobile) setMobileOpen(true); else setCollapsed(false); }}><Icon name="panel" size={21}/></button>;
   const docked=settings==="library"&&!picking&&!mobile;
-  function openHub(space?:string){
-    if(filters.current.space!==space)filters.current={query:"",latest:false,space};
+  function openHub(space?:string,all=false){
+    setHubMode(all?"spaces":space?"space":"recent");
+    setHubSpace(space??"");
+    filters.current={...filters.current,query:"",latest:false,space,view:undefined};
     reopenHub(n=>n+1);openSettings("library");
   }
   return <div className={docked?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
@@ -2260,7 +2286,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     {sidebar && <Sidebar draftLabels={pendingLabels}
       market={canConsult?()=>{if(mobile)setMobileOpen(false);tools.openMarket();}:undefined}
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
-      olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
+
       collections={openCollections}
       weekly={directory?()=>{setMobileOpen(false);showSettings(null);showCollections("weekly");}:undefined}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
@@ -2275,10 +2301,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         returnToEntry();
       })}
       show={async item => { if (await work.departure()) showExample(item); }}
-      openSpace={openHub}
-      load={openChat} start={startChat} settings={(page,invites)=>page==="library"&&!invites?openHub():openSettings(page,invites)} invitations={invitations.count} close={closeSidebar} trash={directChat?openTrash:undefined}
+      spaceDrop={spaceDrop} openSpace={openHub} allSpaces={()=>openHub(undefined,true)} libraryActive={docked&&!hubSpace&&hubMode!=="spaces"}
+      load={openChat} start={startChat} settings={(page,invites)=>page==="library"&&!invites?openHub():openSettings(page,invites)} close={closeSidebar} trash={directChat?openTrash:undefined}
       mobile={mobile}
     />}
+    {alerts.open&&teams&&<AlertCenter alerts={alerts} invitations={invitations.count} client={teams} openTeam={link=>{
+      alerts.show(false);openSettings("library",true);setSharedVersion(link);
+    }}/>}
     <div className="work-panes" inert={docked}>
     <main id="chat-workspace" className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
       aria-hidden={mobile && sidebar ? true : undefined}>
@@ -2296,6 +2325,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           {example.turns.map((t,i) => <option key={t.id} value={t.id}>{i + 1}. {t.question.split("\n")[0].slice(0,72)}</option>)}
         </select>}
         <div className="top-actions">
+          {!docked&&alerts.button}
           {!!linkedFiles?.length&&<LinkedFiles key={focusChat} files={linkedFiles} blocked={navigationBlocked}
             open={d=>void visitDocument({...d,chat:focusChat})}/>}
           {!example&&tasks.length>0&&<TaskUpdates tasks={tasks} current={activeChat} load={openChat} blocked={navigationBlocked}/>}
@@ -2707,7 +2737,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       <div className="panel-body">
         <label className="search-field"><Icon name="search"/>
           <input data-initial-focus id="chat-search" type="search" value={query} onChange={e=>Q(e.target.value.trimStart())}
-            aria-label="대화 검색" placeholder="대화 제목·본문 검색 · 파일은 업무공간에서 검색" autoComplete="off"
+            aria-label="대화 검색" placeholder="대화 제목·본문 검색 · 파일은 문서함에서 검색" autoComplete="off"
             onKeyDown={e=>{
               if(e.nativeEvent.isComposing || e.nativeEvent.keyCode===229)return;
               if(e.key!=="Escape" && e.key!=="Enter")return;
@@ -2763,13 +2793,23 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
     {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFileUpdate().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
-    {settings && me && !demo.enabled && <Modal docked={docked} key={settings} title={settings==="library"?"업무공간":"개인화"}
+    {personalCopy&&settings==="library"&&<Modal title="공유 문서를 개인 편집으로 열기" variant="organize" close={()=>askPersonalCopy(undefined)}>
+      <div className="panel-body">
+        <p>{personalCopy.name} · 저장본 v{personalCopy.version}</p>
+        <p>저장하지 않은 공동 작업 내용은 포함되지 않습니다. 공동편집 중에는 사본으로만 저장할 수 있습니다.</p>
+        <button className="secondary" data-initial-focus onClick={()=>askPersonalCopy(undefined)}>취소</button>{" "}
+        <button className="primary" disabled={blocked||web} onClick={()=>void openLibraryFile(personalCopy)}>개인 편집으로 열기</button>
+      </div>
+    </Modal>}
+    {settings && me && !demo.enabled && <Modal docked={docked} key={settings} title={settings==="library"?picking?"파일 첨부":hubSpace||hubMode==="spaces"?"내 업무공간":"문서함":"개인화"}
+      navigation={settings==="library"&&!picking?<div className="desk-top"><div ref={setLibraryHeader} className="desk-slot"/>{alerts.button}</div>:undefined}
       close={()=>{
         if(settings==="library"&&picking)requestAnimationFrame(()=>attachButton.current?.focus());
         resetMemory();if(importsOnly)viewMemories(false);setSharedVersion(undefined);setTeamView(false);showSettings(null);
       }} variant={"settings "+settings+(settings==="library"&&!picking?" hub-full":"")}>
       <div className="panel-body" ref={libraryBody} key={settings}>
         {notice}
+        {settings==="library"&&openingFile&&<div role="status">온편집에서 여는 중… {openingFile.name} · v{openingFile.version}</div>}
         {me.previousPrivate && <div className="data-row">
           <b>이전 모델별 자료</b>
           <p>통합 전 대화·자료·기억은 기존 모델에서만 사용합니다. 공동 사용을 허용해도 차단한 파일과 철회한 기억은 제외됩니다.</p>
@@ -2790,12 +2830,14 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           createDocument={common&&work.enabled?space=>{showSettings(null);void work.openWorkspace("blank",undefined,space);}:undefined}
           ask={(space,note)=>{if(!input.trim()&&!selected.length||confirm("입력 중인 내용을 두고 업무공간에서 새 대화를 시작할까요?"))void startChat(undefined,{space,note});}}
           origin={returnToSource} goChat={id=>{showSettings(null);void openChat({id,title:"",head:null,turns:[]});}}
+          olderDocuments={last=>directory?teamRequest(directory,"/recent-documents?before="+last.touched+"&key="+encodeURIComponent(last.key)):Promise.resolve([])}
+          spaceDrop={docked?spaceDrop:undefined} header={libraryHeader} mode={hubMode} navigate={openHub} pinRecent={(d,pin)=>void visitDocument(d,pin)}
           historyFiles={documents} visitFile={d=>void visitDocument(d)} picking={picking} teams={teams} team={inTeam&&teamView} switchLibrary={switchLibrary} invitations={invitations} link={sharedVersion} onSpace={setHubSpace} docked={docked} filters={filters} key={demo?.workspace+":"+storage+":"+hubKey} docs={docs} selected={selected}
-          blocked={blocked} web={web} directChat={directChat} editorOpen={!!work.editor}
+          blocked={blocked||!!openingFile} web={web} directChat={directChat} editorOpen={!!work.editor}
           conversationScope={sourceSpace} discover={automaticSearch} model={model}
           spaces={me.workspaces} read={req} manage={manageWorkspace} paged={common} revision={libraryRevision} remember={remember}
           modelName={id=>info(id)?.name} permit={permit}
-          upload={uploadWorkspaceFiles} open={work.enabled ? doc=>void work.openWorkspace({id:doc.id,name:doc.name,openDirect:true},undefined,doc.workspace??undefined) : undefined}
+          upload={uploadWorkspaceFiles} open={work.enabled ? doc=>doc.sharedTeam?askPersonalCopy(doc):void openLibraryFile(doc) : undefined}
           resumeDraft={common&&work.enabled?(item)=>void work.openWorkspace({id:item.source??item.slot,name:item.name,resume:item},item.chat):undefined}
           download={doc=>act(()=>fileDownload(doc))}
           attach={(...ids)=>{
@@ -2805,7 +2847,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             select(old=>[...new Set([...old,...ids])]);
           }}
           remove={async id=>{
-            if(common)await req("/workspace-bin","POST",{source:id});
+            if(common)await work.changeFileAccess(()=>req("/workspace-bin","POST",{source:id}));
             else await req("/files/"+id,"DELETE");
             select(old=>old.filter(item=>item!==id));
             notifyLibraryChanged();

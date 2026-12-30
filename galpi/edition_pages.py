@@ -19,6 +19,7 @@ class Page(BaseModel):
     before: list[int] | None = Field(default=None, min_length=2, max_length=2)
     counts: bool = False
     hancom: bool = False
+    confirmed: bool = False
     oldest: bool = False
     shared: bool = False
     archived: bool = False
@@ -174,6 +175,8 @@ def page(db, owner, req, *, limit=40) -> FilePage:
     if req.allowed is not None:
         params["allowed"] = int(req.allowed)
         query += " AND EXISTS(SELECT 1 FROM sources f WHERE f.id=k.source AND f.owner=k.owner AND f.approved=:allowed)"
+    if req.confirmed:
+        query += " AND EXISTS(SELECT 1 FROM galpi_edition_marks m WHERE m.source=k.source AND m.is_final=1)"
     if req.archived:
         query += " AND EXISTS(SELECT 1 FROM settings a WHERE a.name=('galpi.archived.' || k.source) AND a.value=k.owner)"
     if req.shared:
@@ -192,6 +195,8 @@ def page(db, owner, req, *, limit=40) -> FilePage:
         WHERE alt.series=(SELECT e.series FROM galpi_editions e WHERE e.source=k.source)
         AND later.owner=k.owner AND later.space=k.space
         AND (later.created,later.seq)>(k.created,k.seq)"""
+    if req.confirmed and not (req.latest and matches is not None):
+        query += " AND EXISTS(SELECT 1 FROM galpi_edition_marks m WHERE m.source=later.source AND m.is_final=1)"
     if req.archived:
         query += " AND EXISTS(SELECT 1 FROM settings ar WHERE ar.name=('galpi.archived.' || later.source) AND ar.value=later.owner)"
     if matches is not None and not req.latest:

@@ -26,7 +26,7 @@ b.team-section {display:block;}
 .library-switch {display:flex;flex:0 1 auto;margin:0;align-items:center;gap:4px;padding:4px;background:var(--well);border-radius:13px;max-width:100%}
 .library-switch button {padding:9px 15px;gap:7px;border-radius:10px;font-size:16px;font-weight:600;color:var(--muted)}
 .library-switch button:hover {color:var(--ink)}
-.library-switch button[aria-pressed=true] {background:var(--canvas);color:var(--brand);box-shadow:0 1px 4px #16112a20}
+.library-switch button[aria-pressed=true] {background:var(--canvas);color:var(--brand);box-shadow:var(--tab-shadow)}
 .library-switch small {font-size:12px;color:var(--strong);background:var(--tint);border-radius:12px;padding:1px 6px}
 @media(max-width:480px){.library-switch button{font-size:14px;padding:9px 8px;gap:4px}}
 @media(max-width:640px){.team-card{padding:12px}.team-title b{overflow-wrap:anywhere}.team-panel .team-bar{gap:7px}}
@@ -87,7 +87,7 @@ b.team-section {display:block;}
 .team-panel .sharing-group .team-section {color:var(--sub);font-size:13px;margin:9px 0 2px;padding-top:10px}
 .library-heading [role=group]{display:flex;background:var(--well);border-radius:10px;padding:3px;font-size:14px}
 .library-heading [aria-pressed]{border-radius:8px;padding:7px 12px;color:var(--sub);font-weight:600;white-space:nowrap}
-.library-heading [aria-pressed=true]{background:var(--canvas);color:var(--brand);box-shadow:0 1px 4px #2020401a}
+.library-heading [aria-pressed=true]{background:var(--canvas);color:var(--brand);box-shadow:var(--tab-shadow)}
 .library-heading small{color:var(--brand)}
 @media(max-width:480px){
   .library-heading{font-size:16px;padding-right:5px}

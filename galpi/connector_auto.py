@@ -10,6 +10,11 @@ from .connectors import Problem, _arguments, _reference, _snapshot, _sources
 from .connector_projection import project
 from .connector_openlaw import reference_detail
 
+# Only interactive automatic search/read. Explicit connector requests and
+# statistical aggregation keep their own limits. Exclude model time.
+LOOKUP_SECONDS = 8.0
+TURN_LOOKUP_SECONDS = 12.0
+
 TOOLS = frozenset(("search_public", "read_public", "kosis_values"))
 
 
@@ -47,6 +52,9 @@ class PublicLookup:
         self.hits = {}
         self.pending = None
         self.calls = 0
+        self.remaining = TURN_LOOKUP_SECONDS
+        self.attempted = set()
+        self.exhausted = False
         self.private_input = False
 
     def guard(self, db):
@@ -67,6 +75,8 @@ class PublicLookup:
         return {org, table} <= set(re.findall(r"[A-Za-z0-9_-]+", question))
 
     def menu(self, tools, question):
+        if self.exhausted or self.calls >= 8 or len(self.hits) >= 20:
+            tools = [t for t in tools if t.get("name") not in TOOLS]
         readable = any(h.get("locator") for _, h in self.hits.values())
         tables = any(k == "kosis-search" for k, _ in self.hits.values())
         codes = tables or (re.search(r"[0-9]{3}", question) and re.search(r"[A-Za-z][A-Za-z0-9_-]+", question))
@@ -102,12 +112,23 @@ class PublicLookup:
             key, action, value, selected = self._plan(name, args, question)
         except (Problem, KeyError, TypeError, ValueError):
             return {"error": "invalid_public_lookup"}
+        started = time.monotonic()
+        deadline = access.until
+        if action != "aggregate":
+            # Keep duplicate calls in a model batch from querying the same
+            # endpoint twice. Never reuse evidence across requests.
+            identity = (key, action, tuple(sorted(args.items())))
+            if self.exhausted or identity in self.attempted:
+                self.exhausted = True
+                return {"error": "public_lookup_repeated"}
+            self.attempted.add(identity)
+            deadline = min(deadline, started + min(LOOKUP_SECONDS, self.remaining))
         item = self.allowed[key]
         stopped = threading.Event()
         self.used.add(key)
 
         def check():
-            if stopped.is_set() or time.monotonic() >= access.until:
+            if stopped.is_set() or time.monotonic() >= deadline:
                 raise TimeoutError
             with self.registry.store.db() as db:
                 access.guard(db)
@@ -120,13 +141,20 @@ class PublicLookup:
             return self.registry._remote(item, action, value, selected=selected, check=check)
 
         try:
-            async with asyncio.timeout(access.until - time.monotonic()):
+            async with asyncio.timeout(deadline - time.monotonic()):
                 hits, error = await asyncio.to_thread(fetch)
             check()
-        except (Problem, TimeoutError):
+        except TimeoutError:
+            self.exhausted = True
+            return {"error": "public_lookup_timeout"}
+        except Problem:
             return {"error": "public_lookup_unavailable"}
         finally:
             stopped.set()
+            if action != "aggregate":
+                self.remaining -= time.monotonic() - started
+                if self.remaining <= 0:
+                    self.exhausted = True
         if error:
             return {"error": "public_lookup_unavailable"}
         # Only expose the citation fields. Keep locators, credentials and raw

@@ -102,6 +102,40 @@ def overview(db,owner,space):
                 documents=featured,pins=prefs["pins"],manual=prefs["chats"])
 
 
+def chat_counts(db, owner):
+    """Count the same distinct conversations as overview without reading message bodies."""
+    edition_pages.member(owner)
+    names = [item["name"] for item in workspace.catalog(db, owner)]
+    if not names:
+        return {}
+    folders = {workspace.bucket(name): name for name in names}
+    keys = {preference(owner, name): name for name in names}
+    manual = [(keys[row[0]], chat) for row in db.execute(
+        "SELECT name,value FROM settings WHERE name IN (SELECT value FROM json_each(?))",
+        (dump(list(keys)),)) for chat in json.loads(row[1])["chats"]]
+    pairs = db.execute("""WITH eligible AS (
+        SELECT c.id, t.workspace FROM active_chats c JOIN turns t ON t.id=c.head AND t.owner=c.owner
+        WHERE c.owner=:o AND NOT EXISTS(SELECT 1 FROM settings WHERE name='studio.turn.'||c.head)
+    )
+    SELECT id, workspace, 0 FROM eligible
+    UNION ALL SELECT c.id,n.section,1 FROM eligible c JOIN chat_nav n ON c.id=n.chat WHERE n.owner=:o
+    UNION ALL SELECT c.id,k.space,0 FROM eligible c JOIN galpi_file_links l ON l.chat=c.id
+        JOIN galpi_file_keys k ON k.source=l.source WHERE k.owner=:o
+    UNION ALL SELECT c.id,k.space,0 FROM eligible c JOIN galpi_desk d ON d.chat=c.id
+        JOIN galpi_file_keys k ON k.source=d.source WHERE d.owner=:o AND k.owner=:o""", {"o": owner})
+    by_space = {name: set() for name in names}
+    eligible = set()
+    for chat, key, nav in pairs:
+        eligible.add(chat)
+        space = folders.get(key) if nav else key
+        if space in by_space:
+            by_space[space].add(chat)
+    for space, chat in manual:
+        if chat in eligible:
+            by_space[space].add(chat)
+    return {name: len(chats) for name, chats in by_space.items()}
+
+
 def install(routes,store,auth):
     @routes.put("/workspace-hub/archive")
     def mark(op:Archive,o:Annotated[str,auth]):
@@ -116,6 +150,12 @@ def install(routes,store,auth):
             else:
                 db.execute("DELETE FROM settings WHERE name=? AND value=?",(key,o))
             return {}
+
+    @routes.get("/workspace-hub/counts")
+    def counts(o:Annotated[str,auth]):
+        with store.db() as db:
+            db.execute("BEGIN")
+            return chat_counts(db, o)
 
     @routes.get("/workspace-hub")
     def summary(workspace:str,o:Annotated[str,auth]):

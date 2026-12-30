@@ -66,7 +66,7 @@ export function useLibraryPages(read:VersionActions["read"],enabled:boolean,work
     setLoading(true);
     setFailed(false);
     try{
-      const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:status==="shared",archived:status==="archived",allowed:status==="allowed"?true:status==="blocked"?false:undefined,counts:counts&&!before}) as Page;
+      const data=await read("/account/library/page","POST",{workspace,query,latest,before,oldest:order==="oldest",hancom:kind==="hancom",shared:status==="shared",confirmed:status==="confirmed"||undefined,archived:status==="archived",allowed:status==="allowed"?true:status==="blocked"?false:undefined,counts:counts&&!before}) as Page;
       if(id!==request.current)return;
       if(data.counts)setTotals(data.counts);
       setPage(old=>before&&old?{...data,hits:{...old.hits,...data.hits},docs:order==="oldest"?mergeDocs(old.docs,data.docs).reverse():mergeDocs(old.docs,data.docs)}:data);

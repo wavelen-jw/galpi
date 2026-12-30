@@ -32,7 +32,7 @@ type WarmEditor = {
   ready:Promise<Editor>;
   begin:()=>void;
   attach:(element:HTMLIFrameElement)=>void;
-  cancel:()=>void;
+  cancel:()=>Promise<void>|undefined;
 };
 
 export const narrow = () => matchMedia("(max-width:960px)").matches;
@@ -44,6 +44,18 @@ function useEditorPreload(o:WindowOptions, owner:string, e:Editor|null, shared:S
   const available=o.enabled;
   const [standby, setStandby] = useState<Editor|null>(null);
   const warm = useRef<WarmEditor|null>(null);
+  const [generation,rearm]=useReducer((v:number)=>v+1,0);
+  // Moving a file or revoking discovery can advance the account permission
+  // epoch. Retire just the unbound preview while the old grant still works.
+  async function changeFileAccess<T>(apply:()=>Promise<T>):Promise<T>{
+    const slot=warm.current;
+    if(!slot||opening.current)return apply();
+    const released=slot.cancel();
+    try{
+      if(released)await Promise.race([released,new Promise(resolve=>setTimeout(resolve,800))]);
+      return await apply();
+    }finally{rearm();}
+  }
   // Load the real frame only after the chat has painted. Keep it unbound until
   // the user opens it. No empty thread, file or draft is created at sign-in.
   // When switching directly to live, keep an already downloading, empty
@@ -60,9 +72,10 @@ function useEditorPreload(o:WindowOptions, owner:string, e:Editor|null, shared:S
     void ready.catch(()=>{});
     const fail=(err:unknown)=>{
       stopped=true;
-      slot.frame?.close();
+      const released=slot.frame?.close();
       rejectReady(err);
       if(warm.current===slot){warm.current=null;setStandby(null);}
+      return released;
     };
     const slot:WarmEditor={
       ready,
@@ -83,14 +96,14 @@ function useEditorPreload(o:WindowOptions, owner:string, e:Editor|null, shared:S
       },
       cancel:()=>{
         startRequest.abort();
-        fail(Error("편집 연결이 취소됐습니다."));
+        return fail(Error("편집 연결이 취소됐습니다."));
       },
     };
     warm.current=slot;
     return ()=>{
       if(warm.current===slot)slot.cancel();
     };
-  },[available,e,blockWarm,o.auth.apiRoot,owner,o.signingOut]);
+  },[available,e,blockWarm,o.auth.apiRoot,owner,o.signingOut,generation]);
   useEffect(()=>{
     const slot=warm.current;
     if(!shared || !slot?.frame || slot.frame!==standby)return;
@@ -115,8 +128,8 @@ function useEditorPreload(o:WindowOptions, owner:string, e:Editor|null, shared:S
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange",schedule);
     };
-  },[available,e,shared,o.auth.apiRoot,owner,o.chatVisible,o.signingOut]);
-  return {standby,setStandby,warm};
+  },[available,e,shared,o.auth.apiRoot,owner,o.chatVisible,o.signingOut,generation]);
+  return {standby,setStandby,warm,changeFileAccess};
 }
 
 // Visibility, mounting and departure are independent of the chat's intent.
@@ -165,7 +178,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
     });
     return ()=>{active=false;};
   },[shared,shared?.live?.status,shared?.busy,available,owner]);
-  const {standby,setStandby,warm}=useEditorPreload(o,owner,e,shared,opening,redraw);
+  const {standby,setStandby,warm,changeFileAccess}=useEditorPreload(o,owner,e,shared,opening,redraw);
   useEffect(()=>{
     if(candidate&&(!available||candidate.account!==owner||!e)){
       void candidate.close();
@@ -419,7 +432,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
   return {
     e, shared, candidate, standby, owner, starting, opening, redraw,
     visible, solo, show, setSolo, reveal, toggle, departure, releaseEditor,
-    startEditor, retryOpen, attach, mountReplacement, clearReplacement, decideRecovery,
+    startEditor, retryOpen, changeFileAccess, attach, mountReplacement, clearReplacement, decideRecovery,
     setCandidate, activateShared, activatePersonal, start, requestRecovery, claimPreloaded,
   };
 }

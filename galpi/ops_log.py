@@ -428,8 +428,8 @@ class Operations:
 
 
 STYLE = """
-:root{color-scheme:light dark;--bg:#f5f6fb;--card:#fff;--text:#22243a;--sub:#606780;--line:#e5e7f0;--accent:#5244bf;--ok:#156854;--bad:#ac3345}
-@media(prefers-color-scheme:dark){:root{--bg:#151621;--card:#202231;--text:#f4f5fb;--sub:#b8bfd4;--line:#36394e;--accent:#bab2ff;--ok:#77ddbd;--bad:#ffa7ad}}
+:root{color-scheme:light dark;--bg:#f5f6fb;--card:#fff;--text:#142c4c;--sub:#606780;--line:#e5e7f0;--accent:#2563eb;--ok:#156854;--bad:#ac3345}
+@media(prefers-color-scheme:dark){:root{--bg:#101a2c;--card:#1b293e;--text:#f1f5f9;--sub:#b8bfd4;--line:#394e69;--accent:#93c5fd;--ok:#77ddbd;--bad:#ffa7ad}}
 *{box-sizing:border-box}body{max-width:1100px;margin:auto;padding:28px 16px 60px;background:var(--bg);color:var(--text);font:14px/1.6 system-ui;word-break:keep-all}
 header,nav,form,.stats{display:flex;align-items:center;gap:8px;flex-wrap:wrap}header,nav{justify-content:space-between}
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}small,p,header,th{color:var(--sub)}small{display:block}
@@ -440,7 +440,7 @@ summary{font-weight:650;cursor:pointer}section{overflow:auto;max-height:440px;ma
 th,td{padding:10px;border-bottom:1px solid var(--line);white-space:nowrap}th{position:sticky;top:0;background:var(--bg);font-size:13px}
 td:last-child{white-space:normal;overflow-wrap:anywhere}em{font-style:normal;font-weight:600;color:var(--ok);background:color-mix(in srgb,currentColor 9%,transparent);padding:4px 9px;border-radius:10px}
 .bad{color:var(--bad)}input,button,nav a{border-radius:9px;padding:8px 12px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit;max-width:100%}
-button,nav a[aria-current]{background:#5948c5;color:white;cursor:pointer}form{margin:14px 0}
+button,nav a[aria-current]{background:#2563eb;color:white;cursor:pointer}form{margin:14px 0}
 @media(max-width:650px){.stats{grid-template-columns:repeat(2,1fr)}article,details,.stats div{padding:12px}body{padding:16px 10px;font-size:13px}td,th{padding:9px 4px}em{padding:3px}h1{margin:10px 0}nav{margin-bottom:15px}}
 .usage .stats{align-items:stretch}.usage form{display:grid;grid-template-columns:9em 1fr 1.4fr 1fr auto auto;align-items:end;gap:12px;margin:0 0 22px}
 .usage .exchange{grid-column:1/-1;min-width:0}.usage .exchange div{display:flex;gap:12px;align-items:end;flex-wrap:wrap;margin:8px 0}.usage .exchange input{display:block;max-width:100%;box-sizing:border-box;border-radius:8px;padding:8px;border:1px solid var(--sub);color:inherit;background:var(--card);font:inherit}

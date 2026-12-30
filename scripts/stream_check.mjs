@@ -348,3 +348,13 @@ test("private transcript progress and denial stay specific to this turn", async 
     assert.equal(responseNotice(reply.error).includes("녹취록"),transcript);
   }
 });
+
+test("public lookup progress ends before the first answer token",async()=>{
+  for(const [stage,label] of [["public_unverified","근거 미확인"],["public_results","조회 완료"]]){
+    const payload=start+frame("tool","search_public")+frame("phase",stage)+delta+done;
+    const progress=[];
+    await readReply(new Response(payload).body,{start:()=>{},progress:s=>progress.push(s),text:()=>{}});
+    const searching=progress.indexOf("공공 자료원 검색 중");
+    assert.ok(searching>=0&&progress[searching+1].includes(label));
+  }
+});

@@ -132,7 +132,7 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
             <circle cx="162" cy="28" r="24" fill="currentColor" opacity=".1"/>
             <g transform="rotate(-42 162 28)" strokeWidth="3.5">
               <rect x="141" y="20" width="24" height="16" rx="8"/>
-              <rect x="159" y="20" width="24" height="16" rx="8" stroke="#9986ef"/>
+              <rect x="159" y="20" width="24" height="16" rx="8" stroke="#60a5fa"/>
             </g>
             <rect x="254" y="9" width="32" height="38" rx="4" fill="var(--canvas)"/>
             <path d="M261 19h18m-18 7h12m-12 7h8"/>

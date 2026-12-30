@@ -1213,6 +1213,7 @@ def run(kit, host, code, site, browser):
             btn(a,"검토 완료").click()
             expect(a.locator(".team-version").first).to_contain_text("검토 완료")
             btn(a,"v1 확정본 지정").click()
+            btn(a.get_by_role("dialog",name="v1 확정본 지정",exact=True),"v1 확정본 지정").click()
             expect(a.locator(".team-title")).to_contain_text("확정 v1")
             expect(a.locator(".version-toast")).to_contain_text("v1 확정본 지정 완료")
             btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
@@ -2882,6 +2883,7 @@ def run(kit, host, code, site, browser):
         a.keyboard.press("Escape")
         expect(restore).to_have_count(0)
         btn(a,"v1 확정본 지정").click()
+        btn(a.get_by_role("dialog",name="v1 확정본 지정",exact=True),"v1 확정본 지정").click()
         with a.expect_download() as before:
             btn(a,"확정본 v1 받기").click()
         with a.expect_download() as after:
@@ -2915,6 +2917,7 @@ def run(kit, host, code, site, browser):
             print("PASS shared search round trip")
             return
         btn(a,"v10 확정본 지정").click()
+        btn(a.get_by_role("dialog",name="v10 확정본 지정",exact=True),"v10 확정본 지정").click()
         expect(btn(a,"v10 확정 해제")).to_be_visible()
         btn(a,"v1 새 버전으로 복원").click()
         btn(restore,"v1 복원").click()

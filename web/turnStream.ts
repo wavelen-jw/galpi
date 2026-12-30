@@ -155,6 +155,10 @@ export async function readReply(body:ReadableStream<Uint8Array>, view:{
           }
           break;
         case "phase":
+          if (value==="public_results" || value==="public_unverified") {
+            view.progress(value==="public_results"?"공공 자료원 조회 완료 · 답변 준비 중":"공공 자료원 근거 미확인 · 답변 준비 중");
+            break;
+          }
           if (value==="source_private") {
             transcript=true;
             phase="녹취록 분석 중 · 권한 확인 후 답변이 표시됩니다";

@@ -90,6 +90,7 @@ class Access(tools.Access):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.tool_menu: ToolMenu | None = None
+        self.public_call = None
         self.public_lookup = getattr(self.evidence.store, "public_lookup", None)
         self.changes = []
         self.known_reads = {}
@@ -190,6 +191,7 @@ class Access(tools.Access):
             if (not self.public_lookup or self.live_connection or self.params.web
                     or self.public_only and not self.public_lookup.hits):
                 raise PermissionError
+            self.public_call = name
             return await self.public_lookup.execute(self, name, args)
         if self.public_lookup and self.public_lookup.hits:
             raise PermissionError
@@ -908,6 +910,10 @@ class Run(engine.Run):
             # reasoning. The visible draft has a separate, owner-bound item.
             return
         await super().save(kind, items)
+        if kind == "tool" and items and self.access.public_call:
+            self.access.public_call = None
+            result = json.loads(items[0]["output"])
+            await self.emit("phase", "public_results" if result.get("results") else "public_unverified")
 
     async def execute(self):
         self.setup_seconds = time.monotonic() - self.started_at

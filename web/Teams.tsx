@@ -576,7 +576,7 @@ type DetailProps={childrenTeams:Team[];renderRow:(t:Team)=>React.ReactNode;clien
 function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTeam,run,say,fail,back}:DetailProps){
   const feedback=useVersionFeedback();
   const [ending,endDialog]=useState<FileRow>();
-  const [restore,askRestore]=useState<{title:string;version:number;submit:()=>void}>();
+  const [decision,askVersion]=useState<{title:string;question:string;note:string;submit:()=>void}>();
   const [data,show]=useState<Library|null>();
   const [q,query]=useState("");
   const [offset,page]=useState(0);
@@ -752,11 +752,11 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
   }
   return <>
     {feedback.toast}
-    {restore&&createPortal(<Modal title={`v${restore.version} 복원`} close={()=>askRestore(undefined)} variant="organize">
-      <div className="panel-body"><p>{restore.title}의 v{restore.version} 내용을 새 버전으로 복원할까요?</p>
-        <p>현재 버전과 이전 기록은 그대로 유지됩니다.</p>
-        <button className="secondary" data-initial-focus onClick={()=>askRestore(undefined)}>취소</button>{" "}
-        <button className="primary" onClick={()=>{askRestore(undefined);restore.submit();}}>v{restore.version} 복원</button>
+    {decision&&createPortal(<Modal title={decision.title} close={()=>askVersion(undefined)} variant="organize">
+      <div className="panel-body"><p>{decision.question}</p>
+        <p>{decision.note}</p>
+        <button className="secondary" data-initial-focus onClick={()=>askVersion(undefined)}>취소</button>{" "}
+        <button className="primary" onClick={()=>{askVersion(undefined);decision.submit();}}>{decision.title}</button>
       </div>
     </Modal>,document.body)}
     {ending&&<Modal title="모두의 편집을 종료할까요?" close={()=>endDialog(undefined)}>
@@ -955,8 +955,16 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
                   await request(client,path+"/versions","POST",{base:detail.head,final:detail.final,source:v.source,action});
                   feedback.done(v.number,action==="confirm"&&detail.final===v.source?"unconfirm":action);
                 });
-                if(action==="restore")askRestore({title:d.name,version:v.number,submit});
-                else if(confirm((v.source!==detail.head&&v.source!==detail.final?"최신 v"+d.number+"보다 이전 버전입니다. 작업본은 포함되지 않습니다. ":"")+"v"+v.number+" · "+label+"을 진행할까요?"))submit();
+                const restoring=action==="restore", releasing=detail.final===v.source;
+                askVersion({
+                  title:`v${v.number} ${restoring?"복원":label}`,
+                  question:`${d.name} v${v.number}`+(restoring?" 내용을 새 버전으로 복원할까요?":
+                    releasing?"의 확정을 해제할까요?":" 버전을 확정본으로 지정할까요?"),
+                  note:restoring?"현재 버전과 이전 기록은 그대로 유지됩니다.":releasing?
+                    "확정 표시만 해제되며 저장본과 버전 기록은 유지됩니다.":
+                    (v.source!==detail.head?`최신 v${d.number}보다 이전 버전입니다. `:"")+"저장하지 않은 공동 작업 내용은 포함되지 않습니다.",
+                  submit,
+                });
               }}>{label}</button>;
             })}
           </div>)}

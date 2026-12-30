@@ -71,7 +71,7 @@ button.identity {min-height:48px;padding:7px 11px 7px 7px;font-size:14px;text-al
 .personal-switch small {display:block;margin-top:5px;font-size:13px;line-height:1.6;word-break:keep-all}
 .personal-switch input[role=switch] {appearance:none;flex-shrink:0;border-radius:24px;width:40px;height:24px;background:var(--muted);padding:3px}
 .personal-switch input::before {content:"";display:block;width:18px;height:18px;background:white;border-radius:50%}
-.personal-switch input:checked {background:#6752ce}
+.personal-switch input:checked {background:var(--action)}
 .personal-switch input:checked::before {transform:translateX(16px)}
 .settings .preference-form label {display:block}
 .preference-form {margin:12px 0;padding:15px;background:var(--well);border-radius:12px}
@@ -151,7 +151,7 @@ button.identity {min-height:48px;padding:7px 11px 7px 7px;font-size:14px;text-al
 .task-entry span {white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .recent-switch {display:flex;padding:3px;margin:1px 5px 8px;background:var(--well);border-radius:10px}
 .recent-switch button {flex:1;padding:5px;font-weight:500;font-size:13px;color:var(--sub);border-radius:8px}
-.recent-switch button[aria-pressed=true]{background:var(--canvas);box-shadow:0 1px 4px #20204016;color:var(--brand);font-weight:650}
+.recent-switch button[aria-pressed=true]{background:var(--canvas);box-shadow:var(--tab-shadow);color:var(--brand);font-weight:650}
 .thread-item.recent-file .chat-row {padding-right:65px}
 .thread-item.recent-file .chat-row svg {color:var(--brand);flex:none}
 .thread-item.recent-file .chat-row .shared-mark {display:flex;flex:none}

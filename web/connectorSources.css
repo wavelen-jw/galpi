@@ -9,7 +9,7 @@
 .connector-sources p.connector-description {margin:7px 0 0}
 .connector-modes {display:flex;gap:4px;padding:4px;margin-top:12px;background:var(--well);border-radius:12px}
 .connector-modes button {flex:1;border-radius:9px;min-height:36px;color:var(--sub);font-weight:600}
-.connector-modes button[aria-pressed=true] {background:var(--canvas);color:var(--strong);box-shadow:0 1px 4px #14103414}
+.connector-modes button[aria-pressed=true] {background:var(--canvas);color:var(--strong);box-shadow:var(--tab-shadow)}
 .connector-modes button:hover:not(:disabled) {color:var(--strong)}
 .connector-destination {
   margin:14px 0;display:flex;align-items:flex-start;gap:8px;padding:11px 13px;border-radius:12px;

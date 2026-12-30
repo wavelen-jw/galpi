@@ -5,11 +5,11 @@ import { useEffect, useRef } from "react";
 function drawPages(ctx:CanvasRenderingContext2D,w:number,h:number,time:number,pointer:number) {
   ctx.clearRect(0,0,w,h);
   const colors=ctx.createLinearGradient(0,0,w,0);
-  colors.addColorStop(0,"#337bf8");
-  colors.addColorStop(.23,"#635bf8");
-  colors.addColorStop(.5,"#8c60f5");
-  colors.addColorStop(.76,"#9651f1");
-  colors.addColorStop(1,"#5674ff");
+  colors.addColorStop(0,"#60a5fa");
+  colors.addColorStop(.23,"#2563eb");
+  colors.addColorStop(.5,"#1d4ed8");
+  colors.addColorStop(.76,"#0284c7");
+  colors.addColorStop(1,"#38bdf8");
   ctx.fillStyle=colors;
   const steps=Math.min(122,Math.ceil(w/(w<740?11:15)));
   for (const side of [-1,1]) {

@@ -244,3 +244,29 @@ def test_note_context_scope(browsers,site):
     from tests.galpi.test_accounts import SOLAR
     say(c,_thread(c,SOLAR),"solar","계획 정리")
     assert marker not in str(two.inputs[-1])
+
+
+def test_document_box_confirmed_edition_and_space_counts(browsers,site):
+    from tests.galpi.test_account_continuity import say, _thread
+    a,b=browsers(),browsers()
+    register(a,EMAIL)
+    register(b,SECOND)
+    space=a.post(LUNA+"/workspaces",json={"title":"검토"}).json()["name"]
+    sid=upload(a,"old.txt","초안",space)
+    current=upload(a,"old.txt","내용 변경",space)
+    saved=a.get(LUNA+"/files/"+sid+"/versions").json()
+    assert a.post(LUNA+"/files/"+sid+"/versions",json={
+        "action":"confirm","token":saved[0]["historyToken"],"others":{}
+    }).is_success
+    url=LUNA+"/account/library/page"
+    assert [r["id"] for r in a.post(url,json={}).json()["docs"]]==[current]
+    assert [r["id"] for r in a.post(url,json={"confirmed":True}).json()["docs"]]==[sid]
+    assert a.post(url,json={"confirmed":True,"query":"old.txt","latest":True}).json()["docs"]==[]
+    assert b.post(url,json={"confirmed":True}).json()["docs"]==[]
+    site.models[0].replies=["ok"]
+    say(a,_thread(a,LUNA),"luna","계획 정리",workspace=space)
+    hub=LUNA+"/workspace-hub"
+    chat=a.get(hub,params={"workspace":space}).json()["chats"][0]["id"]
+    assert a.put(hub,json={"workspace":space,"chat":chat}).is_success
+    assert a.get(hub+"/counts").json()=={space:1}
+    assert b.get(hub+"/counts").json()=={}

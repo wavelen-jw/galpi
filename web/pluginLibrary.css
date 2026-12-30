@@ -15,7 +15,7 @@
 :is(.pl-back,.pl-link,.pl-text-danger):hover {text-decoration:underline;text-underline-offset:4px}
 .pl-tabs {border-radius:12px;padding:4px;background:var(--well);gap:2px}
 .pl-tabs button {flex:auto;min-height:33px;border-radius:9px;color:var(--sub);font-weight:600;padding:6px 12px;white-space:nowrap}
-.pl-tabs [aria-pressed=true] {color:var(--strong);background:var(--canvas);box-shadow:0 1px 4px #1913411c}
+.pl-tabs [aria-pressed=true] {color:var(--strong);background:var(--canvas);box-shadow:var(--tab-shadow)}
 .pl-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(280px,100%),1fr));gap:12px}
 .pl-card {display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:start;gap:12px;text-align:left;min-width:0;
   border:1px solid var(--line);border-radius:14px;padding:17px;line-height:1.5}
