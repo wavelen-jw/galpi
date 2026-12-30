@@ -1,4 +1,5 @@
 """Institution-scoped operator drafts. No browser supplied secrets, hosts or provider identities."""
+import json
 from dataclasses import dataclass, field
 import re
 import secrets
@@ -33,18 +34,19 @@ def profiles(config, entries):
             raise ValueError
         ref, org, kind, url = (row[k] for k in ("ref", "org", "kind", "endpoint"))
         if (not re.fullmatch("[a-z][a-z0-9_-]{0,63}", ref) or ref in result
-                or not isinstance(org, str) or not org.strip() or not org.isprintable() or len(org) > 128
+                or not isinstance(org, str) or not org.strip() or org.strip() != org or not org.isprintable() or len(org) > 128
                 or kind not in ("clovanote", "get", "mcp") or not config.network.internal(url)):
             raise ValueError
         auth = row.get("auth", "none")
         header = row.get("header", "")
         tools = row.get("tools", [])
-        if (auth not in ("none", "header", "bearer") or bool(header) != (auth == "header")
+        if (not isinstance(header, str) or auth not in ("none", "header", "bearer") or bool(header) != (auth == "header")
                 or not isinstance(tools, list) or (kind == "mcp") != bool(tools)
                 or any(not isinstance(x, str) or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,80}", x) for x in tools)):
             raise ValueError
         if kind == "clovanote":
-            if auth != "none" or not row.get("oauth") or "secret_file" in row:
+            if (auth != "none" or "secret_file" in row or not isinstance(row.get("oauth"), str)
+                    or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}",row["oauth"])):
                 raise ValueError
         elif "oauth" in row or "{" in url or "}" in url:
             raise ValueError
@@ -93,14 +95,18 @@ def state(reg, db, org):
     profiles = [p.public for p in reg.configuration.admin_profiles.values() if p.public["org"] == org]
     items = [dict(_public(i), blocked=not reg.configuration.permitted(i))
              for i in _all(db) if i.get("_org") == org]
-    audit = [dict(at=t//1000000, action=a, name=n, revision=v, detail=d)
-             for t,a,n,v,d in db.execute("""SELECT created,action,name,version,reason FROM galpi_market_events
-                WHERE kind='connector' AND scope=? AND action LIKE '기관 연결%'
-                ORDER BY id DESC LIMIT 20""", (org,))]
     from .connector_install import summary
     installation = summary(reg.configuration, reg.site.institution, reg.provider, reg.organizations, org)
-    return dict(org=org, installation=installation, profiles=profiles, items=items, audit=audit, models=opts["models"],
+    return dict(org=org, installation=installation, profiles=profiles, items=items, audit=_events(db,org), models=opts["models"],
                 accounts={k:v for k,v in opts["accounts"].items() if reg.organizations.get(k) == org})
+
+
+def _events(db,org):
+    return [dict(at=t//1000000, action=a, name=n, revision=v, detail=d)
+             for t,a,n,v,d in db.execute("""SELECT created,action,name,version,reason FROM galpi_market_events
+                WHERE kind='connector' AND scope=? AND action LIKE '기관 연결%'
+                ORDER BY created DESC,id DESC LIMIT 20""", (org,))]
+
 
 
 def _candidate(reg, db, org, raw):
@@ -126,7 +132,7 @@ def _candidate(reg, db, org, raw):
         raise Problem("자료원의 조회 항목을 확인하세요.")
     opts = reg.options(db)
     users = raw["users"]
-    if not isinstance(users, list) or any(not isinstance(u,str) or u not in opts["accounts"]
+    if not isinstance(users, list) or len(users)>len(opts["accounts"]) or any(not isinstance(u,str) or u not in opts["accounts"]
                                           or reg.organizations.get(u) != org for u in users):
         raise Problem("해당 기관의 사용자만 지정할 수 있습니다.", 403)
     item = _validate(spec, opts, reg.network, managed=True)
@@ -183,6 +189,8 @@ def _audit(db, uid, org, action, item, detail):
 def _base(reg, db, name, uid, data):
     from .connectors import Problem, _current
     org = _org(reg,db,name,uid)
+    if ("id" in data) != ("revision" in data) or ("id" in data and not data["id"]):
+        raise Problem(STALE,409)
     old = _current(db,data) if data.get("id") else {}
     if old and old.get("_org") != org:
         raise Problem("해당 기관의 설정만 변경할 수 있습니다.",403)
@@ -193,6 +201,7 @@ def admin(reg, name, uid, data):
     from .connectors import Problem
     action = data["action"]
     subject = "admin:" + digest(dump([name, uid]).encode())
+    token = ""
     stages = []
     failure = None
     with reg.store.db() as db:
@@ -210,8 +219,17 @@ def admin(reg, name, uid, data):
         if action == "office.test":
             db.execute("DELETE FROM galpi_connector_results WHERE owner=? AND connector=?", (subject,key))
         try:
+            allowed = {"config", "action", "id", "revision", "proof" if action == "office.apply" else "query"}
+            if data.keys() - allowed:
+                raise Problem("등록할 수 없는 설정 항목입니다.")
             item = _candidate(reg,db,org,data.get("config"))
-            signature = digest(dump([data["config"],item,old.get("revision",0)]).encode())
+            signature = digest(json.dumps([data["config"],item,old.get("revision",0)],sort_keys=True).encode())
+            if action == "office.test":
+                # Supersede an earlier test for this draft even when the network replies out of order.
+                token = "test:" + secrets.token_hex(24)
+                db.execute("""INSERT INTO galpi_connector_results
+                    (token,connector,revision,owner,workspace,model,epoch,expires,payload)
+                    VALUES(?,?,?,?,'','',0,?,'pending')""", (token,key,old.get("revision",0),subject,now()+TTL))
             if action == "office.apply":
                 proof = data.get("proof")
                 if not isinstance(proof,str) or not re.fullmatch(r"test:[0-9a-f]{48}",proof):
@@ -240,14 +258,16 @@ def admin(reg, name, uid, data):
         if org2 != org or _candidate(reg,db,org2,data["config"]) != item:
             raise Problem(STALE,409)
         if failure:
+            db.execute("DELETE FROM galpi_connector_results WHERE token=? AND owner=?", (token,subject))
             _audit(db,uid,org,"시험 실패",dict(item,id=key,revision=base.get("revision",0)),str(failure))
-            return dict(ok=False, stages=stages, message=str(failure))
-        token = "test:" + secrets.token_hex(24)
-        db.execute("""INSERT INTO galpi_connector_results
-            (token,connector,revision,owner,workspace,model,epoch,expires,payload)
-            VALUES(?,?,?,?,'','',0,?,?)""", (token,key,base.get("revision",0),subject,now()+TTL,signature))
+            return dict(ok=False, stages=stages, message=str(failure), audit=_events(db,org))
+        expires = now()+TTL
+        if not db.execute("""UPDATE galpi_connector_results SET payload=?,expires=?
+            WHERE owner=? AND token=? AND payload='pending' AND expires>?""",
+            (signature,expires,subject,token,now())).rowcount:
+            raise Problem(STALE,409)
         _audit(db,uid,org,"시험 성공",dict(item,id=key,revision=base.get("revision",0)),stages[-1])
-        return dict(ok=True, stages=stages, proof=token, expires=now()+TTL)
+        return dict(ok=True, stages=stages, proof=token, expires=expires, audit=_events(db,org))
 
 
 def _publish(reg, db, uid, org, item, action):

@@ -126,9 +126,12 @@ if (data.office && !data.marketOnly) {
       if(row===item)b.setAttribute('aria-current','true');
       b.onclick=()=>change(()=>editor(row));o('list').append(b);
     }
+    showAudit();
+  }
+  function showAudit(){
     o('audit').replaceChildren();
     for(const r of state.audit) {
-      const entry=node('div',r.name+' · '+r.action);
+      const entry=node('div',r.name+' · '+r.action+(Number(r.revision)?' ('+r.revision+'판)':''));
       entry.append(node('small',new Date(r.at*1000).toLocaleString('ko-KR')+' · '+r.detail));o('audit').append(entry);
     }
     if(!state.audit.length)o('audit').textContent='시험과 변경 이력이 여기에 표시됩니다.';
@@ -176,6 +179,7 @@ if (data.office && !data.marketOnly) {
       clearProof();const config=payload();notice('승인 경로와 응답을 확인하고 있습니다…');
       const r=await request('test',{...base(),config,query:value('query')});
       notice();
+      state.audit=r.audit;showAudit();
       for(const s of r.stages)o('report').append(node('p','✓  '+s,'ok'));
       if(!r.ok){o('report').append(node('p','실패 · '+r.message+' 기존 설정은 유지됩니다.','bad'));return;}
       proof=r.proof;o('apply').disabled=false;

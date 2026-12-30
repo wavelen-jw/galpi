@@ -272,3 +272,42 @@ def test_approved_mcp_search_and_expired_proof(lab, tmp_path, monkeypatch):
     active = apply(c, raw)
     assert user(c, "search", active, query="행사")["records"][0]["body"] == "내부 합성 자료"
     assert seen == [{"phrase": word} for word in ("시험", "시험", "행사")]
+
+
+def test_trial_invalidated_after_rotation_and_expiry(lab, tmp_path):
+    c, _, portal, _, _, restart, draft = lab
+    raw = draft("archive")
+    trial = post(c, "office.test", config=raw, query="기관")
+    with c.web.db() as db:
+        db.execute("UPDATE galpi_connector_results SET expires=0 WHERE token=?", (trial["proof"],))
+    post(c, "office.apply", config=raw, proof=trial["proof"], status=409)
+    proof = post(c, "office.test", config=raw, query="기관")["proof"]
+    portal.status = 503
+    assert not post(c, "office.test", config=raw, query="기관")["ok"]
+    post(c, "office.apply", config=raw, proof=proof, status=409)
+    portal.status = 200
+    test = post(c, "office.test", config=raw, query="기관")
+    (tmp_path / "private.token").write_text("rotated-synthetic-value\n")
+    restart()
+    post(c, "office.apply", config=raw, proof=test["proof"], status=409)
+    assert not post(c, "office.list")["items"]
+
+
+def test_latest_trial_wins_when_first_reply_arrives_last(lab, monkeypatch):
+    from galpi import connector_control
+    c, *_, draft = lab
+    raw = draft("archive")
+    trial = connector_control._trial
+    latest = {}
+
+    def delayed(reg, item, query, stages):
+        if query == "먼저":
+            latest.update(post(c, "office.test", config=raw, query="나중"))
+        return trial(reg, item, query, stages)
+
+    monkeypatch.setattr(connector_control, "_trial", delayed)
+    post(c, "office.test", config=raw, query="먼저", status=409)
+    assert latest["ok"] and latest["audit"]
+    reordered = dict(reversed(list(raw.items())))
+    active = post(c, "office.apply", config=reordered, proof=latest["proof"])
+    assert active["enabled"]

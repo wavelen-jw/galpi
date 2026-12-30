@@ -482,7 +482,8 @@ class Registry:
         return dict(items=sorted(items, key=lambda c:c["name"]), presets=presets, result=result or {},
                     templates=operations.template_options(self.network.allow_public or self.configuration.internet_defaults),
                     internet_defaults=self.configuration.internet_defaults,
-                    allow_public=self.network.allow_public, routes=self.configuration.routes, **opts)
+                    allow_public=self.network.allow_public,
+                    routes=[u for u in self.configuration.routes if u not in self.configuration.reserved], **opts)
 
     def _discover(self, data):
         """Credentials are scoped to the address explicitly entered for discovery."""
