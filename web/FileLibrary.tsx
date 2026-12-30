@@ -698,7 +698,7 @@ export function FileLibrary(p: Props) {
           <Icon name={w.shared?"people":"folder"} size={26}/>
           <strong>{w.title||w.name}</strong><Icon name="right"/>
           {w.parent&&<small>{workspaceTitle(spaces,w.parent)} 하위 공간</small>}
-          <span>문서 {total(w.name)??"—"}개　 대화 {chatCounts?.[w.name]??"—"}개</span>
+          <span>문서 {total(w.name)??"—"}개 · 대화 {chatCounts?.[w.name]??"—"}개</span>
         </button>
         {discovery(w)}
         <div className="desk-buttons"><button className="secondary" onClick={()=>p.navigate(w.name)}>공간 열기</button>
@@ -1044,7 +1044,7 @@ function fileAccess(p:Props,d:Doc){
   return {restricted,attached,canAttach,summary,reason,scopeIssue};
 }
 
-const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStart, dragEnd, history, children, versions}:
+const FileRow = memo(function FileRow({doc:d, library:p, history, children}:
     Row & {history:Doc[];children?:ReactNode}) {
 
   const multiple=(d.editions??history.length)>1;
