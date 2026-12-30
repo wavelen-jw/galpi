@@ -274,6 +274,8 @@ def resolve(store, uid, host=None, db=None):
             for feature, dependency in (("post_files","posts"),("body","inbox"), ("download","body"), ("dispatch","sync")):
                 if feature in rights and dependency not in rights:
                     rights.remove(feature)
+            from .works_extended import NEEDS
+            rights=[op for op in rights if set(NEEDS.get(op,()))<=set(rights)]
             return replace(p, member=email, mail_url=p.mail_url + quote(email, safe="") + "/mail",
                            allowed=tuple(state["permissions"]), features=tuple(rights),
                            stamp=p.stamp + ":" + str(state["revision"]))

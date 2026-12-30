@@ -230,7 +230,7 @@ def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPo
                         features.discard("remind")
                     elif "dispatch" in features:
                         features.add("remind")
-                    turn_store.works_offers = sorted(features - {"post_files","mapping","body","download","sync","dispatch"})
+                    turn_store.works_offers = sorted(features - {"reply","forward","event_update","event_delete","post_upload","post_download","big_download","post_files","mapping","body","download","sync","dispatch"})
                 except works_auth.Interrupted:
                     pass
         if resume_of:

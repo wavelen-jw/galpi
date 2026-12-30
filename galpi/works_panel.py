@@ -11,7 +11,11 @@ STEPS = [
     ("쓰기 기능 검수", "발송·등록 시험은 권한 토큰 발급, 요청 형식 검사, 게시판 권한 조회, 봇 목록 대조까지입니다. 쓰기 성공은 알파 환경에서 활성화 후 전용 시험 계정·게시판·대화방으로 직접 확인하세요. 간부 일정은 승인된 대상만 등록하고 비공개 일정은 숨김 처리되는지 확인합니다."),
     ("일반 사용자 화면", "왼쪽 네이버웍스 메뉴에서 업무를 선택하거나 대화에서 ‘오늘 내 일정 보여줘’, ‘보고서를 메일로 보내줘’라고 요청한 뒤 확인 화면을 엽니다. 자동 실행되지 않습니다. 메일 원문은 대화 입력란에 넣은 뒤 직접 전송합니다. 미제출 재안내는 자료 취합에서 요청을 열고 대상과 기관별 링크를 확인하세요."),
     ("사용자와 함께 확인", "허용한 사용자가 자료 취합에서 네이버웍스 연결에 동의하면 본인 토큰과 안 읽은 메일 수 응답을 확인합니다. 보낸 요청 메일을 선택하고 합성 회신의 일반 첨부를 확인합니다. 대용량 링크는 원본 파일로 직접 등록하세요. 발송은 별도 동의 후 수신처와 내용을 검토하고 발송 버튼을 눌러야 합니다. 202는 접수 결과이며 수신 완료 여부는 별도로 확인합니다."),
-    ("회의 녹취록 준비", "가이드 45쪽의 AI노트 바로가기는 타 제품 전용입니다. 클로바노트 녹취 API 제공 조건은 별도 확인이 필요합니다. 공급사에서 본인 위임과 경로를 확인한 뒤 기관 OIDC, ainote.read, 승인된 API 경로를 별도 등록합니다. 기관 연결에서 클로바노트와 workspaceId, 허용 모델·사용자를 지정하고 시험·적용하세요. 사용자가 직접 연결해 회의를 미리 보고 선택한 녹취록만 첨부합니다. 참석자 명단 조회는 별도 요청이며 녹취록과 함께 첨부되지 않습니다. 미지원 시 내려받은 TXT를 첨부하세요."),
+    ('원문 답장·전달과 기한부 첨부', '본문·발송을 켜고 reply와 forward를 각각 선택합니다. probe_message의 발신자와 인용 본문으로 일반 메일 형식을 시험합니다. 원래 스레드와 첨부는 승계하지 않습니다. big_download는 본문과 함께 선택합니다. probe_big_message와 probe_big_name에 본인의 만료 전 합성 파일을 지정해 다운로드와 크기를 시험하세요. 기한부 파일은 64 MiB까지 받습니다. 대용량 발송은 지원하지 않습니다.'),
+    ('내 일정 수정·삭제', '본인 일정 조회와 함께 event_update 또는 event_delete를 선택합니다. calendar 권한과 probe_event에 등록한 본인 소유 비공개 일정을 조회합니다. 한국 시간의 단일 일정만 사용하고 참석자·반복·알림·첨부가 있는 일정은 제외하세요. 알파 계정에서 각각 수정·삭제 후 원본 서비스에서 확인합니다.'),
+    ('파일 서버 준비', '설치 담당자가 storage에 게시판·봇용 HTTPS 호스트와 승인 경로, bigfile에 기한부 다운로드 호스트와 download 앞 경로를 등록합니다. 각각 승인 사설 IP와 서버 인증서를 확인하세요. 예시 주소는 가상입니다. 등록 범위를 벗어나는 이동은 차단합니다. 실제 이관 환경에서 주소나 형식이 다르면 해당 기능은 끄고 원본 서비스에서 직접 처리하세요.'),
+    ('게시판과 봇 파일', '게시글·첨부 목록과 함께 post_download를 켜고 probe_post_file에 게시판별 시험 파일 ID를 넣어 다운로드를 대조합니다. post_upload는 게시글 조회·공지 등록, bot_file은 봇 발송과 함께 선택합니다. 업로드 시험은 대상·권한과 저장소 TLS 연결을 확인합니다. 일정 수정·삭제 및 게시판·봇 파일 기능별 readers에 시험 관리자와 허용 사용자를 명시하세요. 활성화 후 합성 문서 한 개로 게시판과 봇 수신처를 확인합니다. 올리는 파일은 8 MiB까지입니다.'),
+    ("회의 녹취록 준비", "가이드 45쪽의 AI노트 바로가기는 타 제품 전용입니다. 클로바노트 녹취 API 제공 조건은 별도 확인이 필요합니다. 공급사에서 본인 위임과 경로를 확인한 뒤 기관 OIDC, ainote.read, 승인된 API 경로를 별도 등록합니다. 기관 연결에서 클로바노트와 workspaceId, 허용 모델·사용자를 지정하고 시험·적용하세요. 사용자가 직접 연결해 회의를 미리 보고 선택한 녹취록만 첨부합니다. 참석자 명단 조회는 별도 요청이며 녹취록과 함께 첨부되지 않습니다. 녹음 원본 자동 조회는 지원하지 않습니다. 녹취록 연계가 어려우면 내려받은 TXT를 첨부하세요."),
     ("운영 전환과 중지", "알파 검증 후 운영 프로필로 다시 시험·적용하고 사용자도 다시 연결합니다. 환경이 바뀌면 기존 취합의 요청 메일을 재선택하세요. 전출·키 교체 전 사용을 중지하고 위임 앱 권한도 공급사에서 회수합니다. 이미 발급된 토큰은 만료 전까지 유효할 수 있습니다. 키 재발행 시 기존 키가 무효가 되므로 모든 노드를 함께 교체하고 재시험합니다."),
     ("장애와 복구", "프로필 누락은 설정 경로·파일 권한·계정 소속, TLS 오류는 방화벽·인증서·시각, 인증 거부는 앱 유형·사용자 범위·권한·키를 확인합니다. 429는 재시도 대기 후 확인하고 발송 결과가 불명확하면 보낸메일함부터 대조하세요. 사용 중지 후 이전 승인 프로필을 다시 시험·적용할 수 있습니다. 감사 기록에서 시각과 적용 판을 확인하세요."),
 ]
@@ -51,7 +55,10 @@ TOOLS_EXAMPLE = """{
     "event",
     "board",
     "bot",
-    "remind"
+    "remind",
+    "reply", "forward", "big_download",
+    "event_update", "event_delete",
+    "post_download", "post_upload", "bot_file"
   ],
   "domain_id": 123,
   "email_domains": [
@@ -67,6 +74,12 @@ TOOLS_EXAMPLE = """{
     "private_key_file": "app.pem"
   },
   "probe_post": {"기관 공지": 9},
+  "probe_event": "meeting",
+  "probe_post_file": {"기관 공지": "F1"},
+  "probe_big_message": 7,
+  "probe_big_name": "large.txt",
+  "storage": {"host": "files.example.test", "ips": ["10.77.22.14"], "prefix": "/approved/"},
+  "bigfile": {"host": "large.example.test", "ips": ["10.77.22.15"], "prefix": "/"},
   "probe_message": 7,
   "probe_attachment": 2,
   "boards": {
@@ -80,6 +93,11 @@ TOOLS_EXAMPLE = """{
     "시험방": "12"
   },
   "readers": {
+    "post_download": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "post_upload": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "bot_file": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "event_update": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "event_delete": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
     "business_contact": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
     "posts": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
     "post_files": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
@@ -149,7 +167,7 @@ HTML = """
 <small>사용할 기능만 선택하세요. 본문은 안 읽은 메일과 함께, 다운로드는 본문과 함께 선택합니다. 취합 발송은 자동 취합과 함께 선택하세요. 두 발송 기능 모두 메일 발송 권한도 필요합니다.</small>
 <div id="works-features"></div>
 <label><input type="checkbox" id="works-consent">내 계정으로 선택한 메일·일정 조회 및 권한 시험에 동의합니다.</label>
-<small>서버에 등록한 본인 시험 메일·첨부만 검사합니다. 내용은 화면·이력에 남기지 않습니다. 등록·발송은 수행하지 않습니다.</small></div>
+<small>선택한 기능의 시험 자료를 조회하며 다운로드 시험은 실제 파일을 읽습니다. 내용은 화면·이력에 남기지 않습니다. 등록·발송·수정·삭제는 수행하지 않습니다.</small></div>
 <h3 class="block">본인 계정을 연결할 사용자</h3><div id="works-users"></div>
 <div class="line block"><button id="works-test" class="secondary">연결 시험</button>
 <button id="works-apply" disabled>저장 및 활성화</button></div></fieldset>

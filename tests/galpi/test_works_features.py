@@ -20,7 +20,28 @@ PATH=JOBS.removesuffix("/collections")+"/works"
 @pytest.fixture
 def tools(government,monkeypatch):
     g=government
+    import socket
+    def block(*args,**kwargs):
+        raise AssertionError("network disabled")
+    monkeypatch.setattr(socket,"create_connection",block)
+    monkeypatch.setattr(socket,"getaddrinfo",block)
+    from galpi import works_government as gov
     g.sent=[]
+    g.storage=[]
+    g.location="https://files.example.test/approved/file"
+    g.expire="2099-01-01T00:00:00+09:00"
+    g.event=dict(eventId="meeting",summary="회의",visibility="PRIVATE",organizer={"email":"member@example.test"},
+                 start=dict(dateTime="2027-01-01T10:00:00",timeZone="Asia/Seoul"),
+                 end=dict(dateTime="2027-01-01T11:00:00",timeZone="Asia/Seoul"))
+    class FileServer(gov.Pinned):
+        def request(self,method,path,body,headers):
+            g.storage.append((self,method,path,body,headers))
+            self.status=201 if method=="POST" else 200
+        def getresponse(self):
+            return self
+        def read(self,size):
+            return b"abc"
+    monkeypatch.setattr(gov,"Pinned",FileServer)
     g.bad_file=False
     row=g.config["profiles"][0]
     row["members"]={}
@@ -28,6 +49,11 @@ def tools(government,monkeypatch):
         on_ids={g.uid:"staff"},service_app=dict(client_id="general",secret_file="app.token",
         service_account="app@example.test",private_key_file="sign.pem"),probe_message=7,probe_attachment=2,
         probe_post={"공지":9},readers={"business_contact":[g.uid],"posts":[g.uid],"post_files":[g.uid]},bot_id="83",channels={"관리":"12"},boards={"공지":"11"},executives={"국장":"exec@example.test"})
+    row["tools"].update(storage=dict(host="files.example.test",ips=["10.77.22.14"],prefix="/approved/"),
+                        bigfile=dict(host="large.example.test",ips=["10.77.22.15"],prefix="/"),
+                        probe_big_message=7,probe_big_name="large.txt",probe_event="meeting",probe_post_file={"공지":"F1"})
+    for op in ("post_download","post_upload","bot_file","event_update","event_delete"):
+        row["tools"]["readers"][op]=[g.uid]
     g.path.write_text(json.dumps(g.config))
     g.draft.update(features=list(api.LABELS),permissions=["mail.read","mail"])
     link=SimpleNamespace(panel={"origin":FRAME,"phase":3},store=g.c.web.work.state.store)
@@ -47,6 +73,15 @@ def tools(government,monkeypatch):
         if url.endswith("external-key-to-email"):
             assert payload==dict(keyType="onid",keyValues=["staff"])
             return dict(results=[dict(externalKey="staff",email="member@example.test")])
+        if kw.get("method"):
+            g.sent.append((kw["method"],payload))
+            return {}
+        if kw.get("location"):
+            assert url.endswith("/posts/9/attachments/F1")
+            return dict(location=g.location)
+        if payload and url.endswith("/attachments"):
+            g.sent.append((url,payload))
+            return dict(uploadUrl=g.location,fileId="file-1")
         if payload or mail:
             g.sent.append((url,payload or mail))
             return {}
@@ -69,6 +104,10 @@ def tools(government,monkeypatch):
                         telephone="02-000-0000",cellPhone="private-number",
                         organizations=[dict(domainId=42,levelName="사무관",
                                             orgUnits=[dict(orgUnitName="기획팀",positionName="팀장")])])])
+        if url.endswith("/calendar/events/meeting"):
+            return dict(eventComponents=[g.event])
+        if url.endswith("/calendar/events") and "member%40" in url:
+            return dict(events=[dict(eventComponents=[g.event])])
         if url.endswith("/calendar/events"):
             return dict(events=[dict(eventComponents=[dict(summary="비밀",visibility="PRIVATE")])])
         assert "/member%40example.test/mail/" in url
@@ -84,8 +123,9 @@ def tools(government,monkeypatch):
             assert params["isUnread"]=="true"
             return {"mails":[{"mailId":7,"subject":"결과","from":{"email":"b@example.org"},"receivedTime":"12:10"}]}
         if url.endswith("/7"):
-            return dict(mail=dict(mailId=7,subject="결과",body="<p>시험 원문</p>"),
-                        attachments=[dict(attachmentId=2,filename="sample.txt",size=3)])
+            return dict(mail={"mailId":7,"subject":"결과","body":"<p>시험 원문</p>","from":{"email":"friend@example.test"}},
+                        attachments=[dict(attachmentId=2,filename="sample.txt",size=3),
+                        dict(attachmentId=-1,filename="large.txt",size=3,bigFileExpireTime=g.expire,bigFileFid="secret-file&rl=1")])
         if url.endswith("/attachments/2"):
             return dict(filename="sample.txt",data="YWJj" if not g.bad_file else "YQ==")
         raise AssertionError(url)
@@ -180,6 +220,8 @@ def test_feature_browser(tools,lab,tmp_path):
         page.locator("#works-apply").click()
         expect(page.locator("#works-status")).to_contain_text("사용 중")
         tools.bad_file=True
+        tools.expire="2000-01-01T00:00:00Z"
+        tools.location="https://else.example.test/approved/file"
         page.locator("#works-consent").check()
         page.locator("#works-test").click()
         expect(page.locator("#works-report")).to_contain_text("실패")
@@ -259,7 +301,36 @@ createRoot(document.getElementById("app")).render(<Demo/>)
         click("첨부 목록 확인")
         expect(page.get_by_text("test.txt (3 B)",exact=True)).to_be_visible()
         shot("posts")
-        assert len(g.sent)==1
+        with page.expect_download() as download:
+            click("test.txt 내려받기")
+        assert download.value.path().read_bytes()==b"abc"
+        click("게시글 파일 추가")
+        page.locator('input[type=file]').set_input_files(dict(name="test.txt",mimeType="text/plain",buffer=b"abc"))
+        click("실행 전 확인")
+        click("확인하고 첨부")
+        expect(page.locator('[role=status]')).to_contain_text("첨부")
+        assert len(g.sent)==2
+        page.get_by_label("업무",exact=True).select_option("calendar")
+        click("본인 권한으로 조회")
+        click("일정 삭제")
+        click("실행 전 확인")
+        expect(page.get_by_text("기존 일정 · 회의")).to_be_visible()
+        shot("delete")
+        click("확인하고 삭제")
+        expect(page.locator('[role=status]')).to_contain_text("삭제")
+        assert g.sent[-1][0]=="DELETE"
+        page.get_by_label("업무",exact=True).select_option("inbox")
+        click("본인 권한으로 조회")
+        click("본문 열기")
+        with page.expect_download() as download:
+            click("large.txt 내려받기 (기한부)")
+        assert download.value.path().read_bytes()==b"abc"
+        click("원문 기반 답장")
+        page.locator("textarea").fill("확인했습니다.")
+        click("실행 전 확인")
+        expect(page.locator("article:visible")).to_contain_text("시험 원문")
+        shot("reply")
+        assert len(g.sent)==3
     office_browser(lab,tmp_path,exercise)
 
 
@@ -298,3 +369,111 @@ def test_bad_mapping_is_not_applied(tools,monkeypatch):
     assert not result["ok"] and not result["proof"]
     assert not post(g.c,"works.list")["enabled"]
     assert not g.sent and "outside.test" not in str(result)
+
+
+def test_extended(tools):
+    g=tools
+    generation=activate(g)
+    def run(op,data,status=200,**kw):
+        r=g.c.post(PATH,json=dict(feature=op,data=data,generation=generation,consent=True,**kw))
+        assert r.status_code==status,r.text
+        return r.json()
+    assert all(record[1]=="GET" for record in g.storage)
+    g.storage.clear()
+    detail=run("body",dict(id=7))
+    assert "secret-file" not in str(detail)
+    key=next(f["id"] for f in detail["files"] if f.get("timed"))
+    assert run("big_download",dict(id=7,attachment=key))["data"]=="YWJj"
+    assert "Authorization" not in g.storage[-1][-1] and "%26rl%3D1" in g.storage[-1][2]
+    g.expire="2000-01-01T00:00:00Z"
+    run("big_download",dict(id=7,attachment=key),422)
+    g.expire="invalid"
+    assert len(run("body",dict(id=7))["files"])==1
+    post_file=dict(board="공지",id="9",attachment="F1")
+    assert run("post_download",post_file)["data"]=="YWJj"
+    assert g.storage[-1][-1]["Authorization"]=="Bearer mock"
+    good=g.location
+    for invalid in ["https://else.example.test/approved/file","https://files.example.test/approved/%2e%2e/other",
+                    "http://files.example.test/approved/file","https://files.example.test/not-allowed/file"]:
+        g.location=invalid
+        run("post_download",post_file,422)
+    assert len(g.storage)==2
+    g.location=good
+    file=dict(name="공고.txt",data="YWJj")
+    for op,data in [("reply",dict(id=7,body="확인")),("forward",dict(id=7,to="test@example.test")),
+                    ("post_upload",dict(id=9,board="공지",file=file)),
+                    ("bot_file",dict(channel="관리",file=file)),
+                    ("event_update",dict(id="meeting",title="변경",start="2027-01-01T13:00",end="2027-01-01T14:00")),
+                    ("event_delete",dict(id="meeting"))]:
+        g.sent.clear()
+        g.storage.clear()
+        proof=run(op,data,phase="preview")["proof"]
+        assert not g.sent and not g.storage
+        if op=="event_delete":
+            g.event["summary"]="변경됨"
+            run(op,data,409,phase="confirm",proof=proof)
+            g.event["summary"]="회의"
+        if "file" in data:
+            run(op,dict(data,file=dict(file,data="ZGVm")),409,phase="confirm",proof=proof)
+        assert not g.sent
+        run(op,data,phase="confirm",proof=proof)
+        run(op,data,409,phase="confirm",proof=proof)
+        assert len(g.sent)==(2 if op=="bot_file" else 1)
+        if "file" in data:
+            assert len(g.storage)==1 and b'FileData' in g.storage[0][3] and b'abc' in g.storage[0][3]
+        if op=="bot_file":
+            assert g.sent[-1][1]["content"]==dict(type="file",fileId="file-1")
+        if op=="event_update":
+            assert "organizer" not in g.sent[0][1]["eventComponents"][0]
+        if op.startswith("event"):
+            assert g.sent[0][0]==("PUT" if op=="event_update" else "DELETE")
+        if op in ("reply","forward"):
+            assert "시험 원문" in g.sent[0][1]["body"]
+    run("reply",dict(id=7,body="ok",to="foreign@example.test"),422,phase="preview")
+    g.sent.clear()
+    g.storage.clear()
+    g.location="https://else.example.test/approved/file"
+    upload=dict(channel="관리",file=file)
+    proof=run("bot_file",upload,phase="preview")["proof"]
+    assert run("bot_file",upload,phase="confirm",proof=proof)["state"]=="결과 확인 필요"
+    assert not g.storage and len(g.sent)==1 and g.sent[0][0].endswith("/attachments")
+    run("bot_file",upload,409,phase="confirm",proof=proof)
+    g.event["organizer"]["email"]="other@example.test"
+    run("event_delete",dict(id="meeting"),422,phase="preview")
+    g.event["organizer"]["email"]="member@example.test"
+    g.event["recurrence"]=["RRULE:FREQ=DAILY"]
+    run("event_delete",dict(id="meeting"),422,phase="preview")
+    del g.event["recurrence"]
+    g.event["attendees"]=[{"email":"other@example.test"}]
+    run("event_delete",dict(id="meeting"),422,phase="preview")
+
+
+def test_transport_verbs(monkeypatch):
+    from galpi import works_government as gov
+    config=object.__new__(gov.Government)
+    calls=[]
+    class Wire:
+        def request(self,*args):
+            calls.append(args)
+        def getresponse(self):
+            return self
+        def read(self,n):
+            return b'{"fileId":"f"}'
+        def getheader(self,k):
+            assert k=="Location"
+            return "https://files.example.test/approved/file"
+        def close(self):
+            pass
+    w=Wire()
+    monkeypatch.setattr(gov,"connection",lambda *_:w)
+    def request(status,**options):
+        w.status=status
+        return auth.request(config,"https://api.example.test/test",token="mock",**options)
+    assert request(201,payload={},expect_json=True,statuses=(201,))=={"fileId":"f"}
+    assert request(302,location=True)["location"].endswith("/approved/file")
+    with pytest.raises(auth.Interrupted):
+        request(307,location=True)
+    request(200,method="PUT",payload={"id":"meeting"})
+    request(204,method="DELETE",params={"sendNotification":"false"},statuses=(204,))
+    assert [row[0] for row in calls]==["POST","GET","GET","PUT","DELETE"]
+    assert calls[-1][1]=="/test?sendNotification=false"

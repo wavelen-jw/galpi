@@ -50,6 +50,7 @@ def _draft(reg, db, org, data):
         available=(profile.options or {}).get("features",[])
         if (not isinstance(selected,list) or len(selected)!=len(set(selected))
                 or not set(selected)<=set(available)
+                or any(k in selected and not set(deps)<=set(selected) for k,deps in features.ext.NEEDS.items())
                 or ({"dispatch","send"} & set(selected) and "mail" not in permissions)
                 or ("dispatch" in selected and "sync" not in selected)
                 or ("post_files" in selected and "posts" not in selected)

@@ -95,7 +95,10 @@ python -m galpi.connector_install --origin https://work.example.test
     "event",
     "board",
     "bot",
-    "remind"
+    "remind",
+    "reply", "forward", "big_download",
+    "event_update", "event_delete",
+    "post_download", "post_upload", "bot_file"
   ],
   "domain_id": 123,
   "email_domains": [
@@ -111,6 +114,12 @@ python -m galpi.connector_install --origin https://work.example.test
     "private_key_file": "app.pem"
   },
   "probe_post": {"기관 공지": 9},
+  "probe_event": "meeting",
+  "probe_post_file": {"기관 공지": "F1"},
+  "probe_big_message": 7,
+  "probe_big_name": "large.txt",
+  "storage": {"host": "files.example.test", "ips": ["10.77.22.14"], "prefix": "/approved/"},
+  "bigfile": {"host": "large.example.test", "ips": ["10.77.22.15"], "prefix": "/"},
   "probe_message": 7,
   "probe_attachment": 2,
   "boards": {
@@ -124,6 +133,11 @@ python -m galpi.connector_install --origin https://work.example.test
     "시험방": "12"
   },
   "readers": {
+    "post_download": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "post_upload": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "bot_file": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "event_update": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "event_delete": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
     "business_contact": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
     "posts": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
     "post_files": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
@@ -163,9 +177,31 @@ python -m galpi.connector_install --origin https://work.example.test
 
 - `business_contact`는 [구성원 검색](https://developers.worksmobile.com/kr/docs/user-search) 응답에서 같은 기관의 직급·직책과 업무 전화만 추가로 제공한다. readers에 조회자를 명시한다. 휴대전화와 개인 이메일은 노출하지 않는다.
 
-- `mail_search`는 본인 위임으로 받은메일함·보낸메일함·전체 중 하나를 [검색](https://developers.worksmobile.com/kr/docs/mail-search)한다. 기본값은 받은메일함이다. 검색 결과에서 본문과 파일 내용은 제외한다. 본문 조회를 켜면 발신자에게 새 메일 쓰기와 본문만 전달하기를 사용할 수 있다. 원래 대화의 스레드와 첨부파일은 자동 승계하지 않는다.
-- `posts`는 일반 앱에 `board.read`를 추가하고 [게시글 목록](https://developers.worksmobile.com/kr/docs/board-post-list)과 [본문](https://developers.worksmobile.com/kr/docs/board-post-get)을 시험한다. 제목 필터는 현재 페이지 기준이므로 다음 페이지가 있으면 계속 조회한다. `post_files`는 첨부 목록까지 제공한다. 파일 다운로드 서버가 별도인 경우가 있어 해당 파일은 공급자 화면에서 직접 받는다.
+- `mail_search`는 본인 위임으로 받은메일함·보낸메일함·전체 중 하나를 [검색](https://developers.worksmobile.com/kr/docs/mail-search)한다. 기본값은 받은메일함이다. 검색 결과에서 본문과 파일 내용은 제외한다. 답장과 전달은 각각 활성화한다. 원래 대화의 스레드와 첨부파일은 자동 승계하지 않는다.
+- `posts`는 일반 앱에 `board.read`를 추가하고 [게시글 목록](https://developers.worksmobile.com/kr/docs/board-post-list)과 [본문](https://developers.worksmobile.com/kr/docs/board-post-get)을 시험한다. 제목 필터는 현재 페이지 기준이므로 다음 페이지가 있으면 계속 조회한다. `post_files`는 첨부 목록까지 제공한다. 파일 전송은 아래 설정을 별도로 적용한다.
 - 두 게시글 권한은 각각 `readers`에 관리자 본인과 승인된 사용자를 명시해야 한다. `probe_post`의 키는 `boards` 표시명과 일치해야 한다. 기관 전체 공개가 가능한 게시판만 해당 프로필에 포함한다.
 - [클로바노트 상세](https://developers.worksmobile.com/kr/docs/ainote-user-note-get)에서 참석자 이름만 별도로 조회할 수 있다. 발화자 이름과 참석자 명단은 다를 수 있다. 명단은 녹취 본문·첨부 토큰에 저장하지 않는다. 녹음 원본은 제공받을 API를 확인하기 전까지 직접 첨부한다.
 
 [도구 목록과 호출 규격](CONNECTOR-TOOLS.md)
+
+## 선택 기능별 이관 시험
+
+### 원문 답장·전달과 기한부 첨부
+
+본문·발송을 켜고 reply와 forward를 각각 선택합니다. probe_message의 발신자와 인용 본문으로 일반 메일 형식을 시험합니다. 원래 스레드와 첨부는 승계하지 않습니다. big_download는 본문과 함께 선택합니다. probe_big_message와 probe_big_name에 본인의 만료 전 합성 파일을 지정해 다운로드와 크기를 시험하세요. 기한부 파일은 64 MiB까지 받습니다. 대용량 발송은 지원하지 않습니다.
+
+### 내 일정 수정·삭제
+
+본인 일정 조회와 함께 event_update 또는 event_delete를 선택합니다. calendar 권한과 probe_event에 등록한 본인 소유 비공개 일정을 조회합니다. 한국 시간의 단일 일정만 사용하고 참석자·반복·알림·첨부가 있는 일정은 제외하세요. 알파 계정에서 각각 수정·삭제 후 원본 서비스에서 확인합니다.
+
+### 파일 서버 준비
+
+설치 담당자가 storage에 게시판·봇용 HTTPS 호스트와 승인 경로, bigfile에 기한부 다운로드 호스트와 download 앞 경로를 등록합니다. 각각 승인 사설 IP와 서버 인증서를 확인하세요. 예시 주소는 가상입니다. 등록 범위를 벗어나는 이동은 차단합니다. 실제 이관 환경에서 주소나 형식이 다르면 해당 기능은 끄고 원본 서비스에서 직접 처리하세요.
+
+### 게시판과 봇 파일
+
+게시글·첨부 목록과 함께 post_download를 켜고 probe_post_file에 게시판별 시험 파일 ID를 넣어 다운로드를 대조합니다. post_upload는 게시글 조회·공지 등록, bot_file은 봇 발송과 함께 선택합니다. 업로드 시험은 대상·권한과 저장소 TLS 연결을 확인합니다. 일정 수정·삭제 및 게시판·봇 파일 기능별 readers에 시험 관리자와 허용 사용자를 명시하세요. 활성화 후 합성 문서 한 개로 게시판과 봇 수신처를 확인합니다. 올리는 파일은 8 MiB까지입니다.
+
+관리자 시험과 별도로 사용자가 원본을 선택하고 실행 직전 대상을 확인한다. 확인은 5분 안에 한 번 가능하다. 기존 일정이나 게시글 내용이 바뀌면 새로 조회한다. 파일 업로드 도중 연결이 끊기면 게시판과 수신함을 대조하고 미사용 파일의 처리 정책을 공급사에 확인한다.
+
+일반용 [메일 발송](https://developers.worksmobile.com/kr/docs/mail-create), [기한부 파일](https://developers.worksmobile.com/kr/docs/mail), [일정 변경](https://developers.worksmobile.com/kr/docs/calendar-default-event-user-update-put)과 [삭제](https://developers.worksmobile.com/kr/docs/calendar-default-event-user-delete), [파일 전송](https://developers.worksmobile.com/kr/docs/file-upload), [게시글 첨부](https://developers.worksmobile.com/kr/docs/board-post-attachment-create)를 가정한 구현이다. [클로바노트 상세](https://developers.worksmobile.com/kr/docs/ainote-user-note-get)에서 녹음 원본 다운로드 경로는 확인되지 않았다. 폐쇄망 제공 여부와 응답 형식은 각 기능을 시험해 판단한다.

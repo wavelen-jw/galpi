@@ -139,7 +139,8 @@ def settings(host=None):
         raise Interrupted(LOGIN) from None
 
 
-def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None, payload=None, statuses=(200,)) -> dict | bytes:
+def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None, payload=None, statuses=(200,),
+            method=None, location=False, expect_json=False) -> dict | bytes:
     """Never forward Authorization, form secrets or file capabilities through a redirect or proxy."""
     parsed = urlsplit(url)
     path = parsed.path + ("?" + urlencode(params) if params else "")
@@ -160,7 +161,7 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
         )
         try:
             conn.request(
-                "POST" if form or mail is not None or payload is not None else "GET",
+                method or ("POST" if form or mail is not None or payload is not None else "GET"),
                 path,
                 json.dumps(mail if mail is not None else payload).encode()
                 if mail is not None or payload is not None else urlencode(form) if form else None,
@@ -181,9 +182,15 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
                 if 400 <= status < 500 and status != 408:
                     raise WorksError("발송 거절")
                 raise Interrupted(UNAVAILABLE)
-            if payload is not None and status in statuses and status != 200:
+            if location:
+                if status!=302 or not response.getheader("Location"):
+                    raise Interrupted(UNAVAILABLE)
+                return dict(location=response.getheader("Location"))
+            if method and status in statuses:
+                return {"accepted":True}
+            if payload is not None and status in statuses and status != 200 and not expect_json:
                 return {"accepted": True}
-            if status == 204 and not form and not binary and payload is None:
+            if status == 204 and not method and not form and not binary and payload is None:
                 return {"mails": []}
             if status not in statuses:
                 if status >= 500 or form:

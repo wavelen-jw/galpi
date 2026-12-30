@@ -12,9 +12,13 @@ from typing import Annotated
 from . import works_auth as auth, works_features as api, works_government as gov
 from .backend.store import digest, dump, now
 from .connector_control import _audit
+from . import works_extended as ext, works_transfer
 
 WRITE = {"event", "send", "bot", "board"}
 READ = {"business_contact","posts","post_files","mail_search","organization","directory", "calendar", "executive", "inbox", "body", "download"}
+READ.update(ext.READ)
+WRITE.update(ext.WRITE)
+MAIL_OPS={"mail_search","inbox","body","download","send","big_download"} | ext.MAIL
 SECURITY = {"General","Restricted","Confidential","Non-business"}
 
 
@@ -34,7 +38,7 @@ def bot(p, content, address, channel=""):
     return url+"/messages",dict(content=content)
 
 
-def message(p, op, data):
+def message(p, op, data) -> tuple[str,dict]:
     body=field(data,"body",5000 if op=="event" else 2000 if op=="bot" else 50000,op=="event")
     if op=="bot":
         channel=field(data,"channel",80,True)
@@ -76,6 +80,11 @@ def message(p, op, data):
 
 
 def read(p, op, data, access):
+    if op=="big_download":
+        return works_transfer.big_download(p,access,data["id"],field(data,"attachment",128))
+    if op=="post_download":
+        return works_transfer.post_download(p,access,field(data,"board",80),data["id"],
+                                            field(data,"attachment",256),field(data,"cursor",2048,True))
     if op in ("organization","directory","business_contact"):
         return api.people(p,access,field(data,"query",100),field(data,"cursor",2048,True),
                           op=="organization",business=op=="business_contact")
@@ -114,13 +123,13 @@ def act(store,user,login,request,*,expected=None):
     data=request["data"]
     api.require(isinstance(data,dict))
     session=None
-    if op in ("mail_search","inbox","body","download","send"):
+    if op in MAIL_OPS:
         session=auth.Session(store,user)
         if session.generation!=request.get("generation") or session.config!=p:
             raise HTTPException(409,"works_changed")
     with store.db() as db:
         check(store,user,login,p,db,session)
-        if session and op=="send" and "mail" not in auth.scopes(p.unseal(user,session.check(db)["sealed"])["scope"]):
+        if session and op in {"send","reply","forward"} and "mail" not in auth.scopes(p.unseal(user,session.check(db)["sealed"])["scope"]):
             raise HTTPException(403,"works_denied")
     if op in READ:
         token=session.access() if session else api.token(p,op)
@@ -128,8 +137,14 @@ def act(store,user,login,request,*,expected=None):
         with store.db() as db:
             check(store,user,login,p,db,session)
         return result
-    url,payload=message(p,op,data)
-    signature=digest(json.dumps([user,p.stamp,op,url,payload,request.get("generation")],sort_keys=True).encode())
+    preview={}
+    access=None
+    if op in ext.WRITE:
+        access=session.access() if session else api.token(p,op)
+        url,payload,preview=ext.plan(p,op,data,access)
+    else:
+        url,payload=message(p,op,data)
+    signature=digest(json.dumps([user,p.stamp,op,url,payload,preview,data.get("id"),request.get("generation")],sort_keys=True).encode())
     owner="works-member:"+digest(dump([login,user]).encode())
     item=dict(name=api.LABELS[op],id=op)
     if request.get("phase")=="preview":
@@ -141,9 +156,9 @@ def act(store,user,login,request,*,expected=None):
             db.execute("""INSERT INTO galpi_connector_results
                 (token,connector,revision,owner,workspace,model,epoch,expires,payload)
                 VALUES(?,?,0,?,'','',0,?,?)""",(proof,op,owner,now()+300,signature))
-        return dict(proof=proof)
+        return dict(proof=proof,preview={k:v for k,v in preview.items() if not k.startswith("_")})
     api.require(request.get("phase")=="confirm")
-    access=session.access() if session else api.token(p,op)
+    access=access or (session.access() if session else api.token(p,op))
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         check(store,user,login,p,db,session)
@@ -152,13 +167,19 @@ def act(store,user,login,request,*,expected=None):
             (field(request,"proof",128),op,owner,now(),signature)).fetchone():
             raise HTTPException(409,"works_preview")
         _audit(db,user,p.org,"실행 요청",item,"사용자 확인")
-    state="접수" if op=="send" else "등록" if op in ("board","event") else "발송 요청"
+    state={"event_update":"수정","event_delete":"삭제","post_upload":"첨부","bot_file":"발송 요청"}.get(
+        op,"접수" if session else "등록" if op in ("board","event") else "발송 요청")
+    def recheck():
+        with store.db() as db:
+            check(store,user,login,p,db,session)
     try:
-        if op=="send":
+        if op in ext.FILES|ext.EVENTS:
+            ext.execute(p,op,url,payload,access,recheck)
+        elif op=="send" or op in ext.MAIL:
             auth.request(p,url,mail=payload,token=access)
         else:
             auth.request(p,url,payload=payload,token=access,statuses=(200,201,202,204))
-    except auth.WorksError:
+    except (auth.WorksError,ValueError,KeyError,TypeError,HTTPException):
         state="결과 확인 필요"
     with store.db() as db:
         _audit(db,user,p.org,"실행 결과",item,state)

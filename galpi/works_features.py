@@ -9,6 +9,7 @@ from urllib.parse import quote, urlsplit
 
 from . import works_auth as auth, works_government as gov
 from .backend.store import now
+from . import works_extended as ext, works_transfer
 from .backend.extraction import MAX_UPLOAD
 
 LABELS = {
@@ -23,6 +24,9 @@ SCOPES = {"business_contact":"user","mail_search":"mail.read","posts":"board.rea
           "remind":"bot bot.message", "executive":"calendar.read", "calendar":"calendar.read",
           "event":"calendar", "inbox":"mail.read", "body":"mail.read", "download":"mail.read", "send":"mail"}
 PERSONAL = {"mail_search","sync","dispatch","calendar","event","inbox","body","download","send"}
+LABELS.update(ext.LABELS)
+SCOPES.update(ext.SCOPES)
+PERSONAL.update(ext.EVENTS | ext.MAIL | {"big_download"})
 KST = timezone(timedelta(hours=9))
 ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
 _cache: dict = {}
@@ -49,9 +53,11 @@ def validate(row, organizations, org, local):
     opts = row.get("tools", {})
     require(isinstance(opts,dict) and not opts.keys()-{
         "features","domain_id","email_domains","executives","boards","channels","bot_id",
+        "probe_event","storage","bigfile","probe_big_message","probe_big_name","probe_post_file",
         "probe_message","probe_attachment","probe_post","service_app","on_ids","readers"})
     names = opts.get("features", [])
     require(isinstance(names,list) and len(names)==len(set(names)) and not set(names)-LABELS.keys())
+    ext.validate(opts,names)
     external = opts.get("on_ids", {})
     require(isinstance(external,dict) and (not external or "mapping" in names))
     require(len({s.casefold() for s in external.values()})==len(external))
@@ -187,7 +193,10 @@ def calendar(p,access,day,executive=""):
             def when(field):
                 return item.get(field,{}).get("dateTime") or item.get(field,{}).get("date","")
             hidden=executive and item.get("visibility") in ("PRIVATE","CONFIDENTIAL")
-            rows.append(dict(title="비공개 일정" if hidden else item.get("summary","일정"),
+            extra={}
+            if not executive and ext.EVENTS.intersection(p.features) and ext.simple(item,p.member):
+                extra=dict(eventId=item["eventId"],description=item.get("description",""))
+            rows.append(dict(**extra,title="비공개 일정" if hidden else item.get("summary","일정"),
                              start=when("start"),end=when("end"),location="" if hidden else item.get("location","")))
     return dict(rows=rows)
 
@@ -219,7 +228,7 @@ def numeric(value):
     return str(value)
 
 
-def board_read(p,access,label,*,number="",query="",cursor="",files=False):
+def board_read(p,access,label,*,number="",query="",cursor="",files=False) -> dict:
     board=numeric(p.options["boards"][label])
     url=base(p)+"/boards/"+board+"/posts"
     params={"cursor":cursor} if cursor else {}
@@ -250,8 +259,10 @@ def detail(p,access,number) -> dict:
     reply=query_json(p,p.mail_url+"/"+numeric(number),token=access)
     m=reply["mail"]
     require(str(m["mailId"])==str(number) and isinstance(m["body"],str))
-    files=[dict(id=str(f["attachmentId"]),name=f["filename"],size=f["size"])
+    files:list[dict]=[dict(id=str(f["attachmentId"]),name=f["filename"],size=f["size"])
            for f in reply.get("attachments",[]) if int(f["attachmentId"])>0 and not f.get("bigFileFid")]
+    if "big_download" in p.features:
+        files.extend(info for info,_ in works_transfer.timed_files(reply))
     sender=m.get("from",{}).get("email","")
     return dict(title=m["subject"],sender=sender if valid_email(sender) else "", body=unescape(re.sub("<[^>]*>", " ", m["body"])),files=files)
 
@@ -309,7 +320,9 @@ def probes(p, draft, uid, consent):
                 tokens[key] = token(account,name,fresh=True)
             access = tokens[key]
             today=datetime.now(KST).date().isoformat()
-            if name in ("directory","organization","business_contact"):
+            if name in ext.LABELS:
+                ext.probe(account,name,access)
+            elif name in ("directory","organization","business_contact"):
                 people(p,access,"가",organization=name=="organization",business=name=="business_contact")
             elif name=="sync":
                 folders=query_json(account,account.mail_url+"/mailfolders",token=access)["mailFolders"]
@@ -341,7 +354,7 @@ def probes(p, draft, uid, consent):
                 reply=query_json(p,base(p)+"/bots",token=access)
                 require(any(str(b["botId"])==options["bot_id"] for b in reply["bots"]))
             check_write_shape(account,name,today)
-            note="권한·형식 확인 · 실행 안 함" if name in ("dispatch","send","event","board","bot","remind") else "조회 응답 확인"
+            note="권한·형식 확인 · 실행 안 함" if name in ext.WRITE or name in ("dispatch","send","event","board","bot","remind") else "조회 응답 확인"
             results.append(dict(name=name,ok=True,message=note))
         except Exception:
             results.append(dict(name=name,ok=False,message="권한·경로·시험 자료 확인 필요"))

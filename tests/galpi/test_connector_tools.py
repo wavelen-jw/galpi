@@ -64,6 +64,19 @@ def test_works_contract(tools):
     assert call(g.c,posts,dict(board="공지",id="9"))["body"]=="공고 내용"
     call(g.c,posts,dict(board="기밀"),400)
     assert call(g.c,avail["works_post_files"],dict(board="공지",id="9"))["rows"][0]["name"]=="test.txt"
+    files=call(g.c,avail["works_body"],dict(id="7"))["files"]
+    timed=next(f["id"] for f in files if f.get("timed"))
+    assert call(g.c,avail["works_big_download"],dict(id="7",attachment=timed))["data"]=="YWJj"
+    assert call(g.c,avail["works_post_download"],dict(board="공지",id="9",attachment="F1"))["data"]=="YWJj"
+    for name,args in [("reply",dict(id="7",body="확인")),("forward",dict(id="7",to="friend@example.test")),
+                      ("bot_file",dict(channel="관리")),("post_upload",dict(board="공지",id="9")),
+                      ("event_delete",dict(id="meeting")),
+                      ("event_update",dict(id="meeting",title="수정",start="2027-01-01T09:00",end="2027-01-01T11:00"))]:
+        tool=avail["works_"+name]
+        assert tool["mode"]=="draft"
+        draft=call(g.c,tool,args)
+        assert draft["status"]=="confirmation_required" and "proof" not in draft
+        call(g.c,tool,dict(args,phase="confirm"),400)
     for name,fields in (("send",dict(to="friend@example.test",title="회의")),
                         ("board",dict(board="공지",title="회의")),("bot",dict(channel="관리")),
                         ("event",dict(title="회의",start="2027-01-01T10:00",end="2027-01-01T11:00"))):

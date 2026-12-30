@@ -9,6 +9,9 @@ from .connectors import Problem, UNAVAILABLE
 # Only these fields may originate in an agent. The trusted caller supplies the
 # account/session, consent, intended model, workspace and exact tool revision.
 FIELDS = {
+    "reply":"id body level?", "forward":"id to body? level?", "big_download":"id attachment",
+    "event_update":"id title start end location? body?", "event_delete":"id",
+    "post_download":"board id attachment cursor?", "post_upload":"board id", "bot_file":"to? channel?",
     "business_contact":"query cursor?", "directory": "query cursor?", "organization": "query cursor?",
     "inbox": "cursor?", "mail_search": "query folder? cursor?",
     "body": "id", "download": "id attachment",
@@ -85,10 +88,10 @@ def works(store, uid):
     for op in profile.features:
         if op not in FIELDS:
             continue
-        mail = op in {"inbox","mail_search","body","download","send"}
-        if mail and (not status["connected"] or op=="send" and not status["canSend"]):
+        mail = op in works_actions.MAIL_OPS
+        if mail and (not status["connected"] or op in {"send","reply","forward"} and not status["canSend"]):
             continue
-        mode = "draft" if op in works_actions.WRITE else "file" if op=="download" else "read"
+        mode = "draft" if op in works_actions.WRITE else "file" if op in {"download","post_download","big_download"} else "read"
         generation = str(status["generation"]) if mail else ""
         yield dict(source="works",name="works_"+op,operation=op,label=works_features.LABELS[op],
                    revision=digest((profile.stamp+"|"+generation).encode()), mode=mode,
@@ -170,15 +173,23 @@ def invoke_works(store,login,uid,tool,args):
         p = works_government.resolve(store,uid)
         if not isinstance(p,works_government.Government) or op not in p.features:
             raise Problem(UNAVAILABLE,403)
-        mail = op in {"inbox","mail_search","body","download","send"}
+        mail = op in works_actions.MAIL_OPS
         generation = works_auth.Session(store,uid).generation if mail else ""
         if digest((p.stamp+"|"+generation).encode()) != tool["revision"]:
             raise Problem(UNAVAILABLE,409)
         if op in works_actions.WRITE:
             # No proof or delivery capability is issued through the tool interface.
-            works_actions.message(p,op,args)
+            if op in works_actions.ext.WRITE:
+                session=works_auth.Session(store,uid) if mail else None
+                if session and session.generation!=generation:
+                    raise Problem(UNAVAILABLE,409)
+                token=session.access() if session else works_features.token(p,op)
+                works_actions.ext.plan(p,op,args,token,draft=True)
+            else:
+                session=None
+                works_actions.message(p,op,args)
             with store.db() as db:
-                works_actions.check(store,uid,login,p,db,None)
+                works_actions.check(store,uid,login,p,db,session)
             return dict(status="confirmation_required",feature=op,data=args)
         return works_actions.act(store,uid,login,dict(feature=op,data=args,
                                  consent=True,generation=generation),expected=p)
