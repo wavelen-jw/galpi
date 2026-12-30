@@ -2,6 +2,15 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.6.15
+
+- `9aea65a8c44b` `fix: 온편집 2.2.5 최종 조판 엔진으로 축소 화면의 각주와 꼬리말 간격 개선`
+- `5a19c31d89a7` `Register Onedit 2.2.5 for footnote and footer spacing in Galpi (OE-81)`
+- `737d913809a9` `Register Onedit 2.2.4 development kit for second-round editor QA`
+- `4bda344a8104` `Decouple edition updates from memory reads and preserve nested restore dialogs`
+- `661405f86438` `Fix Galpi QA flows and register Onedit 2.2.3 development kit`
+- `cc2ce63e60a9` `Show latest errors per matching operation and distinguish missing session diagnostics`
+
 ## 2.6.14
 
 - `3d4ad2d3317c` `test: 온편집 저장 전·마지막 저장본·재열기 판본 표시 검증 갱신`
