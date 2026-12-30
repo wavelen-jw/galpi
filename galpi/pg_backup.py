@@ -37,7 +37,16 @@ def _run_client(name, args):
     keys.update(opt.envvar.decode() for opt in Conninfo.get_defaults() if opt.envvar)
     env = {key: os.environ[key] for key in keys if key in os.environ}
     env["PATH"] = "/usr/bin:/bin"
-    subprocess.run([str(executable), *args], check=True, env=env)
+    setting = {"pg_dump": "GALPI_PG_DUMP_TIMEOUT", "pg_restore": "GALPI_PG_RESTORE_TIMEOUT"}[name]
+    seconds = int(os.environ.get(setting, "3600" if name == "pg_dump" else "7200"))
+    if not 1 <= seconds <= 604800:
+        raise ValueError(f"{setting} must be between 1 and 604800 seconds")
+    try:
+        subprocess.run([str(executable), *args], check=True, env=env, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        # A restore may have committed just before the client lost its reply.
+        # Do not automatically retry or expose the original command line.
+        raise TimeoutError(f"{name} timed out after {seconds}s. Verify database state before retry.") from None
 
 
 def _links(pg, links, quiesced):

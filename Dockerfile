@@ -1,6 +1,6 @@
 # Build the frontend and stage its verified matching editor before docker build.
-FROM node:22-bookworm-slim AS node
-FROM python:3.12-slim
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS node
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 GALPI_HOME=/data/galpi
 WORKDIR /app
 RUN apt-get update \
@@ -9,10 +9,9 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 # Only the executable is needed for weekly HWPX assembly.
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
-COPY requirements.lock requirements-link.txt /tmp/
-RUN grep -Ev '^(pytest|iniconfig|pluggy|Pygments)==' /tmp/requirements.lock >/tmp/runtime.txt \
- && pip install --no-cache-dir --only-binary=:all: pip==26.3 \
- && pip install --no-cache-dir --only-binary=:all: -r /tmp/runtime.txt -r /tmp/requirements-link.txt \
+COPY ci/wheels/bootstrap.txt ci/wheels/runtime.txt /tmp/
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/bootstrap.txt \
+ && pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/runtime.txt \
  && pip check && python -m pip uninstall -y pip && node --version \
  && mkdir /data && chown 10001:10001 /data
 ARG ONEDIT_VERSION=2.1.0
@@ -24,6 +23,6 @@ RUN ln -s "releases/$ONEDIT_VERSION" .onedit/current \
  && cmp dist/onedit.json .onedit/current/release.json \
  && chmod -R a+rX /app
 USER 10001:10001
-RUN python -c "import galpi.standalone, galpi.website; from galpi.plugin_examples import example; example('html'); example('zip')"
+RUN --network=none python -c "import galpi.standalone, galpi.website; from galpi.plugin_examples import example; example('html'); example('zip')"
 EXPOSE 8000
 CMD ["python","-m","uvicorn","galpi.standalone:create_site","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","30","--no-access-log"]

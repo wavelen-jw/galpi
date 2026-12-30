@@ -24,7 +24,7 @@
 
 ## 신규 설치
 
-Linux, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 자료 취합의 [한 쪽 종합보고서](HWPX-COLLECTION.md#서버의-조판-환경)에는 서버에서 실행 가능한 Chrome 또는 Chromium, 한국어 글꼴과 Playwright가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
+Linux x86-64, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 자료 취합의 [한 쪽 종합보고서](HWPX-COLLECTION.md#서버의-조판-환경)에는 서버에서 실행 가능한 Chrome 또는 Chromium, 한국어 글꼴과 Playwright가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
 
 취합 작업의 Node.js 및 Chrome 자동 탐색은 PATH에 등록된 절대 경로만 사용합니다. 관리자가 보호하는 설치 디렉터리만 PATH에 두세요. `CHROME_BIN`을 직접 지정할 때는 실행 파일의 절대 경로를 사용합니다. `prlimit`은 시스템 기본 경로에서만 찾습니다.
 
@@ -37,7 +37,7 @@ cd galpi
 umask 077
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.lock
+python -m pip install --only-binary=:all: --require-hashes -r ci/wheels/host.txt
 npm ci --ignore-scripts
 ```
 
@@ -448,12 +448,12 @@ cd galpi
 sha256sum --quiet -c SHA256SUMS
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install --no-index --find-links wheels -r requirements.lock
+python -m pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r ci/wheels/host.txt
 python -m pip check
 python scripts/stage_onedit.py --offline --version 2.0.2
 ```
 
-위 설치 묶음은 개인 편집용입니다. 공동편집용은 2.1.14 빌드를 `dist/`에 준비한 뒤 `GALPI_LINK_ARCHIVE="$KIT/onedit-link-workspace.tar.gz" bash scripts/offline.sh`로 묶습니다. 이 경우 위 2.0.2 준비 명령은 건너뛰고 동봉된 휠로 `python -m pip install --no-index --find-links wheels -r requirements-link.txt`도 실행합니다. `.onedit/`에 포함된 서버 압축 파일은 별도 경로에 풀어 사용하세요.
+위 설치 묶음은 개인 편집용입니다. 공동편집용은 2.1.14 빌드를 `dist/`에 준비한 뒤 `GALPI_LINK_ARCHIVE="$KIT/onedit-link-workspace.tar.gz" bash scripts/offline.sh`로 묶습니다. 이 경우 위 2.0.2 준비 명령은 건너뛰고 동봉된 휠로 `python -m pip install --no-index --find-links wheels --only-binary=:all: --require-hashes -r ci/wheels/link.txt`도 실행합니다. `.onedit/`에 포함된 서버 압축 파일은 별도 경로에 풀어 사용하세요.
 
 빌드된 웹과 온편집 세트가 포함됩니다. 신규 설치라면 위 저장소 초기화와 서빙 단계로 이어가세요. OS 패키지, Node 런타임, 모델 가중치와 공급자 연결은 별도 준비가 필요합니다. 이 묶음만으로 외부 API 모델이 오프라인에서 실행되지는 않습니다.
 
@@ -476,4 +476,4 @@ docker build --pull --no-cache --build-arg ONEDIT_VERSION=2.0.2 -t galpi:web .
 
 웹 프로세스는 UID/GID 10001로 실행합니다. 해당 계정이 쓸 수 있는 영속 볼륨을 `/data`에 연결하고 신규 설치에 한해 같은 볼륨에서 `python -m galpi.standalone`으로 초기화하세요. 발급 정보는 비공개로 관리합니다. 기존 설치에서는 원래 데이터와 PostgreSQL 연결 설정을 유지합니다. 기본 경로는 `GALPI_HOME=/data/galpi`입니다. 본문의 origin, DB 및 모델 인증 설정은 실행 시 주입하세요. 포트 8000 앞에 HTTPS 프록시를 두고 실제 프록시 주소만 신뢰하도록 Uvicorn의 `FORWARDED_ALLOW_IPS`를 설정하세요. HTTPS 응답은 하위 도메인을 포함해 1년간 HSTS를 적용합니다.
 
-이 이미지는 웹 실행용입니다. PostgreSQL, 공동편집 서버와 선택형 OCR·임베딩 모델 환경은 별도 준비합니다. OCR 사용 시 컨테이너와 호환되는 Python 환경 및 가중치를 읽기 전용으로 연결하고 `GALPI_OCR_PYTHON`과 `GALPI_OCR_MODEL`을 지정하세요. 설치 시 `requirements-ocr.txt`를 사용하고 OCR 환경에서 `python -m pip check` 및 Pillow 버전을 확인합니다.
+이 이미지는 웹 실행용입니다. PostgreSQL, 공동편집 서버와 선택형 OCR·임베딩 모델 환경은 별도 준비합니다. OCR 사용 시 컨테이너와 호환되는 Python 환경 및 가중치를 읽기 전용으로 연결하고 `GALPI_OCR_PYTHON`과 `GALPI_OCR_MODEL`을 지정하세요. 설치 시 해시가 고정된 `ci/wheels/ocr.txt`를 사용하고 OCR 환경에서 `python -m pip check` 및 Pillow 버전을 확인합니다.

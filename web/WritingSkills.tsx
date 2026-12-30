@@ -1,3 +1,4 @@
+import type {Space} from "./workspace";
 import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject} from "react";
 import {createPortal} from "react-dom";
 import type {Doc} from "./chatTypes";
@@ -16,7 +17,7 @@ export type WeeklySession = {order:string[]; skipped:string[]; review?:import(".
 export type WritingFiles = {
   openSkillMarket?:(query:string)=>void;
   loadLibrary?:()=>Promise<void>;
-  spaces?:import("./workspace").Space[]; library:Doc[]; permit:(id:string, enabled:boolean)=>Promise<void>; studio?:StudioOptions;
+  spaces?:Space[]; library:Doc[]; permit:(id:string, enabled:boolean)=>Promise<void>; studio?:StudioOptions;
   weekly: {current: WeeklySession | undefined};
   saved:Doc[];
   prepareSummary:(ids:string[],tableOnly?:boolean)=>boolean; originals:Doc[]; workspace:string; keep:(file:File)=>Promise<string>;

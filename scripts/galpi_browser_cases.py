@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # The smoke module has successful early returns. Check for the intended branch's
 # completion marker as well as its exit status, never just a generic PASS line.
 CASES = {
+    "mobile-preload": ("CHECK_MOBILE_PRELOAD", "PASS delayed mobile preload and cancellation"),
     "auth": ("CHECK_EMAIL_PASSWORD", "PASS email-only signup"),
     "local-id": ("CHECK_LOCAL_ID", "PASS local ID desktop signup"),
     "institution": ("CHECK_INSTITUTION", "PASS institution login refusal"),

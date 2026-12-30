@@ -6,7 +6,7 @@ QA := .venv-qa/bin
 SEM := .venv-semgrep/bin/semgrep
 TOOLS := output/qa
 CHECK := env -i HOME="$(HOME)" PATH="$(CURDIR)/.venv/bin:$(PATH)" LANG=C.UTF-8 PLAYWRIGHT_BROWSERS_PATH="$(if $(PLAYWRIGHT_BROWSERS_PATH),$(PLAYWRIGHT_BROWSERS_PATH),$(HOME)/.cache/ms-playwright)" PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 OMP_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
-.PHONY: install-python install-security security-audits bandit semgrep audit-python audit-node typecheck-python inventory secrets test-python-quick test-js install-quick test-quick install build lint typecheck test test-e2e security sbom verify offline release-check release-prepare deploy release-finish
+.PHONY: install-python install-security security-audits bandit semgrep audit-python audit-node typecheck-python inventory secrets test-python-quick test-js install-quick test-quick install build lint typecheck test test-e2e security sbom verify offline release-check release-prepare deploy release-finish image-security wheel-locks
 
 RELEASE := python3 scripts/galpi_release.py
 BUMP ?= auto
@@ -31,7 +31,7 @@ release-finish:
 
 install-python:
 	python3.12 -m venv .venv
-	$(PY) -m pip install -r requirements.lock
+	$(PY) -m pip install --only-binary=:all: --require-hashes -r ci/wheels/host.txt
 	$(PY) -m pip check
 
 install-quick: install-python
@@ -48,14 +48,15 @@ test-accounts:
 	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/galpi/test_models.py tests/galpi/test_accounts.py
 
 test-boundaries:
-	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/test_galpi_release.py tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/backend/test_boundary_contracts.py tests/test_security_limits.py tests/test_bandit_check.py tests/test_weekly_safety.py
+	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/test_galpi_release.py tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/backend/test_boundary_contracts.py tests/test_security_limits.py tests/test_bandit_check.py tests/test_security_reports.py tests/test_weekly_safety.py
 
 test-js:
 	node --test scripts/*_check.mjs scripts/reference_markdown.mjs
 
 install-security:
 	python3.12 -m venv .venv
-	$(PY) -m pip install -r requirements.lock coverage==7.18.0
+	$(PY) -m pip install --only-binary=:all: --require-hashes -r ci/wheels/host.txt
+	$(PY) -m pip install coverage==7.18.0
 	$(PY) -m pip check
 	python3.12 -m venv .venv-qa
 	$(QA)/pip install -r requirements-qa.txt
@@ -99,16 +100,25 @@ secrets:
 
 security: secrets security-audits
 
-security-audits: bandit semgrep audit-python audit-node
+security-audits: wheel-locks bandit semgrep audit-python audit-node
 
 bandit:
 	mkdir -p $(TOOLS)
 	$(QA)/bandit -r galpi scripts -f json -o $(TOOLS)/bandit.json --exit-zero
 	$(PY) scripts/bandit_check.py
 
+wheel-locks:
+	$(PY) scripts/security_reports.py locks
+
+image-security:
+	$(PY) scripts/security_reports.py images "$(PREVIOUS_REPORT)" "$(CANDIDATE_REPORT)"
+
 semgrep:
 	mkdir -p $(TOOLS)
-	$(SEM) scan --no-git-ignore --disable-version-check --metrics=off --error --config ci/semgrep.yml --json -o $(TOOLS)/semgrep.json galpi scripts web
+	$(PY) scripts/security_reports.py sources > $(TOOLS)/policy-files
+	mapfile -d '' -t files < $(TOOLS)/policy-files && \
+	  $(SEM) scan --no-git-ignore --disable-version-check --metrics=off --error --config ci/semgrep.yml --json -o $(TOOLS)/semgrep.json "$${files[@]}"
+	$(PY) scripts/security_reports.py policy $(TOOLS)/semgrep.json
 
 audit-python:
 	mkdir -p $(TOOLS)

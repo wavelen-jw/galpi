@@ -2093,6 +2093,8 @@ def run(root, browser):
     faults = set()
     held_sidebar = []
     held_preload = []
+    early = None
+    created = []
     held_download = []
     sends = []
     increments = []
@@ -2140,6 +2142,8 @@ def run(root, browser):
                 content=req.post_data_buffer,
                 follow_redirects=False,
             )
+            if u.path.endswith("/onedit/session") and req.frame.page == early and res.status_code == 200:
+                created.append(bool(res.json().get("sessionId")))
             response = {
                 k: v
                 for k, v in res.headers.items()
@@ -2457,6 +2461,61 @@ def run(root, browser):
         expect(p.locator("#chat-sidebar .wordmark")).to_have_text("모두의 행정AI")
         expect(p.locator(".topbar .page-title")).to_have_text("새 대화")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
+
+        def mobile_preload(delay=0, cancel=False):
+            nonlocal early
+            created.clear()
+            # Hold the unbound session response so the first editor click races
+            # startup. The existing preload must be reused even on mobile.
+            early=visit(True)
+            early.get_by_role("link",name="로그인",exact=True).click()
+            faults.add("hold_preload")
+            requests = []
+            responses = []
+            def record(request):
+                if urlsplit(request.url).path.endswith("/onedit/session"):
+                    requests.append("preload" if request.post_data_json.get("preload") else "direct")
+            early.on("request", record)
+            early.on("response", lambda response: responses.append(response.status)
+                     if urlsplit(response.url).path.endswith("/onedit/session") else None)
+            early.locator("#account-email").fill(EMAIL)
+            early.locator("#account-password").fill(password)
+            with early.expect_request(lambda request:urlsplit(request.url).path.endswith("/onedit/session"),timeout=30000):
+                btn(early,"로그인").click()
+            expect(early.get_by_label("메시지",exact=True)).to_be_enabled()
+            assert len(held_preload)==1
+            if cancel:
+                held_preload.pop().abort()
+                close_profile(early)
+                assert requests == ["preload"] and not responses and not created
+                print("PASS cancelled mobile preload before admission", flush=True)
+                return
+            btn(early,"온편집 열기").click()
+            opening = btn(early, "온편집 열기")
+            expect(opening).to_be_disabled()
+            status = opening.get_by_role("status")
+            expect(status).to_be_visible()
+            expect(status).to_have_text("온편집에서 문서를 여는 중…")
+            if delay:
+                early.wait_for_timeout(delay)
+                expect(opening).to_be_disabled()
+            dispatch(held_preload.pop())
+            expect(early.locator(".onedit-pane")).to_have_attribute("data-editor-ready","true",timeout=60000)
+            expect(early.locator(".editor-placeholder")).to_have_count(0,timeout=60000)
+            expect(early.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
+            expect(early.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
+            print("Mobile preload", delay, requests, responses, "created", len(created), flush=True)
+            assert requests == ["preload"] and responses == [200] and created == [True]
+            print("PASS mobile opening during preload uses one editor session and frame",flush=True)
+            close_profile(early)
+
+        if os.getenv("CHECK_MOBILE_PRELOAD"):
+            mobile_preload(cancel=True)
+            for delay in (0, 500, 2000):
+                mobile_preload(delay)
+            close_profile(p)
+            print("PASS delayed mobile preload and cancellation", flush=True)
+            return
         if dest:=os.getenv("CHECK_QUICK_START"):
             quick = p.locator(".quick-start")
             composer = p.locator(".composer")
@@ -3782,33 +3841,7 @@ def run(root, browser):
             print("PASS open personal library refreshed on tab focus",flush=True)
             another.close()
             p.keyboard.press("Escape")
-        # Hold the unbound session response so the first editor click races
-        # startup. The existing preload must be reused even on mobile.
-        early=visit(True)
-        early.get_by_role("link",name="로그인",exact=True).click()
-        faults.add("hold_preload")
-        editor_requests=[]
-        early.on("request",lambda request:editor_requests.append(request.url) if urlsplit(request.url).path.endswith("/onedit/session") else None)
-        early.locator("#account-email").fill(EMAIL)
-        early.locator("#account-password").fill(password)
-        with early.expect_request(lambda request:urlsplit(request.url).path.endswith("/onedit/session"),timeout=30000):
-            btn(early,"로그인").click()
-        expect(early.get_by_label("메시지",exact=True)).to_be_enabled()
-        assert len(held_preload)==1
-        btn(early,"온편집 열기").click()
-        opening = btn(early, "온편집 열기")
-        expect(opening).to_be_disabled()
-        status = opening.get_by_role("status")
-        expect(status).to_be_visible()
-        expect(status).to_have_text("온편집에서 문서를 여는 중…")
-        dispatch(held_preload.pop())
-        expect(early.locator(".onedit-pane")).to_have_attribute("data-editor-ready","true",timeout=60000)
-        expect(early.locator(".editor-placeholder")).to_have_count(0,timeout=60000)
-        expect(early.frame_locator("iframe").locator("#pages svg").first).to_be_visible()
-        expect(early.frame_locator("iframe").locator("#view-status")).to_have_attribute("data-view-mode","width")
-        assert len(editor_requests)==1
-        print("PASS mobile opening during preload uses one editor session and frame",flush=True)
-        close_profile(early)
+        mobile_preload()
         check_editor_http(p.context)
         close_profile(p)
 

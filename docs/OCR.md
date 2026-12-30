@@ -9,7 +9,7 @@ Linux x86-64, Python 3.12 기준으로 저장소 루트에서 실행한다. 서�
 ```bash
 set -eu
 mkdir -p .models/ocr output/ocr-wheels
-python3 -m pip download --only-binary=:all: -d output/ocr-wheels -r requirements-ocr.txt
+python3 -m pip download --only-binary=:all: -d output/ocr-wheels --require-hashes -r ci/wheels/ocr.txt
 curl -fLsS https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile.onnx -o .models/ocr/ko.onnx
 curl -fLsS https://paddle-model-ecology.bj.bcebos.com/paddlex/official_inference_model/paddle3.0.0/RT-DETR-L_wired_table_cell_det_infer.tar -o output/table.tar
 tar -xf output/table.tar -C .models/ocr --strip-components=2 ./RT-DETR-L_wired_table_cell_det_infer/inference.json ./RT-DETR-L_wired_table_cell_det_infer/inference.pdiparams
@@ -23,7 +23,7 @@ sha256sum -c docs/ocr-models.sha256
 ```bash
 sha256sum -c docs/ocr-models.sha256
 python3 -m venv .venv-ocr
-.venv-ocr/bin/python -m pip install --no-index --find-links=output/ocr-wheels -r requirements-ocr.txt
+.venv-ocr/bin/python -m pip install --no-index --find-links=output/ocr-wheels --require-hashes -r ci/wheels/ocr.txt
 .venv-ocr/bin/python -m pip check
 ```
 

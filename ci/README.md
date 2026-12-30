@@ -21,3 +21,10 @@
 |market_diff, plugin_store, writing/market_editions, writing/personal, writing/semantic|고정된 공통 테이블 식과 조인·버전 조건을 조합한다. 소유자·요청·검색어 등 런타임 값은 분리한다. writing/personal의 게시자 표시용 workspace 열은 고정된 SELECT 목록에만 추가했다.|
 
 원시 경고의 개수는 기준선에 포함해도 줄어들지 않는다. 검사 실패, 높은 등급 및 기준선에 없는 중간 등급은 계속 실패 처리한다. B615의 기존 두 건은 로컬 모델 파일을 검증하고 원격 코드를 끈 로더 경로다.
+
+### 고정 설치 파일과 검사 범위
+
+- Linux x86-64, CPython 3.12의 호스트, Docker 런타임과 OCR은 `ci/wheels`의 SHA-256을 사용한다. 별도 QA 도구와 다른 아키텍처에는 그대로 적용하지 않는다. 이미지 기반을 갱신할 때는 공식 저장소의 다이제스트를 확인하고 두 FROM 행을 검토한다. Debian 저장소 업데이트는 별도이므로 같은 기반에서도 빌드 결과가 달라질 수 있다.
+- 버전을 변경할 때는 빈 가상환경에서 필요한 전이 의존성까지 버전을 확정한다. 공급처의 배포 파일명과 SHA-256, 철회 여부를 대조하고 승인한 wheel만 잠금 파일에 기록한다. `make wheel-locks`로 원본 목록과 일치하는지 확인한다. 준비한 각 환경에서 `python -m pip install --no-index --find-links=output/wheels --only-binary=:all: --require-hashes -r ci/wheels/runtime.txt` 또는 OCR의 `ocr.txt`로 설치하고 `python -m pip check`를 실행한다. Docker 설치용 pip 자체는 bootstrap.txt로 검증한다.
+- `make semgrep`은 galpi, scripts, web, tests의 Python 및 JS·TS 소스를 파일 단위로 지정한다. 정책 위반, 누락, 파싱 오류가 있으면 실패한다. 저장소의 네 가지 규칙을 검사하는 절차이며 커뮤니티 기본 규칙 검토와 구분한다.
+- 시험 이미지와 승인된 이전 이미지를 동일한 Trivy 버전과 DB로 검사해 JSON으로 저장한다. `make image-security PREVIOUS_REPORT=이전.json CANDIDATE_REPORT=후보.json`은 등급이 높은 신규 항목과 심각도 상승, 동일 경고 수 증가를 차단한다. 기준 보고서는 별도로 검증하고 후보 결과로 임의 교체하지 않는다. 검사 대상은 Debian과 Python 인벤토리가 있는 이미지다. 이 비교는 명시적으로 실행하며 기존 경고의 해결 여부는 별도로 검토한다.

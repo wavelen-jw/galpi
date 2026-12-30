@@ -1,6 +1,10 @@
 **
-!requirements.lock
-!requirements-link.txt
+!ci/
+ci/*
+!ci/wheels/
+ci/wheels/*
+!ci/wheels/bootstrap.txt
+!ci/wheels/runtime.txt
 !galpi/
 !galpi/**
 !docs/

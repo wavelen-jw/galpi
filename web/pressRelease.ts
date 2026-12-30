@@ -1,3 +1,4 @@
+import type {Ref} from "./chatTypes";
 /** Local editorial copy. Only the geometry of the three reviewed releases is reused.
  * No original document bytes, images, contact values or model-supplied cell addresses.
  * Onedit owns layout, byte generation, review, approval and saving. */
@@ -83,7 +84,7 @@ function splitContacts(d:Press) {
 
 // Parse surface format only, after the user chooses the HWPX presentation.
 // The title, subtitle and all metadata remain editable before a fresh preview.
-export function pressDraft(turn:{answer:string; refs?:import("./chatTypes").Ref[]}):Press {
+export function pressDraft(turn:{answer:string; refs?:Ref[]}):Press {
   const d:Press={layout:"split",agency:"",distributed:"",joint:"",online:"",print:"",edition:"",
     title:"",subheads:"",body:"",contacts:[["","책임자","","",""],["","담당자","","",""]],
     appendix:"",notes:[],check:[]};
