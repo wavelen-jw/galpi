@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from scripts.galpi_release import git, system_tool
 from scripts.stage_onedit import LIVE_KITS, check_pair
 
 
@@ -37,7 +38,7 @@ def verify(directory, revision, version):
 
 def preflight(directory):
     root = Path.cwd()
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+    revision = git("rev-parse", "HEAD")
     version = json.loads(Path("package.json").read_text())["version"]
     editor = verify(directory, revision, version)
     print("Candidate", revision, version, editor, flush=True)
@@ -50,7 +51,8 @@ def preflight(directory):
     env.update(PYTHONPATH=os.pathsep.join([str(app), str(app / "link-deps"), str(root), os.getenv("GALPI_TEST_PG_DRIVER", str(root))]),
                CHECK_SAVED_SELECTION="1", PYTHONDONTWRITEBYTECODE="1", HF_HUB_OFFLINE="1",
                TRANSFORMERS_OFFLINE="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
-    subprocess.run(["bash", "scripts/isolated_postgres.sh", "bash", "-ec",
+    bash = system_tool("bash")
+    subprocess.run([bash, "scripts/isolated_postgres.sh", bash, "-ec",
                     'cd "$1" && exec "$2" -m scripts.galpi_browser_smoke', "check", str(app), sys.executable],
                    env=env, check=True)
     if verify(directory, revision, version) != editor:
