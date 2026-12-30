@@ -28,17 +28,22 @@ class Institution:
             raise ValueError("invalid institution config")
         self.issuer = config["issuer"]
         self.links: dict[str, str] = {}
+        self.organizations: dict[str, str] = {}
         records = config["links"]
         if not isinstance(records, list) or not records:
             raise ValueError("missing institution links")
         assigned = set()
         for row in records:
-            if not isinstance(row, dict) or set(row) != {"subject", "workspace"}:
+            if not isinstance(row, dict) or set(row) - {"subject", "workspace", "org"} or not {"subject", "workspace"} <= row.keys():
                 raise ValueError("invalid institution link")
             sub, uid = row["subject"], row["workspace"]
             if (not _valid(sub) or not isinstance(uid, str) or not re.fullmatch("[a-f0-9]{32}", uid)
                     or sub in self.links or uid in assigned):
                 raise ValueError("invalid or duplicate institution link")
+            if "org" in row:
+                if not _valid(row["org"]) or len(row["org"]) > 128:
+                    raise ValueError("invalid institution organization")
+                self.organizations[uid] = row["org"]
             self.links[sub] = uid
             assigned.add(uid)
 
@@ -61,7 +66,10 @@ class Institution:
         uid = self.links.get(identity.subject)
         if not uid:
             return None
-        binding = json.dumps([self.issuer, identity.subject, uid, identity.session_id])
+        parts = [self.issuer, identity.subject, uid, identity.session_id]
+        if uid in self.organizations:
+            parts.append(self.organizations[uid])
+        binding = json.dumps(parts)
         return uid, binding, identity.expires_at
 
     def validate(self, db):

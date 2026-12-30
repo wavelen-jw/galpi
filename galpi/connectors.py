@@ -289,6 +289,13 @@ class Registry:
         self.provider = institution_oidc.configured(site,self.network)
         if self.provider:
             self.configuration.resources = self.provider.resources
+        for profile in self.configuration.admin_profiles.values():
+            if profile.public["kind"] == "clovanote":
+                self.configuration.reserved.update(self.configuration.resources.get(
+                    profile.public["oauth"], {}).get("endpoints", ()))
+        if self.configuration.admin_profiles:
+            from .connector_install import validate_profiles
+            validate_profiles(self.configuration, self.provider)
         self.transport = self.network.transport
         with self.store.db() as db:
             db.require_tables("galpi_connectors", "galpi_connector_results", "galpi_connector_citations",
@@ -303,6 +310,8 @@ class Registry:
                       and (address := s.bind_network(self.network))]
         self.explicit_only = frozenset(k for k, d in self.configuration.declarations.items()
                                        if d.item.get("_clovanote"))
+        self.has_private = bool(self.explicit_only or any(
+            p.public["kind"] == "clovanote" for p in self.configuration.admin_profiles.values()))
         self._provision()
         if self.configuration.internet_defaults:
             self._provision_defaults()
@@ -458,7 +467,7 @@ class Registry:
             FROM galpi_connector_logins WHERE expires>? AND expires<=? GROUP BY connector""",
             (now(),now()+900))}
         for row in _all(db):
-            if row.get("_retired") or (row.get("_builtin") and not self.configuration.permitted(row)):
+            if "_profile" in row or row.get("_retired") or (row.get("_builtin") and not self.configuration.permitted(row)):
                 continue
             item = {k:v for k,v in row.items() if not k.startswith("_")}
             item.update(managed="_managed" in row, builtin=bool(row.get("_builtin")),
@@ -488,6 +497,8 @@ class Registry:
         headers = {}
         secret = ""
         if not local:
+            if address in self.configuration.reserved:
+                raise Problem("기관 연결 메뉴에서 시험하세요.",403)
             try:
                 self.configuration.network.endpoint(address)
             except ValueError:
@@ -562,12 +573,16 @@ class Registry:
             return [], MESSAGES["busy"]
         try:
             self._require_route(item)
+            if "_profile" in item and not self.configuration.permitted(item):
+                raise Problem("기관 연결 설정이 변경되었습니다.",409)
             if item.get("_clovanote"):
                 if scope is None or "_grant" not in item or item["_expires"] <= now():
                     raise Problem("클로바노트는 본인 계정으로만 조회할 수 있습니다.", 403)
                 from .clovanote_source import fetch as fetch_notes
                 return fetch_notes(self, item, scope, action, value, check), ""
-            if scope is not None and item.get("personal"):
+            if "_profile" in item:
+                headers = self.configuration.admin_profiles[item["_profile"]].headers
+            elif scope is not None and item.get("personal"):
                 if "_grant" not in item or item["_expires"] <= now():
                     raise Problem("개인 인증을 다시 확인하세요.", 403)
                 headers = (oauth_sessions.headers(self,item) if item.get("oauth")
@@ -613,11 +628,20 @@ class Registry:
     def admin_page(self, name, uid):
         with self.store.db() as db:
             if self.market_admin(db, name, uid) == "root":
-                return self.dashboard(db)
+                result = self.dashboard(db)
+                result["office"] = any(p.public["org"] == self.organizations.get(uid)
+                                       for p in self.configuration.admin_profiles.values())
+                return result
             return dict(marketOnly=True, items=[], presets={}, accounts={}, models={}, orgs=[], allow_public=False)
 
     def admin(self, name, uid, data):
         action = data.get("action")
+        if isinstance(action, str) and action.startswith("office."):
+            from . import connector_control
+            result = connector_control.admin(self, name, uid, data)
+            if self.provider and action in ("office.apply", "office.pause"):
+                oauth_sessions.drain(self)
+            return result
         if isinstance(action, str) and action.startswith("web."):
             from . import plugin_admin
             return plugin_admin.admin(self, name, uid, data)
@@ -640,6 +664,8 @@ class Registry:
             with self.store.db() as db:
                 self._admin(db, name, uid)
                 item = _current(db, data)
+                if "_profile" in item:
+                    raise Problem("기관 연결 메뉴에서 시험하세요.",403)
                 self._require_route(item)
             preview = {}
             records, error = self._probe(item, _probe_input(item,data), preview, operator=(name,uid))
@@ -659,6 +685,8 @@ class Registry:
             self._admin(db, name, uid)
             if action == "list":
                 return self.dashboard(db)
+            if data.get("id") and "_profile" in _current(db, data):
+                raise Problem("기관 연결 메뉴에서 변경하세요.",403)
             retired = []
             target = None
             if action in ("revokeLogins","revokeMember"):
@@ -678,9 +706,11 @@ class Registry:
                 if not isinstance(raw, dict):
                     raise Problem("등록할 설정을 확인하세요.")
                 previous = _current(db, raw) if raw.get("id") else {}
-                if "_managed" in previous:
+                if "_managed" in previous or "_profile" in previous:
                     raise Problem("서버 설정 파일에서 수정하세요.", 403)
                 item = _validate(raw, self.options(db), self.configuration.network)
+                if item["endpoint"] in self.configuration.reserved or _read_endpoint(item) in self.configuration.reserved:
+                    raise Problem("기관 연결 메뉴에서 등록하세요.",403)
                 key = previous.get("id") or secrets.token_hex(16)
                 item.update(id=key, revision=previous.get("revision", 0)+1, enabled=False,
                             checked_at=0, error="", tested=False, has_secret=item["auth"] != "none")
@@ -739,11 +769,12 @@ class Registry:
             raise Problem("관리자만 이용할 수 있습니다.", 403)
 
     def allowed(self, item, uid, model):
-        return bool(item and item["enabled"] and model in item["models"] and self.configuration.permitted(item) and
+        return bool(item and item["enabled"] and ("_org" not in item or item["_org"] == self.organizations.get(uid))
+                    and model in item["models"] and self.configuration.permitted(item) and
                     (item["audience"] == "all" or uid in item["users"]
                      or self.organizations.get(uid) in item["orgs"]))
 
-    def permitted(self, db, owner, destination, claims) -> set[str]:
+    def permitted(self, db, owner, destination, claims, *, history=False) -> set[str]:
         """Re-evaluate all relevant revisions with one registry read per check."""
         if not isinstance(owner, shared.Member):
             return set()
@@ -757,7 +788,7 @@ class Registry:
                              WHERE id IN (SELECT value FROM json_each(?))""", (dump(sorted(keys)),))
         items = (json.loads(row[0]) for row in rows)
         return {f"C.{item['id']}.{logins.claim(bound)}" for item in items
-                if self.allowed(item, uid, model) and (bound := logins.current(self, db, uid, item))}
+                if not (history and item.get("_clovanote")) and self.allowed(item, uid, model) and (bound := logins.current(self, db, uid, item))}
 
     def validate_reference(self, db, owner, key):
         """Editing a reference requires a personal grant. A shared id grants no access."""
@@ -931,6 +962,11 @@ class Registry:
                 _save(db, current)
             else:
                 from .tool_market_store import record_use
+                if "_profile" in current and current.get("_clovanote") and action == "search":
+                    # Only mark that an authenticated lookup succeeded. Never store member handles here.
+                    saved = _one(db,current["id"])
+                    if saved and not saved.get("_verified_at"):
+                        _save(db,dict(saved,_verified_at=now()))
                 result = self._remember(db, current, records, scope, model, action)
                 if result["records"]:
                     record_use(db, uid, "connector", current["id"])

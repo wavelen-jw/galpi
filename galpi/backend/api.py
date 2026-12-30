@@ -576,7 +576,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         verified = None
         if common and isinstance(p, DirectSend) and (p.connector or p.connectors):
             registry = getattr(store.live_sources, "registry", None)
-            if registry and registry.explicit_only:
+            if registry and registry.has_private:
                 from ..clovanote_source import preflight
                 tokens = [p.connector] if p.connector else p.connectors
                 verified = await asyncio.to_thread(preflight, registry, o, p, tokens)

@@ -114,6 +114,7 @@ def _month(stamp=None):
 class Settings:
     def __init__(self, institution=None):
         self.orgs = {uid: institution.issuer for uid in institution.links.values()} if institution else {}
+        linked = getattr(institution, "organizations", {})
         self.prices = {}
         config = os.getenv("GALPI_USAGE_CONFIG")
         if config:
@@ -121,9 +122,14 @@ class Settings:
                 path = Path(config)
                 if not path.is_absolute():
                     raise ValueError
-                self._load(json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal))
+                data = json.loads(path.read_text(encoding="utf-8"), parse_float=Decimal)
+                self._load(data)
+                if any(data.get("organizations", {}).get(uid, org) != org for uid, org in linked.items()):
+                    raise ValueError
             except (OSError, TypeError, AttributeError, ValueError):
                 raise ValueError("invalid_GALPI_USAGE_CONFIG") from None
+
+        self.orgs.update(linked)
 
     def _load(self, data):
         if not isinstance(data, dict) or data.keys() - {"organizations", "prices"}:

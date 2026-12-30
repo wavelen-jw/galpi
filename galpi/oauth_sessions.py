@@ -126,6 +126,7 @@ def _accept(site, name, flow, claim, grant, uid):
     provider = registry.provider
     if flow["resource"] and flow["uid"]!=uid:
         raise Denied
+    grant["linked_org"] = getattr(site.institution, "organizations", {}).get(uid)
     checked = provider.inspect(grant)
     if not flow["resource"]:
         with site.db() as db:
@@ -257,6 +258,7 @@ def _ensure(registry, key, uid, resource="", stamp="", force=False):
             sealed, checked = row
             grant = provider.open(key,sealed)
             if (provider.links.get(grant["sub"])!=uid or grant["resource"]!=resource
+                    or grant.get("linked_org") != getattr(registry.site.institution, "organizations", {}).get(uid)
                     or grant.get("stamp","")!=stamp):
                 raise Denied
             if checked>now() and not force:
@@ -273,7 +275,7 @@ def _ensure(registry, key, uid, resource="", stamp="", force=False):
         if grant["expiry"]-grant["lead"]<=now():
             if not grant["refresh"]:
                 raise Denied
-            grant = dict(provider.exchange(grant,grant),stamp=stamp)
+            grant = dict(provider.exchange(grant,grant),stamp=stamp,linked_org=grant.get("linked_org"))
             sealed = provider.seal(key,grant)
             # Commit a rotated refresh token before the separate introspection call.
             with registry.store.db() as db:

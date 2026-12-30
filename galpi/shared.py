@@ -130,7 +130,7 @@ def blocked_live(db, owner, readers, destination, workspace, *, managed_into=Non
         else:
             blocked_records.add(record)
     if managed and registry is not None:
-        permitted = registry.permitted(db, owner, destination, managed)
+        permitted = registry.permitted(db, owner, destination, managed, history=True)
         for claim, records in managed.items():
             # Private meeting inputs and their derived answers require a fresh
             # explicit attachment. Never replay them via automatic chat history.

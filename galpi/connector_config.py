@@ -24,7 +24,7 @@ def _unique(pairs):
     return result
 
 
-def _credential(directory, raw, config):
+def _credential(directory, raw, config, *, track_replacement=False):
     if config["auth"] == "none":
         if "secret_file" in raw:
             raise ValueError
@@ -44,6 +44,8 @@ def _credential(directory, raw, config):
                else {config["header"]: token})
     # Bind review to the provisioned file revision. No secret, secret digest or
     # path goes into the database. Read the next credential only at restart.
+    if track_replacement:
+        return headers, [name, info.st_mtime_ns, info.st_ctime_ns, info.st_ino]
     return headers, [name, info.st_mtime_ns]
 
 
@@ -77,7 +79,7 @@ class Configuration:
                     raise ValueError
                 self.directory = path.parent
                 data = json.loads(path.read_bytes(), object_pairs_hook=_unique)
-            if not isinstance(data, dict) or data.keys() - {"allow_public", "routes", "connectors", "web_apps"}:
+            if not isinstance(data, dict) or data.keys() - {"allow_public", "routes", "connectors", "web_apps", "admin_profiles"}:
                 raise ValueError
             section = "routes"
             self.implicit = "allow_public" not in data
@@ -98,6 +100,10 @@ class Configuration:
             self.internet_defaults = not closed and (not self.has_file or (
                 allow_public and "connectors" not in data and not routes))
             self.runtime = self.network
+            section = "admin_profiles"
+            from .connector_control import profiles
+            self.admin_profiles = profiles(self, data.get("admin_profiles", []))
+            self.reserved = {p.public["endpoint"] for p in self.admin_profiles.values()}
         except (ValueError, TypeError, OSError, KeyError, RecursionError):
             raise ValueError("invalid_GALPI_CONNECTORS_FILE:" + section) from None
 
@@ -180,12 +186,21 @@ class Configuration:
                 return False
         if item.get("_retired"):
             return False
+        if "_profile" in item:
+            from .connector_control import permitted
+            try:
+                return bool(permitted(self, item))
+            except (KeyError, ValueError, TypeError):
+                return False
         if "_managed" in item:
             binding = self.declarations.get(item["id"])
             if not binding or binding.item["_managed"] != item["_managed"]:
                 return False
             if binding.item.get("_builtin") or binding.item.get("_clovanote"):
                 return all(item.get(k) == value for k, value in binding.item.items())
+        elif (item["endpoint"] in self.reserved or
+              item.get("operations",{}).get("read",{}).get("endpoint") in self.reserved):
+            return False
         try:
             read = item.get("operations", {}).get("read")
             return (item.get("_route", "") == self.network.fingerprint(item["endpoint"])
