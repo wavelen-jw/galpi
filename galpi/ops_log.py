@@ -294,7 +294,7 @@ class Operations:
         start = time.monotonic()
         status = 500
         phase = "before_headers"
-        info = {"stage":"dispatch","requestRef":secrets.token_hex(6)}
+        info: dict[str, object] = {"stage":"dispatch","requestRef":secrets.token_hex(6)}
         scope["galpi.ops"] = info
         async def outgoing(msg):
             nonlocal status, phase

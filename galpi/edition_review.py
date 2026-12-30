@@ -307,13 +307,12 @@ def section_difference(pair, loaders):
         return {**difference(pair),"regionsUnavailable":True}
     if not any(sides):
         return difference(pair)
-    for i,side in enumerate(sides):
-        if side is None:
-            sides[i] = [("body",s) for s in pair[i]]
+    regions = [side if side is not None else [("body",s) for s in pair[i]]
+               for i,side in enumerate(sides)]
     # Never pair a header with body text, even for identical repeated words.
     result = difference(([],[],*pair[2:]))
     for region in ("header","body","footer"):
-        before,after = [[s for r,s in side if r==region] for side in sides]
+        before,after = [[s for r,s in side if r==region] for side in regions]
         part = difference((before,after,False,{},{}))
         for key in ("added","removed","changed"):
             result[key] += part[key]
@@ -323,7 +322,7 @@ def section_difference(pair, loaders):
     return result
 
 
-def difference(pair):
+def difference(pair) -> dict:
     if pair is None:
         return {"unavailable":True}
     before,after,incomplete,old_notes,new_notes = pair

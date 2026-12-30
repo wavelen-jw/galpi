@@ -224,7 +224,6 @@ class Site:
         return observed
 
     async def dispatch(self,scope,receive,send):
-        from .ops_diagnostics import note
         if self.team_link and (scope["path"].startswith(("/link/", "/r/", "/ai/live/"))
                                or scope["path"] == "/api/feature-usage"):
             hosts = [v.decode("latin-1") for k, v in scope["headers"] if k.lower() == b"host"]
@@ -234,6 +233,10 @@ class Site:
                 return await self.team_link.handle(scope, receive, send)
         if scope["type"] == "websocket":
             return await send({"type": "websocket.close", "code": 1008})
+        return await self._dispatch_http(scope, receive, send)
+
+    async def _dispatch_http(self, scope, receive, send):
+        from .ops_diagnostics import note
         req = Request(scope, receive)
         host = req.headers.get("host", "")
         origin = scope["scheme"] + "://" + host
