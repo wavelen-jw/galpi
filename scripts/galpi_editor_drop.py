@@ -128,7 +128,7 @@ def check_drop(page, source, out):
         print("PASS file picker reopened download, pages", frame.locator("#pages .page").count(), flush=True)
         sheet.click(position={"x": 120, "y": 121})
         page.keyboard.type("123")
-        expect(page.locator(".editor-status")).to_contain_text("저장되지 않은 변경사항")
+        expect(page.locator(".editor-status .save-summary")).to_contain_text("저장 전")
         drop(sheet, 100, 110)
         dialog.get_by_role("button").filter(has_text="올려 열기").click()
         expect(dialog).to_contain_text("먼저 저장")
