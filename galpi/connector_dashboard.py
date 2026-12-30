@@ -4,6 +4,7 @@ import hashlib
 from html import escape
 import json
 
+from . import connector_control_panel as office
 from .connector_editor import EDITOR_CSS, EDITOR_HTML, EDITOR_SCRIPT
 from .connector_guide import GUIDE_CSS, GUIDE_HTML, GUIDE_SCRIPT, registration_guide
 from .connector_operations import STATISTICS_KEYS, template_options
@@ -62,7 +63,7 @@ dt{color:var(--sub)}dd{margin:0}
  h1{margin:14px 0 0;font-size:22px}input,select{font-size:16px}
  aside h2{margin:0 0 6px}dl{grid-template-columns:5em minmax(0,1fr)}
 }
-""" + EDITOR_CSS + GUIDE_CSS + WEB_CSS + MARKET_CSS
+""" + EDITOR_CSS + GUIDE_CSS + WEB_CSS + MARKET_CSS + office.CSS
 
 _SCRIPT = r"""
 'use strict';
@@ -644,7 +645,7 @@ if (data.marketOnly) {
   document.querySelector('header a').hidden=true;
   form.hidden=true;
 } else show(data.items[0]);
-""" + WEB_SCRIPT + MARKET_SCRIPT
+""" + WEB_SCRIPT + MARKET_SCRIPT + office.SCRIPT
 
 
 def _hash(text):
@@ -694,6 +695,8 @@ def dashboard(uid: str, data: dict) -> str:
             state["internalTemplates"] = template_options(False)
             state["internetGuide"] = registration_guide(state["templates"], internet=True)
         state["guide"] = registration_guide(state.get("internalTemplates", state["templates"]))
+    if data.get("office"):
+        state["office"] = True
     if data.get("oauthProfiles"):
         state["oauthProfiles"] = data["oauthProfiles"]
     if data.get("marketOnly"):
@@ -708,10 +711,12 @@ def dashboard(uid: str, data: dict) -> str:
 <header><b>모두의 행정AI　/　관리자</b><a href="/work/ops">← 서비스 운영 현황</a></header>
 <h1 id="manager-heading">API·MCP 커넥터</h1>
 <div class="line" role="group" aria-label="연결 유형">
+<button class="secondary" id="office-tab" aria-pressed="false" aria-controls="office-panel" hidden>기관 연결</button>
 <button class="secondary" id="source-tab" aria-pressed="true" aria-controls="source-panel">API·MCP</button>
 <button class="secondary" id="web-tab" aria-pressed="false" aria-controls="web-panel">내부 웹앱</button>
 <button class="secondary" id="market-tab" aria-pressed="false" aria-controls="market-panel">업무도구 마켓</button>
 </div>
+<p id="office-network" hidden>승인된 내부망에서 연결을 시험합니다. 시험에 실패해도 사용 중인 설정은 유지됩니다.</p>
 <p id="web-network" hidden>내부 HTTPS 서버의 주소와 IP를 지정하세요. 연결 시험 후 활성화하면 허용된 사용자가 해당 주소로 플러그인을 등록할 수 있습니다.</p>
 <p id="network"></p>
 <p id="market-network" hidden>마켓에 게시해도 커넥터와 내부 서비스의 이용 권한은 그대로입니다. 게시를 중지해도 직접 공유는 유지됩니다.</p>
@@ -803,6 +808,7 @@ def dashboard(uid: str, data: dict) -> str:
 <div class="line end"><button type="button" class="secondary" id="cancel">취소</button><button id="save" type="submit">저장</button></div>
 </article></form>
 </div></div>
+{office.HTML}
 {WEB_PANEL}
 {market_panel()}
 </main>

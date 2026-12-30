@@ -76,6 +76,7 @@ class _PinnedTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
         self.options = dict(verify=tls) if tls else {}
         self.fixed = url.params if fixed else {}
         self._app_cookie = cookie
+        self.diagnostic = False
         self.before_send = None
         self.sync = None
         self.asynchronous = None
@@ -88,7 +89,7 @@ class _PinnedTransport(httpx.BaseTransport, httpx.AsyncBaseTransport):
         url = request.url
         if ((url.scheme, url.raw_host, url.port, url.raw_path.partition(b"?")[0]) !=
                 (self.url.scheme, self.url.raw_host, self.url.port, self.url.raw_path.partition(b"?")[0])
-                or url.userinfo or url.fragment or request.method not in {"GET", "POST", "DELETE"}
+                or url.userinfo or url.fragment or request.method not in ({"OPTIONS"} if self.diagnostic else {"GET", "POST", "DELETE"})
                 or any(url.params.get_list(k) != self.url.params.get_list(k) for k in self.fixed)):
             raise ValueError("invalid_endpoint")
         request.headers["Host"] = self.url.netloc.decode("ascii")
