@@ -110,7 +110,8 @@ function Compose({client,board,mailbox,mode,close,acceptedRequest}:Props & {mode
             제출 기한 {plan.deadline}<br/><details><summary>기관 전용 작성 링크 확인</summary><small>{item.link}</small></details>
             작성 후 ‘제출하기’를 눌러 주세요. 링크는 해당 기관 안에서만 공유해 주세요.
           </div>
-          {!grant?.canSend&&<>
+          {grant?.allowSend===false&&<p>기관에서 메일 발송을 허용하지 않았습니다.</p>}
+          {!grant?.canSend&&grant?.allowSend!==false&&<>
             <p>메일 발송 권한을 연결한 뒤 아래에서 발송을 결정합니다. 기존에 연결한 계정으로 로그인하세요.</p>
             <button className="secondary" disabled={mailbox.busy} onClick={()=>void mailbox.connect(true)}>
               {mailbox.busy?"연결 확인 중…":"네이버웍스 발송 권한 연결"}</button>

@@ -4,7 +4,7 @@ import {Icon} from "./ui";
 
 export type Provider="imap"|"works";
 type Step="waiting"|"returned"|"exchange"|"rejected"|"failed"|"expired"|"";
-type Status={imap:boolean;works:{canSend?:boolean;canReadContacts?:boolean;available:boolean;connected:boolean;reauth:boolean;generation:string;revokeFailed?:boolean;step?:Step}};
+type Status={imap:boolean;works:{delegated?:boolean;allowContacts?:boolean;allowSend?:boolean;canSend?:boolean;canReadContacts?:boolean;available:boolean;connected:boolean;reauth:boolean;generation:string;revokeFailed?:boolean;step?:Step}};
 const problems={
   rejected:"네이버웍스에서 연결이 승인되지 않았습니다. 권한을 확인하고 다시 연결해 주세요.",
   failed:"네이버웍스 응답을 받았지만 연결을 마치지 못했습니다. 다시 연결해 주세요.",
@@ -77,6 +77,17 @@ export function useMailbox(client:TeamClient){
 
   async function connect(send=false,contacts=false){
     fail("");show("");
+    if(status?.works.delegated){
+      const extra=contacts?" 및 주소록 읽기":send?" 및 메일 발송":"";
+      if(!confirm("자료 취합에서 기관에 등록된 본인 계정으로 메일 조회"+extra+" 권한을 연결할까요? 연결한 취합은 해제할 때까지 자동으로 회신을 확인합니다."))return;
+      lock(true);
+      try{
+        await request(client,path+"/works/connect?consent=true"+(contacts?"&contacts=true":send?"&send=true":""),"POST");
+        update(await request(client,path,"GET"));show("본인 메일 연결을 확인했습니다.");
+      }catch{fail("기관 계정 매핑과 앱 권한을 확인하세요. 기존 제출본은 유지됩니다.");}
+      finally{lock(false);}
+      return;
+    }
     const popup=window.open("about:blank","_blank",pending?"":"popup,width=520,height=720");
     if(!popup){fail("이 사이트의 팝업을 허용한 뒤 다시 연결해 주세요.");return;}
     // Open synchronously for popup blockers. The provider cannot navigate the manager's window.

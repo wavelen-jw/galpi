@@ -11,6 +11,7 @@ from . import collection, collection_messages, works_auth as auth
 from .backend.store import digest, dump, now
 from .collection_messages import reference, unmarked
 from .collection_works import WorksError
+from .works_government import resolve
 from .team_access import original, require
 
 ADDRESS = re.compile(r"[\w.+%-]+@[\w.-]+", re.UNICODE)
@@ -214,7 +215,7 @@ def install(app, routes, user_auth):
         require(change.keys and "#join=" not in change.note and "\0" not in change.note, 422)
         try:
             session = auth.Session(store, user)
-            require(session.generation == change.generation and session.config == auth.settings(host), 409)
+            require(session.generation == change.generation and session.config == resolve(store, user, host), 409)
             with store.db() as db:
                 grant = session.check(db)
             require("mail" in auth.scopes(session.config.unseal(user, grant["sealed"]).get("scope", "mail.read")), 403)

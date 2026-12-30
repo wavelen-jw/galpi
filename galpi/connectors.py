@@ -285,6 +285,8 @@ class Registry:
         self.personal_vault = Credentials(self.store.objects, "connector-personal")
         self.organizations = (site.usage.settings if site.usage else Settings(site.institution)).orgs
         self.configuration = Configuration()
+        self.store.works_organizations = self.organizations
+        self.store.works_origin = getattr(getattr(site, "config", None), "host", "")
         self.network = self.configuration.network
         self.provider = institution_oidc.configured(site,self.network)
         if self.provider:
@@ -632,6 +634,7 @@ class Registry:
         with self.store.db() as db:
             if self.market_admin(db, name, uid) == "root":
                 result = self.dashboard(db)
+                result["worksAdmin"] = bool(self.organizations.get(uid) and not self.network.allow_public and not self.configuration.internet_defaults)
                 result["office"] = any(p.public["org"] == self.organizations.get(uid)
                                        for p in self.configuration.admin_profiles.values())
                 return result
@@ -639,6 +642,9 @@ class Registry:
 
     def admin(self, name, uid, data):
         action = data.get("action")
+        if isinstance(action, str) and action.startswith("works."):
+            from .works_admin import admin as works_admin
+            return works_admin(self, name, uid, data)
         if isinstance(action, str) and action.startswith("office."):
             from . import connector_control
             result = connector_control.admin(self, name, uid, data)

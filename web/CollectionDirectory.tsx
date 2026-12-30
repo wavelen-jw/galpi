@@ -97,7 +97,7 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
           <button className="collection-more" disabled={busy} aria-label={g.title+" 삭제"} onClick={()=>void save(g)}>삭제</button>
         </div>)}
       </>}
-      {works?.available&&<>
+      {works?.available&&works.allowContacts!==false&&<>
         <b>네이버웍스 주소록</b>
         {works.canReadContacts?<div className="roster-actions">
           <select aria-label="주소록 태그" disabled={busy} value="" onChange={e=>{
