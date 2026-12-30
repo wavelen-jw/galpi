@@ -1818,6 +1818,20 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         throw err;
       }
     }
+    if(method==="POST" && /^\/files\/[^/]+\/versions$/.test(path)){
+      // A committed version change must not depend on account or memory reads.
+      const result=await req(path,method,body);
+      notifyLibraryChanged();
+      refreshPages(n=>n+1);
+      const epoch=++libraryEpoch.current;
+      const update=currentFileUpdate().then(files=>{
+        if(epoch===libraryEpoch.current)setDocs(files);
+      }).catch(()=>{
+        if(epoch===libraryEpoch.current)setLibraryState("failed");
+      });
+      if(!common)await update;
+      return result;
+    }
     if(path==="/workspaces/order") {
       const ordered=await req(path,method,body) as Space[];
       setMe(old=>old&&old.workspaces===me?.workspaces?{...old,workspaces:ordered}:old);

@@ -8,7 +8,7 @@ import {useCallback, useEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
 import type {Doc} from "./chatTypes";
 import {Body} from "./messages";
-import {DiffSummary, type Difference} from "./Versions";
+import {useVersionFeedback,DiffSummary, type Difference} from "./Versions";
 import {Icon,Modal} from "./ui";
 import "./teams.css";
 
@@ -574,6 +574,7 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
 type DetailProps={childrenTeams:Team[];renderRow:(t:Team)=>React.ReactNode;client:TeamClient;team:Team;link?:TeamLink;revision:number;refreshTeam:()=>void;run:(action:()=>Promise<void>)=>Promise<void>;
   say:(v:string)=>void;fail:(v:string)=>void;back:()=>void};
 function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTeam,run,say,fail,back}:DetailProps){
+  const feedback=useVersionFeedback();
   const [ending,endDialog]=useState<FileRow>();
   const [restore,askRestore]=useState<{title:string;version:number;submit:()=>void}>();
   const [data,show]=useState<Library|null>();
@@ -750,6 +751,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
     }).catch(e=>fail(e.message));
   }
   return <>
+    {feedback.toast}
     {restore&&createPortal(<Modal title={`v${restore.version} 복원`} close={()=>askRestore(undefined)} variant="organize">
       <div className="panel-body"><p>{restore.title}의 v{restore.version} 내용을 새 버전으로 복원할까요?</p>
         <p>현재 버전과 이전 기록은 그대로 유지됩니다.</p>
@@ -949,7 +951,9 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
               const label=action==="restore"?"새 버전으로 복원":detail.final===v.source?"확정 해제":"확정본 지정";
               return <button className="team-link" aria-label={`v${v.number} ${label}`} key={action} onClick={()=>{
                 const submit=()=>void run(async()=>{
+                  feedback.clear();
                   await request(client,path+"/versions","POST",{base:detail.head,final:detail.final,source:v.source,action});
+                  feedback.done(v.number,action==="confirm"&&detail.final===v.source?"unconfirm":action);
                 });
                 if(action==="restore")askRestore({title:d.name,version:v.number,submit});
                 else if(confirm((v.source!==detail.head&&v.source!==detail.final?"최신 v"+d.number+"보다 이전 버전입니다. 작업본은 포함되지 않습니다. ":"")+"v"+v.number+" · "+label+"을 진행할까요?"))submit();

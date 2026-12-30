@@ -156,3 +156,10 @@ button.hub-line:hover {background:var(--well)}
 .panel.file-move-confirm > .panel-inner {width:auto;height:auto;max-height:90dvh}
 .panel.file-move-confirm .panel-body {min-height:0;padding:4px 24px 24px}
 .file-move-confirm .team-bar {justify-content:flex-end}
+
+.version-live-note { display:block; margin-block-start:4px; }
+.version-toast {
+  position:fixed; z-index:50; bottom:8vh; left:50%; transform:translateX(-50%);
+  max-width:90vw; padding:10px 16px; border-radius:12px; pointer-events:none;
+  background:var(--ink); color:var(--canvas); font-size:14px; box-shadow:0 4px 16px #0003;
+}

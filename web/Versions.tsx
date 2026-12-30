@@ -5,6 +5,20 @@ import { useEffect, useRef, useState } from "react";
 import {useLibraryPages} from "./libraryPages";
 import type {Doc} from "./chatTypes";
 
+export function useVersionFeedback(){
+  const [message,setMessage]=useState("");
+  useEffect(()=>{
+    if(!message)return;
+    const timer=window.setTimeout(()=>setMessage(""),3500);
+    return ()=>window.clearTimeout(timer);
+  },[message]);
+  return {
+    clear:()=>setMessage(""),
+    done:(version:number,action:string)=>setMessage(`v${version} ${action==="confirm"?"확정본 지정":action==="unconfirm"?"확정 해제":"복원"} 완료`),
+    toast:message&&<div role="status" className="version-toast">{message}</div>
+  };
+}
+
 export type VersionActions = {
   read:(path:string,method:string,body:unknown)=>Promise<unknown>;
   add:(base:Doc,file:File)=>void;
@@ -101,7 +115,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
   return <>
     <small className="version-metadata">v{row.version} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}
       {row.created&&" · "+localTime(row.created*1000)}{row.reviewed&&" · 검토 완료 "+localTime(Number(row.reviewed)*1000)}</small>
-    {row.liveRoom&&<small>공동편집 중에는 새 버전 업로드와 복원이 제한됩니다.</small>}
+    {row.liveRoom&&<small className="version-live-note">{" "}공동편집 중에는 새 버전 업로드와 복원이 제한됩니다.</small>}
     <div className="data-actions version-tools">
       {!older && <>
         <input type="file" hidden ref={picker} aria-label="새 버전 파일" onChange={e=>{

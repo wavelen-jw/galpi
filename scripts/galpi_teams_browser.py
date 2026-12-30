@@ -1214,6 +1214,7 @@ def run(kit, host, code, site, browser):
             expect(a.locator(".team-version").first).to_contain_text("검토 완료")
             btn(a,"v1 확정본 지정").click()
             expect(a.locator(".team-title")).to_contain_text("확정 v1")
+            expect(a.locator(".version-toast")).to_contain_text("v1 확정본 지정 완료")
             btn(a.locator("#chat-sidebar"),"행정AX 추진").click()
             expect(panel.locator(".hub-feedback")).to_contain_text("문서 1개")
             expect(panel.locator(".file-entry").filter(has_text=name)).to_contain_text("확정본")

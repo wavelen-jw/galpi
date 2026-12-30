@@ -12,7 +12,7 @@ import type { Doc, FileIndex } from "./chatTypes";
 import {request,bindShare,MemberPicker,invitationFields,LinkInvite,Teams,SharedHits,type TeamClient,type TeamLink,type useInvitationCount} from "./Teams";
 import { Icon, Modal, Popover } from "./ui";
 import { WorkspaceOptions, workspaceTitle, type Space } from "./workspace";
-import { VersionTools, VersionHints, Comparison, type Hint, type VersionActions } from "./Versions";
+import { useVersionFeedback, VersionTools, VersionHints, Comparison, type Hint, type VersionActions } from "./Versions";
 import {collectionRole,useLibraryPages,type LibraryHit} from "./libraryPages";
 import type { UploadItem } from "./uploadQueue";
 
@@ -42,7 +42,7 @@ export function AttachmentFormats() {
 export function fileStatus(doc: Doc) {
   const warnings: string[] = JSON.parse(doc.warnings);
   if (doc.status==="empty" && /\.hwpx$/i.test(doc.name) && warnings.every(w=>w==="no_extractable_text"))
-    return {label:"작성 중 · 빈 문서",state:"empty",detail:""};
+    return {label:"빈 문서",state:"empty",detail:""};
   const visualOnly = doc.status === "partial" && /\.hwpx$/i.test(doc.name)
     && warnings.includes("visual_content_not_extracted")
     && warnings.every(w => ["visual_content_not_extracted", "preview_incomplete_body_used", "hwpx_detected_by_content"].includes(w));
@@ -282,6 +282,7 @@ export function FileLibrary(p: Props) {
   const [title,setTitle] = useState("");
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
+  const feedback=useVersionFeedback();
   const [notice,setNotice] = useState("");
   const [hints,setHints]=useState<Hint[]>([]);
   const hintRequest=useRef(0);
@@ -375,6 +376,7 @@ export function FileLibrary(p: Props) {
   async function perform(action:()=>Promise<void>) {
     if (operation.current || p.blocked) return;
     operation.current=true;
+    feedback.clear();
     setBusy(true);
     setError("");
     setNotice("");
@@ -494,8 +496,11 @@ export function FileLibrary(p: Props) {
       await p.manage("/files/"+doc.id+"/versions","POST",{action,token:doc.historyToken,
         others:Object.fromEntries(others.map(item=>[item.id,item.historyToken]))});
       setHints([]);
-      setNotice(({confirm:"확정본으로 지정했습니다.",unconfirm:"확정을 해제했습니다.",
-        restore:"이전 내용을 새 버전으로 복원했습니다.",split:"별도 문서로 분리했습니다.",
+      if(["confirm","unconfirm","restore"].includes(action)){
+        feedback.done(doc.version,action);
+        return;
+      }
+      setNotice(({split:"별도 문서로 분리했습니다.",
         merge:"한 문서로 묶었습니다."} as Record<string,string>)[action]);
     })
   };
@@ -866,6 +871,7 @@ export function FileLibrary(p: Props) {
       {!home&&p.resumePlan&&spaces&&<p className="workspace-feedback">
         주간계획에 쓸 자료는 업무공간을 선택하거나 새로 만든 뒤 올려 주세요.
       </p>}
+      {feedback.toast}
       {!!error && <p className="workspace-feedback" role="alert">{error}</p>}
       {!!notice && <p className="workspace-feedback" role="status">{notice}</p>}
       {home&&p.teams&&<WorkspaceNote key={home} client={p.teams} target={{space:home}} ask={p.discover&&!blocked?task=>p.ask(home,task):undefined}/>}
@@ -1178,13 +1184,15 @@ const FileRow = memo(function FileRow({doc:d, library:p, canMove, move, dragStar
       </div>
     </div>
     {!p.picking&&<details className="file-options" onKeyDown={event=>{
-      if(event.key==="Escape" && event.currentTarget.open) {
+      if(event.key==="Escape" && event.currentTarget.open && (event.target as Element).closest("dialog,details")===event.currentTarget) {
         event.preventDefault();
         event.stopPropagation();
         event.currentTarget.open=false;
         event.currentTarget.querySelector("summary")?.focus();
       }
     }} onToggle={e=>{
+      // React also delivers toggle from nested dialogs and details.
+      if(e.target!==e.currentTarget)return;
       setInspecting(e.currentTarget.open);
       if (e.currentTarget.open) {
         selectTool(undefined);
