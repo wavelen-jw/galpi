@@ -81,6 +81,10 @@ python -m galpi.connector_install --origin https://work.example.test
     "directory",
     "organization",
     "inbox",
+    "business_contact",
+    "mail_search",
+    "posts",
+    "post_files",
     "body",
     "download",
     "sync",
@@ -106,6 +110,7 @@ python -m galpi.connector_install --origin https://work.example.test
     "secret_file": "app.secret",
     "private_key_file": "app.pem"
   },
+  "probe_post": {"기관 공지": 9},
   "probe_message": 7,
   "probe_attachment": 2,
   "boards": {
@@ -119,6 +124,9 @@ python -m galpi.connector_install --origin https://work.example.test
     "시험방": "12"
   },
   "readers": {
+    "business_contact": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "posts": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+    "post_files": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
     "executive": [
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     ],
@@ -150,3 +158,14 @@ python -m galpi.connector_install --origin https://work.example.test
 관리자 시험으로는 발송·등록이 이루어지지 않는다. 권한 시험이 통과해도 쓰기 권한과 실제 수신 여부는 알파 전용 계정으로 검수한다. 네이버웍스 메뉴 또는 대화에서 업무를 선택하고 실행 전 확인을 거친다. 대화에서 AI가 만든 초안은 기존 대화 기록에 남는다. 조회 원문은 모델에 자동 전달하지 않는다. 확인 후 응답이 끊기면 재전송 전에 공급자 화면부터 대조한다.
 
 참고한 일반용 명세는 [조직 검색](https://developers.worksmobile.com/kr/docs/orgunit-search), [구성원 검색](https://developers.worksmobile.com/kr/docs/user-search), [메일 API](https://developers.worksmobile.com/kr/docs/mail), [일정 조회](https://developers.worksmobile.com/kr/docs/calendar-event-user-list)다. 폐쇄망에서 본문과 첨부 외에도 실제 설치 버전별 경로·권한과 응답 구조를 인수 시험한다.
+
+### 추가 조회 기능
+
+- `business_contact`는 [구성원 검색](https://developers.worksmobile.com/kr/docs/user-search) 응답에서 같은 기관의 직급·직책과 업무 전화만 추가로 제공한다. readers에 조회자를 명시한다. 휴대전화와 개인 이메일은 노출하지 않는다.
+
+- `mail_search`는 본인 위임으로 받은메일함·보낸메일함·전체 중 하나를 [검색](https://developers.worksmobile.com/kr/docs/mail-search)한다. 기본값은 받은메일함이다. 검색 결과에서 본문과 파일 내용은 제외한다. 본문 조회를 켜면 발신자에게 새 메일 쓰기와 본문만 전달하기를 사용할 수 있다. 원래 대화의 스레드와 첨부파일은 자동 승계하지 않는다.
+- `posts`는 일반 앱에 `board.read`를 추가하고 [게시글 목록](https://developers.worksmobile.com/kr/docs/board-post-list)과 [본문](https://developers.worksmobile.com/kr/docs/board-post-get)을 시험한다. 제목 필터는 현재 페이지 기준이므로 다음 페이지가 있으면 계속 조회한다. `post_files`는 첨부 목록까지 제공한다. 파일 다운로드 서버가 별도인 경우가 있어 해당 파일은 공급자 화면에서 직접 받는다.
+- 두 게시글 권한은 각각 `readers`에 관리자 본인과 승인된 사용자를 명시해야 한다. `probe_post`의 키는 `boards` 표시명과 일치해야 한다. 기관 전체 공개가 가능한 게시판만 해당 프로필에 포함한다.
+- [클로바노트 상세](https://developers.worksmobile.com/kr/docs/ainote-user-note-get)에서 참석자 이름만 별도로 조회할 수 있다. 발화자 이름과 참석자 명단은 다를 수 있다. 명단은 녹취 본문·첨부 토큰에 저장하지 않는다. 녹음 원본은 제공받을 API를 확인하기 전까지 직접 첨부한다.
+
+[도구 목록과 호출 규격](CONNECTOR-TOOLS.md)

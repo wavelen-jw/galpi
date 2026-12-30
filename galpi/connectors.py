@@ -843,10 +843,13 @@ class Registry:
             raise Problem(EXPIRED, 409)
         return row[0], row[1], json.loads(row[2])
 
-    def user(self, name, uid, data, *, cancelled=None):
+    def user(self, name, uid, data, *, cancelled=None, expected_claim=None, roster=False):
         model = _text(data.get("model"), 80)
         space = label(_text(data.get("workspace", ""), 200, required=False))
         action = data.get("action")
+        if action in ("tools.list","tools.call"):
+            from .connector_tools import dispatch
+            return dispatch(self,name,uid,dict(data,model=model,workspace=space),cancelled)
         if self.provider and action in ("list","search","read","aggregate","select"):
             with self.store.db() as db:
                 self._scope(db,name,uid,model,space)
@@ -899,6 +902,10 @@ class Registry:
                         }
                 return result
             item = self._source(db, data, uid, model)
+            if roster and (not item.get("_clovanote") or action!="read" or expected_claim is None):
+                raise Problem(UNAVAILABLE,403)
+            if expected_claim is not None and logins.claim(item) != expected_claim:
+                raise Problem(EXPIRED,409)
             if action == "search":
                 value = (_arguments(item,action,data.get("values",{})) if "operations" in item else _query(data, item))
                 if item.get("_clovanote"):
@@ -941,7 +948,8 @@ class Registry:
                     raise Problem(EXPIRED, 409)
 
         # Never hold a database transaction open over a network call.
-        records, error = self._remote(item, "read" if action == "select" else action, value, scope, check=recheck,
+        operation = "attendees" if roster else "read" if action == "select" else action
+        records, error = self._remote(item, operation, value, scope, check=recheck,
                                       selected=hit if action=="read" else None)
         if cancelled and cancelled.is_set():
             raise Problem("조회가 취소되었습니다.", 409)
@@ -976,6 +984,9 @@ class Registry:
                     saved = _one(db,current["id"])
                     if saved and not saved.get("_verified_at"):
                         _save(db,dict(saved,_verified_at=now()))
+                if roster:
+                    record_use(db,uid,"connector",current["id"])
+                    return records[0]
                 result = self._remember(db, current, records, scope, model, action)
                 if result["records"]:
                     record_use(db, uid, "connector", current["id"])

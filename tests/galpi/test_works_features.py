@@ -27,7 +27,7 @@ def tools(government,monkeypatch):
     row["tools"]=dict(features=list(api.LABELS),domain_id=42,email_domains=["example.test","example.org"],
         on_ids={g.uid:"staff"},service_app=dict(client_id="general",secret_file="app.token",
         service_account="app@example.test",private_key_file="sign.pem"),probe_message=7,probe_attachment=2,
-        bot_id="83",channels={"관리":"12"},boards={"공지":"11"},executives={"국장":"exec@example.test"})
+        probe_post={"공지":9},readers={"business_contact":[g.uid],"posts":[g.uid],"post_files":[g.uid]},bot_id="83",channels={"관리":"12"},boards={"공지":"11"},executives={"국장":"exec@example.test"})
     g.path.write_text(json.dumps(g.config))
     g.draft.update(features=list(api.LABELS),permissions=["mail.read","mail"])
     link=SimpleNamespace(panel={"origin":FRAME,"phase":3},store=g.c.web.work.state.store)
@@ -52,6 +52,12 @@ def tools(government,monkeypatch):
             return {}
         if url.endswith("/bots"):
             return dict(bots=[dict(botId=83)])
+        if url.endswith("/posts"):
+            return dict(posts=[dict(boardId=11,postId=9,title="공고")],responseMetaData=dict(nextCursor="next"))
+        if url.endswith("/posts/9"):
+            return dict(boardId=11,postId=9,title="공고",body="<p>공고 내용</p>")
+        if url.endswith("/posts/9/attachments"):
+            return dict(attachments=[dict(attachmentId="F1",fileName="test.txt",fileSize=3)])
         if url.endswith("/permission"):
             return dict(visibility="PRIVATE")
         if url.endswith("/orgunits/search"):
@@ -59,7 +65,10 @@ def tools(government,monkeypatch):
         if url.endswith("/users/search"):
             assert params["domainId"]==42
             return dict(users=[dict(email="bad@else.test"),dict(email="a@example.test",domainId=7),
-                        dict(email="friend@example.test",userName=dict(lastName="김",firstName="갈피"))])
+                        dict(email="friend@example.test",userName=dict(lastName="김",firstName="갈피"),
+                        telephone="02-000-0000",cellPhone="private-number",
+                        organizations=[dict(domainId=42,levelName="사무관",
+                                            orgUnits=[dict(orgUnitName="기획팀",positionName="팀장")])])])
         if url.endswith("/calendar/events"):
             return dict(events=[dict(eventComponents=[dict(summary="비밀",visibility="PRIVATE")])])
         assert "/member%40example.test/mail/" in url
@@ -67,6 +76,10 @@ def tools(government,monkeypatch):
             return dict(mailFolders=[dict(folderId=i,folderType="S") for i in (0,1)])
         if url.endswith("/unread-count"):
             return dict(count=1)
+        if url.endswith("/search"):
+            assert params["previewMode"]=="attachment"
+            return {"mails":[{"mailId":7,"subject":"<mark>검색</mark>","from":{"email":"a@example.test"},
+                "receivedTime":"12:00","body":"공개 금지"}]}
         if url.endswith("/children"):
             assert params["isUnread"]=="true"
             return {"mails":[{"mailId":7,"subject":"결과","from":{"email":"b@example.org"},"receivedTime":"12:10"}]}
@@ -232,6 +245,21 @@ createRoot(document.getElementById("app")).render(<Demo/>)
         click("확인하고 발송")
         expect(page.locator('[role=status]')).to_contain_text("접수")
         assert len(g.sent)==1 and g.sent[0][1]["to"]=="friend@example.test"
+        page.get_by_label("업무",exact=True).select_option("mail_search")
+        page.get_by_label("메일 검색어").fill("회의")
+        click("본인 권한으로 조회")
+        expect(page.locator("article")).to_contain_text("검색")
+        click("본문 열기")
+        expect(page.locator("pre")).to_contain_text("시험 원문")
+        page.get_by_label("업무",exact=True).select_option("posts")
+        page.locator(".works-desk select").nth(1).select_option("공지")
+        click("본인 권한으로 조회")
+        click("본문 열기")
+        expect(page.locator("pre")).to_have_text("공고 내용")
+        click("첨부 목록 확인")
+        expect(page.get_by_text("test.txt (3 B)",exact=True)).to_be_visible()
+        shot("posts")
+        assert len(g.sent)==1
     office_browser(lab,tmp_path,exercise)
 
 

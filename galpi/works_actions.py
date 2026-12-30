@@ -14,7 +14,7 @@ from .backend.store import digest, dump, now
 from .connector_control import _audit
 
 WRITE = {"event", "send", "bot", "board"}
-READ = {"organization","directory", "calendar", "executive", "inbox", "body", "download"}
+READ = {"business_contact","posts","post_files","mail_search","organization","directory", "calendar", "executive", "inbox", "body", "download"}
 SECURITY = {"General","Restricted","Confidential","Non-business"}
 
 
@@ -76,11 +76,18 @@ def message(p, op, data):
 
 
 def read(p, op, data, access):
-    if op in ("organization","directory"):
-        return api.people(p,access,field(data,"query",100),field(data,"cursor",2048,True),op=="organization")
+    if op in ("organization","directory","business_contact"):
+        return api.people(p,access,field(data,"query",100),field(data,"cursor",2048,True),
+                          op=="organization",business=op=="business_contact")
     if op in ("calendar","executive"):
         label=field(data,"executive",80) if op=="executive" else ""
         return api.calendar(p,access,field(data,"day",10),label)
+    if op=="mail_search":
+        return api.search_mail(p,access,field(data,"query",100),field(data,"cursor",2048,True),data.get("folder","inbox"))
+    if op in ("posts","post_files"):
+        return api.board_read(p,access,field(data,"board",80),number=data.get("id",""),
+                              query=field(data,"query",100,True),cursor=field(data,"cursor",2048,True),
+                              files=op=="post_files")
     if op=="inbox":
         return api.inbox(p,access,field(data,"cursor",2048,True))
     if op=="body":
@@ -95,11 +102,11 @@ def check(store,user,login,p,db,session):
         session.check(db)
 
 
-def act(store,user,login,request):
+def act(store,user,login,request,*,expected=None):
     if not gov.enabled():
         raise HTTPException(403)
     p=gov.resolve(store,user)
-    if not isinstance(p,gov.Government):
+    if not isinstance(p,gov.Government) or (expected is not None and p!=expected):
         raise HTTPException(403)
     op=request["feature"]
     if op not in p.features or op not in READ|WRITE or request.get("consent") is not True:
@@ -107,7 +114,7 @@ def act(store,user,login,request):
     data=request["data"]
     api.require(isinstance(data,dict))
     session=None
-    if op in ("inbox","body","download","send"):
+    if op in ("mail_search","inbox","body","download","send"):
         session=auth.Session(store,user)
         if session.generation!=request.get("generation") or session.config!=p:
             raise HTTPException(409,"works_changed")
@@ -173,7 +180,7 @@ def install(app,routes,user_auth):
                 if "dispatch" in p.features:
                     menu["remind"]="미제출 기관 재안내"
                 return dict(features=menu,
-                    boards=list(p.options.get("boards",{})) if "board" in p.features else [],
+                    boards=list(p.options.get("boards",{})) if {"board","posts"} & set(p.features) else [],
                     executives=list(p.options.get("executives",{})) if "executive" in p.features else [],
                     channels=list(p.options.get("channels",{})) if "bot" in p.features else [])
             except auth.Interrupted:

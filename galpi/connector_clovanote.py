@@ -83,6 +83,16 @@ def parse_list(data, user_id, workspace_id) -> list[dict]:
     return rows
 
 
+def parse_attendees(data, user_id, workspace_id, note_id) -> dict:
+    """Separate, transient roster. A listed attendee is not necessarily a speaker."""
+    row = _metadata(data, identifier(user_id), identifier(workspace_id))
+    people = data.get("attendees")
+    if (row["locator"] != identifier(note_id) or not isinstance(people,list)
+            or len(people)>1000 or any(not isinstance(person,dict) for person in people)):
+        raise ValueError("remote_format")
+    return dict(title=row["title"], attendees=[_label(p.get("attendeeName")) for p in people])
+
+
 def parse_note(data, user_id, workspace_id, note_id) -> dict:
     """Keep source order, overlapping turns and verbatim script text. Never use summaries."""
     row = _metadata(data, identifier(user_id), identifier(workspace_id))

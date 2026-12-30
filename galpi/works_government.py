@@ -271,7 +271,7 @@ def resolve(store, uid, host=None, db=None):
             email = mapping[uid]
             readers = (p.options or {}).get("readers", {})
             rights = [f for f in state.get("features", ()) if uid in readers.get(f,[uid])]
-            for feature, dependency in (("body","inbox"), ("download","body"), ("dispatch","sync")):
+            for feature, dependency in (("post_files","posts"),("body","inbox"), ("download","body"), ("dispatch","sync")):
                 if feature in rights and dependency not in rights:
                     rights.remove(feature)
             return replace(p, member=email, mail_url=p.mail_url + quote(email, safe="") + "/mail",

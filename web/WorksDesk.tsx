@@ -7,8 +7,8 @@ import "./worksDesk.css";
 
 export type WorksDraft={feature:string;target?:string;title?:string;body?:string;day?:string;start?:string;end?:string};
 type Menu={features:Record<string,string>;boards:string[];channels:string[];executives:string[]};
-type Row={name?:string;unit?:string;email?:string;id?:string;title?:string;start?:string;end?:string;sender?:string;location?:string};
-type Detail={title:string;body:string;files:{id:string;name:string;size:number}[]};
+type Row={level?:string;position?:string;telephone?:string;name?:string;unit?:string;email?:string;id?:string;title?:string;start?:string;end?:string;sender?:string;location?:string};
+type Detail={sender?:string;title:string;body:string;files:{id:string;name:string;size:number}[]};
 type Props={client:TeamClient;menu:Menu;draft:WorksDraft;docs:Doc[];close:()=>void;insert:(text:string)=>void;collections?:()=>void};
 
 export function useWorksMenu(client?:TeamClient){
@@ -38,7 +38,7 @@ async function encode(file:File){
 
 export function WorksDesk({client,menu,draft,docs,close,insert,collections}:Props){
   const mailbox=useMailbox(client), grant=mailbox.works;
-  const available=Object.keys(menu.features).filter(k=>!["body","download"].includes(k)&&(k!=="remind"||collections));
+  const available=Object.keys(menu.features).filter(k=>!["post_files","body","download"].includes(k)&&(k!=="remind"||collections));
   const [op,select]=useState(available.includes(draft.feature)?draft.feature:available[0]);
   const [data,set]=useState<Record<string,string>>({
     day:draft.day||new Date(Date.now()+9*3600000).toISOString().slice(0,10),
@@ -52,7 +52,7 @@ export function WorksDesk({client,menu,draft,docs,close,insert,collections}:Prop
   const searchable=!!(menu.features.directory||menu.features.organization);
   const [file,attach]=useState<File>();
   const write=["board","event","bot","send"].includes(op);
-  const mail=op==="send"||op==="inbox";
+  const mail=["send","inbox","mail_search"].includes(op);
   const send=op==="send",direct=send||op==="bot"&&!data.channel;
   const generation=grant?.generation;
   function reset(){list([]);show(undefined);next("");confirm("");tell("");}
@@ -92,11 +92,12 @@ export function WorksDesk({client,menu,draft,docs,close,insert,collections}:Prop
       <option value="">{empty}</option>{values.map(v=><option key={v}>{v}</option>)}</select></label>;
   }
   const results=rows.map((r,i)=>{
-    const text=[r.title,r.sender,r.start,r.end,r.location,r.unit,r.name,r.email].filter(Boolean).join(" · ");
+    const text=[r.title,r.sender,r.start,r.end,r.location,r.unit,r.name,r.level,r.position,r.email,r.telephone].filter(Boolean).join(" · ");
     return <article key={i}>{text}
       {direct&&r.email&&<button onClick={()=>update("to",send?[data.to,r.email].filter(Boolean).join(";"):r.email!)}>받는 사람 추가</button>}
-      {!write&&r.id&&menu.features.body&&<button onClick={()=>void perform(async()=>{
-        show(await call("body",{id:r.id}));open(r.id!);
+      {!write&&r.id&&(op==="posts"||menu.features.body)&&<button onClick={()=>void perform(async()=>{
+        const result=op==="posts"?await call("posts",{id:r.id,board:data.board}):await call("body",{id:r.id});
+        show({files:[],...result});open(r.id!);
       })}>본문 열기</button>}
       {!write&&!r.id&&<button onClick={()=>insert(text)}>대화 입력란에 넣기</button>}
     </article>;
@@ -110,18 +111,36 @@ export function WorksDesk({client,menu,draft,docs,close,insert,collections}:Prop
       mail&&(!grant?.connected||send&&!grant.canSend)?<button onClick={()=>void mailbox.connect(send)}>본인 메일 {send?"발송 권한 ":""}연결</button>:<>
       {op==="executive"&&choice("executive","일정 소유자",menu.executives)}
       {["calendar","executive"].includes(op)&&input("day","조회일 (한국 시간)","date")}
+      {op==="mail_search"&&<>
+        {input("query","메일 검색어")}
+        <label>메일함<select value={data.folder||"inbox"} onChange={e=>update("folder",e.target.value)}>
+          <option value="inbox">받은메일함</option><option value="sent">보낸메일함</option><option value="all">전체</option>
+        </select></label>
+      </>}
+      {op==="posts"&&<>{choice("board","게시판",menu.boards)}{input("query","제목 필터 (페이지별, 선택)")}</>}
       {op==="board"&&choice("board","공지 게시판",menu.boards)}
       {op==="bot"&&choice("channel","대화방",menu.channels,"개인에게 보내기")}
       {direct&&input("to",send?"받는 주소 (여러 명은 ; 구분, 개별 발송)":"받는 사람 주소")}
       {direct&&menu.features.directory&&menu.features.organization&&<label>검색 범위<select value={source}
         onChange={e=>{choose(e.target.value);reset();}}><option value="directory">구성원</option><option value="organization">조직</option></select></label>}
-      {(["directory","organization"].includes(op)||direct&&searchable)&&input("query",(direct?source:op)==="organization"?"조직 이름 또는 주소":"구성원 이름 또는 주소")}
+      {(["directory","organization","business_contact"].includes(op)||direct&&searchable)&&input("query",(direct?source:op)==="organization"?"조직 이름 또는 주소":"구성원 이름 또는 주소")}
       {(!write||direct&&searchable)&&<>
         <button onClick={()=>search()}>{direct?"받는 사람 검색":"본인 권한으로 조회"}</button>
         {results}{cursor&&<button onClick={()=>search(true)}>더 보기</button>}
       </>}
       {detail&&<article><strong>{detail.title}</strong><pre>{detail.body}</pre>
-        {menu.features.download&&detail.files.map(f=><button key={f.id} onClick={()=>void perform(async()=>{
+        {op==="posts"&&menu.features.post_files&&<>
+          <button onClick={()=>void perform(async()=>{
+            const result=await call("post_files",{board:data.board,id});
+            show({...detail,files:result.rows});if(!result.rows.length)tell("첨부파일이 없습니다.");
+          })}>첨부 목록 확인</button>
+          {detail.files.map(f=><p key={f.id}>{f.name} ({f.size} B)</p>)}
+        </>}
+        {op!=="posts"&&menu.features.send&&<>
+          {detail.sender&&<button onClick={()=>{reset();select("send");set({to:detail.sender!,title:"Re: "+detail.title,level:"General"});}}>보낸 사람에게 새 메일 작성</button>}
+          <button onClick={()=>{reset();select("send");set({title:"Fwd: "+detail.title,body:detail.body,level:"General"});}}>본문만 전달할 새 메일 작성</button>
+        </>}
+        {op!=="posts"&&menu.features.download&&detail.files.map(f=><button key={f.id} onClick={()=>void perform(async()=>{
           const r=await call("download",{id,attachment:f.id});
           const a=document.createElement("a");
           a.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))],{type:"application/octet-stream"}));

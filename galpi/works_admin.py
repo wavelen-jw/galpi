@@ -52,6 +52,7 @@ def _draft(reg, db, org, data):
                 or not set(selected)<=set(available)
                 or ({"dispatch","send"} & set(selected) and "mail" not in permissions)
                 or ("dispatch" in selected and "sync" not in selected)
+                or ("post_files" in selected and "posts" not in selected)
                 or ("download" in selected and "body" not in selected)
                 or ("body" in selected and "inbox" not in selected)
                 or (set(users)&dict(profile.on_ids).keys() and "mapping" not in selected)
