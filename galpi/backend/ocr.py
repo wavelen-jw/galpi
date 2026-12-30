@@ -11,6 +11,8 @@ import time
 
 from PIL import Image, ImageOps
 
+# Restrict decoder selection before Pillow inspects an uploaded header.
+UPLOAD_FORMATS = ("JPEG", "PNG", "WEBP")
 _slots = threading.BoundedSemaphore(2)
 
 
@@ -143,7 +145,7 @@ class ScanBudget:
                 data = self._run("pdftoppm", ["-f", str(page), "-l", str(page),
                                  "-singlefile", "-scale-to", "2400", "-gray", "-"], data)
             else:
-                with Image.open(io.BytesIO(data)) as image:
+                with Image.open(io.BytesIO(data), formats=UPLOAD_FORMATS) as image:
                     if image.width * image.height > 24_000_000:
                         raise ValueError
                     # This image is private to this request. Avoid a second
