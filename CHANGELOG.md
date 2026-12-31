@@ -2,6 +2,12 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.8.5
+
+- `05d46860d6bd` `온AI 베타 홈과 실험실 로고, 공개 안내, 업무 기능 및 온편집 2.2.22 연동 개선`
+- `eeff4e5b1e09` `Merge forms initialization and collection workflow repairs with WORKS directory controls`
+- `77038b508f33` `Merge WORKS connectors into Galpi 2.8.4 integration candidate`
+
 ## 2.8.4
 
 - `81ec07992b81` `Register Onedit 2.2.18 editor, SDK and collaboration server`
