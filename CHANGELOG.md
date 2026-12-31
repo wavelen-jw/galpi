@@ -2,6 +2,10 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.7.1
+
+- `d413a4b0b4ec` `Register Onedit 2.2.10 development kit for Ctrl+End viewport recovery (OE-106)`
+
 ## 2.7.0
 
 - `1a0ec0404c45` `Check storage destination alongside saved and unsaved versions in Chrome`
