@@ -4,6 +4,7 @@
 
 ## 2.8.4
 
+- `81ec07992b81` `Register Onedit 2.2.18 editor, SDK and collaboration server`
 - `7548f3868b0e` `Brand service as 온편집 with a separate BETA badge and supplied document symbol`
 
 ## 2.8.3
