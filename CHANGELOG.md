@@ -2,6 +2,12 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.8.2
+
+- `c8ce6d9dd6b7` `Merge ROBUST security hardening with report skill v24 and forms recovery`
+- `4a02fb1bb723` `Merge report skill v24 and upgrades from v22 and v23`
+- `07ebebe28f83` `fix(forms): reconcile recovered submissions and clarify draft save consent and failures`
+
 ## 2.8.1
 
 - `28bb0f061863` `ci: scope storage key false positive to original fingerprint`
