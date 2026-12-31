@@ -1,0 +1,11 @@
+.batch-panel {margin:12px 0;display:grid;gap:10px;padding:14px 16px;background:var(--well);border-radius:14px;min-width:0}
+.batch-panel summary {font-weight:600;cursor:pointer;padding-block:4px}
+.batch-panel small {color:var(--sub);display:block;line-height:1.55}
+.batch-panel .batch-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.batch-panel details .batch-actions {margin-top:8px}
+.batch-panel .batch-pick {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));max-height:238px;overflow:auto;margin-block:8px}
+.batch-panel .batch-pick label {display:flex;align-items:center;gap:6px;min-height:32px;overflow-wrap:anywhere}
+.batch-panel .batch-pick input {width:16px;min-height:16px;flex:none}
+.batch-panel .batch-actions input {max-width:100%;width:200px}
+.batch-panel .batch-actions button {padding:7px 12px;border-radius:9px;border:1px solid var(--edge,#d5dfec);background:var(--canvas,#fff);font-size:14px}
+.batch-panel .batch-actions button:enabled:hover {background:#e2edff;color:#154bc1}

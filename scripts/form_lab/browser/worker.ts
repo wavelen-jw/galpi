@@ -101,8 +101,8 @@ async function run({id,op,body,keep}:RequestItem){
   if(op==="copy-preview"&&body instanceof File){
     try{
       await initRenderer(base+assets.js,base+assets.wasm);
-      const {svg,count}=previewPage(new Uint8Array(await body.arrayBuffer()),[],keep?.[0]??0,false);
-      return JSON.stringify({svg,count});
+      const {svg,count,review}=previewPage(new Uint8Array(await body.arrayBuffer()),[],keep?.[0]??0,false,true);
+      return JSON.stringify({svg,count,review});
     }catch{return "{}";}
   }
   if((op==="import"||op==="extract")&&body instanceof File){

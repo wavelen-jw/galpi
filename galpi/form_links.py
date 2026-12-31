@@ -4,7 +4,7 @@ import re
 import secrets
 from threading import BoundedSemaphore
 from fastapi import HTTPException
-from . import collection, collection_close, guest_edit, market_access
+from . import form_ops, collection, collection_close, guest_edit, market_access
 from .backend.store import digest, dump, uid, now
 from .team_access import require
 
@@ -47,7 +47,9 @@ def options(db, job):
     return lookup(db,"options."+job)
 
 def public_options(data):
-    return dict(uploadOnly=bool(data.get("uploadOnly")),group=data.get("group",""),
+    # Only the job manager receives groups, without email or browser identifiers.
+    repeated=[[item["ordinal"] for item in claims] for claims in data.get("claims",{}).values() if len(claims)>1]
+    return dict(uploadOnly=bool(data.get("uploadOnly")),group=data.get("group",""),duplicates=repeated,
                 password=bool(data.get("verifier")),edition=data.get("edition",1))
 
 def configure(store,user,job,data):
@@ -74,11 +76,12 @@ def configure(store,user,job,data):
                     guest_edit.revoke(db,doc[0])
                     db.execute("UPDATE hwpx_targets SET link_seed=NULL WHERE id=?",(target,))
                 put(db,"retired."+target,True)
+            form_ops.record(db,job,"public_issue" if action=="issue" else "public_revoke")
             state.update(group=secrets.token_hex(32) if action=="issue" else "",verifier=verifier,failures=0,locked=0)
         put(db,"options."+job,state)
         return public_options(state)
 
-def claim(store, user, data):
+def claim(store, user, data, browser=""):
     job, group = data.get("job"), data.get("group")
     require(isinstance(job,str) and re.fullmatch(r"C[0-9a-f]{16}",job) and isinstance(group,str)
             and re.fullmatch("[0-9a-f]{64}", group),422)
@@ -121,6 +124,15 @@ def claim(store, user, data):
         manager=item["manager"]
         ordinal=db.execute("SELECT coalesce(max(ordinal),-1)+1 FROM hwpx_targets WHERE collection=?",(job,)).fetchone()[0]
         require(ordinal<500,429)
+        # Self-entered mail alone is never proof of identity. Cross-browser duplicates
+        # are flagged only for the manager. No old link or identity is returned.
+        identity=digest(dump([job,group,"member" if user else "guest",user or browser]).encode())
+        email_key=digest(dump([job,email.casefold()]).encode())
+        claims=state.setdefault("claims",{}).setdefault(email_key,[])
+        if (user or browser) and data.get("acknowledgeDuplicate") is not True and any(
+                prior["identity"]==identity for prior in claims):
+            return dict(duplicate=True)
+        claims.append(dict(ordinal=ordinal+1,identity=identity))
         label=f"{dept} · {name} (자기기입 {ordinal+1})"
         db.execute("INSERT INTO hwpx_targets(id,collection,ordinal,name) VALUES(?,?,?,?)",(target,job,ordinal,label))
         # Self-reported addresses must never become a verified identity or a resend address.

@@ -1,3 +1,4 @@
+import {CollectionBatch} from "./CollectionBatch";
 import {IntakeControls} from "./FormIntake";
 import {useEffect,useRef,useState} from "react";
 import {Icon,Modal,useAction} from "./ui";
@@ -114,6 +115,24 @@ export function Collections(props:Props){
   const [connecting,resume]=useState<string>();
   const attached=entry&&chatStep!=="form"?[]:props.composer?.files??[];
   const savedFile=props.drafts.file.current;
+  const [copying,copy]=useState<{id:string;title:string}>();
+  const [includeAddresses,addresses]=useState(false);
+  async function duplicate(){
+    if(!copying||loading)return;
+    lock(true);fail("");
+    try{
+      const old:{file:string;names:string[];contacts:Record<string,string[]>}=await request(props.client,"/collections/"+copying.id+"/roster");
+      const contacts:Map<string,Set<string>>=new Map();
+      if(includeAddresses)for(const [name,list] of Object.entries(old.contacts))contacts.set(name,new Set(list));
+      props.drafts.file.save({
+        prior:{id:copying.id,title:copying.title,file:old.file},choice:"previous",
+        editedTitle:Array.from(copying.title).slice(0,195).join("")+" (복제)",contacts,
+        text:old.names.join("\n"),openAi:false,requestId:""
+      });
+      copy(undefined);addresses(false);open(undefined);enter(null);create("hwpx");reset(n=>n+1);
+    }catch(e){fail(message(e));copy(undefined);}
+    finally{lock(false);}
+  }
   const startLabel=savedFile?"작성 중인 취합 요청 이어서 작성":attached.length?"첨부한 서식으로 시작":"새 한글 서식으로 요청하기";
   const mailLabel=props.drafts.mail.current?"작성 중인 메일 취합 요청 이어서 작성":"보낸 메일에서 회신 모으기";
   // Resume only the explicit start action, after this login's grant changes on the server.
@@ -136,7 +155,17 @@ export function Collections(props:Props){
     <button onClick={()=>confirmDiscard(undefined)}>취소</button> <button className="danger" onClick={clearDraft}>작성 내용 지우기</button></div></Modal>;
   return <Modal title={weekly&&!screen?"주간업무보고":"문서 취합"} variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {discardDialog}
-    {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
+    {copying&&<Modal title="새 요청으로 복제할까요?" close={()=>{if(!loading)copy(undefined);}}>
+      <div className="panel-body">
+        <strong>{copying.title}</strong>
+        <p>처음 배포한 서식과 대상 명단을 새 초안으로 가져옵니다. 기한을 다시 정하고 기관명을 확인하세요.</p>
+        <p>제출본, 링크, 암호, 자동 발송, AI 분석 동의는 가져오지 않습니다. 취합 시작 전에는 요청이 생성되지 않습니다.</p>
+        <label><input type="checkbox" checked={includeAddresses} onChange={e=>addresses(e.target.checked)}/>기존 담당자 이메일도 가져오기</label>
+        {savedFile&&<p role="alert">작성 중인 취합 초안이 교체됩니다. 보존하려면 취소하세요.</p>}
+        <button disabled={loading} className="secondary" onClick={()=>copy(undefined)}>취소</button>
+        <button disabled={loading} className="primary" onClick={duplicate}>{savedFile?"초안 교체 후 복제":"복제해서 검토"}</button>
+      </div></Modal>}
+    {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} clone={()=>{addresses(false);copy(screen.board);}} initial={screen.board} entry={screen.entry} home={home}/>:
       creating?<Create weeklyToday={weekly?period:undefined} key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{if(creating!=="previous"&&(!entry||chatStep!=="form"))draft.save();props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       weekly?<><WeeklyReports initialPlan={resumePlan} client={props.client} planActions={props.planActions} refresh={props.refresh} home={()=>showWeekly(false)} jobs={jobs} busy={loading} lock={lock}
@@ -183,6 +212,7 @@ export function Collections(props:Props){
             {!job.closed&&(job.mailPending?<span className="collection-first-check">회신 확인 전</span>:job.attention>0&&<button className="collection-attention" disabled={loading}
               onClick={()=>void visit(job.id,"attention")}>미반영·보완 {job.attention}곳</button>)}
           </div>
+          <button className="secondary" disabled={loading} onClick={()=>{addresses(false);copy(job);}}>복제</button>
           {job.reportStatus==="ready"&&job.applied>0&&job.reportCount===job.applied?
             <button className="primary" disabled={loading} onClick={()=>void visit(job.id,"report")}><Icon name="report" size={16}/>한 쪽 보고서 열기</button>:
             <button className="secondary" disabled={loading} onClick={()=>void visit(job.id,"board")}>
@@ -212,7 +242,7 @@ function reportWarnings(board:Board,mailbox:Mailbox,stale:boolean,held:number){
   return notes.join(" · ");
 }
 
-function Dashboard({composer,client,formAgent,editReport,planActions,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
+function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,initial,entry,refresh,close,download,read,mailbox}:Props & {clone:()=>void;initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
   const [level,compose]=useState<PlanLevel>();
   const [schedule,setup]=useState(false);
@@ -386,46 +416,6 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
     const owner=item.job?"/collections/"+item.job:path;
     download(await request(client,owner+"/files/"+item.source+"/download"),item.filename);
   }
-  const [sources,pickSources]=useState<Set<string>>();
-  const appliedForms=board.targets.flatMap(t=>{
-    const item=applied(t);
-    return item?[{name:t.name,item}]:[];
-  });
-  const useForm=(source:string)=>sources?sources.has(source):appliedForms.length<=8;
-  const selectedForms=appliedForms.filter(({item})=>useForm(item.source));
-  async function selectedDownload(kind:"hwpx"|"zip"){
-    if(busy)return;
-    lock(true);fail("");
-    try{
-      const res=await fetch(client.apiRoot+"/teams/forms/collection/"+board.id+"/download",{
-        method:"POST",headers:{...client.headers,"Content-Type":"application/json"},redirect:"error",
-        body:JSON.stringify({kind,sources:selectedForms.map(({item})=>item.source)})});
-      if(!res.ok)throw Error();
-      download(await res.blob(),board.title+(kind==="zip"?"_선택 원본.zip":"_선택 합본.hwpx"));
-    }catch{fail("선택한 제출본과 용량을 다시 확인하세요. 다운로드는 100건, 합계 96MB까지 가능합니다.");}
-    finally{lock(false);}
-  }
-  async function summarizeForm(){
-    if(!selectedForms.length||selectedForms.length>8){fail("최초 서식의 근거로 사용할 제출본은 1~8건을 선택하세요.");return;}
-    lock(true);fail("");
-    try{
-      const p=await request(client,"/forms/collection/"+board.id);
-      const file=new File([p.portable?p.file:Uint8Array.from(atob(p.file),c=>c.charCodeAt(0))],board.title+(p.portable?".galpi":".hwpx"));
-      const refs:File[]=[];
-      let bytes=0;
-      for(const {name,item} of selectedForms){
-        const blob=await request(client,path+"/files/"+item.source+"/download");
-        bytes+=blob.size;
-        if(bytes>30*1024**2||blob.size>10*1024**2){
-          fail("근거자료는 한 파일에 10MB, 합계 30MB 이내로 선택하세요.");
-          return;
-        }
-        refs.push(new File([blob],name+" v"+item.number+".hwpx"));
-      }
-      formAgent?.(file,refs);
-    }catch{fail("취합 자료를 열지 못했습니다. 반영된 판본과 접근 권한을 확인하세요.");}
-    finally{lock(false);}
-  }
   async function identified(source:string,mode:string){
     const blob=await request(client,path+"/compilation/"+source+"/"+mode+"/download");
     download(blob,board.title+(mode==="index"?"_기관목차":"_기관구분")+"_전체취합본.hwpx");
@@ -498,25 +488,13 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
   return <div className="panel-body collection-board">
     <div className="collection-overview">
       <Back home={home} disabled={busy}/>
-      <div><h3>{board.title}</h3><span>제출 기한 {board.deadline}{board.weekly&&" "+board.weekly.time+" · 주간업무보고"}</span></div>
+      <div><h3>{board.title}</h3><span>{!board.weekly&&<>취합 번호 {board.id} · </>}제출 기한 {board.deadline}{board.weekly&&" "+board.weekly.time+" · 주간업무보고"}</span></div>
       {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> {board.weekly?"제출 반영":"기관 제출 반영"}</div>}
     </div>
     {!board.closed&&!board.weekly&&<IntakeControls key={board.id} client={client} job={board.id}/>}
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
-    {!board.weekly&&board.applied>0&&formAgent&&<>
-      <details><summary>원본 서식에 활용할 제출본 선택 · {selectedForms.length}/{appliedForms.length}</summary>
-        <p>선택한 반영본만 사용합니다. 최초 서식 작성은 8건, 다운로드는 100건까지 선택하세요. 원본과 취합 결과는 바뀌지 않습니다. AI 작성 전 전송할 글자를 확인하세요.</p>
-        {appliedForms.map(({name,item})=><label key={item.source}><input type="checkbox" disabled={busy}
-          checked={useForm(item.source)} onChange={e=>{
-            const next=new Set(selectedForms.map(({item})=>item.source));
-            if(e.target.checked)next.add(item.source);else next.delete(item.source);
-            pickSources(next);
-          }}/>{name} · {edition(item)}</label>)}
-      </details>
-      <button className="secondary" disabled={busy||stale||!selectedForms.length} onClick={()=>selectedDownload("zip")}>선택 원본 ZIP</button>
-      <button className="secondary" disabled={busy||stale||!selectedForms.length} onClick={()=>selectedDownload("hwpx")}>선택 합본 HWPX</button>
-      <button className="secondary" disabled={busy||stale||!selectedForms.length} onClick={summarizeForm}>반영한 제출본으로 최초 서식 작성</button>
-    </>}
+    {!board.weekly&&<CollectionBatch client={client} board={board} visible={rows} clone={clone} busy={busy||stale}
+      formAgent={formAgent} lock={lock} download={download} inspect={t=>{clear();show(t.id);}}/>}
     {board.closed&&<div className="collection-notice" role="status">취합 마감 · {hhmm.format(board.closed.time*1000)} 기준 · 제출과 회신 확인이 중지됐습니다.</div>}
     {held.length>0&&<div className="collection-held" role="status">
       <b>보완 필요 · 이전본 반영 중 {held.length}곳</b>

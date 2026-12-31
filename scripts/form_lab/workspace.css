@@ -233,4 +233,3 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 .proof-pair b{position:sticky;top:0;display:block;background:var(--rail);padding:8px}
 .proof-pair img{display:block;width:100%;margin-bottom:6px}
 .work .modes button,.inline-map .quick-map button{transition:none}
-.lab-top>div{padding-right:114px}

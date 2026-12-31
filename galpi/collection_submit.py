@@ -1,5 +1,6 @@
 """Accept a synchronized Onedit checkpoint without granting general save access."""
 
+import asyncio
 from dataclasses import dataclass
 import json
 import secrets
@@ -108,6 +109,8 @@ def register(
         collection_briefing.sync_workload(db, job)
     else:
         collection_review.apply(db, target, key, previous, override=override)
+    from .form_ops import target_event
+    target_event(db, "submit", target=target)
     return dict(id=key, time=submitted, number=saved["number"])
 
 
@@ -285,6 +288,7 @@ async def submit(panel, request, *, user="", team="", doc=""):
     except (ValueError, RecursionError):
         raise HTTPException(422) from None
     login = request.scope["galpi.session"] if user else ""
+    audited_doc = ""
     try:
         with panel.store.db() as db:
             db.execute("BEGIN")
@@ -295,6 +299,7 @@ async def submit(panel, request, *, user="", team="", doc=""):
                     return {**result, "closed": True}
                 return result
             team, doc = row["team"], row["doc"]
+            audited_doc = doc
             pending = Submission(data, row["id"], user, login, row["collection"])
             pending.check(db, team, doc, data.room)
             state = db.execute("SELECT * FROM team_rooms WHERE room=?", (data.room,)).fetchone()
@@ -305,5 +310,12 @@ async def submit(panel, request, *, user="", team="", doc=""):
         )
     except AlreadySubmitted as prior:
         return prior.args[0]
-    except (httpx.HTTPError, OSError, ValueError) as exc:
-        raise HTTPException(503, "link_offline") from exc
+    except Exception as exc:
+        from .form_ops import submission_failure
+        offline = isinstance(exc, (httpx.HTTPError, OSError, ValueError))
+        if audited_doc:
+            failure_code = exc.status_code if isinstance(exc, HTTPException) else 503 if offline else 500
+            await asyncio.to_thread(submission_failure, panel.store, audited_doc, failure_code)
+        if offline:
+            raise HTTPException(503, "link_offline") from exc
+        raise

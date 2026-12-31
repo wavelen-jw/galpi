@@ -79,7 +79,7 @@ def allowed_action(duty, action):
     if duty == "root":
         return True
     if duty == "manager" and action in ("market.transfer", "market.stop", "market.recommend",
-                                         "market.policy"):
+                                         "market.policy", "market.formActivity"):
         return True
     return bool(duty and action in ("market.list", "market.inspect", "market.releasePreview",
                                     "market.approve", "market.reject"))

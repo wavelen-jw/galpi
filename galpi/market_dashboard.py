@@ -2,6 +2,15 @@
 from .tool_market_store import bundles_enabled
 
 MARKET_CSS = """
+#market-form-activity .line{flex-wrap:wrap}
+#market-form-activity form{margin-top:16px}
+#market-form-activity input{width:27ch;max-width:100%}
+#market-form-activity table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+#market-form-activity :is(td,th){padding:9px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left}
+#market-form-activity th{background:var(--bg)}
+#market-form-activity small{display:block;margin:8px 0}
+#market-form-activity .metrics-scroll{max-height:390px;overflow:auto}
+#market-form-activity tr[aria-current=true]{background:color-mix(in srgb,var(--ok) 8%,transparent)}
 #market-panel .connector-grid{margin-top:12px}
 #market-panel details{border:1px solid var(--line);border-radius:12px;margin:12px 0;padding:12px;background:var(--card)}
 #market-panel summary{font-weight:650;cursor:pointer}
@@ -78,6 +87,23 @@ def market_panel():
 <label>확인 기록<input id="market-resume-note" maxlength="500"></label>
 <button id="market-resume">확인 후 재개</button>
 </div>
+<details id="market-form-activity" hidden>
+<summary>문서 취합 운영 현황</summary>
+<form class="line" id="market-form-query">
+<label>취합 번호 또는 작업번호<input id="market-form-code" type="search" maxlength="24" placeholder="전체 취합" autocomplete="off"></label>
+<label>진행 상태<select id="market-form-state">
+<option value="all">전체</option><option value="soon">기한 3일 이내</option>
+<option value="late">기한 경과</option><option value="old">개설 7일 이상 미완료</option>
+</select></label>
+<button type="submit">조회</button></form>
+<small>정식 문서 취합 기준입니다. 담당자에게 취합 번호를 받아 조회하세요. 기한과 장기 미완료 필터는 반영되지 않은 대상이 있는 미마감 건에 적용합니다.</small>
+<div role="status" id="market-form-message"></div>
+<div class="metrics-scroll" id="market-form-stats"></div>
+<div class="line" id="market-form-pages"></div>
+<small>파일 용량은 원본 서식·교체판·제출 이력·합본·보고서를 판본별로 합산합니다. 공동편집 임시 데이터는 제외합니다.</small>
+<small>최근 24시간의 AI 보고서 저장 건수, 회원 제출용 초안 완료 건수, 외부 초안 요청과 예약 비용(미국 센트)을 표시합니다. 실제 청구액은 다를 수 있습니다.</small>
+<div id="market-form-events"></div>
+</details>
 <details id="market-access" hidden>
 <summary>공유 정책과 담당자 관리</summary>
 <div id="market-controls" class="block">
@@ -815,11 +841,93 @@ MARKET_SCRIPT = r"""
       ' / 플러그인 '+scopeNames[rules['']?.plugin||'open']+
       ' / 빈 서식 '+({market:'중지',org:'기관 내부',open:'허용'}[rules['']?.form]||'스킬 기준'):'';
   }
+  let activitySeq = 0;
+  const activity = get('form-activity'), stats = get('form-stats'), events = get('form-events');
+  const activityMessage = get('form-message'), statsPages = get('form-pages');
+  function clearActivity() {
+    ++activitySeq;
+    stats.replaceChildren(); statsPages.replaceChildren(); events.replaceChildren();
+    activityMessage.textContent='';
+  }
+  function rowsOf(parent, title, labels, rows) {
+    const table=node('table');
+    table.setAttribute('aria-label',title);
+    const header=table.createTHead().insertRow();
+    for(const label of labels) header.append(node('th',label));
+    const body=table.createTBody();
+    for(const values of rows){
+      const tr=body.insertRow();
+      for(const value of values) {
+        const td=tr.insertCell();
+        td.append(value instanceof Node?value:document.createTextNode(String(value)));
+      }
+    }
+    parent.append(table);
+  }
+  function activityButton(label, click) {
+    const button=node('button',label,'secondary');
+    button.type='button'; button.onclick=click;
+    return button;
+  }
+  function fileSize(value){
+    return (value.bytes>=1048576?(value.bytes/1048576).toFixed(1)+' MiB':
+            Math.ceil(value.bytes/1024)+' KiB')+(value.missing?' · '+value.missing+'건 확인 필요':'');
+  }
+  const eventTime=new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',dateStyle:'short',timeStyle:'medium'});
+  async function activityPage(offset=0, selected='') {
+    if(activity.hidden||!activity.open) return;
+    const query = get('form-code').value.trim();
+    if(!selected) clearActivity();
+    const seq=++activitySeq;
+    events.replaceChildren();
+    activityMessage.textContent='취합 현황을 조회하고 있습니다…';
+    const trace=/^[0-9a-f]{24}$/i.test(query)?query.toLowerCase():'';
+    const job=selected||(trace?'':query);
+    try {
+      const {response,updated}=await post({action:'market.formActivity',job,offset,trace,
+          state:selected?'all':get('form-state').value});
+      if(seq!==activitySeq)return;
+      if(!response.ok)throw Error();
+      const {items,total,more}=updated;
+      if(!selected){
+        const flags={soon:'기한 임박',old:'장기 미완료',late:'기한 경과'};
+        activityMessage.textContent=total?'총 '+total+'건':'조건에 맞는 취합이 없습니다.';
+        if(!total)return;
+        rowsOf(stats,'취합별 용량과 사용 현황',['취합 번호','제출 기한','반영 / 대상','파일 용량','AI 보고서','회원 초안','외부 초안','외부 예약','오류','최근 30일'],
+          items.map(x=>[x.id,x.deadline+' · '+(x.closed?'마감':x.flags.map(k=>flags[k]).join(' · ')||(x.applied===x.total?'반영 완료':'진행')),
+            x.applied+' / '+x.total,fileSize(x),x.reports,x.members,x.guest,x.cents+'¢',x.errors,
+            activityButton('기록 보기',()=>activityPage(0,x.id))]));
+        if(offset>0)statsPages.append(activityButton('이전 10건',()=>activityPage(offset-10)));
+        if(offset+items.length<total)statsPages.append(activityButton('다음 10건',()=>activityPage(offset+10)));
+      } else activityMessage.textContent='';
+      if(job) {
+        events.append(node('h3',job+' · 최근 30일 처리 기록'+(trace?' · 작업번호 일치':'')));
+        if(!updated.events.length) {events.append(node('small','표시할 처리 기록이 없습니다.'));return;}
+        const pane=node('div','','metrics-scroll');
+        events.append(pane);
+        rowsOf(pane,'취합 처리 기록',['시각','대상 순번','작업','처리 결과','작업번호'],
+          updated.events.map(x=>[eventTime.format(x.at*1000),x.ordinal??'—',x.label,x.reason?x.status+' · '+x.reason:'완료',x.trace]));
+        if(offset)events.append(activityButton('이전 기록',()=>activityPage(offset-50,job)));
+        if(more)events.append(activityButton('다음 기록',()=>activityPage(offset+50,job)));
+      }
+    }catch {
+      if(seq!==activitySeq)return;
+      clearActivity();
+      activityMessage.textContent='취합 번호 또는 작업번호, 조회 조건과 관리자 권한을 확인하세요.';
+    }
+  }
+  activity.ontoggle=()=>activity.open?activityPage():clearActivity();
+  get('form-query').onsubmit=e=>{e.preventDefault();activityPage();};
+  get('form-state').onchange=()=>activityPage();
+  get('form-code').oninput=clearActivity;
   function controls(value) {
     const duty=value.duty || 'root';
     get('duty').textContent=(duty==='root'?'':value.institution+' · ')+dutyNames[duty];
     get('site-controls').hidden=get('reports-tab').hidden=duty!=='root';
     get('resume-box').hidden=!value.recovery;
+    activity.hidden=!value.policies;
+    if(activity.hidden){activity.open=false;clearActivity();}
+    else if(activity.open)activityPage();
     get('access').hidden=!value.policies;
     if (!value.policies) return;
     get('delegation').hidden=duty!=='root';
@@ -989,6 +1097,7 @@ MARKET_SCRIPT = r"""
   }, () => {
     resetReview();
     editor.reset();
+    clearActivity(); activity.open=false; activity.hidden=true;
     catalogue = currentItem = requested = undefined;
   });
   get('open').onclick = () => {

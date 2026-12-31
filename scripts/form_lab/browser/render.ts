@@ -1,3 +1,4 @@
+import {inspectCopy} from "./pageReview";
 import {singleLines,wmfLayers} from "./metafile";
 // Runs inside the dedicated form worker. The owner of the worker controls its lifetime.
 import {inspectTrials} from "../../../galpi/onedit/form_check.mjs";
@@ -101,12 +102,19 @@ export async function initRenderer(engineURL:string,wasmURL:string):Promise<void
   return renderer.ready;
 }
 
-export function previewPage(data:Uint8Array,positions:unknown[],page:number,pictureBounds:boolean){
+export function previewPage(data:Uint8Array,positions:unknown[],page:number,pictureBounds:boolean,review=false){
   if(!open)throw Error("editor_weekly_runtime");
   if(!Number.isInteger(page) || page<0)throw Error("editor_input");
   const doc=open(data);
   try{
-    return inspectPage(doc,positions,page,{includeEmpty:true,pictureBounds,base64});
+    const preview=inspectPage(doc,positions,page,{includeEmpty:true,pictureBounds,base64});
+    if(review){
+      try{
+        const report=inspectCopy(JSON.parse((doc as DocumentHandle&{getPageRenderTree:(page:number,detail:boolean)=>string}).getPageRenderTree(page,true)));
+        return {...preview,review:report};
+      }catch{ /* Retain the preview even if the renderer cannot supply comparison bounds. */ }
+    }
+    return {...preview,review:undefined};
   }finally{
     doc.free();
   }

@@ -1,6 +1,7 @@
 """Authenticated, member-scoped form versions and explicit collection handoffs."""
 import asyncio
 import base64
+from starlette.datastructures import UploadFile
 import json
 from typing import Annotated
 from threading import BoundedSemaphore
@@ -10,6 +11,7 @@ from pydantic import BaseModel, Field, ConfigDict
 
 from . import (form_links, market_access, form_portable, collection, collection_close, collection_submit, collection_validation,
                form_writer, guest_edit, weekly_routes, weekly_handoff)
+from . import form_ops, form_receipts
 from .backend.store import uid, now, dump, digest
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
 from .backend.materials import ingest
@@ -52,6 +54,15 @@ class Link(BaseModel):
     version: str = Field(default="",max_length=64)
 
 
+class Delivery(Link):
+    attempt: str = Field(default="", pattern=r"^(?:[0-9a-f]{32})?$")
+    _filename: str = ""
+
+
+class Probe(Delivery):
+    """Lightweight authenticated status read. Never return the template bytes."""
+
+
 def target(db, user, link, key, store=None):
     access, record = guest_edit.read(db,link.doc,key)
     require(weekly_routes.writable(db,user,access),403)
@@ -62,6 +73,8 @@ def target(db, user, link, key, store=None):
         (link.doc,access["team"],access["account"])).fetchone()
     require(row,403)
     opts=form_links.gate(db,link.doc,user,store)
+    if opts is None:
+        raise HTTPException(403)
     row=dict(row,**opts)
     last=db.execute("SELECT id FROM hwpx_submissions WHERE target=? ORDER BY rowid DESC LIMIT 1",(row["id"],)).fetchone()
     version=digest(dump([user,dict(row),key,record["verifier"],last and last[0]]).encode())
@@ -79,18 +92,29 @@ def packet(store, db, job, owner):
     return dict(file=encoded,portable=bool(saved))
 
 
+@form_ops.observe_exchange
 def exchange(store,user,link,raw=None):
     key=digest(link.token.encode())
     weekly_handoff.authorize(store,link,key)
     with store.db() as db:
         db.execute("BEGIN")
         row,version=target(db,user,link,key,store)
+        last=db.execute("""SELECT s.hash,h.number,h.id FROM hwpx_submissions h JOIN sources s ON s.id=h.source
+            WHERE h.target=? ORDER BY h.rowid DESC LIMIT 1""",(row["id"],)).fetchone()
+        latest=form_receipts.state(
+            dict(hash=last["hash"],number=last["number"]) if last else None,
+            form_links.lookup(db,"receipt."+last["id"]) if last else None,user,link)
+        if isinstance(link,Probe):
+            return dict(version=version,latest=latest)
+        if raw is not None and latest and latest.get("confirmed"):
+            require(digest(raw)==latest["hash"],409)
+            receipt=latest["receipt"]
+            return dict(id=receipt["id"],time=receipt["time"],number=receipt["number"],
+                        review=receipt["review"],receipt=receipt)
         revised=db.execute("SELECT content FROM galpi_form_packets WHERE id=? AND parent=? AND kind='edition'",
                            (row["replacement"],row["job"])).fetchone() if row["replacement"] else None
         require(not row["replacement"] or revised,409)
         if raw is None:
-            latest=db.execute("""SELECT s.hash,h.number FROM hwpx_submissions h JOIN sources s ON s.id=h.source
-                WHERE h.target=? ORDER BY h.rowid DESC LIMIT 1""",(row["id"],)).fetchone()
             content=(dict(file=base64.b64encode(revised[0]).decode(),portable=False) if revised else
                      packet(store,db,row["job"],row["manager"]))
             return dict(content,version=version,uploadOnly=row["uploadOnly"],replaced=bool(revised),
@@ -108,9 +132,13 @@ def exchange(store,user,link,raw=None):
         number=db.execute("SELECT coalesce(max(number),0)+1 FROM hwpx_submissions WHERE target=?",(row["id"],)).fetchone()[0]
         result.update(collection_submit.register(db,current["id"],"form",stamp,
                       dict(id=sid,number=number),current["applied"],issues=issues))
+        result["review"]=bool(issues)
+        receipt=form_receipts.issue(result,current["name"],getattr(link,"_filename",""))
+        form_links.put(db,"receipt."+result["id"],form_receipts.record(receipt,user,link))
+        result["receipt"]=receipt
     ingest(store,"@account-"+row["manager"],"서식 제출본 "+uid("H")+".hwpx",raw,
            reserve_version=reserve,upload_limit=MAX_UPLOAD,defer_vectors=True,initial_approval=0)
-    return dict(result,review=bool(issues))
+    return result
 
 
 def install(app,routes,user_auth):
@@ -180,8 +208,10 @@ def install(app,routes,user_auth):
     @routes.post(path+"/save")
     def save(user: Annotated[str,user_auth],data:dict):
         kind,name,content=data.get("kind"),data.get("name"),data.get("file")
-        require(kind in ("draft","form") and isinstance(name,str) and name.strip() and
-                len(name)<=120 and name.isprintable() and isinstance(content,str) and
+        if not isinstance(name,str) or not isinstance(content,str):
+            raise HTTPException(422)
+        require(kind in ("draft","form") and name.strip() and
+                len(name)<=120 and name.isprintable() and
                 0<len(content.encode())<=44*1024**2 and "\0" not in content,422)
         name=name.strip()
         if kind=="form":
@@ -229,19 +259,32 @@ def install(app,routes,user_auth):
             raise HTTPException(422, "form_link") from None
         return exchange(store,user,link)
 
+    @routes.post(path+"/status")
+    def status(user: Annotated[str,user_auth],data:dict):
+        try:
+            link=Probe.model_validate(data)
+        except ValueError:
+            raise HTTPException(422,"form_link") from None
+        return exchange(store,user,link)
+
     @routes.post(path+"/submit")
     async def send(user: Annotated[str,user_auth],request:Request):
         size=request.headers.get("content-length","")
         require(size.isdecimal() and int(size)<MAX_UPLOAD+8192,413)
         async with request.form(max_fields=1,max_files=1) as form:
             try:
-                link=Link.model_validate_json(str(form["link"]))
-                raw=await form["file"].read(MAX_UPLOAD+1)
+                link=Delivery.model_validate_json(str(form["link"]))
+                upload=form["file"]
+                if not isinstance(upload,UploadFile):
+                    raise HTTPException(422)
+                link._filename=upload.filename or ""
+                raw=await upload.read(MAX_UPLOAD+1)
             except (KeyError,AttributeError,ValueError):
                 raise HTTPException(422) from None
         return await asyncio.to_thread(exchange,store,user,link,raw)
 
     @routes.post(path+"/write/{model}")
+    @form_ops.observe_member_ai(store)
     async def write(user: Annotated[str,user_auth],model:str,data:dict,request:Request):
         packet=form_writer.validate(data)
         require(user not in pending,429)

@@ -35,7 +35,9 @@ def collection_token(doc, seed):
 
 def revoke(db, doc):
     from . import weekly_routes
+    from .form_ops import target_event
     weekly_routes.revoke(db, doc)
+    target_event(db, "revoke", doc=doc)
     db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest." + doc,))
 
 
@@ -48,6 +50,8 @@ def issue(db, team, doc, account, verifier):
     # either UI must replace both the manager's seed and the guest sessions.
     weekly_routes.revoke(db, doc)
     if db.execute("UPDATE hwpx_targets SET link_seed=? WHERE doc=? AND team=?", (token, doc, team)).rowcount:
+        from .form_ops import target_event
+        target_event(db, "issue", doc=doc)
         token = collection_token(doc, token)
     record = dict(
         grant=owner["grant_id"],
@@ -226,7 +230,9 @@ async def entry(panel, req, login=""):
                     if not target[0]:
                         from .form_links import gate
                         limits=gate(db,doc,user,panel.store)
-                        response.update(uploadOnly=limits["uploadOnly"],replaced=bool(limits["replacement"]))
+                        if limits is None:
+                            raise HTTPException(403)
+                        response.update(uploadOnly=bool(limits["uploadOnly"]),replaced=bool(limits["replacement"]))
                         response["form"] = True
                 if user:
                     response["account"] = user
@@ -306,6 +312,8 @@ async def entry(panel, req, login=""):
             if collection:
                 credential = secrets.token_hex(32)
                 rec["sessions"][sid]["submit"] = digest(credential.encode())
+                from .form_ops import target_event
+                target_event(db, "join", doc=doc)
                 collection["credential"] = credential
             write(db, doc, rec)
         result: dict[str, str | dict[str, object]] = dict(

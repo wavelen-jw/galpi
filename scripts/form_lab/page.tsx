@@ -1,4 +1,5 @@
-import {deliver,edit as editCopy} from "./Delivery";
+import {useSubmissionDraft,matching} from "./submissionDraft";
+import {ReceiptNote,deliver,edit as editCopy} from "./Delivery";
 import {api,host,bind,collect,type Launch,type Link} from "./member";
 import {Publish,Shelf,SaveButton,Share} from "./Shelf";
 import {Draft} from "./Draft";
@@ -35,7 +36,7 @@ function download(data:Blob,name:string){
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 function documentBlob(file:string){
-  return new File([Uint8Array.from(atob(file),c=>c.charCodeAt(0))],"서식-시험본.hwpx",{type:"application/hwp+zip"});
+  return new File([Uint8Array.from(atob(file),c=>c.charCodeAt(0))],"서식 작성본.hwpx",{type:"application/hwp+zip"});
 }
 
 function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:number[])=>void;writeForm:(file:File)=>void;source:Source;reopen:(s:Source)=>void;exit:()=>void;progress:string}){
@@ -95,12 +96,12 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     saved.current=undefined;originalPaste.current=body;write(body);setValues(parse(body,names));mark(false);fill(undefined);dialog.current?.close();
   }
   const file={name:source.name,frontOnly:source.frontOnly,handle:source.handle,workspace:"",version:1,id:source.handle,method:"document"};
-  async function accept(mapping:LayoutMap){
+  async function accept(mapping:LayoutMap,tableValues?:Inputs){
     if(reply){
       // Preserve the draft across placement corrections, including a single renamed field.
-      const changed=Object.assign(Object.create(null),values);
+      const changed=Object.assign(Object.create(null),tableValues??values);
       const next=new Set(Object.values(mapping.slots));
-      for(const [id,old] of Object.entries(map?.slots??{})){
+      if(!tableValues)for(const [id,old] of Object.entries(map?.slots??{})){
         const name=mapping.slots[id];
         if(name&&name!=="비우기"&&!next.has(old)&&changed[old]&&!changed[name]){
           changed[name]=changed[old];delete changed[old];
@@ -149,8 +150,13 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     return ()=>{stale=true;clearTimeout(timer);};
   },[local,ready,map,text,values,paste]);
   const [savedNote,note]=useState("");
-  const [sent,submitted]=useState(false);
-  useEffect(()=>note(""),[map,values]);
+  const [sent,submitted]=useState<File>();
+  const [sending,sendingNow]=useState(false);
+  const recovery=useSubmissionDraft(reply?.link,values,!!sent);
+  const previous=recovery.previous;
+  const restored=previous?matching(previous.values,names):{};
+  const moved=previous&&previous.version!==reply?.link?.version;
+  useEffect(()=>{if(!sent)note("");},[map,values,sent]);
   async function saveDraft(){
     if(!reply?.original||!confirm("서식 원본과 작성값을 내 계정에 저장할까요? 참고자료와 작성 링크는 저장하지 않습니다."))return;
     wait(true);fail("");
@@ -166,22 +172,32 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
   }
   async function send(file:File){
     if(!reply?.link||busy||sent)return false;
+    sendingNow(true);
     wait(true);fail("");
     try{
       const receipt=await deliver(reply.link,file,reply.label||"제출처");
       if(!receipt)return false;
-      submitted(true);note(receipt);return true;
-    }catch(e){fail((e as Error).message);throw e;}finally{wait(false);}
+      submitted(file);note(receipt);return true;
+    }catch(e){fail((e as Error).message);throw e;}finally{sendingNow(false);wait(false);}
   }
   const leaveDialog=useRef<HTMLDialogElement>(null);
   function leave(){
     leaveDialog.current?.showModal();
   }
+  if(sent)return <main className="lab-start">
+    <section className="intro"><h1>접수가 확인됐습니다</h1>
+      <ReceiptNote text={savedNote}/>
+      <div className="actions">
+        <button className="primary" onClick={()=>download(sent,sent.name)}>실제 제출본 저장</button>
+        <button className="secondary" onClick={exit}>작성 종료</button>
+      </div>
+    </section>
+  </main>;
   return <><Topbar writer={!!reply} step={editing?1:reply?1:2} home={leave} back={!busy?()=>edit(true):undefined}
     next={map&&!busy?()=>{if(window.confirm("확정하지 않은 위치 수정은 버리고 원고로 돌아갈까요?"))edit(false);}:undefined}/>
-  <main className="work" spellCheck={false}>
+  <main className="work" inert={sending} spellCheck={false}>
     <dialog ref={leaveDialog}><h2>{reply?"작성을 종료할까요?":"다른 서식을 열까요?"}</h2>
-      <p>저장하지 않은 연결과 입력한 원고가 사라집니다.</p>
+      <p>{reply?.link&&!sent?recovery.message:"저장하지 않은 연결과 입력한 원고가 사라집니다."}</p>
       <div className="actions"><button className="secondary" onClick={()=>leaveDialog.current?.close()}>계속 작성</button>
       <button className="primary" onClick={exit}>목록으로 돌아가기</button></div></dialog>
     {waiting&&<div className="lab-wait local-wait"><span role="status">{progress||"이 기기에서 서식을 처리하고 있습니다."}</span>
@@ -224,6 +240,20 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       {source.reduced?"대형 그림 "+source.reduced+"개의 해상도를 줄였습니다. ":""}
       {source.singleFace?"글꼴 이름의 앞뒤 공백을 정리하고 여러 이름이 있으면 첫 글꼴을 사용했습니다. ":""}
       원본 파일은 그대로입니다. 글자·색상·선명도는 원본과 대조하세요.</p>}
+    {reply?.link&&!sent&&(previous?<section className="copy-summary" role="region" aria-label="제출 초안 복원">
+      <b>{moved?"배포판 또는 제출 상태가 바뀌었습니다.":"이 탭에 이전 입력값이 있습니다. 접수 내역을 먼저 확인하세요."}</b>
+      <p>같은 이름의 항목 {Object.keys(restored).length}개를 가져올 수 있습니다. 새 서식과 내용을 확인한 후 제출하세요.</p>
+      <details><summary>이전 입력값 확인</summary>{Object.entries(previous.values).map(([k,v])=>
+        <p key={k}><strong>{k}{!Object.hasOwn(restored,k)&&" · 새 서식에 없음"}</strong> {v}</p>)}</details>
+      <div className="actions">
+      <button className="primary" disabled={!Object.keys(restored).length} onClick={()=>{
+        if(previous.expires<=Date.now()){recovery.finish();fail("초안 보관 시간이 지났습니다.");return;}
+        const gone=Object.keys(previous.values).filter(k=>!Object.hasOwn(restored,k)&&previous.values[k].trim());
+        if(gone.length&&!confirm("옮기지 못하는 항목을 따로 보관했나요? 다음 항목은 제외됩니다. "+gone.join(", ")))return;
+        setValues(restored);mark(true);fill(undefined);recovery.finish();
+      }}>{moved?"같은 항목 가져오기":"이어서 작성"}</button>
+      <button className="secondary" onClick={()=>{if(confirm("이 탭의 이전 입력값을 지울까요?"))recovery.finish();}}>초안 폐기</button></div>
+    </section>:<small role="status">{recovery.message}</small>)}
     {error&&<p className="warn" role="alert">{error}</p>}
     {editing&&<>
     {source.applied&&<small>범위 밖의 선택 그림도 사본 끝에 추가합니다. 그림 속 개인정보를 확인하세요.</small>}
@@ -231,9 +261,9 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     <PositionReview key={String(press)} auth={auth} file={file} model="" press={press} current={map}
       pictureSelection={pictures.length>0} locked={busy} confirm={accept} close={()=>reply||map?edit(false):exit()}/>
     </div></div></>}
-    {(!editing||reply)&&<div className="fill-grid" style={editing?{display:"none"}:undefined}><section className="entry">
+    {(!editing||reply)&&<div className="fill-grid" style={editing||previous?{display:"none"}:undefined}><section className="entry">
       <div className="form-scroll">
-      {reply&&local?<Draft packet={source.packet} rescope={rescope} names={names} local={local} url={"/write/"+host.model} values={values} files={reply.refs}
+      {reply&&local?<Draft mapping={map} changeMapping={accept} packet={source.packet} rescope={rescope} names={names} local={local} url={"/write/"+host.model} values={values} files={reply.refs}
         editing={editing} notes={reply.plan?.review??[]} unmapped={!map} locked={wait} correct={()=>edit(true)}
         apply={next=>{setValues(next);mark(true);fill(undefined);}}/>:<>
       <div className="bar"><strong>시험 입력</strong><small>{names.length-missing.length} / {names.length}개 입력</small></div>
@@ -284,10 +314,10 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
         {!reply&&<button className="secondary" disabled={busy} onClick={()=>edit(true)}>← 칸 다시 고르기</button>}
         <button className="save-copy" disabled={!previewFile||pending} onClick={()=>previewFile&&download(previewFile,reply?(source.packet&&!source.packet.whole&&!source.packet.failed?"제출용.hwpx":"작성본.hwpx"):"서식-시험본.hwpx")}>{source.packet&&!source.packet.whole&&!source.packet.failed?"제출용 ":""}HWPX 사본 저장</button>
         {source.preview&&<button disabled={!previewFile||busy||pending} className="secondary" onClick={downloadWhole}>전체본 저장</button>}
-        {!reply?.example&&(!host.trial||reply?.link)&&<button className={local?"primary":"secondary edit-copy"} disabled={!result||pending||sent||busy} onClick={()=>previewFile&&(reply?.link?editCopy(previewFile,reply.label||"제출처",reply.link,send):host.editor(previewFile)).catch(()=>fail("온편집을 열 수 없습니다. 사본을 저장해 주세요."))}>온편집에서 바로 다듬기</button>}
-        {reply?.link&&<button className="primary" disabled={!previewFile||pending||sent||busy} onClick={()=>previewFile&&send(previewFile).catch(()=>{})}>{sent?"제출 완료":"이 사본 제출"}</button>}
+        {!reply?.example&&(!host.trial||reply?.link)&&<button className={local?"primary":"secondary edit-copy"} disabled={!result||pending||busy} onClick={()=>previewFile&&(reply?.link?editCopy(previewFile,reply.label||"제출처",reply.link,send):host.editor(previewFile)).catch(()=>fail("온편집을 열 수 없습니다. 사본을 저장해 주세요."))}>온편집에서 바로 다듬기</button>}
+        {reply?.link&&<button className="primary" disabled={!previewFile||pending||busy} onClick={()=>previewFile&&send(previewFile).catch(()=>{})}>이 사본 제출</button>}
       </div>
-    </section><CopyView compare={result?received:undefined} original={!!received&&!result} file={previewFile??(!ready?(blankFile??received):undefined)} pending={pending} local={local}/></div>}
+    </section><CopyView compare={result?(blankFile??received):undefined} original={!!received&&!result} file={previewFile??(!ready?(blankFile??received):undefined)} pending={pending} local={local}/></div>}
   </main></>;
 }
 

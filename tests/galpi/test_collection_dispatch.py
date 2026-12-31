@@ -2,6 +2,7 @@ import json
 import ssl
 
 import httpx
+import pytest
 
 from tests.galpi.test_collection_works_login import CONNECT, CALLBACK, MAIL, works, authenticate
 from tests.galpi.test_collection import FORM, JOBS, manager, browsers, site
@@ -75,6 +76,59 @@ def test_reminder_rechecks_before_sending(manager, works):
     assert manager.post(path,json=data).status_code==200
     assert manager.post(path,json=data).status_code==200
     assert [m["to"] for m in works.sent] == ["c@example.org"]
+
+
+def test_reminder_sends_only_selected_addresses(manager, works):
+    board = create(manager)
+    path = JOBS + "/" + board["id"] + "/dispatch"
+    generation = authorize(manager, works)
+    items = manager.get(path + "?mode=remind").json()["rows"]
+    chosen = items[1]["key"]
+    data = dict(mode="remind", generation=generation, keys=[chosen, chosen])
+    assert manager.post(path, json=data).json() == {chosen: "accepted"}
+    assert [m["to"] for m in works.sent] == ["b@example.org"]
+
+
+@pytest.mark.parametrize("transition", ["submitted", "dirty", "live", "unchanged"])
+def test_reminder_rechecks_after_auth_refresh(manager, works, monkeypatch, transition):
+    from galpi import collection, works_auth
+
+    board = create(manager)
+    path = JOBS + "/" + board["id"] + "/dispatch"
+    generation = authorize(manager, works)
+    row = manager.get(path + "?mode=remind").json()["rows"][0]
+    works.expired.update(works.access)
+    access = works_auth.Session.access
+    changed = collection.changed
+
+    def rotate(session, rejected=None):
+        token = access(session, rejected=rejected)
+        if rejected is not None:
+            with manager.web.db() as db:
+                if transition == "submitted":
+                    # Submitted but still under review, so applied is not yet set.
+                    db.execute("""INSERT INTO hwpx_submissions
+                                  (id,target,channel,request_id,source,number,submitted)
+                                  SELECT 'recent',t.id,'form','latest',d.head,1,1 FROM hwpx_targets t
+                                  JOIN team_docs d ON d.id=t.doc WHERE t.id=?""", (row["target"],))
+                elif transition == "dirty":
+                    db.execute("UPDATE hwpx_targets SET dirty=1 WHERE id=?", (row["target"],))
+        return token
+
+    async def observe(panel, current, submitted, watch=False):
+        if transition == "live" and works.calls["refresh_token"]:
+            return True, ""
+        return await changed(panel, current, submitted, watch)
+
+    monkeypatch.setattr(works_auth.Session, "access", rotate)
+    monkeypatch.setattr(collection, "changed", observe)
+    data = dict(mode="remind", generation=generation, keys=[row["key"]])
+    expected = "accepted" if transition == "unchanged" else "skipped"
+    assert manager.post(path, json=data).json() == {row["key"]: expected}
+    assert works.calls["refresh_token"] == 1
+    assert [m["to"] for m in works.sent] == ([row["email"]] if expected == "accepted" else [])
+    with manager.web.db() as db:
+        assert db.execute("SELECT state FROM collection_dispatch WHERE attempt=?", (row["key"],)).fetchone()[0] == expected
 
 
 def test_throttle_resume_only_outstanding_addresses(manager, works, monkeypatch):

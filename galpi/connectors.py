@@ -651,7 +651,7 @@ class Registry:
         if isinstance(action, str) and action.startswith("market."):
             from . import tool_market
             with self.store.db() as db:
-                db.execute("BEGIN" if action in ("market.list","market.history") else "BEGIN IMMEDIATE")
+                db.execute("BEGIN" if action in ("market.list","market.history","market.formActivity") else "BEGIN IMMEDIATE")
                 duty = self.market_admin(db, name, uid)
                 if not market_access.allowed_action(duty, action):
                     raise Problem("이 작업은 담당 범위 밖입니다.", 403)

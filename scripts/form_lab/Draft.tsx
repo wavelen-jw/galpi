@@ -1,3 +1,5 @@
+import {FieldReview} from "./FieldReview";
+import type {LayoutMap} from "../../web/layoutProposal";
 import {FieldControl,LabIcon} from "./LabControls";
 import {decide} from "./decide";
 import {parse,serialize} from "./entry";
@@ -18,7 +20,7 @@ const messages:Record<string,string>={
 
 type Evidence={label:string;text:string;shortened?:boolean};
 type Basis={label:string;quote:string;value:string;lines?:number[];source?:string};
-type Props={packet?:Packet;rescope:(bounds:number[])=>void;local:LocalForms;url:string;names:string[];files:File[];values:Inputs;apply:(values:Inputs)=>void;
+type Props={mapping?:LayoutMap;changeMapping?:(next:LayoutMap,tableValues?:Inputs)=>void;packet?:Packet;rescope:(bounds:number[])=>void;local:LocalForms;url:string;names:string[];files:File[];values:Inputs;apply:(values:Inputs)=>void;
   editing:boolean;correct?:(()=>void);locked:(busy:boolean)=>void;notes:string[];unmapped:boolean};
 const empty=():Inputs=>Object.create(null);
 
@@ -56,7 +58,7 @@ function trace(refs:Evidence[],source:string,r:Row):Basis|undefined{
     quote:parts.map(p=>p!.label+"　"+p!.text).join("\n"),value:r.value};
 }
 
-export function Draft({packet,rescope,local,url,names,files,values,apply,editing,correct,locked,notes,unmapped}:Props){
+export function Draft({mapping,changeMapping,packet,rescope,local,url,names,files,values,apply,editing,correct,locked,notes,unmapped}:Props){
   const [guide,direct]=useState(packet?.guide??"");
   const [mode,choose]=useState(names.some(n=>/본문|사업개요|추진|성과|계획|개선|사업내용|배경/.test(n))?"report":"grid");
   const [start,from]=useState(packet?.start??0),[stop,to]=useState(packet?.stop??0);
@@ -136,7 +138,7 @@ export function Draft({packet,rescope,local,url,names,files,values,apply,editing
     try{
       const response=await host.api(url,{method:"POST",signal:job.signal,
         headers:{"Content-Type":"application/json","X-Form-Lab":"1"},
-        body:JSON.stringify({...(host.guest&&host.invitation?{invitation:host.invitation}:{}),fields,request:task,source,guide,mode,consent:true})});
+        body:JSON.stringify({...(host.invitation?{invitation:host.invitation}:{}),fields,request:task,source,guide,mode,consent:true})});
       const data=await response.json();
       if(!response.ok){fail(messages[data.detail]||"초안을 만들지 못했습니다. 잠시 뒤 다시 시도하세요.");return;}
       const updates=empty(),origins:Record<string,Basis>=Object.create(null);
@@ -245,9 +247,11 @@ export function Draft({packet,rescope,local,url,names,files,values,apply,editing
       <small>제외 조건이나 수치가 빠졌는지 확인하세요. 인용되지 않은 행도 요약에 포함됐을 수 있습니다.</small>
       {uncited.map((line,i)=><p key={i}><b>{line!.label}</b><br/>{line!.text}</p>)}
     </details>}
-    {notes.length>0&&<details><summary>서식 확인 사항 {notes.length}건</summary>{notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
+    {notes.length>0&&<details className="field-caution"><summary>서식 확인 사항 {notes.length}건</summary>{notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
     <div className="bar correct"><b>작성할 항목</b>
       {correct&&<button className="secondary" disabled={!!busy} onClick={correct}>위치 수정</button>}</div>
+    {mapping&&!editing&&<FieldReview map={mapping} local={local} values={values} update={v=>change("전체",v)}
+      disabled={!!busy} remap={changeMapping}/>}
     {names.map(k=>{
       const proof=basis[k],match=proof&&proof.value===values[k];
       return <section className="answer-item" key={k}>

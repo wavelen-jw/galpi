@@ -4,7 +4,7 @@ import {FormAgent} from "./FormAgent";
 import type {Invitation} from "../scripts/form_lab/member";
 
 const url=(code:string)=>location.origin+"/#"+code;
-type Access={group:string;edition:number;uploadOnly:boolean;password:boolean;updated?:number};
+type Access={group:string;edition:number;uploadOnly:boolean;password:boolean;updated?:number;duplicates?:number[][]};
 export function IntakeControls({client,job}:{client:TeamClient;job:string}){
   const [state,set]=useState<Access>(),[message,say]=useState(""),[busy,lock]=useState(false);
   const path="/forms/collection/"+job;
@@ -26,10 +26,15 @@ export function IntakeControls({client,job}:{client:TeamClient;job:string}){
     finally{lock(false);}
   }
   useEffect(()=>{void configure("read");},[job]);
-  return <details className="intake-controls"><summary>수신 방식 · 공용 링크 · 배포판 v{state?.edition}</summary>
+  return <details className="intake-controls" onToggle={ev=>{
+    if(ev.currentTarget.open&&state?.group&&!busy)void configure("read");
+  }}><summary>수신 방식 · 공용 링크 · 배포판 v{state?.edition}
+    {!!state?.duplicates?.length&&" · 중복 이메일 "+state.duplicates.length+"건"}</summary>
     {state&&<><label><input type="checkbox" disabled={busy} checked={state.uploadOnly} onChange={()=>configure("mode")}/>PC 한/글 파일로만 제출받기</label>
       <p>공용 링크에서는 이름·부서·이메일을 직접 입력합니다. 본인 인증을 거친 정보가 아닙니다.</p>
+      {!!state.duplicates?.length&&<p role="status">같은 이메일을 입력한 참여자가 있습니다. 자기기입 번호 {state.duplicates.map(group=>group.join("·")).join(", ")}의 제출본을 대조하세요. 자동으로 합치지 않습니다.</p>}
       <div className="actions">
+        <button className="secondary" disabled={busy} onClick={()=>configure("read")}>중복 참여 확인</button>
         <button className="secondary" disabled={busy} onClick={()=>configure("issue")}>{state.group?"공용 링크 재발급":"공용 링크 발급"}</button>
         {state.group&&<><button className="secondary" onClick={()=>navigator.clipboard.writeText(url("intake="+job+"."+state.group)).then(()=>say("공용 링크 복사됨"),()=>say("클립보드 권한을 확인하세요."))}>공용 링크 복사{state.password?" · 암호 있음":""}</button>
         <button className="secondary" disabled={busy} onClick={()=>configure("stop")}>공용 링크 회수</button></>}
@@ -40,22 +45,27 @@ export function IntakeControls({client,job}:{client:TeamClient;job:string}){
 
 export function IntakeClaim({code}:{code:string}){
   const [error,fail]=useState(""),[busy,lock]=useState(false);
+  const [duplicate,warn]=useState(false);
   async function receive(form:HTMLFormElement){
     const [job,group]=code.split(".");
-    lock(true);
+    lock(true);fail("");
     try{
       const r=await fetch("/work/guest/forms/claim",{method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({job,group,...Object.fromEntries(["name","dept","email","password"].map(k=>[k,new FormData(form).get(k)]))})});
+        body:JSON.stringify({job,group,acknowledgeDuplicate:duplicate,...Object.fromEntries(["name","dept","email","password"].map(k=>[k,new FormData(form).get(k)]))})});
+      if(r.status===409&&(await r.json()).duplicate){
+        warn(true);lock(false);return;
+      }
       if(!r.ok)throw Error();
       const {doc,token}=await r.json();
       location.replace(url("join="+doc+"."+token));
     }catch{fail("접근할 수 없습니다. 로그인 필요 여부, 링크와 암호를 확인하세요.");lock(false);}
   }
-  return <main className="guest-page"><form className="organize" onSubmit={e=>{e.preventDefault();void receive(e.currentTarget);}}>
+  return <main className="guest-page"><form className="organize" onInput={()=>warn(false)} onSubmit={e=>{e.preventDefault();void receive(e.currentTarget);}}>
     <h1>문서 취합 참여</h1><p>직접 입력한 정보로 새 제출 링크를 받습니다. 이전에 받은 개인 링크는 다시 표시되지 않습니다.</p>
     {["name","dept","email","password"].map((k,i)=><label key={k}>{["이름","부서","이메일","입장 암호 (설정된 경우)"][i]}
       <input name={k} type={i<2?"text":k} maxLength={64} required={i!==3}/></label>)}
-    <button disabled={busy} className="primary">개인 제출 링크 받기</button>{error&&<p role="alert">{error}</p>}
+    {duplicate&&<p role="alert">이 계정 또는 브라우저에서 같은 이메일로 이미 개인 링크를 받았습니다. 수정 제출은 기존 링크를 이용하세요. 새로 발급하면 별도 참여자로 집계됩니다.</p>}
+    <button disabled={busy} className="primary">{duplicate?"별도 참여자로 새 링크 받기":"개인 제출 링크 받기"}</button>{error&&<p role="alert">{error}</p>}
   </form></main>;
 }
 

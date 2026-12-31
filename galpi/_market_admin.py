@@ -201,6 +201,9 @@ def _moderate(registry, db, uid, data, item):
 
 def admin(registry, db, uid, data, name):
     action = data["action"]
+    if action == "market.formActivity":
+        from .form_ops import overview
+        return overview(registry, db, uid, data)
     if action == "market.history":
         offset, until = data.get("offset"), data.get("until")
         if (access.role(registry, db, uid) != "root" or type(offset) is not int

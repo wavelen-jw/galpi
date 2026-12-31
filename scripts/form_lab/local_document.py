@@ -368,21 +368,99 @@ def dispatch(op, body):
         share_form.jpeg_decoder.reset(token)
 
 
+
+# Layout descriptions contain only fictional labels. They are rebuilt locally
+# from the packaged blank example and never derived from an uploaded form.
+_CASE_FIELDS = {
+    "시행 계획": ("사업명 주관부처 기간 소요예산", "추진계획"),
+    "수요 조사": ("신청기관 교육명 참여인원 신청사유 교육내용", "요청사항"),
+    "참여 신청": ("신청인 신청기관 참여인원 신청내용", "신청목적"),
+    "추진 현황": ("과제 지표명 목표 실적 달성률", "향후계획"),
+    "협조 요청": ("업무명 주관부서 협조부서 기간 요청사항", "세부내용"),
+    "점검 결과": ("사업명 작성자 장소 결과 문제점 개선방안", "향후계획"),
+    "예산 검토": ("사업명 총예산 집행액 소요액", "사업내용"),
+    "변경 신청": ("신청기관 사업명 기존 변경 사유", "변경사항"),
+    "운영 보고": ("행사명 기간 장소 인원 소요예산", "추진실적"),
+    "기관 의견": ("기관 업무명 현행 문제점 개선전 개선후", "개선효과"),
+    "지원 계획": ("주관부서 지원대상 신청기간 지원내용 지원금", "사업목적"),
+    "후속 조치": ("과제 담당부서 일정 진행사항 협조기관", "향후추진계획"),
+}
+_SUBJECT_FIELDS = {
+    "독서 교실":"교육과정", "청년 상담":"신청방법", "하천 정비":"사업기간", "안전 점검":"작성일",
+    "공원 조성":"사업규모", "주민 설명회":"일시", "디지털 교육":"신청분야", "산불 예방":"추진목표",
+    "농촌 지원":"지원규모", "돌봄 교실":"참여기관", "에너지 절약":"성과지표", "공공데이터 개방":"자료명",
+}
+_CASE_LISTS = {
+    "수요 조사": ("신청기관", "신청내용", "인원"),
+    "추진 현황": ("추진과제", "목표", "실적"),
+    "점검 결과": ("항목", "결과", "개선방안", "담당부서"),
+    "예산 검토": ("품목", "수량", "단가", "금액"),
+    "운영 보고": ("일정", "장소", "참여인원"),
+    "후속 조치": ("업무명", "주관부서", "일정", "진행사항"),
+}
+
+
+def _practice_table(table, rows, *, matrix=False):
+    from copy import deepcopy
+    templates = table.findall("{*}tr")
+    width = int(table.find("{*}sz").get("width"))
+    columns = len(rows[0])
+    height = 0
+    for row in templates:
+        table.remove(row)
+    for y, values in enumerate(rows):
+        row = deepcopy(templates[0 if matrix and not y else 1])
+        row_nodes = row.findall("{*}tc")
+        for cell in row_nodes:
+            row.remove(cell)
+        for x, value in enumerate(values):
+            cell = deepcopy(row_nodes[min(x, 1)])
+            cell.find("{*}cellAddr").attrib.update(dict(rowAddr=str(y), colAddr=str(x)))
+            size = cell.find("{*}cellSz")
+            size.set("width",str(width * (x+1)//columns - width * x//columns if matrix
+                                 else width//3 if x==0 else width-width//3))
+            cell.find(".//{*}p").set("id","2147483648")
+            cell.find(".//{*}t").text = value
+            row.append(cell)
+        table.append(row)
+        height += int(size.get("height"))
+    table.set("rowCnt",str(len(rows)))
+    table.set("colCnt",str(columns))
+    table.set("repeatHeader","1" if matrix else "0")
+    table.find("{*}sz").set("height",str(height))
+
+
 def example_source(source, name):
-    """Generate only from the bundled fictional plan before opening the practice copy."""
+    """Build a practice document before opening it. No packaging of user documents."""
+    from copy import deepcopy
     from lxml import etree
     result = BytesIO()
-    replacements = {"사업 추진 계획": name, "도서관 시민 강좌": name.split("] ")[-1],
-                    "협조기관": "담당자", "가람도서관": "예시 담당자"}
+    label = name.split("] ")[-1]
+    category = next((k for k in _CASE_FIELDS if label.endswith(" "+k)), "시행 계획")
+    subject = label.removesuffix(" "+category)
+    labels, heading = _CASE_FIELDS[category]
+    detail = _SUBJECT_FIELDS.get(subject, "사업목적")
+    rows = [(k, "") for k in [*labels.split(),detail,"담당자"]]
     raw = source.to_py() if hasattr(source, "to_py") else source
     with ZipFile(BytesIO(bytes(raw))) as template, ZipFile(result, "w") as output:
         for item in template.infolist():
             content = template.read(item)
             if item.filename == "Contents/section0.xml":
                 tree = etree.fromstring(content)
-                for node in tree.iter("{*}t"):
-                    if node.text in replacements:
-                        node.text = replacements[node.text]
+                title, anchor, subtitle, paragraph = tree.findall("{*}p")
+                title.find(".//{*}t").text = name
+                subtitle.find(".//{*}t").text = "□ "+heading
+                paragraph.find(".//{*}t").text = "자료에 기재된 내용을 바탕으로 작성합니다."
+                if category in _CASE_LISTS:
+                    headers = _CASE_LISTS[category]
+                    grid = deepcopy(anchor)
+                    grid.set("id","2147483648")
+                    table = grid.find(".//{*}tbl")
+                    table.set("id","987654")
+                    table.set("zOrder","1")
+                    _practice_table(table,[headers,[""]*len(headers)],matrix=True)
+                    anchor.addnext(grid)
+                _practice_table(anchor.find(".//{*}tbl"),rows)
                 content = etree.tostring(tree, encoding="utf-8", xml_declaration=True)
             output.writestr(item, content)
     return base64.b64encode(result.getvalue()).decode()

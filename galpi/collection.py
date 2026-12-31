@@ -389,6 +389,24 @@ def install(app, routes, user_auth):
     def panel():
         return getattr(app.state, "team_link", None)
 
+    from . import form_batch
+
+    @routes.post("/teams/forms/collection/{job}/partition")
+    def partition(job: str, data: dict, user: Annotated[str, user_auth]):
+        return form_batch.partition(store, user, job, data.get("sources"), data.get("kind"))
+
+    @routes.post("/teams/forms/collection/{job}/recheck")
+    def recheck(job: str, data: dict, user: Annotated[str, user_auth]):
+        return form_batch.recheck(store, user, job, data.get("sources"))
+
+    @routes.get("/teams/forms/collection/{job}/status/download")
+    async def status_excel(job: str, user: Annotated[str, user_auth]):
+        from fastapi import Response
+        board = await dashboard(store, panel(), user, job)
+        raw = await asyncio.to_thread(form_batch.workbook, board)
+        return Response(raw, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        headers={"Cache-Control": "private, no-store"})
+
     @routes.get("/teams/collections")
     def jobs(user: Annotated[str, user_auth]):
         with store.db() as db:
@@ -458,10 +476,14 @@ def install(app, routes, user_auth):
                 except ValueError:
                     raise HTTPException(422) from None
                 spec,sent_name,sent_data = await asyncio.to_thread(collection_mail.select,store,user,link,attachment)
+            inherited = None
             if form.get("previous"):
                 require(not attachment and not file and not source, 422)
                 with store.db() as db:
                     row = template(db, user, str(form["previous"]))
+                    if not weekly:
+                        inherited = db.execute("SELECT value FROM settings WHERE name=?",
+                                               ("forms.manifest." + str(form["previous"]),)).fetchone()
                 name = row["name"]
                 data = await asyncio.to_thread(original, store, row)
             elif attachment:
@@ -484,13 +506,15 @@ def install(app, routes, user_auth):
             require(name.lower().endswith(".hwpx"), 422)
             manifest=form.get("manifest")
             if manifest:
-                require(isinstance(manifest,str) and len(manifest)<200000 and isinstance(file,UploadFile) and not weekly,422)
+                if not isinstance(manifest, str):
+                    raise HTTPException(422)
+                require(len(manifest)<200000 and isinstance(file,UploadFile) and not weekly,422)
                 try:
                     plan=json.loads(manifest)
                     require(set(plan)=={"format","title","press","layout"} and plan["format"]=="galpi-form-v1",422)
                 except (ValueError,TypeError,RecursionError):
                     raise HTTPException(422) from None
-            job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None, weekly=weekly,manifest=manifest)
+            job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None, weekly=weekly,manifest=inherited[0] if inherited else manifest)
         return await dashboard(store, panel(), user, job)
 
     @routes.get("/teams/collections/{job}")

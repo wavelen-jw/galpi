@@ -1,3 +1,4 @@
+import {changes,type Preview} from "./browser/pageReview";
 import {useEffect,useRef,useState} from "react";
 import {LocalForms} from "./browser/client";
 
@@ -33,7 +34,10 @@ export function CopyView({local,file,pending,original,compare}:{compare?:File;or
   useEffect(()=>{if(!compare&&!pending)toggle(false);},[compare,pending]);
   const [page,go]=useState(0);
   const [zoom,setZoom]=useState(100);
-  const [rendered,show]=useState<{svg:string;count:number;file:File;page:number}>();
+  type Rendered=Preview&{file:File;page:number};
+  const [rendered,show]=useState<Rendered>();
+  const [reference,remember]=useState<Rendered>();
+  const [mark,highlight]=useState(true);
   const image=rendered&&rendered.file===shown&&rendered.page===page?rendered:undefined;
   const scroll=useRef<HTMLDivElement>(null);
   useEffect(()=>()=>{if(!local)viewer.close();},[viewer,local]);
@@ -43,10 +47,27 @@ export function CopyView({local,file,pending,original,compare}:{compare?:File;or
     viewer.preview(shown,page,abort.signal).then(data=>{
       if(abort.signal.aborted)return;
       if(!data.svg&&page){go(0);return;}
-      show({...data,file:shown,page});
+      const current={...data,file:shown,page};
+      show(current);
+      if(viewingOriginal)remember(current);
     }).catch(()=>{if(!abort.signal.aborted){show({svg:"",count:0,file:shown,page});}});
     return ()=>abort.abort();
-  },[viewer,shown,page,pending]);
+  },[viewer,shown,page,pending,viewingOriginal]);
+  const base=compare===reference?.file?reference:undefined;
+  useEffect(()=>{
+    if(!compare||!image?.svg||pending||viewingOriginal||base?.page===page)return;
+    const abort=new AbortController();
+    const target=base&&page>=base.count?0:page;
+    viewer.preview(compare,target,abort.signal).then(data=>{
+      if(!abort.signal.aborted&&data.count)remember({...data,file:compare,page:target});
+    }).catch(()=>{ /* Comparison is optional. */ });
+    return ()=>abort.abort();
+  },[viewer,compare,image,pending,viewingOriginal,page,base?.count,base?.page]);
+  const after=image?.review;
+  const extra=!!base?.count&&page>=base.count;
+  const different=!pending&&!viewingOriginal&&after&&base?.review?
+    extra?after.lines:base.page===page?changes(base.review,after):undefined:undefined;
+  const growth=base?.count&&image?image.count-base.count:0;
   function move(next:number){go(next);scroll.current?.scrollTo(0,0);}
   const working=pending||!!shown&&!image;
   return <section className="copy-view" aria-label="사본 미리보기">
@@ -59,8 +80,19 @@ export function CopyView({local,file,pending,original,compare}:{compare?:File;or
       <div><button type="button" aria-label="축소" disabled={zoom<=60} onClick={()=>setZoom(zoom-20)}>−</button>{zoom}%
         <button type="button" aria-label="확대" disabled={zoom>=180} onClick={()=>setZoom(zoom+20)}>+</button></div>
     </div>
+    {!pending&&image?.svg&&<div className="copy-checks">
+      {different&&<label><input type="checkbox" checked={mark} onChange={e=>highlight(e.target.checked)}/>
+        이 쪽에 새로 보이는 글자 강조{(after?.partial||base?.review?.partial)?" (일부)":""}</label>}
+      {!!growth&&<b>원본 {base?.count}쪽 → 작성본 {image.count}쪽</b>}
+      {after?.overflow&&<span role="status">표나 글자가 칸 또는 용지 경계를 벗어날 수 있습니다. 이 쪽의 끝부분을 확인하세요.</span>}
+      {different&&mark&&<small>줄바꿈과 쪽 이동도 표시될 수 있습니다. 강조는 저장되지 않습니다.</small>}
+    </div>}
     <div ref={scroll} className="copy-scroll" aria-busy={working}>
-      {image?.svg&&(shown||pending)?<img alt={(viewingOriginal?"원본 ":"사본 ")+(page+1)+"쪽"} style={{width:zoom+"%",maxWidth:640*zoom/100}} src={"data:image/svg+xml;base64,"+image.svg}/>:
+      {image?.svg&&(shown||pending)?<div className="copy-sheet" style={{width:zoom+"%",maxWidth:640*zoom/100}}>
+          <img alt={(viewingOriginal?"원본 ":"사본 ")+(page+1)+"쪽"} src={"data:image/svg+xml;base64,"+image.svg}/>
+          {mark&&different?.map((b,i)=><i aria-hidden="true" key={i}
+            style={{left:b.x+"%",top:b.y+"%",width:b.w+"%",height:b.h+"%"}}/>)}
+        </div>:
         <div className="empty-copy">{working?"원고를 배치하고 있습니다.":file?"미리보기를 열지 못했습니다. 온편집에서 확인하세요.":local?"왼쪽에 원고를 입력하면 사본이 여기에 표시됩니다.":"원고를 입력하고 사본 만들기를 누르세요."}</div>}
     </div>
   </section>;

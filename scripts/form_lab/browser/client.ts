@@ -84,6 +84,13 @@ export class LocalForms {
     if(!reply.mapping)throw Error(reply.detail||"editor_template_positions");
     return reply as {mapping:import("../../../web/layoutProposal").LayoutMap;press:boolean;review:string[]};
   }
+  async fields(mapping:import("../../../web/layoutProposal").LayoutMap){
+    if(mapping.handle!==this.handle)throw Error("editor_template_gone");
+    const {handle,through,flattenField}=mapping;
+    const scan=JSON.parse(await this.call("template-scan",JSON.stringify({handle,through,flattenField})));
+    if(!scan.items)throw Error(scan.detail||"editor_template_positions");
+    return scan.items as import("../../../web/layoutProposal").Position[];
+  }
   async reference(file:File){
     if(!this.handle||file.size>10*1024**2)throw Error("editor_size");
     const reply=JSON.parse(await this.call("extract",file));
@@ -120,7 +127,7 @@ export class LocalForms {
     }
     const value=await pending.task;
     if(signal.aborted)throw abort();
-    return JSON.parse(value) as {svg:string;count:number};
+    return JSON.parse(value) as import("./pageReview").Preview;
   }
 
   async selectPictures(keep?:number[]):Promise<Opened>{

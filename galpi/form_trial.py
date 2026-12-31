@@ -8,7 +8,7 @@ from starlette.responses import JSONResponse
 from .backend.extraction import valid_empty_hwpx
 from .backend.store import digest, dump, now, uid
 from .team_access import require
-from . import form_links, form_agent, form_writer, weekly_handoff
+from . import form_receipts, form_links, form_agent, form_writer, weekly_handoff
 
 COOKIE="__Host-galpi-exercise"
 
@@ -54,7 +54,7 @@ def verify(db,ref):
     get(db,row["parent"],"exercise")
     require(stamp(row)==ref["stamp"],409)
 
-def operate(store,owner,action,data,raw=None):
+def operate(store,owner,action,data,raw=None,filename=""):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         policy=options(db)
@@ -75,18 +75,26 @@ def operate(store,owner,action,data,raw=None):
                 for n in dict.fromkeys(names):
                     key=secrets.token_hex(32)
                     save(db,uid("T"),job,"recipient",until,dict(key=digest(key.encode()),token=key,name=n,number=0))
-        elif action in ("submit","receive"):
-            link=form_agent.Link.model_validate(data)
+        elif action in ("submit","receive","status"):
+            link=form_agent.Delivery.model_validate(data)
             r,j=recipient(db,link)
             meta=r["meta"]
+            latest=form_receipts.state(meta.get("latest"),meta.get("proof"),"",link)
+            if action=="status":
+                return dict(version=stamp(r),latest=latest)
             if action=="receive":
                 return dict(file=base64.b64encode(j["content"]).decode(),portable=False,name=meta["name"],title=j["meta"]["title"],
-                            model=policy["model"],latest=meta.get("latest"),previous=bool(meta["number"]),version=stamp(r),expires=j["expires"])
+                            model=policy["model"],latest=latest,previous=bool(meta["number"]),version=stamp(r),expires=j["expires"])
+            if raw and latest and latest.get("confirmed"):
+                require(digest(raw)==latest["hash"],409)
+                return dict(number=latest["number"],receipt=latest["receipt"])
             require(raw and stamp(r)==link.version,409)
             meta["number"]+=1
             meta["latest"]=dict(hash=digest(raw),number=meta["number"])
+            receipt=form_receipts.issue(dict(id=uid("S"),number=meta["number"],time=now()),meta["name"],filename)
+            meta["proof"]=form_receipts.record(receipt,"",link)
             db.execute("UPDATE galpi_form_packets SET content=?,metadata=? WHERE id=?",(raw,dump(meta),r["id"]))
-            return dict(number=meta["number"])
+            return dict(number=meta["number"],receipt=receipt)
         elif action in ("delete","revoke","download"):
             j=get(db,data["job"],"exercise")
             require(j["parent"]==owner,403)
@@ -121,8 +129,10 @@ async def handle(site,req,action):
     owner=digest(cookie.encode())
     try:
         raw=None
+        filename=""
         if action in ("create","submit"):
             async with req.form(max_files=1,max_fields=1) as f:
+                filename=f["file"].filename or ""
                 raw=await f["file"].read(8*1024**2+1)
                 data=json.loads(str(f["link"]))
         else:
@@ -135,7 +145,7 @@ async def handle(site,req,action):
         elif action.startswith("write/"):
             result=await draft(site,req,data,action[6:],owner)
         else:
-            result=await asyncio.to_thread(operate,store,owner,action,data,raw)
+            result=await asyncio.to_thread(operate,store,owner,action,data,raw,filename)
         response=JSONResponse(result)
         if action=="list":
             response.set_cookie(COOKIE,cookie,secure=True,httponly=True,samesite="strict",max_age=86400)
@@ -165,7 +175,8 @@ def reserve_cost(provider,model,report):
     from .backend.compaction import policy
     from math import ceil
     rates=Settings().rate(model,_month(),long=True)
-    require(rates,403)
+    if not rates:
+        raise HTTPException(403)
     return ceil(max(rates.values())*policy(provider)[0].window*(4 if report else 2)/10000)
 
 
@@ -175,7 +186,8 @@ async def draft(site,req,data,model,exercise=""):
     packet=form_writer.validate(data)
     link=form_agent.Link.model_validate(auth) if auth else None
     if not exercise:
-        require(link,403)
+        if link is None:
+            raise HTTPException(403)
         key=digest(link.token.encode())
         await asyncio.to_thread(weekly_handoff.authorize,store,link,key)
     ticket=uid("F")
@@ -191,6 +203,8 @@ async def draft(site,req,data,model,exercise=""):
                     require(stamp(r)==link.version,409)
                     job=j["id"]
             else:
+                if link is None:
+                    raise HTTPException(403)
                 row,version=form_agent.target(db,"",link,key,store)
                 require(not row["uploadOnly"] and link.version==version,409)
                 policy=form_links.rules(db,row["org"])

@@ -132,7 +132,7 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
     return DispatchPlan(subject=f"[{label}] {unmarked(item['title'])} [{reference(job)}]", deadline=deadline, rows=result)
 
 
-def claim(db, user, job, row, mode, session):
+def claim(db, user, job, row, mode, session, *, retry, room):
     db.execute("BEGIN IMMEDIATE")
     collection.managed(db, user, job)
     collection.closing.ensure_open(db,job)
@@ -148,10 +148,13 @@ def claim(db, user, job, row, mode, session):
     token = collection.active_token(current)
     if not token or identifier(job, row["target"], row["email"], token) != row["destination"]:
         return False
-    if mode == "remind" and (current["dirty"] or current["head"] != current["series"]):
+    if mode == "remind" and (current["dirty"] or current["head"] != current["series"] or current["room"] != room):
         return False
     last = db.execute("SELECT * FROM collection_dispatch WHERE destination=? AND kind=?",
                       (row["destination"], mode)).fetchone()
+    if retry:
+        # The rejected call owns the original pending receipt. Do not issue a new attempt.
+        return bool(last and last["attempt"] == row["key"] and last["state"] == "pending")
     if row["key"] != identifier(row["destination"], mode, last["attempt"] if last else ""):
         return False
     if last:
@@ -161,44 +164,62 @@ def claim(db, user, job, row, mode, session):
     return True
 
 
-def deliver(session, user, job, row, mode, message, template_shape):
+async def deliver(session, user, job, row, mode, message, template_shape, panel):
     row["started"] = now()
-    try:
-        token = session.access()
-        with session.store.db() as db:
-            if not claim(db, user, job, row, mode, session):
-                return "skipped"
-    except WorksError:
-        return "paused"
+    token = None
+    claimed = False
     state = "unknown"
-    try:
-        for attempt in range(2):
-            try:
-                auth.request(session.config, session.config.mail_url, token=token, mail=message)
-                state = "accepted"
-                break
-            except auth.Rejected:
-                if attempt:
-                    state = "paused"
+    for retry in (False, True):
+        try:
+            # A token rotation can wait on another worker. Recheck the room and
+            # the submission after every rotation, before sending any mail.
+            token = await asyncio.to_thread(session.access, rejected=token)
+            room = None
+            if mode == "remind":
+                with session.store.db() as db:
+                    current = db.execute(collection.TARGET_QUERY + " AND t.id=?",
+                                         (user, job, row["target"])).fetchone()
+                if not current or (await collection.changed(panel, current, None))[0] is not False:
+                    state = "skipped"
                     break
-                try:
-                    token = session.access(rejected=token)
-                except WorksError:
-                    state = "paused"
+                room = current["room"]
+            with session.store.db() as db:
+                if not claim(db, user, job, row, mode, session, retry=retry, room=room):
+                    state = "skipped"
                     break
-    except auth.Limited as exc:
-        session.pause(exc.seconds)
-        state = "paused"
-    except auth.Interrupted:
-        # Timeout or 5xx may follow acceptance. Never retry a non-idempotent send.
-        state = "unknown"
-    except WorksError:
-        state = "failed"
-    with session.store.db() as db:
-        db.execute("BEGIN IMMEDIATE")
-        if state == "accepted":
-            track(db,job,session,row,template_shape)
-        db.execute("UPDATE collection_dispatch SET state=?,stamp=? WHERE attempt=?", (state,now(),row["key"]))
+            claimed = True
+        except WorksError:
+            state = "paused"
+            break
+        except HTTPException:
+            if not claimed:
+                raise
+            state = "skipped"
+            break
+        try:
+            await asyncio.to_thread(auth.request, session.config, session.config.mail_url,
+                                    token=token, mail=message)
+            state = "accepted"
+        except auth.Rejected:
+            if not retry:
+                continue
+            state = "paused"
+        except auth.Limited as exc:
+            session.pause(exc.seconds)
+            state = "paused"
+        except auth.Interrupted:
+            # Timeout or 5xx may follow acceptance. Never retry a non-idempotent send.
+            state = "unknown"
+        except WorksError:
+            state = "failed"
+        break
+    if claimed:
+        with session.store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if state == "accepted":
+                track(db,job,session,row,template_shape)
+            db.execute("UPDATE collection_dispatch SET state=?,stamp=? WHERE attempt=? AND state='pending'",
+                       (state,now(),row["key"]))
     return state
 
 
@@ -241,16 +262,11 @@ def install(app, routes, user_auth):
             key = row["key"]
             if key not in results or row["reason"]:
                 continue
-            if change.mode == "remind":
-                with store.db() as db:
-                    current = db.execute(collection.TARGET_QUERY + " AND t.id=?",
-                                         (user,job,row["target"])).fetchone()
-                if not current or (await collection.changed(getattr(app.state, "team_link", None), current, None))[0] is not False:
-                    continue
             body = (row["name"]+" 담당자님께\n\n"+change.note.strip()+"\n\n제출 기한 "+plan["deadline"]+
                     "\n기관 전용 작성 링크\n"+row["link"]+"\n\n작성 후 ‘제출하기’를 눌러 주세요. 링크는 해당 기관 안에서만 공유해 주세요.")
             message = dict(to=row["email"],subject=plan["subject"],body=body,contentType="text",isSaveSentMail=True)
-            results[key] = await asyncio.to_thread(deliver, session, user, job, row, change.mode, message, shape)
+            results[key] = await asyncio.shield(deliver(
+                session, user, job, row, change.mode, message, shape, getattr(app.state, "team_link", None)))
             if results[key] == "paused":
                 break
         return results
