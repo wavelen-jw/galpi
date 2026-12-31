@@ -15,7 +15,9 @@ export const sections=(text:string)=>text.split(/\n(?=## )/).map(t=>rule(t));
 
 export function validReport(text:string){
   const parts=text.split(/^## (1차 집필|2차 편집|출력 서식|한 쪽 분량)[ \t]*$/m);
-  return parts.length===9&&!parts[0].trim()&&["1차 집필","2차 편집","출력 서식","한 쪽 분량"]
+  const headings=["1차 집필","2차 편집","출력 서식"];
+  if(parts.length===9) headings.push("한 쪽 분량"); // Legacy personal skill.
+  return parts.length===2*headings.length+1&&!parts[0].trim()&&headings
     .every((name,i)=>parts[2*i+1]===name&&parts[2*i+2].trim());
 }
 

@@ -496,7 +496,8 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     assert "약 8줄" not in guide and "두 줄" not in guide and "한/글" not in guide
     assert guide.count(writing.REPORT_SHAPE if mode == "public" else writing.POLICY_SHAPE) == 1
     assert SOURCE_RULES not in guide and POLICY_CONTENT not in guide
-    assert ("제목과 표를 포함해 한 쪽" in guide) == single
+    assert "한 쪽" not in guide
+    assert "문서의 분량과 내용에 따라 ### 장 제목과 □ **대제목**을 필요한 수준으로 활용한다." in guide
     assert last(luna)["receipts"][-1].get("onePage", False) == single
     if mode == "public":
         assert not any(r.get("writingSkill") for r in last(luna)["receipts"])
@@ -670,6 +671,6 @@ def test_retired_admin_fields_migrate_into_distinct_editions():
         updated.record(proof)
         assert proof["deliveredSha256"] == digest((config[draft]+"\n"+config[layout] if item.get("singlePass") else config[draft]).encode())
         assert proof["formatSha256"] == digest(config[layout].encode())
-        assert updated.compression == ("한 쪽" if original.method in (REPORT_SHAPE, writing.POLICY_SHAPE) else "")
+        assert not updated.compression and "page" not in groups["layout"]
         assert updated.finish == "완성"
         assert plan(item, guide, system_draft=True) == original

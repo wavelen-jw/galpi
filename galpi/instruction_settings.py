@@ -81,7 +81,6 @@ def registry():
         add("first", "tool_" + key, "추가 도구 안내 · " + key, text, 500)
     add("draft", "intent_compose", "온편집 일반 작성", INTENT["compose"])
     add("layout", "finish", "스킬 미지정 서식 적용 지침", p.FINISH, 3000)
-    add("layout", "page", "스킬 미지정 공공보고서 · 한 쪽 요청", p.PAGE)
     for item in catalog(operations_only=True):
         key, title = item["key"], item["title"]
         if item.get("operation") == "compile-hwpx":

@@ -10,7 +10,6 @@ REPORT_DRAFT = _policy["1차 집필"]
 REPORT_SHAPE = _policy["일반 서식"]
 POLICY_SHAPE = _policy["출력 서식"]
 FINISH = _policy["2차 편집"]
-PAGE = _policy["한 쪽 분량"]
 PRESS_CONTENT = _press["기본 원칙"]
 PRESS = "## 출력 서식\n\n" + _press["출력 서식"]
 SHARED = "목적과 독자에 맞춰 핵심 쟁점과 판단 근거를 분명히 하고 실행할 방안을 구체화한다. " + SOURCE_RULES

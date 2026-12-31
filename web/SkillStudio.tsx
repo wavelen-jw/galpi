@@ -42,7 +42,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
   const [trialModel,chooseTrial]=useState(()=>models.find(m=>m.id==="luna")?.id??model);
   const starters=catalog.filter(s=>(s.added||s.owned)&&s.documentStyle&&!s.attached&&!s.connection);
-  const emptyStages=()=>sections("## 1차 집필\n\n## 2차 편집\n\n## 출력 서식\n\n## 한 쪽 분량\n");
+  const emptyStages=()=>sections("## 1차 집필\n\n## 2차 편집\n\n## 출력 서식\n");
   const [request,describe]=useState("");
   const [turns,select]=useState<SelectedTurn[]>([]);
   const [skills,include]=useState<SkillPin[]>(original?[pin(original)]:[]);
@@ -317,11 +317,11 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
           {market.documentStyle && <div className="studio-flow">
             <b>{staged?"선택 모델로 집필 → Gemma 4로 편집":"선택 모델로 한 번에 집필"}</b>
             {market.documentStyle==="spoken"&&<small>발언 시간에 맞춰 분량을 안내하고 완성된 원고의 예상 낭독 시간을 표시합니다. 온편집 본문은 18pt입니다.</small>}
-            {market.documentStyle==="public-report"&&<small>한 쪽 분량 지침은 한 쪽을 요청할 때만 적용합니다. 부분 수정은 지정한 범위만 고칩니다.</small>}
+            {market.documentStyle==="public-report"&&<small>부분 수정은 지정한 범위만 고칩니다.</small>}
           </div>}
           <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
             change={patch=>{edit({...draft,...patch});changed();}}/>
-          {invalidReport&&<small role="alert">보고서의 1차 집필, 2차 편집, 출력 서식, 한 쪽 분량을 모두 입력하세요.</small>}
+          {invalidReport&&<small role="alert">보고서의 1차 집필, 2차 편집, 출력 서식을 모두 입력하세요.</small>}
           <MarketEditor auth={auth} value={market} model={trialModel} workspace={files.workspace} onChange={value=>{
             if(value.connection?.id!==market.connection?.id)setSelection(undefined);
             setMarket(value);changed();

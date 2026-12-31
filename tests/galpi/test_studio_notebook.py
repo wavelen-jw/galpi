@@ -156,7 +156,7 @@ def test_press_starter_trial_and_private_skill(browsers, site):
 def test_report_starter_trial_manual_auto_and_revision(browsers, site):
     from tests.galpi.test_skill_creation import request, completed
     from tests.galpi.test_application import action
-    from galpi.writing.profiles import REPORT_DRAFT, POLICY_SHAPE, PAGE, FINISH
+    from galpi.writing.profiles import REPORT_DRAFT, POLICY_SHAPE, FINISH
     c=browsers()
     register(c)
     model=site.models[0]
@@ -176,7 +176,7 @@ def test_report_starter_trial_manual_auto_and_revision(browsers, site):
         inputs=model.inputs[-2]
         outputs=[json.loads(i["output"])["guidance"] for i in inputs if i.get("type")=="function_call_output"]
         assert (outputs[-1] if outputs else inputs[-1]["content"][-2]["text"]) == REPORT_DRAFT
-        assert model.inputs[-1][-1]["content"] == FINISH+"\n"+POLICY_SHAPE+"\n"+PAGE
+        assert model.inputs[-1][-1]["content"] == FINISH+"\n"+POLICY_SHAPE
         assert t["receipts"][-1]["writingSkill"]["style"]=="public-report"
     model.replies=[draft,final]
     payload=request(text=question)
