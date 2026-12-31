@@ -8,22 +8,23 @@ export async function checkResponse(r: Response) {
 }
 // The editor session stays bound to the document's storage route even when
 // another model answers a question about the same working copy.
-export type HostAccess = { memoAuthor?:string; apiRoot: string; headers: Record<string, string> };
-export async function hostApi<T>({ apiRoot, headers }: HostAccess, method: string, p: unknown, signal?: AbortSignal): Promise<T> {
+export type HostAccess = { request?:typeof fetch; memoAuthor?:string; apiRoot: string; headers: Record<string, string> };
+export async function hostApi<T>(auth:HostAccess, method: string, p: unknown, signal?: AbortSignal): Promise<T> {
+  return (await hostResponse(auth,method,p,signal)).json();
+}
+export async function hostResponse({ apiRoot, headers, request=fetch }: HostAccess, method:string, p:unknown, signal?:AbortSignal) {
   const body=JSON.stringify(p);
-  return (
-    await checkResponse(
-      await fetch(apiRoot + "/onedit/" + method, {
-        method: "POST",
-        signal,
-        headers: { ...headers, "Content-Type": "application/json" },
-        body,
-        keepalive: method==="studio-checkpoint" && new TextEncoder().encode(body).length<=60_000,
-        cache: "no-store",
-        redirect: "error",
-      }),
-    )
-  ).json();
+  return checkResponse(
+    await request(apiRoot + "/onedit/" + method, {
+      method: "POST",
+      signal,
+      headers: { ...headers, "Content-Type": "application/json" },
+      body,
+      keepalive: method==="studio-checkpoint" && new TextEncoder().encode(body).length<=60_000,
+      cache: "no-store",
+      redirect: "error",
+    }),
+  );
 }
 
 // Fetch header values are byte strings. Preserve non-ASCII file names and locations.

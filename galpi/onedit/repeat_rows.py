@@ -78,6 +78,25 @@ def describe(root, positions):
                 anchor["repeatTable"] = dict(headers=names, rows=len(rows)-1, members=members)
 
 
+def data_paragraphs(positions, properties, *, headers=None):
+    """Rows replaced by a binding must never travel as fixed text in a shared copy."""
+    result = set()
+    for p, item in positions:
+        pid = item["id"]
+        if properties.get(pid, {}).get("tableRows") != "repeat":
+            continue
+        check("repeatTable" in item, "editor_table_rows", 422)
+        if headers is not None:
+            names = item["repeatTable"]["headers"]
+            # The same source table may be used more than once. It must still
+            # occur just once in the answer, so that matching is unambiguous.
+            headers.setdefault(frozenset(_headers(names)), (pid, names))
+        table = next(p.iterancestors("{*}tbl"))
+        for row in table.findall("{*}tr")[1:]:
+            result.update(row.iter("{*}p"))
+    return result
+
+
 def validate(items, slots, properties):
     available = {i["id"]: i["repeatTable"] for i in items if "repeatTable" in i}
     for pid, rule in properties.items():
@@ -88,7 +107,7 @@ def validate(items, slots, properties):
               and slots.keys() & set(available[pid]["members"]) == {pid}, "editor_table_rows", 422)
 
 
-def _fill_cell(cell, value, index):
+def _fill_cell(cell, value, index, color_runs, key):
     cell.find("{*}cellAddr").set("rowAddr", str(index))
     sub = cell.find("{*}subList")
     # The first source row supplies one style per paragraph. Repeat the last
@@ -103,13 +122,16 @@ def _fill_cell(cell, value, index):
         p = etree.SubElement(sub, ns+"p", dict(pstyle, id="2147483648", pageBreak="0", columnBreak="0"))
         run = etree.SubElement(p, ns+"run", style)
         etree.SubElement(run, ns+"t").text = part.strip()
+        if color_runs is not None and part.strip():
+            from .footer_group import bullet_prefix
+            color_runs.append((run,key,bool(bullet_prefix(part.strip()))))
 
 
 def _height(row):
     return max(int(tc.find("{*}cellSz").get("height", "0")) for tc in row.findall("{*}tc"))
 
 
-def fill(paragraph, meta, tables, remaining, *, numbered):
+def fill(paragraph, meta, tables, remaining, *, numbered, color_runs=None):
     names = _headers(meta["headers"])
     matches = [(rows, cols) for _, rows, _ in tables.values()
                if (cols := _headers(rows[0])) and set(cols) == set(names)]
@@ -139,7 +161,7 @@ def fill(paragraph, meta, tables, remaining, *, numbered):
             value = values[col]
             if numbered and col == order[0]:
                 value = _numbered(value, i)
-            _fill_cell(cell, value, i)
+            _fill_cell(cell, value, i, color_runs, cols[col])
         prototype.addprevious(row)
     table.remove(prototype)
     table.set("rowCnt", str(len(data) + 1))
@@ -161,7 +183,7 @@ def exclude_bound_tables(value, repeated):
     return "\n".join(lines).strip()
 
 
-def apply(positions, section, slots, properties, values, remaining, used):
+def apply(positions, section, slots, properties, values, remaining, used, *, color_runs=None):
     repeated = set()
     selected = {k: v for k, v in properties.items()
                 if k.startswith(f"P{section}_") and ("tableRows" in v or "rowNumber" in v)}
@@ -172,7 +194,7 @@ def apply(positions, section, slots, properties, values, remaining, used):
     for p, info in positions:
         if info["id"] in selected:
             meta = info["repeatTable"]
-            fill(p, meta, tables, remaining, numbered=selected[info["id"]].get("rowNumber") == "circled")
+            fill(p, meta, tables, remaining, color_runs=color_runs, numbered=selected[info["id"]].get("rowNumber") == "circled")
             repeated.add(frozenset(_headers(meta["headers"])))
             used[info["location"].rsplit(" · ", 1)[0]] = True
     return repeated

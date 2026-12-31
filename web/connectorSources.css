@@ -139,3 +139,6 @@
 .skill-source-callout span {overflow-wrap:anywhere;min-width:0}
 .skill-source-callout small {display:block;color:var(--sub)}
 .skill-source-callout button {display:inline-flex;align-items:center;gap:5px;flex-shrink:0;min-height:36px}
+.connector-choice {display:flex;align-items:center;gap:10px}
+.connector-choice .tool-mark {width:38px;height:38px}
+.connector-choice select {min-width:0}

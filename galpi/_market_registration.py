@@ -103,6 +103,12 @@ def pin(db, uid, item, pinned):
     if item["kind"] == "plugin" and item["id"] in native_plugins.FORMER_SKILLS:
         db.execute("DELETE FROM galpi_market_pins WHERE account=? AND kind='skill' AND source=?",
                    (uid, item["id"]))
+    if item["kind"]=="agent":
+        setting="galpi.agent.hidden."+item["id"]+"."+uid
+        if pinned:
+            db.execute("DELETE FROM settings WHERE name=?",(setting,))
+        else:
+            db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",(setting,"1"))
     if pinned:
         db.execute("INSERT INTO galpi_market_pins VALUES(?,?,?) ON CONFLICT DO NOTHING", values)
     else:

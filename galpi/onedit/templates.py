@@ -141,3 +141,9 @@ def validate(db, session, plan):
         (session.owner,session.chat)).fetchone()
     check(turn and (not turn["head"] or turn["workspace"]==plan["scope"]),"different_work_scope")
     return row["method"]
+
+
+def front_only(file):
+    # An oversized XML tree in an annex need not prevent reuse of the first
+    # paragraphs. Never treat a failed source as extracted or searchable.
+    return file["status"] == "failed" and json.loads(file["warnings"]) == ["xml_structure_limit"]

@@ -110,7 +110,7 @@ export function ChatBundle({account,workspace,model,bundle,disabled,paused,skill
         return <button type="button" key={identity(tool)} aria-label={tool.name} aria-description={hint}
           disabled={disabled||pending||applied||tool.kind==="skill"&&!skills} title={tool.name+" · "+hint}
           onClick={()=>void refresh(tool)}>
-          <Badge kind={tool.kind}/><span>{tool.name}</span><small>{action}</small>
+          <Badge kind={tool.kind} name={tool.name}/><span>{tool.name}</span><small>{action}</small>
         </button>;
       })}
     </div>}

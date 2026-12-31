@@ -93,7 +93,7 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
-  coauthor?:()=>void; collections?:()=>void; weekly?:()=>void;
+  forms?:()=>void; coauthor?:()=>void; collections?:()=>void; weekly?:()=>void;
   market?:()=>void;
   more:()=>void; trash?:()=>void;
   spaceDrop:React.RefObject<import("./FileLibrary").SpaceDrop|null>;
@@ -443,6 +443,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <Icon name="panel" size={18}/>업무도구</button>}
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="people" size={18}/>공동편집</button>}
+      {p.forms&&<button className="side-item" disabled={p.blocked} onClick={p.forms}><Icon name="file" size={18}/>서식 채우기</button>}
       {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
         <Icon name="report" size={18}/>자료 취합</button>}
       {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}

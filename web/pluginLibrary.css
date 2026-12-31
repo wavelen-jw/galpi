@@ -21,11 +21,6 @@
   border:1px solid var(--line);border-radius:14px;padding:17px;line-height:1.5}
 .pl-card:hover {border-color:var(--brand);background:var(--rail)}
 .pl-card>svg {color:var(--muted)}
-.pl-badge {display:grid;place-items:center;width:43px;height:43px;flex:none;border-radius:13px;background:var(--tint);color:var(--strong)}
-.pl-badge.pl-zip {background:#e1f4f1;color:#116962}
-.pl-badge.pl-url {background:#e6effe;color:#2958a7}
-[data-theme=dark] .pl-badge.pl-zip {background:#233f40;color:#82d5c9}
-[data-theme=dark] .pl-badge.pl-url {background:#25364f;color:#a5ccff}
 .pl-summary {display:grid;gap:2px;min-width:0}
 .pl-summary b,.pl-heading h3 {font-size:16px}
 .pl-heading h3 {font-size:19px;margin-bottom:4px}

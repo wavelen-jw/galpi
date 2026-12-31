@@ -144,14 +144,37 @@ export function AutoChatSettings({auto}:{auto:AutoSources}) {
 }
 
 export function AutoMarketSettings({auto,id}:{auto:AutoSources;id:SourceGroup}) {
-  const group=auto.settings?.groups.find(g=>g.id===id);
+  const groups=auto.settings?.groups??[];
+  const group=groups.find(g=>g.id===id);
   if(!group)return <ErrorNotice auto={auto}/>;
-  return <div className="auto-sources">
-    <label><input type="checkbox" role="switch" aria-label={group.name+" AI 자동 검색"}
-      checked={group.enabled} disabled={auto.saving}
-      onChange={event=>void auto.update({group:id,enabled:event.target.checked})}/>
-      <b>내 AI 자동 검색에 포함</b></label>
-    <small>꺼도 아래에서 직접 조회할 수 있습니다.</small>
-    <Consent auto={auto}/>
-  </div>;
+  const consent=auto.settings?.consent;
+  const {saving,update}=auto;
+  const state=!group.enabled||consent==="denied"?"꺼짐":consent!=="granted"?"동의 필요":
+    auto.selected&&!auto.selected.includes(id)?"이 대화에서 꺼짐":"켜짐";
+  return <details className="auto-sources tm-auto">
+    <summary>
+      <span><b>AI 자동 검색</b> · {state}</span>
+      <span className="tm-auto-edit">설정</span>
+      <small>조회 조건은 외부로 전송됩니다.{id==="kosis"&&" 통계는 KOSIS 원표와 대조하세요."}</small>
+    </summary>
+    <div className="tm-auto-options">
+      <span>허용하면 모든 대화에서 AI가 선택한 자료원에 검색어와 조회 조건을 보낼 수 있습니다.</span>
+      <div className="auto-row">
+        {groups.map(g=><label key={g.id}>
+          <input type="checkbox" role="switch" aria-label={g.name+" AI 자동 검색"}
+            checked={g.enabled} disabled={saving}
+            onChange={event=>void update({group:g.id,enabled:event.target.checked})}/>
+          <span>{g.name}<small>{destinations[g.id]}</small></span>
+        </label>)}
+      </div>
+      {groups.some(g=>g.enabled&&g.id==="kosis")&&<KosisNotice host={destinations.kosis} compact/>}
+      <div className="auto-row">
+        {consent!=="denied"&&<button type="button" className="secondary" disabled={saving}
+          onClick={()=>void update({consent:"denied"})}>{consent==="granted"?"전체 동의 철회":"모두 사용 안 함"}</button>}
+        {consent!=="granted"&&<button type="button" className="primary" disabled={saving||!groups.some(g=>g.enabled)}
+          onClick={()=>void update({consent:"granted"})}>선택한 자료원 자동 검색 허용</button>}
+        <small>꺼도 직접 조회할 수 있습니다.</small>
+      </div>
+    </div>
+  </details>;
 }

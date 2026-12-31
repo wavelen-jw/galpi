@@ -33,6 +33,24 @@ _CONNECTOR_LISTINGS = {
 }
 
 
+# Present short tasks only for unchanged starter examples. Keep the exact
+# published text for search, review and the optional input instructions.
+_TASKS = {
+    "law": "행정절차법 제1조와 시행일 확인하기",
+    "law-cases": "부당해고 관련 판결문 찾기",
+    "law-interpretations": "지방자치법에 대한 법제처 해석 찾기",
+    "public-data": "지역별 공영주차장 자료 찾기",
+    "kosis-search": "주민등록인구 통계표와 수록 기간 찾기",
+    "kosis-data": "2023~2024년 서울과 부산 인구 비교하기",
+}
+
+
+def example_task(template, example):
+    if template in _TASKS and example == _CONNECTOR_LISTINGS[template][2]:
+        return _TASKS[template]
+    return example
+
+
 def bundles_enabled() -> bool:
     return os.getenv("GALPI_TOOL_BUNDLES") == "1"
 
@@ -146,6 +164,9 @@ def enrich(db, payload: dict, uid=None) -> dict:
         else:
             key = (item["kind"], item["id"])
             item["pinned"] = key in pins
+            if uid and item["kind"]=="agent":
+                item["pinned"]=item["installed"] and not db.execute("SELECT 1 FROM settings WHERE name=?",
+                    ("galpi.agent.hidden."+item["id"]+"."+uid,)).fetchone()
         if r := ranks.get(key):
             item.update(users=r["users"], uses=r["uses"], popularity=r["popularity"])
         if not uid:

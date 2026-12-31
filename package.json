@@ -5,7 +5,7 @@
   "license": "SEE LICENSE IN LICENSE.md",
   "type": "module",
   "scripts": {
-    "build": "python3 scripts/galpi_release.py check && python3 scripts/stage_onedit.py && tsc --noEmit && vite build"
+    "build": "python3 scripts/galpi_release.py check && python3 scripts/stage_onedit.py && tsc --noEmit && tsc -p scripts/form_lab --noEmit && vite build --base /work/"
   },
   "dependencies": {
     "fflate": "0.8.4",

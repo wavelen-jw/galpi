@@ -102,7 +102,8 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
         yield entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
                      store.PUBLISHER_NAME, field=skill["field"], builtin=True, installed=not skill.get("removed"),
                      removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
-                     short=skill["short"], conditions=["대화에 적용하면 선택한 작성 지침을 사용합니다."],
+                     short=skill["short"], suggestions=directory.SUGGESTIONS.get(skill["key"], []),
+                     conditions=["대화에 적용하면 선택한 작성 지침을 사용합니다."],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
     visible = list(personal._visible(db, owner, discovery=True))
     author = "사용자"
@@ -139,6 +140,8 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
                       direct=s.get("direct", False), available=s["available"], _offerTime=s.get("_offerTime", 0),
                       updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"],
                       example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.")
+        if key in directory.SEARCH_NAMES and (detail is None or detail == "skill/"+key):
+            item["suggestions"] = directory.SUGGESTIONS.get(directory.SEARCH_NAMES[key][0], [])
         if s.get("short"):
             item["short"] = s["short"]
         if detail is not None and "skill/"+key != detail:
@@ -193,7 +196,8 @@ def _plugins(registry, db, uid):
                      sharing=bool(app.get("users") or app.get("orgs")), _offerTime=offer_time,
                      marketVersion=str(app.get("marketVersion", "")), latest=str(latest),
                      workKey=app.get("workKey"), workUpdated=app.get("workUpdated"), conditions=conditions,
-                     example="미리보기 후 내 도구에 추가하고 @" + app["name"] + "으로 실행하세요.")
+                     example=("대화에서 @" + app["name"] + " 입력하기" if app["installed"]
+                              else "미리보기 후 내 도구에 추가하기"))
 
 
 def records(db, uid=None):
@@ -277,6 +281,11 @@ def _agents(registry, db, uid):
                       field="업무 자동화", tags=tags, example=example, conditions=[condition])
 
     return [
+        agent("form-fill", "서식 채우기",
+              "한글 서식과 참고자료로 초안을 작성하고 빈 서식을 공유하거나 부서별 제출을 요청합니다.",
+              ["HWPX", "신청서", "보고서", "작성방법", "서식 만들기"],
+              "사업실적 서식과 근거자료를 열어 제출용 사본을 만듭니다.",
+              "선택한 항목과 확인한 근거만 AI로 전송합니다. 저장·공유·제출은 직접 결정합니다."),
         agent("collection", "자료 취합",
               "기관별 제출을 요청하고 진행 상황과 종합보고서를 확인합니다.",
               ["기관별 제출", "한글 서식", "자동 집계", "종합보고서"],
@@ -315,6 +324,8 @@ def _group_connectors(db, uid, payload, detail):
                     short=("공공데이터포털에서 파일·API·표준데이터 목록과 이용 조건을 확인합니다."
                            if group == "data" else " · ".join(c["name"].split(" · ")[-1] for c in children)),
                     features=[dict(id=c["id"], name=c["name"]) for c in children],
+                    exampleRows=[dict(id=c["id"], task=store.example_task(c["template"], c["example"]),
+                                      text=c["example"]) for c in children if c["example"]],
                     aliases=[c["name"] for c in children],
                     description=" ".join(dict.fromkeys(c["description"] for c in children)),
                     example="\n".join(c["example"] for c in children if c["example"]),

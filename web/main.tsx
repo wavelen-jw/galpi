@@ -1,3 +1,4 @@
+import {FormAgent,useAgentPins,type FormStart} from "./FormAgent";
 import {AlertCenter, useAlerts} from "./AlertCenter";
 import {workspaceRequest} from "./workspaceRequest";
 import type {PlanEntry} from "./WeeklyTasks";
@@ -165,7 +166,7 @@ type FailedAttachment=DraftGap & {file?:File;error?:string};
 const checkingSavedTurn = "저장된 답변을 불러왔습니다. 작업 상태를 확인하고 있습니다.";
 const stopUnconfirmed = "중지 여부를 확인하지 못했습니다. 대화를 다시 열어 확인하세요.";
 
-function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
+function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?:()=>FormStart|undefined}) {
   // A new visit, sign-in or invitation always has its own destination.
   const [reloadTab]=useState(()=>hosted && !reader && !invitationDoc && !location.hash && !location.search &&
     (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming|undefined)?.type==="reload");
@@ -917,7 +918,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const weekly=React.useMemo(()=>({summaryIds:undefined as string[]|undefined,current:undefined as import("./WritingSkills").WeeklySession|undefined}),
     [chat?.id,storage,workspace,chatScope,token,demo?.workspace]);
   const selectedFiles=selected.flatMap(id=>filesById.get(id) ?? []);
-  const attachedForms=selectedFiles.filter(f=>!f.archived&&/\.hwpx$/i.test(f.name));
+  const answerForms=selectedFiles.filter(f=>!f.archived&&/\.hwpx?$/i.test(f.name));
+  const attachedForms=answerForms.filter(f=>/\.hwpx$/i.test(f.name));
   const comparing=selectedFiles.length>1 && selectedFiles.length===selected.length &&
     !!selectedFiles[0].newest && selectedFiles.every(f=>f.newest===selectedFiles[0].newest);
   const [openingFile,setOpeningFile]=useState<Doc>();
@@ -1026,10 +1028,17 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   },[navigating,signingIn,searchChoice,sourceLimit,webFirst]);
   const teams=common&&hosted&&!demo?.enabled?work.teamClient:undefined;
   const directory=teams?.openPanel?teams:undefined;
+  const [form,setForm]=useState<FormStart|undefined>(startForm);
+  const pins=useAgentPins(directory);
+  const openForm=(file?:File,refs?:File[],accept?:(file:File)=>void,author=false)=>{
+    if(!demo?.workspace)return;
+    setMobileOpen(false);showSettings(null);setForm({account:demo.workspace,file,refs,accept,author});
+  };
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   const tools=useChatTools({
     demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,canPickSkill,blocked,store:draftStore,bundleChat,
     input,setInput:I,fail:E,work,openCollections:directory?agent=>{
+      if(agent==="form-fill"){openForm();return;}
       setMobileOpen(false);showSettings(null);showCollections(agent==="weekly-report"?"weekly":true);
     }:undefined,
     removedSkill:()=>{work.restoreWriting(undefined);setLostSkill(true);},
@@ -2295,8 +2304,9 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       market={canConsult?()=>{if(mobile)setMobileOpen(false);tools.openMarket();}:undefined}
       documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
 
-      collections={openCollections}
-      weekly={directory?()=>{setMobileOpen(false);showSettings(null);showCollections("weekly");}:undefined}
+      forms={directory&&pins.includes("form-fill")?()=>openForm():undefined}
+      collections={pins.includes("collection")?openCollections:undefined}
+      weekly={directory&&pins.includes("weekly-report")?()=>{setMobileOpen(false);showSettings(null);showCollections("weekly");}:undefined}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
       demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked||studio?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
@@ -2710,6 +2720,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 onClick={() => send()}><Icon name="send" size={21}/></button>}
             </div>
           </div>
+          {!comparing&&directory&&directChat&&!busy&&answerForms.map(f=><button type="button" key={f.id} className="secondary"
+            disabled={blocked} onClick={()=>void act(async()=>{
+              const blob=await downloadFile(apiRoot+"/files/"+encodeURIComponent(f.id)+"/download",auth,downloadBlob);
+              openForm(new File([blob],f.name));
+            })}>{f.name} 서식 채우기</button>)}
           {!comparing && (empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !web && !work.visible && !work.attached &&
             <QuickStart collections={openCollections} key={demo.workspace} disabled={blocked||work.blocked}
               draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
@@ -2782,7 +2797,18 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         </div>)}
       </div>
     </Modal>}
-    {collections && directory && <Collections key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
+    {form&&directory&&form.account===demo.workspace&&<FormAgent initial={form} client={directory} model={model}
+      close={()=>setForm(undefined)} editor={async file=>{
+        if(!work.importLocal)throw Error();
+        const id=await work.importLocal(file,"");
+        setForm(undefined);showCollections(false);
+        await work.openWorkspace({id,name:file.name,openDirect:true},undefined,"");
+      }} collect={file=>{
+        if(collectionDraft.file.current&&!confirm("기존 취합 요청 초안을 새 서식으로 바꿀까요?"))return;
+        collectionDraft.file.save({choice:"manual",manual:file,text:"",openAi:false,requestId:""});
+        setForm(undefined);showCollections(true);
+      }}/>}
+    {collections && directory && <Collections formAgent={(file,refs,accept,author)=>openForm(file,refs,accept?f=>{accept(f);setForm(undefined);}:undefined,author)} key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
       planActions={{
         library:(space,level)=>{showCollections(false);openHub(space);fromPlan(level??"mine");},
         download:fileDownload,
@@ -3111,7 +3137,13 @@ function enterRoute(){
   }
   invitation=code;
   const visit=++navigation;
-  root.render(code===undefined?<App/>:<GuestPage key={visit} code={code} open={joined=>{
+  root.render(code===undefined?<App/>:<GuestPage key={visit} code={code} fill={(account,auth)=>{
+    if(visit!==navigation || location.hash!=="#join="+code)return;
+    invitation=undefined;
+    history.replaceState(null,"",location.pathname+location.search);
+    let once:FormStart|undefined={account,invitation:auth};
+    root.render(<App startForm={()=>{const start=once;once=undefined;return start;}}/>);
+  }} open={joined=>{
     if(visit!==navigation || location.hash!=="#join="+code)return;
     invitation=undefined;
     history.replaceState(null,"",location.pathname+location.search);

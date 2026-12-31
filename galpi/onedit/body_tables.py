@@ -214,7 +214,7 @@ class BodyTables:
             self._styles["border", header] = _register(self._borders, _border(header))
             style = deepcopy(base)
             style.set("height", str(self._size))
-            for b in style.findall("{*}bold"):
+            for b in style.findall("{*}bold") + style.findall("{*}italic"):
                 style.remove(b)
             if header:
                 offset = style.find("{*}offset")
@@ -223,7 +223,7 @@ class BodyTables:
                 )
             self._styles["char", header] = _register(self._chars, style)
 
-    def insert(self, p, rows, alignments):
+    def insert(self, p, rows, alignments, *, cells=None, place_object=None):
         """Replace a dedicated variable-body paragraph, never an existing table or a control."""
         check(
             self.supported
@@ -234,6 +234,15 @@ class BodyTables:
             "editor_template_paragraph",
             422,
         )
+        return self._insert(p, rows, alignments, cells, place_object, self.width, False)
+
+    def nested(self, run, width, rows, cells, place_object):
+        # Only the newly created empty paragraph inside our own cell.
+        check(not len(run) and run.getparent().getparent().tag == _HP + "subList",
+              "editor_agent_position", 422)
+        return self._insert(run.getparent(), rows, ["LEFT"] * len(rows[0]), cells, place_object, width, True)
+
+    def _insert(self, p, rows, alignments, cells, place_object, width, nested):
         run = p.find(_HP + "run")
         check(
             run is not None and rows and alignments and all(len(row) == len(alignments) for row in rows),
@@ -245,8 +254,8 @@ class BodyTables:
         )
         check(self._cell_count <= _MAX_CELLS, "editor_size", 413)
         self._init_styles(run)
-        width = self.width
         widths = _columns(rows, width)
+        check(not nested or min(widths) >= self._size * 4 // 3, "editor_agent_position", 422)
         pad = min(450, min(widths) // 8)
         margins = dict(left=str(pad), right=str(pad), top="220", bottom="220")
         p[:] = []
@@ -262,7 +271,7 @@ class BodyTables:
             textFlow="BOTH_SIDES",
             lock="0",
             dropcapstyle="None",
-            pageBreak="CELL",
+            pageBreak="NONE" if nested else "CELL",
             repeatHeader="1",
             rowCnt=str(len(rows)),
             colCnt=str(len(widths)),
@@ -277,8 +286,8 @@ class BodyTables:
             table,
             _HP + "pos",
             # Keep the table in the text flow but allow cell pagination across pages.
-            treatAsChar="0",
-            affectLSpacing="0",
+            treatAsChar="1" if nested else "0",
+            affectLSpacing="1" if nested else "0",
             flowWithText="1",
             allowOverlap="0",
             holdAnchorAndSO="0",
@@ -291,12 +300,16 @@ class BodyTables:
         )
         et.SubElement(table, _HP + "outMargin", left="0", right="0", top="280", bottom="280")
         et.SubElement(table, _HP + "inMargin", **margins)
-        height = 0
+        heights = [0] * len(rows)
+        spans = []
         for y, row in enumerate(rows):
             header = y == 0
             tr = et.SubElement(table, _HP + "tr")
-            row_height = 0
             for x, value in enumerate(row):
+                if cells is not None and (y, x) not in cells:
+                    continue
+                across, down, parts = (cells[y, x] if cells is not None else (1, 1, _BREAK.split(value)))
+                span = sum(widths[x:x+across])
                 cell = et.SubElement(
                     tr,
                     _HP + "tc",
@@ -323,9 +336,10 @@ class BodyTables:
                     hasNumRef="0",
                 )
                 alignment = "CENTER" if header else alignments[x]
-                units = max(1, (widths[x] - pad * 2) * 2 // self._size)
+                units = max(1, (span - pad * 2) * 2 // self._size)
                 n = 0
-                for part in _BREAK.split(value):
+                extra = 0
+                for part in parts:
                     para = et.SubElement(
                         body,
                         _HP + "p",
@@ -337,14 +351,25 @@ class BodyTables:
                         merged="0",
                     )
                     cell_run = et.SubElement(para, _HP + "run", charPrIDRef=self._styles["char", header])
+                    if not isinstance(part, str):
+                        assert place_object is not None
+                        extra += place_object(cell_run, part, span - pad * 2)
+                        continue
                     et.SubElement(cell_run, _HP + "t").text = part
                     n += max(1, (_units(part) + units - 1) // units)
-                row_height = max(row_height, self._size * (14 * n - 4) // 10 + 440)
+                required = self._size * max(0, 14 * n - 4) // 10 + 440 + extra
+                if down == 1:
+                    heights[y] = max(heights[y], required)
                 et.SubElement(cell, _HP + "cellAddr", colAddr=str(x), rowAddr=str(y))
-                et.SubElement(cell, _HP + "cellSpan", colSpan="1", rowSpan="1")
-                et.SubElement(cell, _HP + "cellSz", width=str(widths[x]))
+                et.SubElement(cell, _HP + "cellSpan", colSpan=str(across), rowSpan=str(down))
+                dims = et.SubElement(cell, _HP + "cellSz", width=str(span))
+                spans.append((dims, y, down, required))
                 et.SubElement(cell, _HP + "cellMargin", **margins)
-            for dims in tr.findall(_HP + "tc/" + _HP + "cellSz"):
-                dims.set("height", str(row_height))
-            height += row_height
-        size.set("height", str(height))
+        for _, y, down, required in spans:
+            missing = required - sum(heights[y:y+down])
+            if missing > 0:
+                heights[y+down-1] += missing
+        for dims, y, down, _ in spans:
+            dims.set("height", str(sum(heights[y:y+down])))
+        size.set("height", str(sum(heights)))
+        return sum(heights) + 560
