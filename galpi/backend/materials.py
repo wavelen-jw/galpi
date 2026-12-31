@@ -57,9 +57,11 @@ def document_vectors(name, bodies):
     return vectors
 
 
-def structured(name, data, *, scans=None) -> dict:
+def structured(name, data, *, scans=None, office_wait: float = 0) -> dict:
     ext = Path(name).suffix.lower()
     if ext not in {".xlsx", ".csv", ".tsv", ".png", ".jpg", ".jpeg", ".webp"}:
+        if office_wait:
+            return extract(name, data, scans=scans, office_wait=office_wait)
         return extract(name, data, scans=scans) if scans else extract(name, data)
     blocks = []
     warnings = []
@@ -188,8 +190,11 @@ def _document_parts(body, notes):
     return parts
 
 
-def parsed_blocks(name, data, *, scans=None):
-    result = structured(name, data, scans=scans) if scans else structured(name, data)
+def parsed_blocks(name, data, *, scans=None, office_wait: float = 0):
+    if office_wait:
+        result = structured(name, data, scans=scans, office_wait=office_wait)
+    else:
+        result = structured(name, data, scans=scans) if scans else structured(name, data)
     blocks = []
     hangul = Path(name).suffix.lower() in {".hwp", ".hwpx", ".zip"}
     tables = {}
@@ -259,7 +264,7 @@ def insert_blocks(db, rows):
 
 def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None,
            upload_limit=DEFAULT_UPLOAD_LIMIT, initial_approval: int | None = 0, defer_vectors=False,
-           allow_empty_hwpx=False, reuse_workspace=None, reuse_lookup=None):
+           allow_empty_hwpx=False, reuse_workspace=None, reuse_lookup=None, office_wait: float = 0):
     if not name or len(name) > 200 or any(c in name for c in "/\\\0\r\n"):
         raise ValueError("invalid_filename")
     if len(data) > upload_limit:
@@ -290,7 +295,10 @@ def ingest(store, owner, name, data, *, reuse_latest=False, reserve_version=None
 
     sid = uid("D")
     scans = ScanBudget(background=True) if reuse_workspace is not None and name.lower().endswith(".pdf") else None
-    result, blocks = parsed_blocks(name, data, scans=scans) if scans else parsed_blocks(name, data)
+    if office_wait:
+        result, blocks = parsed_blocks(name, data, scans=scans, office_wait=office_wait)
+    else:
+        result, blocks = parsed_blocks(name, data, scans=scans) if scans else parsed_blocks(name, data)
     # A checked editor export can be a valid document with no extractable text.
     # Keep its bytes and distinguish it from malformed or protected uploads.
     if (allow_empty_hwpx and Path(name).suffix.lower()==".hwpx" and not blocks

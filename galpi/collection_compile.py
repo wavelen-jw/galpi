@@ -8,7 +8,7 @@ import re
 
 from fastapi import HTTPException
 
-from .backend.materials import ingest
+from .collection_files import Busy, ingest, shutting_down
 from .backend.extraction import MAX_UPLOAD
 from .backend.store import dump, now, uid
 from .onedit import weekly
@@ -142,7 +142,7 @@ def publish(store, task, items, report):
     )
 
 
-def build(bridge, job):
+def build(bridge, job, *, stop=None):
     store = bridge.store
     work = claim(store, job)
     if not work:
@@ -151,6 +151,8 @@ def build(bridge, job):
     failure = position = None
     detail = None
     try:
+        if stop and stop.is_set():
+            return
         report = compile_ordered(bridge, items)
         detail = report.get("difference")
         if not report.get("error"):
@@ -158,12 +160,15 @@ def build(bridge, job):
             return
         if report["error"] != "busy":
             failure, position = report["error"], report.get("failed")
-    except Superseded:
+    except (Superseded, Busy):
+        # Keep the run pending on parser contention. No receipt is replayed.
         pass
     except HTTPException as exc:
         failure = exc.detail
     except Exception as exc:
-        log.warning("Collection compilation deferred (%s)", type(exc).__name__)
+        if shutting_down(exc):
+            return
+        log.warning("Collection compilation failed (%s)", type(exc).__name__)
         failure = "integrity"
     finally:
         with store.db() as db:
@@ -201,14 +206,14 @@ def backfill(store):
         )
 
 
-def due(store):
+def due(store, *, settle=0):
     with store.db() as db:
         return [
             r[0]
             for r in db.execute(
                 """SELECT job FROM collection_runs
-           WHERE state='pending' AND (lease IS NULL OR expires<=?) ORDER BY requested,rowid""",
-                (now(),),
+           WHERE state='pending' AND (lease IS NULL OR expires<=?) AND requested<=? ORDER BY requested,rowid""",
+                (now(), now()-settle),
             )
         ]
 
@@ -229,10 +234,10 @@ async def attached(bridge):
                 except Exception as exc:
                     log.warning("Form exercise cleanup deferred (%s)", type(exc).__name__)
             try:
-                for job in await asyncio.to_thread(due, bridge.store):
+                for job in await asyncio.to_thread(due, bridge.store, settle=2):
                     if stop.is_set():
                         break
-                    await asyncio.to_thread(build, bridge, job)
+                    await asyncio.to_thread(build, bridge, job, stop=stop)
             except Exception as exc:
                 log.warning("Collection compilation retry delayed (%s)", type(exc).__name__)
             try:

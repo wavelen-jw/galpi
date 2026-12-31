@@ -10,13 +10,13 @@ from typing import Any
 from .backend.store import dump
 from .backend.extraction import _tag
 from .collection_text import MASK, TEXT_VERSION, paragraphs, private_label, redact, roots
-from .collection_validation import text, grid, entry, EXAMPLE, OPTIONAL, REQUIRED
+from .collection_validation import text, grid, entry, reason as field_problem, EXAMPLE, OPTIONAL, REQUIRED
 from .collection_context import from_form
 from .collection_messages import clean
 from .team_access import original
 
 KST = timezone(timedelta(hours=9))
-UNITS = r"명|건|개소|개|곳|회|시간|분|억원|만원|천원|원|일|대|가구"
+UNITS = r"명|건|개소|개|곳|회|시간|분|억원|만원|천원|원|일|대|가구|부"
 AMOUNT = re.compile(
     rf"([^0-9.,:+~/%-]{{0,30}}?)\s*([+-]?(?:\d{{1,3}}(?:,\d{{3}})+|\d{{1,18}})(?:\.\d{{1,6}})?)\s*({UNITS})?"
 )
@@ -45,22 +45,30 @@ def safe_amounts(amounts):
     return [row for row in amounts if safe_measure(row[0], row[1] + row[2])]
 
 
+NOT_ADDITIVE = re.compile(r"평균|비율|단가|누계|누적|일자|기한|날짜|코드|번호|목표 대비")
+
+
+def implied_unit(label):
+    if re.search("인원|인원수|인력|참여자 수", label):
+        return "명"
+    if re.search("건수|사례 수|사례수", label):
+        return "건"
+    return ""
+
+
 def measurement(label, value):
     """Accept one unambiguous quantity, never dates, identifiers, ranges or percentages."""
+    # Korean monetary amounts may include a space before the currency.
+    value = re.sub(r"(?<=\d)\s*(천|만|억)\s+원$", r"\1원", value)
     match = AMOUNT.fullmatch(value)
-    if not match or re.search(r"평균|비율|단가|누계|누적|일자|기한|날짜|코드|번호|목표 대비", label):
+    if not match or NOT_ADDITIVE.search(label):
         return
     prefix, number, unit = match.groups()
     declared = UNIT.search(label)
     if declared and unit and unit != declared[1]:
         return
-    unit = unit or (declared[1] if declared else "")
-    if not unit:
-        if re.search("인원|인원수|인력|참여자 수", label):
-            unit = "명"
-        elif re.search("건수|사례 수|사례수", label):
-            unit = "건"
-    if not unit and Decimal(number.replace(",", "")) != 0:
+    unit = unit or (declared[1] if declared else implied_unit(label))
+    if not unit and (prefix.strip() or Decimal(number.replace(",", "")) != 0):
         return
     label = clean(UNIT.sub("", label))
     prefix = prefix.strip()
@@ -71,19 +79,29 @@ def measurement(label, value):
         return label, number, unit
 
 
-def cells_of(table):
+def cells_of(table, template=None, section=0, index=0):
     cells = {key: text for key, (_, text, nested) in grid(table).items() if not nested}
     by_row = defaultdict(dict)
     for (r, c), v in cells.items():
         by_row[r][c] = v
     headers = by_row.get(0, {})
     # Separate row records from key/value forms. A total row is never a second case.
+    # A key/value form such as 사업명 | (blank) remains one after the
+    # project name is supplied. A case-like first label alone is ambiguous.
+    # A manager may accept a redesigned submission. A different table at
+    # the same ordinal must not inherit the previous key/value orientation.
+    first_pair = template.get((section, index, (0, 1))) if template else None
+    horizontal = first_pair is not None and first_pair[0] == headers.get(0)
     columns = (
-        len(by_row) > 1
+        not horizontal
+        and len(by_row) > 1
         and len(headers) > 1
         and all(not entry(value) and not measurement(field(value), value) for value in headers.values())
         and (
-            any(CASE.fullmatch(field(v)) or UNIT.search(v) for v in headers.values())
+            # Filled text rows can otherwise be mistaken for alternating
+            # label/value cells. Keep the column names of the issued blank form.
+            (template and all(template.get((section, index, (1, c))) == (v, "") for c, v in headers.items()))
+            or any(CASE.fullmatch(field(v)) or UNIT.search(v) for v in headers.values())
             or all(not v or entry(v) for v in by_row.get(1, {}).values())
             or any(re.search(r"인원|사례명|절감|건수|금액|수량|예산", v) for v in list(headers.values())[1:])
         )
@@ -110,7 +128,7 @@ def fields(raw):
     yield from _fields(roots(raw))
 
 
-def _fields(sections, locations=None):
+def _fields(sections, locations=None, template=None):
     for i, root in enumerate(sections):
         tables = list(root.iterfind(".//{*}tbl"))
         paragraphs = (text(p) for p in root if _tag(p) == "p")
@@ -121,11 +139,11 @@ def _fields(sections, locations=None):
             elif para:
                 yield (i, -1, j), ("제출 내용", para)
         for j, table in enumerate(tables):
-            yield from _table_fields(table, i, j, locations)
+            yield from _table_fields(table, i, j, locations, template)
 
 
-def _table_fields(table, i, j, locations=None):
-    for r, c, total, label, value, expected in cells_of(table):
+def _table_fields(table, i, j, locations=None, template=None):
+    for r, c, total, label, value, expected in cells_of(table, template, i, j):
         key = (i, j, (r, c))
         if locations is not None:
             locations[key] = (r, c, total, expected)
@@ -136,7 +154,7 @@ def _table_fields(table, i, j, locations=None):
 def analyze(raw, template=None):
     sections = list(roots(raw))
     locations = {}
-    result = _summarize(_fields(sections, locations), locations, template, [])
+    result = _summarize(_fields(sections, locations, template), locations, template, [])
     return dict(result, body=paragraphs(sections), textVersion=TEXT_VERSION)
 
 
@@ -144,7 +162,7 @@ def check_totals(base, reply, where):
     """Check the same detail rows and units before accepting a submission."""
     issues, locations = [], {}
     template = dict(_table_fields(base, 0, 0))
-    _summarize(_table_fields(reply, 0, 0, locations), locations, template, issues, where)
+    _summarize(_table_fields(reply, 0, 0, locations, template), locations, template, issues, where)
     return issues
 
 
@@ -185,6 +203,17 @@ def _summarize(pairs, locations, template, issues, table_name=None):
                 reason = "수치가 비어 있습니다. 실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요."
                 location = where + " · " + name
                 if not REQUIRED.search(raw_name):
+                    issues.append(dict(location=location, reason=reason))
+                problems.append(location + " · " + reason)
+                blanks.add((i, j, c, name))
+            elif (expected and not number and not entry(value) and not NOT_ADDITIVE.search(name)
+                  and (UNIT.search(name) or implied_unit(name))):
+                # A value with the wrong unit must not quietly drop out and
+                # leave a subtotal that happens to agree with the entered sum.
+                problem = field_problem(raw_name, "", value)
+                location = where + " · " + name
+                reason = problem or "수치와 항목의 단위를 확인하세요."
+                if not problem:  # compare_table already reports field-format errors.
                     issues.append(dict(location=location, reason=reason))
                 problems.append(location + " · " + reason)
                 blanks.add((i, j, c, name))
@@ -245,7 +274,7 @@ def _summarize(pairs, locations, template, issues, table_name=None):
             evidence.append(f"{where} · {label} {number}{unit} ({role})")
     return dict(
         amounts=amounts, breakdown=breakdown,
-        audit=dict(blankCheck=True, cells=evidence[:100], truncated=len(evidence) > 100, problems=problems[:20],
+        audit=dict(blankCheck=True, columnCheck=True, cells=evidence[:100], truncated=len(evidence) > 100, problems=problems[:20],
                    metrics=sorted({label + (f"({unit})" if unit else "") for label, _, unit in amounts})),
         entries=entries,
         explicitNone=explicit_none,
@@ -262,8 +291,9 @@ def collect(store, job, items):
         ).fetchone()
         # An earlier ordinal arriving later must not renumber the institutions
         # whose analyses are already current.
-        keys = {r[0]: f"A{r[1] + 1}" for r in db.execute(
-            "SELECT id,ordinal FROM hwpx_targets WHERE collection=?", (job,)
+        keys = {r[0]: (f"A{r[1] + 1}", json.loads(r[2]) if r[2] else None) for r in db.execute(
+            """SELECT t.id,t.ordinal,v.value FROM hwpx_targets t
+               LEFT JOIN settings v ON v.name=('forms.edition.' || t.id) WHERE t.collection=?""", (job,)
         )}
         cached = {
             r["applied"]: r
@@ -274,19 +304,37 @@ def collect(store, job, items):
             )
         }
     out = []
-    template = None
+    template = revision = None
     inserts = []
     for item in items:
+        agency, edition = keys[item["target"]]
         row = cached.get(item["applied"])
         facts: dict[str, Any] = json.loads(row["facts"]) if row and row["hash"] == item["hash"] else {}
         needs_text = ("breakdown" not in facts or not facts.get("audit", {}).get("blankCheck")
+                      or not facts.get("audit", {}).get("columnCheck")
                       or facts.get("textVersion") != TEXT_VERSION or "body" not in facts)
         needs_context = needs_text or "formContext" not in facts or "explicitNone" not in facts
         if needs_context:
-            if template is None:
-                template = dict(fields(original(store, source)))
+            # Replacements apply only to targets without an earlier receipt.
+            # Use that target's immutable edition, just as receipt and recheck do.
+            if template is None or revision != edition:
+                revision = edition
+                if edition:
+                    with store.db() as db:
+                        packet = db.execute(
+                            "SELECT content FROM galpi_form_packets WHERE id=? AND parent=? AND kind='edition'",
+                            (edition, job),
+                        ).fetchone()
+                    if not packet:
+                        raise ValueError("missing form edition")
+                    template = dict(fields(bytes(packet[0])))
+                else:
+                    template = dict(fields(original(store, source)))
             if needs_text:
-                facts = analyze(original(store, item), template)
+                fresh = analyze(original(store, item), template)
+                if "reading" in facts and fresh["body"] == facts.get("body"):
+                    fresh["reading"] = facts["reading"]
+                facts = fresh
             elif "explicitNone" not in facts:
                 # Backfill cached editions locally without losing AI readings.
                 facts["explicitNone"] = analyze(original(store, item), template)["explicitNone"]
@@ -296,7 +344,7 @@ def collect(store, job, items):
             facts["amounts"] = safe_amounts(amounts)
         if needs_context or amounts != facts["amounts"]:
             inserts.append((job, item["target"], item["applied"], item["hash"], dump(facts)))
-        out.append(dict(item, agency=keys[item["target"]], **facts))
+        out.append(dict(item, agency=agency, **facts))
     if inserts:
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")

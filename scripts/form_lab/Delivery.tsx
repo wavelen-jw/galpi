@@ -44,6 +44,7 @@ export async function deliver(link:Link,file:File,title:string){
     if(attempts.size>=8&&!attempts.has(key))attempts.delete(attempts.keys().next().value!);
     attempts.set(key,attempt);
     const proof={...link,attempt};
+    let response:Response|undefined;
     const status=async():Promise<SubmissionState>=>{
       try{return await api("/status",proof);}
       catch(e){
@@ -58,24 +59,24 @@ export async function deliver(link:Link,file:File,title:string){
       if(state.latest?.confirmed&&state.latest.hash===sha&&state.latest.receipt)return state.latest.receipt;
       if(state.version!==link.version)throw Object.assign(Error("판본이나 제출 상태가 변경됐습니다. 현재 사본을 내려받은 뒤 링크를 다시 여세요."),{status:409});
     };
-    const done=(r:Receipt)=>{
+    const done=async(r:Receipt)=>{
       attempts.delete(key);
-      void clearSubmissionDraft(link);
-      return receiptText(r,title);
+      const notice=await clearSubmissionDraft(link);
+      return receiptText(r,title)+(notice?"\n"+notice:"");
     };
     const old=verified(await status());
-    if(old)return done(old);
+    if(old)return await done(old);
     const body=new FormData();body.set("link",JSON.stringify(proof));body.set("file",file);
-    let response:Response|undefined;
     try{
       response=await host.api("/submit",{method:"POST",body});
       if(response.ok){
         const result=await response.json();
-        if(result.receipt)return done(result.receipt);
+        if(result.receipt)return await done(result.receipt);
       }
     }catch{/* Reconcile once through a read, never replay the upload automatically. */}
     const receipt=verified(await status());
-    if(receipt)return done(receipt);
+    if(receipt)return await done(receipt);
+    if(response?.status===429)throw Error("다른 제출 문서를 처리하고 있습니다. 잠시 후 같은 사본으로 다시 시도하세요. 먼저 접수 여부를 확인합니다."+traceNote(response));
     if(response?.status===413||response?.status===422)throw Error("파일 용량과 HWPX 형식을 확인해 주세요. 제출되지 않았습니다."+traceNote(response));
     throw Error("제출이 확인되지 않았습니다. 같은 사본으로 다시 시도하면 먼저 접수 여부를 확인합니다."+traceNote(response));
   }finally{pending.delete(link.version);}
@@ -108,7 +109,7 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
   return <section className="intro"><h1>{title}</h1>
     <p>{data.previous?"이미 제출한 문서가 있습니다. 다시 제출하면 새 차수로 접수됩니다.":"제출 대기"} {data.replaced&&"배포 서식이 교체됐습니다. 새 서식을 사용하세요."}</p>
     <div className="delivery">
-      {!data.uploadOnly&&<article><h2>웹에서 작성</h2><p>입력한 내용을 검토하고 제출하세요. 다른 사람의 작성 내용은 보이지 않습니다.</p>
+      {!data.uploadOnly&&<article><h2>웹에서 작성</h2><p>입력한 내용을 검토하고 제출하세요. 공용 PC에서는 이 기기에 초안을 보관하지 마세요.</p>
         <div className="actions"><button className="primary" disabled={busy} onClick={()=>receive(source,link,title)}>바로 작성</button>
         <button className="secondary" disabled={busy} onClick={()=>edit(raw,title,link,send)}>온편집에서 열기</button></div></article>}
       <article><h2>PC 한/글 파일 제출</h2><button className="secondary" onClick={()=>{

@@ -3,7 +3,7 @@ export type Receipt={filename:string;organization:string;id:string;time:number;n
 export type SubmissionState={version:string;latest?:{hash:string;number:number;confirmed?:boolean;receipt?:Receipt}};
 export type PacketFile=SubmissionState&{file:string;portable:boolean;title:string;name:string;previous:boolean;model?:string;replaced?:boolean;uploadOnly?:boolean}
 export type Invitation=Omit<Link,"version">;
-export type Launch={account?:string;cases?:boolean;editing:(active:boolean)=>void;trial?:boolean;guest?:boolean;manage?:boolean;invitation?:Invitation;file?:File;refs?:File[];author?:boolean;model:string;close:()=>void;
+export type Launch={requestLeave?:()=>void;account?:string;cases?:boolean;editing:(active:boolean)=>void;trial?:boolean;guest?:boolean;manage?:boolean;invitation?:Invitation;file?:File;refs?:File[];author?:boolean;model:string;close:()=>void;
   collect:(file:File,manifest:string)=>void;editor:(file:File)=>Promise<void>;
   api:(path:string,init?:RequestInit)=>Promise<Response>};
 export let host:Launch;

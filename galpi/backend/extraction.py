@@ -250,8 +250,8 @@ def _number(path):
     return int(match.group(1))
 
 
-def _office(data, ext, blocks, *, review=None):
-    if not _OFFICE_SLOTS.acquire(blocking=False):
+def _office(data, ext, blocks, *, review=None, wait: float = 0):
+    if not _OFFICE_SLOTS.acquire(timeout=wait):
         raise ExtractionBusy('office_extraction_busy')
     try:
         _office_content(data, ext, blocks, review=review)
@@ -943,7 +943,7 @@ def _pdf(data, blocks, scans):
                     blocks.items[-1]['grid_xywh'] = scans.cells[i]
 
 
-def extract(filename, data, *, scans=None):
+def extract(filename, data, *, scans=None, office_wait: float = 0):
     if not isinstance(data, bytes) or len(data) > MAX_UPLOAD:
         raise ValueError('upload_size_limit')
     if (not isinstance(filename, str) or not filename or len(filename) > 255 or
@@ -959,7 +959,7 @@ def extract(filename, data, *, scans=None):
             for n, line in enumerate(data.decode('utf-8-sig').splitlines(), 1):
                 blocks.add(line, f'line {n}')
         elif ext in {'hwpx', 'docx', 'pptx'}:
-            _office(data, ext, blocks)
+            _office(data, ext, blocks, wait=office_wait)
         elif ext == 'hwp':
             if data.startswith(b'PK'):
                 _office(data, 'hwpx', blocks)

@@ -30,8 +30,10 @@ export function FormAgent({initial,client,model,close,editor,collect}:{
   const [editing,setEditing]=useState(false);
   const dialog=useRef<HTMLDialogElement>(null);
   const frame=useRef<HTMLIFrameElement>(null);
+  const current=useRef<Launch|null>(null);
   useEffect(()=>{const d=dialog.current!;d.showModal();return ()=>d.close();},[]);
   function leave(){
+    if(current.current?.requestLeave){current.current.requestLeave();return;}
     if(!frame.current?.contentDocument?.querySelector(".work")||confirm("저장하지 않은 작성 내용을 닫을까요?"))close();
   }
   function loaded(){
@@ -51,6 +53,7 @@ export function FormAgent({initial,client,model,close,editor,collect}:{
         await editor(new File([file],"서식 작성본.hwpx"));
       }
     };
+    current.current=launch;
     w.dispatchEvent(new CustomEvent("galpi-form-open",{detail:launch}));
   }
   return <dialog className="form-agent" ref={dialog} aria-label="서식 채우기" onCancel={e=>{e.preventDefault();if(!editing)leave();}}>

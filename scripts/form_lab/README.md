@@ -1,19 +1,49 @@
 # 갈피 서식 채우기 빌드
 
-[이용 흐름과 권한](../../docs/FORM-AGENT.md)을 참고하세요. 이 디렉터리는 기존 체험실의 PC 작업기를 갈피 회원 화면에 통합한 소스입니다. 독립 공개 서버를 실행하지 않습니다.
+[이용 흐름과 권한](../../docs/FORM-AGENT.md) · [갈피 설치](../../docs/INSTALL.md)
 
-1. 갈피 빌드가 사용하는 온편집 배포본과 SDK를 준비합니다. 본 화면과 서식 작업기에 동일한 GALPI_ONEDIT_DEV_KIT 선택을 사용합니다.
-2. 격리된 빌드 환경에는 해시 검증된 Pyodide 0.28.3, lxml과 Pillow를 output/form-lab/vendor/pyodide-0.28.3에 복사합니다. 외부 접속이 승인된 준비 환경에서는 아래 첫 명령으로 파일을 확보할 수 있습니다. 빌드는 누락된 파일을 자동으로 가져오지 않습니다.
-3. 갈피 빌드 시 dist/forms를 함께 생성합니다. 작업기와 런타임은 서식 화면에서만 로드합니다. 회원 API는 갈피 인증과 모델별 권한을 적용합니다. 초대·체험 경로는 별도 권한과 만료 조건을 확인합니다.
-4. 기존 회원 DB의 갈피 스키마에 scripts/galpi_forms_upgrade.sql을 트랜잭션으로 한 번 적용합니다. 신규 설치는 galpi/postgres.sql에 포함됩니다. 기존 개인 서식과 취합 자료를 일괄 복사하지 않습니다. 요청별 연결 정보와 기관 정책은 기존 settings에 저장합니다.
+갈피에 포함된 브라우저 작업기는 서식 화면에서만 불러옵니다. Pyodide 0.28.3, lxml 6.0.0, Pillow 11.3.0의 파일 7개는 Git에 포함하지 않습니다. 저장소 루트에서 일반 빌드 전에 한 번 준비합니다.
+
+## 인터넷 연결이 승인된 빌드 환경
 
 ```sh
-python3 scripts/form_lab/bundle.py --fetch
+make forms-runtime-fetch
+```
+
+고정된 jsDelivr 주소에서 누락·손상된 파일만 가져옵니다. `runtime.lock.json`의 SHA-256과 Pyodide의 패키지 목록을 대조한 뒤 `output/form-lab/vendor/pyodide-0.28.3/`에 설치합니다. GitHub 검사도 이 명령을 사용합니다.
+
+## 폐쇄망 빌드 환경
+
+준비된 위 디렉터리 전체를 옮기고 아래 명령에 그 경로를 지정합니다.
+
+```sh
+make forms-runtime-install FORMS_RUNTIME_DIR=/media/transfer/pyodide-0.28.3
+make forms-runtime-check
+```
+
+준비·검사에는 Python 3.12 표준 라이브러리만 필요합니다. 일반 빌드는 서식 실행 파일을 자동으로 내려받지 않습니다. 서버에 이미 빌드한 `dist/`를 옮길 때는 `dist/forms/`도 포함합니다. 서버에서 별도로 내려받을 필요가 없습니다.
+
+## 웹 빌드 및 DB
+
+갈피 의존성과 온편집 키트를 준비합니다. 공개 개인 편집기 빌드는 `make build`를 사용합니다. 이미 준비한 공개 키트로 외부 접속 없이 빌드하려면 `GALPI_ONEDIT_OFFLINE=1 make build`를 실행합니다. 공동편집용 개발 키트는 갈피와 작업기에 같은 `GALPI_ONEDIT_DEV_KIT`을 지정한 상태에서 아래 명령을 사용합니다.
+
+```sh
 node_modules/.bin/tsc --noEmit
 node_modules/.bin/tsc -p scripts/form_lab --noEmit
 node_modules/.bin/vite build --base /work/
-bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -q tests/galpi/test_form_agent.py tests/galpi/test_form_intake.py tests/galpi/test_collection_directory.py scripts/form_lab
-node --experimental-strip-types --test tests/galpi/layout_proposal.test.mjs scripts/form_lab/browser/metafile.test.mjs
+python3 -B scripts/form_lab/bundle.py --check-dist dist/forms
+make test-forms-runtime
 ```
 
-자동 검사는 합성 자료로 수행합니다. 공개 서식과 기관 문서의 일괄 재생은 별도 격리된 로컬 자료를 사용합니다. 실제 모델 검증에는 전송을 허용한 합성 자료만 사용하세요.
+신규 설치 시 `galpi/postgres.sql`에 서식 테이블이 포함됩니다. 기존 DB는 백업 후 서비스 전환 전에 **갈피 업무 스키마**를 지정하고 해당 스키마 소유자가 `scripts/galpi_forms_upgrade.sql`을 한 번 실행합니다. 기존 개인 서식과 취합 자료는 그대로 유지합니다.
+
+## 대량 제출 회귀검사
+
+공동편집 키트와 Chrome, PostgreSQL을 준비한 개발 환경에서만 실행합니다. 서비스 DB 대신 임시 PostgreSQL을 사용합니다. 기본 검사에서는 실행하지 않습니다.
+
+```sh
+GALPI_FORM_VOLUME=5 CHROME_BIN="$(command -v google-chrome)" \
+  bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -qs tests/galpi/test_form_volume.py
+```
+
+기관 수는 5·100·300·500 중 하나로 지정합니다. 네 개의 모의 클라이언트로 한 쪽짜리 합성 HWPX를 제출한 뒤 한 기관이 정정합니다. 집계·한 쪽 보고서·전체취합본과 분할 다운로드를 검사합니다. 전체취합본은 기관 순서와 본문·표 구조를 대조하고, ZIP은 파일별 SHA-256으로 확인합니다. 기관 수와 동시 접속 수를 구별하세요.

@@ -1,3 +1,4 @@
+import {ttl} from "./draftVault";
 import {useSubmissionDraft,matching} from "./submissionDraft";
 import {ReceiptNote,deliver,edit as editCopy} from "./Delivery";
 import {api,host,bind,collect,type Launch,type Link} from "./member";
@@ -156,6 +157,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
   const previous=recovery.previous;
   const restored=previous?matching(previous.values,names):{};
   const moved=previous&&previous.version!==reply?.link?.version;
+  const gone=previous?Object.keys(previous.values).filter(k=>!Object.hasOwn(restored,k)&&previous.values[k].trim()):[];
   useEffect(()=>{if(!sent)note("");},[map,values,sent]);
   async function saveDraft(){
     if(!reply?.original||!confirm("서식 원본과 작성값을 내 계정에 저장할까요? 참고자료와 작성 링크는 저장하지 않습니다."))return;
@@ -181,8 +183,21 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     }catch(e){fail((e as Error).message);throw e;}finally{sendingNow(false);wait(false);}
   }
   const leaveDialog=useRef<HTMLDialogElement>(null);
+  const [closing,setClosing]=useState(false);
   function leave(){
-    leaveDialog.current?.showModal();
+    if(!sending&&!closing&&!document.querySelector("dialog[open]"))leaveDialog.current?.showModal();
+  }
+  useEffect(()=>{
+    if(!reply?.link||sent)return;
+    host.requestLeave=leave;
+    return ()=>{delete host.requestLeave;};
+  },[reply?.link,sent,sending,closing]);
+  async function finish(){
+    if(closing||sending||recovery.busy)return;
+    setClosing(true);
+    try{
+      if(await recovery.canLeave()&&leaveDialog.current?.open)exit();
+    }finally{setClosing(false);}
   }
   if(sent)return <main className="lab-start">
     <section className="intro"><h1>접수가 확인됐습니다</h1>
@@ -197,9 +212,9 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     next={map&&!busy?()=>{if(window.confirm("확정하지 않은 위치 수정은 버리고 원고로 돌아갈까요?"))edit(false);}:undefined}/>
   <main className="work" inert={sending} spellCheck={false}>
     <dialog ref={leaveDialog}><h2>{reply?"작성을 종료할까요?":"다른 서식을 열까요?"}</h2>
-      <p>{reply?.link&&!sent?recovery.message:"저장하지 않은 연결과 입력한 원고가 사라집니다."}</p>
+      <p>{reply?.link&&!sent?closing?"저장 상태를 확인하고 있습니다.":recovery.message||"기존 초안은 유지됩니다.":"저장하지 않은 연결과 입력한 원고가 사라집니다."}</p>
       <div className="actions"><button className="secondary" onClick={()=>leaveDialog.current?.close()}>계속 작성</button>
-      <button className="primary" onClick={exit}>목록으로 돌아가기</button></div></dialog>
+      <button className="primary" disabled={closing||recovery.busy||sending} onClick={finish}>목록으로 돌아가기</button></div></dialog>
     {waiting&&<div className="lab-wait local-wait"><span role="status">{progress||"이 기기에서 서식을 처리하고 있습니다."}</span>
       <button type="button" onClick={leave}>작업 종료</button></div>}
     <div className="file-line">
@@ -240,20 +255,47 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       {source.reduced?"대형 그림 "+source.reduced+"개의 해상도를 줄였습니다. ":""}
       {source.singleFace?"글꼴 이름의 앞뒤 공백을 정리하고 여러 이름이 있으면 첫 글꼴을 사용했습니다. ":""}
       원본 파일은 그대로입니다. 글자·색상·선명도는 원본과 대조하세요.</p>}
-    {reply?.link&&!sent&&(previous?<section className="copy-summary" role="region" aria-label="제출 초안 복원">
-      <b>{moved?"배포판 또는 제출 상태가 바뀌었습니다.":"이 탭에 이전 입력값이 있습니다. 접수 내역을 먼저 확인하세요."}</b>
-      <p>같은 이름의 항목 {Object.keys(restored).length}개를 가져올 수 있습니다. 새 서식과 내용을 확인한 후 제출하세요.</p>
-      <details><summary>이전 입력값 확인</summary>{Object.entries(previous.values).map(([k,v])=>
-        <p key={k}><strong>{k}{!Object.hasOwn(restored,k)&&" · 새 서식에 없음"}</strong> {v}</p>)}</details>
-      <div className="actions">
-      <button className="primary" disabled={!Object.keys(restored).length} onClick={()=>{
-        if(previous.expires<=Date.now()){recovery.finish();fail("초안 보관 시간이 지났습니다.");return;}
-        const gone=Object.keys(previous.values).filter(k=>!Object.hasOwn(restored,k)&&previous.values[k].trim());
-        if(gone.length&&!confirm("옮기지 못하는 항목을 따로 보관했나요? 다음 항목은 제외됩니다. "+gone.join(", ")))return;
-        setValues(restored);mark(true);fill(undefined);recovery.finish();
-      }}>{moved?"같은 항목 가져오기":"이어서 작성"}</button>
-      <button className="secondary" onClick={()=>{if(confirm("이 탭의 이전 입력값을 지울까요?"))recovery.finish();}}>초안 폐기</button></div>
-    </section>:<small role="status">{recovery.message}</small>)}
+    {reply?.link&&!sent&&<>
+      {recovery.warning&&<p role="alert" className="warn">{recovery.warning}</p>}
+      {recovery.checking?<small role="status">보관한 초안을 확인하고 있습니다.</small>:
+      recovery.blocked?<section className="copy-summary" role="alert">{recovery.offline}{" "}
+        <button className="secondary" onClick={recovery.retry}>권한 다시 확인</button></section>:
+      previous?<section className="copy-summary" role="region" aria-label="제출 초안 복원">
+        <b>{moved?"배포판 또는 제출 상태가 바뀌었습니다.":"이전 입력값이 있습니다. 접수 내역을 먼저 확인하세요."}</b>
+        {recovery.choices.length>1&&<div className="draft-choices" role="group" aria-label="초안 선택">
+          {recovery.choices.map((c,i)=>
+            <button key={c.slot?.id??"tab"} disabled={recovery.busy} className="secondary" aria-pressed={previous===c}
+              onClick={()=>recovery.select(c)}>
+              <strong>초안 {i+1}{previous===c&&" · 선택됨"}</strong>
+              <span>{c.slot?"이 PC":"이 탭"} · {new Date(c.expires-ttl).toLocaleTimeString("ko-KR",{timeZone:"Asia/Seoul"})}</span>
+              <span>{Object.values(c.values).find(v=>v.trim())?.trim().slice(0,60)}</span>
+            </button>)}
+        </div>}
+        <p>{previous.slot?"이어서 작성하면 이 PC에 계속 암호화 저장합니다.":"이 탭에서만 임시 저장합니다."} 같은 이름의 항목 {Object.keys(restored).length}개를 가져올 수 있습니다. 새 서식과 내용을 확인한 후 제출하세요.</p>
+        {previous.slot&&host.guest&&<p>공용 PC에서 같은 작성 링크를 쓰는 다른 비회원도 초안을 볼 수 있습니다. 본인의 초안인지 확인하세요.</p>}
+        {gone.length>0&&<div className="copy-summary" role="alert">
+          <p>표가 늘어났거나 항목 이름이 바뀌어 {gone.length}개 항목을 자동으로 옮길 수 없습니다. 이어쓰기 전에 이전 입력값을 저장하고, 새 서식에서 직접 옮기세요.</p>
+          <button className="secondary" disabled={recovery.busy} onClick={()=>recovery.resume(()=>{
+            const text=Object.entries(previous.values).map(([name,value])=>"["+name+"]\n"+value).join("\n\n");
+            download(new Blob(["\ufeff",text],{type:"text/plain;charset=utf-8"}),"이전 입력값.txt");
+          },true)}>이전 입력값 저장(.txt)</button>
+          <small> 내려받은 파일은 암호화되지 않습니다.</small>
+        </div>}
+        <details key={previous.slot?.id??"tab"}><summary>이전 입력값 확인</summary>{Object.entries(previous.values).map(([k,v])=>
+          <p key={k}><strong>{k}{!Object.hasOwn(restored,k)&&" · 새 서식에 없음"}</strong> {v}</p>)}</details>
+        <div className="actions">
+          <button className="primary" disabled={recovery.busy||!Object.keys(restored).length} onClick={async()=>{
+            if(gone.length&&!confirm("옮기지 못하는 항목을 따로 보관했나요? 다음 항목은 제외됩니다. "+gone.join(", ")))return;
+            await recovery.resume(()=>{setValues(restored);mark(true);fill(undefined);});
+          }}>{moved?"같은 항목 가져오기":"이어서 작성"}</button>
+          <button className="secondary" disabled={recovery.busy} onClick={recovery.discard}>초안 폐기</button>
+        </div>
+      </section>:<div className="actions" style={{marginBlock:6}}>
+        <small role="status">{recovery.message}</small>
+        {recovery.ready&&<button className="secondary" style={{fontSize:13,padding:"4px 10px"}} disabled={busy||recovery.busy}
+          onClick={recovery.toggle}>{recovery.persistent?"이 PC 저장 끄기":"탭을 닫아도 이어쓰기"}</button>}
+      </div>}
+    </>}
     {error&&<p className="warn" role="alert">{error}</p>}
     {editing&&<>
     {source.applied&&<small>범위 밖의 선택 그림도 사본 끝에 추가합니다. 그림 속 개인정보를 확인하세요.</small>}
@@ -261,7 +303,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     <PositionReview key={String(press)} auth={auth} file={file} model="" press={press} current={map}
       pictureSelection={pictures.length>0} locked={busy} confirm={accept} close={()=>reply||map?edit(false):exit()}/>
     </div></div></>}
-    {(!editing||reply)&&<div className="fill-grid" style={editing||previous?{display:"none"}:undefined}><section className="entry">
+    {(!editing||reply)&&<div className="fill-grid" inert={recovery.busy} style={editing||previous||recovery.checking||recovery.blocked?{display:"none"}:undefined}><section className="entry">
       <div className="form-scroll">
       {reply&&local?<Draft mapping={map} changeMapping={accept} packet={source.packet} rescope={rescope} names={names} local={local} url={"/write/"+host.model} values={values} files={reply.refs}
         editing={editing} notes={reply.plan?.review??[]} unmapped={!map} locked={wait} correct={()=>edit(true)}

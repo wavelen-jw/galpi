@@ -101,13 +101,70 @@ def entry(value):
     return not value or EXAMPLE.match(value) or PLACEHOLDER.fullmatch(value)
 
 
+def _repeat_headers(table, cells, *, source):
+    """Recognize a flat native form table, never a fixed matrix with preprinted rows.
+
+    The HWPX receipt carries no trusted mapping. Require the same rectangular
+    geometry and empty prototype that the form's row editor accepts. Check XML
+    order as well as logical addresses, which grid() alone cannot distinguish.
+    """
+    rows = table.findall("{*}tr")
+    if not 2 <= len(rows) <= 301 or table.get("rowCnt") != str(len(rows)):
+        return None
+    width = len(rows[0].findall("{*}tc"))
+    if (not 2 <= width <= 32 or table.get("colCnt") != str(width)
+            or table.get("lock", "0") != "0" or table.find("{*}cellzoneList/{*}cellzone") is not None
+            or table.find("{*}sz") is None or table.find("{*}pos") is None):
+        return None
+    headers = []
+    for r, row in enumerate(rows):
+        columns = row.findall("{*}tc")
+        if len(columns) != width:
+            return None
+        for c, cell in enumerate(columns):
+            addr, span, sub = (cell.find("{*}" + tag) for tag in ("cellAddr", "cellSpan", "subList"))
+            if (addr is None or addr.get("rowAddr") != str(r) or addr.get("colAddr") != str(c)
+                    or span is None or span.get("rowSpan") != "1" or span.get("colSpan") != "1"
+                    or cell.get("protect", "0") != "0" or cell.get("name") or (r and cell.get("header") == "1")
+                    or cell.find("{*}cellSz") is None or sub is None or not len(sub)
+                    or (source and len(sub) != 1) or sub.find(".//{*}ctrl") is not None):
+                return None
+            # A picture or formula can be meaningful despite having no text.
+            # It cannot safely become a blank row prototype.
+            if source and (_tag(sub[0]) != "p" or sub[0].find("{*}run") is None
+                           or any(_tag(child) != "t" for run in sub[0].findall("{*}run") for child in run)):
+                return None
+            _, value, nested = cells[r, c]
+            if nested or (source and r and value):
+                return None
+            if not r:
+                if entry(value) or len(value) > 100 or re.search(r"[|\\]", value):
+                    return None
+                headers.append(value)
+    names = {"".join(name.split()) for name in headers}
+    return headers if len(names) == width else None
+
+
 def compare_table(base, reply, where):
     expected, got = grid(base), grid(reply)
-    if (
-        expected.keys() != got.keys()
-        or any(expected[p][0] != got[p][0] for p in expected)
-        or any(base.get(k) != reply.get(k) for k in ("colCnt", "rowCnt") if base.get(k) and reply.get(k))
-    ):
+    headers = _repeat_headers(base, expected, source=True)
+    if headers:
+        actual = _repeat_headers(reply, got, source=False)
+        if actual and actual != headers:
+            yield dict(location=f"{where} · 1행", reason="원본의 표 머리글 또는 열 순서가 바뀌었습니다.")
+            return
+        if actual:
+            # Validate each submitted row against the blank prototype. Neither
+            # the fixed cells in other tables nor either HWPX file is changed.
+            expected = {(r, c): expected[min(1, r), c] for r, c in got}
+        changed = not actual
+    else:
+        changed = (
+            expected.keys() != got.keys()
+            or any(expected[p][0] != got[p][0] for p in expected)
+            or any(base.get(k) != reply.get(k) for k in ("colCnt", "rowCnt") if base.get(k) and reply.get(k))
+        )
+    if changed:
         yield dict(location=where, reason="원본과 표의 행·열 또는 셀 병합 구조가 다릅니다.")
         return
     # The analyzer also consumes this module's grid and placeholder rules.

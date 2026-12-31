@@ -52,3 +52,8 @@ main.work,body:has(.work) .lab-top>div{max-width:1320px}
   .lab-top>div{padding-right:85px}
   .lab-top .lab-help{padding-inline:5px;white-space:nowrap;font-size:12px}
 }
+
+.work .draft-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px;margin:14px 0}
+.work .draft-choices button.secondary{display:grid;gap:4px;text-align:left;height:auto;min-width:0;padding:12px;white-space:normal}
+.work .draft-choices button[aria-pressed=true]{background:#edf4ff;border-color:#2363cf;box-shadow:inset 0 0 0 1px #2363cf;color:#174e9e}
+.work .draft-choices span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

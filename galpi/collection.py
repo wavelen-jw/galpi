@@ -19,7 +19,7 @@ from . import collection_close as closing
 from . import guest_edit, sharing, collection_mail, collection_messages, collection_receipts
 from . import collection_roster, collection_compile, collection_review, collection_report
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
-from .backend.materials import ingest
+from .collection_files import ingest
 from .backend.store import digest, dump, now, uid
 from .team_access import original, require
 

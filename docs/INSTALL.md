@@ -53,6 +53,15 @@ python -m pip install -r requirements.lock
 npm ci --ignore-scripts
 ```
 
+**서식 채우기 실행 파일**은 첫 웹 빌드 전에 한 번 준비합니다. 인터넷이 가능한 준비 PC에서는 `make forms-runtime-fetch`로 고정된 7개 파일을 받아 검증합니다. 폐쇄망에서는 준비 PC의 `output/form-lab/vendor/pyodide-0.28.3/` 디렉터리를 반입하고 아래 명령으로 설치합니다.
+
+```bash
+make forms-runtime-install FORMS_RUNTIME_DIR=/media/offline/pyodide-0.28.3
+make forms-runtime-check
+```
+
+웹 빌드 중에는 서식 실행 파일을 외부에서 내려받지 않습니다. [파일 구성과 지문 확인](../scripts/form_lab/README.md)을 참고하세요.
+
 **공동편집을 포함할 때**는 [온편집 2.1.14 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 SDK·임베드 런타임·공동 서버를 한 세트로 갖추고 웹을 빌드합니다. Node.js 22.23.1을 사용합니다. 개인 편집도 같은 키트를 사용하므로 아래 개인 전용 빌드는 건너뜁니다.
 
 **개인 편집 전용 공개판**은 다음 명령으로 빌드합니다.

@@ -8,6 +8,13 @@ dialog.form-agent{border:0;padding:0;margin:auto;width:min(1600px,98vw);max-widt
 .exercise input,.exercise textarea{display:block;padding:10px;background:var(--rail,#f4f6fa);border-radius:8px;width:100%}
 .exercise button,.intake-controls button{margin:4px;min-height:36px;padding:6px 12px}
 .intake-controls summary{display:list-item;cursor:pointer;font-weight:600}
+.collection .intake-controls>label{display:flex;align-items:center;gap:8px;width:fit-content;max-width:100%;cursor:pointer}
+.collection .intake-controls input[type=checkbox]{flex:none;width:16px;height:16px;padding:0;margin:0;accent-color:var(--brand);cursor:pointer}
+.collection .intake-controls .actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.collection .intake-controls .actions>*{min-width:0;max-width:100%;margin:0}
+.collection .intake-controls .actions label{display:flex;flex-wrap:wrap;align-items:center;gap:8px;white-space:normal}
+.collection .intake-controls input[type=file]{width:210px;min-width:0;max-width:100%;margin:0;padding:0;border:0;background:transparent}
+.collection .intake-controls p[role=status]{margin:12px 0 0;padding:9px 12px;border-radius:8px;background:var(--tint);color:var(--strong)}
 .intake-row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.7fr) minmax(0,1.65fr) minmax(0,.8fr);align-items:center;gap:10px;padding:12px 10px;border-bottom:1px solid #dde5ef;font-size:14px;overflow-wrap:anywhere}
 .intake-head{background:#f2f6fd;color:#284669}
 .intake-row small,.intake-row details a{display:block;color:#52647a}

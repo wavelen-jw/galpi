@@ -6,23 +6,25 @@ from hashlib import sha256
 from io import BytesIO
 import json
 import os
+import re
 from pathlib import Path
 import shutil
-from urllib.request import urlopen
+from tempfile import TemporaryDirectory
+from urllib.request import HTTPRedirectHandler, build_opener
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGING = ROOT / "output/form-lab/browser-static"
-VERSION = "0.28.3"
+LOCK = json.loads(Path(__file__).with_name("runtime.lock.json").read_bytes())
+VERSION = LOCK["version"]
 VENDOR = ROOT / "output/form-lab/vendor" / ("pyodide-" + VERSION)
 SOURCE = f"https://cdn.jsdelivr.net/pyodide/v{VERSION}/full/"
-PINNED = {
-    "pyodide.mjs": "635a6da3218fe4e5668da595acfe8b5ce77453d597d602f19a423dd250653441",
-    "pyodide.asm.js": "b22e5831eade9ff10e6fe2c811c68688cd91f10154377b4f80debcf5bafa1e56",
-    "pyodide.asm.wasm": "5effb6a1a6cc4a1a85bec4622701aa797c031e1de923cbbaf2ad47abdc4ab325",
-    "python_stdlib.zip": "71fee17f88a6260ec8c9c7c063533ee59c021fdc88a1ce76247378d3c4a35f4c",
-    "pyodide-lock.json": "f6e6f42f451f42affbbcddb00e8c9a3278dcbf399f57aab9f3f568839a7ff4a6",
-}
+MAX_FILE = 32 * 1024**2
+COMPRESSED = (".js", ".mjs", ".wasm", ".json")
+PINNED = dict(LOCK["runtime"])
+for package in LOCK["packages"].values():
+    PINNED[package["file_name"]] = package["sha256"]
+
 # Reuse the document algorithms only. Do not distribute server storage, sharing,
 # session, conversion subprocesses, or auth modules to a public browser.
 MODULES = "body_tables footer_group form_color form_check form_guide form_scope layout_map layout_preview placement press_layout raster repeat_rows share_form static_fields template_fill variable_body".split()
@@ -91,35 +93,92 @@ def archive():
     return result.getvalue()
 
 
-def runtime(fetch):
-    pins = dict(PINNED)
-    for name, checksum in list(pins.items()):
-        yield name, verified(name, checksum, fetch)
-    lock = json.loads((VENDOR/"pyodide-lock.json").read_bytes())
-    for key in ("pillow", "lxml"):
-        package = lock["packages"][key]
-        if package["depends"]:
-            raise ValueError("Check new package dependencies before upgrading")
-        name = package["file_name"]
-        yield name, verified(name, package["sha256"], fetch)
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
 
 
-def verified(name, expected, fetch):
-    path = VENDOR/name
-    if fetch and not path.exists():
-        with urlopen(SOURCE + name, timeout=60) as response:
-            data = response.read(32*1024**2)
-        if sha256(data).hexdigest() != expected:
-            raise ValueError(name)
+def urlopen(url, timeout):
+    return build_opener(NoRedirect()).open(url, timeout=timeout)
+
+
+def verified(name, expected, fetch=False, *, folder=None):
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name):
+        raise SystemExit("Invalid filename in form runtime lock")
+    path = (VENDOR if folder is None else folder) / name
+    if fetch and not path.exists() and not path.is_symlink():
+        try:
+            with urlopen(SOURCE + name, timeout=60) as response:
+                data = response.read(MAX_FILE + 1)
+        except OSError:
+            raise SystemExit(f"Could not fetch {name}. Check the build network or use make forms-runtime-install.") from None
+        if len(data) > MAX_FILE or sha256(data).hexdigest() != expected:
+            raise SystemExit(f"Invalid runtime download: {name}")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    if not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
-        raise SystemExit(f"Missing or changed {name}. Run python3 scripts/form_lab/bundle.py --fetch or copy verified {VENDOR}/")
+    if (path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_FILE
+            or sha256(path.read_bytes()).hexdigest() != expected):
+        raise SystemExit(f"Missing or changed {name}. Run make forms-runtime-install FORMS_RUNTIME_DIR=... "
+                         "or make forms-runtime-fetch on an approved build network.")
     return path
 
 
+def runtime(fetch=False, *, folder=None):
+    if fetch:
+        prepare()
+    paths = {name: verified(name, checksum, folder=folder) for name, checksum in PINNED.items()}
+    packages = json.loads(paths["pyodide-lock.json"].read_bytes())["packages"]
+    for key in ("pillow", "lxml"):
+        entry = packages.get(key, {})
+        pin = LOCK["packages"][key]
+        if entry.get("depends") != [] or any(entry.get(k) != v for k, v in pin.items()):
+            raise SystemExit(f"Check {key} and its dependencies against the Pyodide lock")
+    return paths
+
+
+def prepare(source=None):
+    """Check every file before replacing anything. Never copy unrelated files."""
+    if VENDOR.is_symlink():
+        raise SystemExit("Expected a local runtime directory")
+    VENDOR.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=VENDOR.parent) as directory:
+        stage = Path(directory)
+        if source is not None:
+            for name, path in runtime(folder=source).items():
+                shutil.copyfile(path, stage/name)
+        else:
+            for name, checksum in PINNED.items():
+                path = VENDOR/name
+                if (path.is_file() and not path.is_symlink() and path.stat().st_size <= MAX_FILE
+                        and sha256(path.read_bytes()).hexdigest() == checksum):
+                    shutil.copyfile(path, stage/name)
+                else:
+                    verified(name, checksum, True, folder=stage)
+        staged = runtime(folder=stage)
+        VENDOR.mkdir(exist_ok=True)
+        for name, path in staged.items():
+            path.replace(VENDOR/name)
+
+
+def check_distribution(folder):
+    versions = list((folder / "local").glob("*"))
+    if len(versions) != 1 or not (folder / "index.html").is_file():
+        raise SystemExit("Expected one built form runtime and index.html")
+    stage = versions[0]
+    paths = runtime(folder=stage)
+    verified("forms.zip", sha256(archive()).hexdigest(), folder=stage)
+    for name, path in paths.items():
+        if name.endswith(COMPRESSED):
+            compressed = stage / (name + ".gz")
+            if compressed.is_symlink() or not compressed.is_file():
+                raise SystemExit(f"Missing compressed form runtime: {name}")
+            with gzip.open(compressed, "rb") as stream:
+                if stream.read(path.stat().st_size + 1) != path.read_bytes():
+                    raise SystemExit(f"Invalid compressed form runtime: {name}")
+
+
 def build(fetch=False):
-    paths = dict(runtime(fetch))
+    paths = runtime(fetch)
     engine = {}
     version = os.getenv("GALPI_ONEDIT_DEV_KIT")
     kit = ROOT/".onedit/releases"/version if version else ROOT/".onedit/current"
@@ -137,7 +196,7 @@ def build(fetch=False):
         target = dest/name
         if not target.exists() or target.read_bytes() != path.read_bytes():
             shutil.copyfile(path, target)
-        if name.endswith((".js",".mjs",".wasm",".json")):
+        if name.endswith(COMPRESSED):
             (dest/(name+".gz")).write_bytes(gzip.compress(path.read_bytes(), compresslevel=6, mtime=0))
     (dest/"forms.zip").write_bytes(code)
     return dict(stamp=stamp, **engine)
@@ -145,5 +204,19 @@ def build(fetch=False):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--fetch", action="store_true", help="Download missing pinned runtime files for offline builds")
-    print(json.dumps(build(args.parse_args().fetch)))
+    action = args.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="Verify the offline runtime without building")
+    action.add_argument("--check-dist", type=Path, help="Verify the built forms directory")
+    action.add_argument("--install", type=Path, help="Verify and copy the runtime from an offline directory")
+    action.add_argument("--prepare", action="store_true", help="Prepare the runtime only, with explicit downloads")
+    action.add_argument("--fetch", action="store_true", help="Prepare the runtime online and build the worker")
+    options = args.parse_args()
+    if options.check_dist:
+        check_distribution(options.check_dist)
+    elif options.install or options.prepare or options.check:
+        if not options.check:
+            prepare(options.install)
+        runtime()
+        print(f"Verified {len(PINNED)} form runtime files in {VENDOR}")
+    else:
+        print(json.dumps(build(options.fetch)))

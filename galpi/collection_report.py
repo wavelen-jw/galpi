@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import collection_analysis as analysis, collection_compile as compilation, shared
 from . import collection_recovery as recovery
 from . import collection_briefing as briefing
-from .backend.materials import ingest
+from .collection_files import Busy, ingest, shutting_down
 from .backend.store import dump, digest, now, uid
 from .onedit import weekly
 from .team_access import require
@@ -624,7 +624,7 @@ async def layouts(store, task, facts):
             yield markdown, selected, None
 
 
-async def build(bridge, job):
+async def build(bridge, job, *, stop=None):
     store = bridge.store
     work = await asyncio.to_thread(claim, store, job)
     if not work:
@@ -633,7 +633,11 @@ async def build(bridge, job):
     failure = None
     stage = "source"
     try:
+        if stop and stop.is_set():
+            return
         facts = await asyncio.to_thread(analysis.collect, store, job, items)
+        if stop and stop.is_set():
+            return
         task["movement"] = None if task.get("once") else briefing.movement(task, facts)
         stage = "ai" if task["destination"] else "layout"
         error = "overflow"
@@ -642,6 +646,10 @@ async def build(bridge, job):
             with store.db() as db:
                 if not active(db, task):
                     return
+            # Automatic summaries can be rebuilt locally. Finish an approved
+            # model response instead of turning a stop into another model call.
+            if stop and stop.is_set() and not task["destination"]:
+                return
             stage = "layout"
             result = await asyncio.to_thread(render, bridge, markdown)
             if (result.get("error") == "layout" and guard
@@ -687,6 +695,8 @@ async def build(bridge, job):
     except compilation.Superseded:
         return
     except Exception as exc:
+        if not task["destination"] and (shutting_down(exc) or isinstance(exc, Busy)):
+            return
         failure = recovery.failure(stage, exc)
         log.warning("Report generation failed (%s)", failure[0]["code"])
     finally:
@@ -717,7 +727,7 @@ async def attached(bridge):
                 for job in await asyncio.to_thread(due, bridge.store):
                     if stop.is_set():
                         break
-                    await build(bridge, job)
+                    await build(bridge, job, stop=stop)
             except Exception as exc:
                 log.warning("Report retry delayed (%s)", type(exc).__name__)
             try:

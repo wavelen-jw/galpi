@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import time
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
 from xml.etree.ElementTree import ParseError
@@ -275,8 +276,72 @@ def _with_guide(root, guide, parts, size, expanded):
     return [part for _, part in ordered], pages
 
 
+
+def _grouped_collection(root, count, with_cover, parts, deadline):
+    """Bound repeated whole-document layout. Only the final verified export may be published."""
+    files, offset, total, expanded = [], 0, 0, 0
+    step = 100
+    groups = range(0, count, step)
+
+    def stage(name):
+        folder = root / name
+        folder.mkdir()
+        for asset in ("weekly.mjs", "engine.mjs", "engine.wasm"):
+            os.link(root / asset, folder / asset)
+        return folder
+
+    final = stage("final")
+    for index, start in enumerate(groups):
+        check(time.monotonic() < deadline, "editor_weekly_worker", 422)
+        folder = stage(f"part{index}")
+        size = min(step, count - start)
+        for i in range(size):
+            os.link(root / f"{start+i}.hwpx", folder / f"{i}.hwpx")
+        result = _run(folder, size, with_cover and start == 0, collection=True)
+        if result.get("error"):
+            if isinstance(result.get("failed"), int):
+                result["failed"] += start
+            if result.get("difference"):
+                result["difference"]["mergedPage"] += offset
+            return result
+        data = (folder / "result.hwpx").read_bytes()
+        used, content = _content(data)
+        total += len(data)
+        expanded += used
+        check(total <= MAX_UPLOAD and expanded <= MAX_ARCHIVE, "editor_weekly_size", 413)
+        check(len(result["files"]) == size and result["sha256"] == digest(data)
+              and content == [x for part in parts[start:start+size] for x in part],
+              "editor_weekly_integrity", 409)
+        for row in result["files"]:
+            files.append(dict(row, start=offset + row["start"]))
+        offset += result["pages"]
+        os.link(folder / "result.hwpx", final / f"{index}.hwpx")
+
+    check(time.monotonic() < deadline, "editor_weekly_worker", 422)
+    result = _run(final, len(groups), False, collection=True)
+    if result.get("error"):
+        # A batch number is not an institution. Name a source only when
+        # the worker identifies its exact page in the final rendering.
+        result["failed"] = None
+        if detail := result.get("difference"):
+            page = detail["mergedPage"]
+            for i, row in enumerate(files):
+                if row["start"] <= page < row["start"] + row["pages"]:
+                    result["failed"] = i
+                    detail["page"] = page - row["start"] + 1
+                    break
+        return result
+    check(result["pages"] == offset and len(result["files"]) == len(groups),
+          "editor_weekly_integrity", 409)
+    os.link(final / "result.hwpx", root / "result.hwpx")
+    return dict(result, files=files)
+
+
 def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guide=None):
     """Caller owns the worker slot, authorization and immutable ordered snapshot."""
+    # A collection lease lasts 150 seconds. Reserve a full 50-second worker
+    # timeout plus time for integrity checks before starting another pass.
+    deadline = time.monotonic() + 90
     with TemporaryDirectory(prefix="galpi-compile-") as temp:
         root = Path(temp)
         _engine(bridge.assets, root)
@@ -307,11 +372,14 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guid
             parts, pages = _with_guide(root, guide, parts, size, expanded)
         expected = [item for part in parts for item in part]
         count = len(parts)
-        report = (_run(root,count,cover,collection=True) if collection
-                  else _run(root,count,cover))
+        if collection and 100 < count <= 501:
+            report = _grouped_collection(root, count, cover, parts, deadline)
+        else:
+            report = (_run(root,count,cover,collection=True) if collection
+                      else _run(root,count,cover))
         sections = 1
         if (collection and not cover and report.get("error") in ("pagination", "render", "spacing")
-                and _section_input(root, count)):
+                and time.monotonic() < deadline and _section_input(root, count)):
             retry = _run(root, count, False, collection=True, sections=True)
             if not retry.get("error"):
                 report, sections = retry, count

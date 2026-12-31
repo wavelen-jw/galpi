@@ -51,7 +51,7 @@ test-boundaries:
 	$(CHECK) $(TEST_DB) $(PY) -m pytest -q -rs tests/test_galpi_release.py tests/backend/test_operations.py tests/backend/test_scan_jobs.py tests/backend/test_archive_ocr.py tests/core/test_inkling.py tests/backend/test_boundary_contracts.py
 
 test-js:
-	node --test scripts/*_check.mjs scripts/reference_markdown.mjs
+	node --test scripts/*_check.mjs scripts/reference_markdown.mjs scripts/form_lab/*.test.mjs scripts/form_lab/browser/*.test.mjs tests/galpi/layout_proposal.test.mjs
 
 install-security:
 	python3.12 -m venv .venv
@@ -65,6 +65,22 @@ install-security:
 
 install: install-security
 	$(PY) -m playwright install chromium --only-shell
+
+.PHONY: forms-runtime-check forms-runtime-install forms-runtime-fetch test-forms-runtime
+FORMS_RUNTIME := python3 -B scripts/form_lab/bundle.py
+
+forms-runtime-check:
+	$(FORMS_RUNTIME) --check
+
+forms-runtime-install:
+	@test -n "$$FORMS_RUNTIME_DIR" || { echo "Specify FORMS_RUNTIME_DIR=/path/to/pyodide-0.28.3" >&2; exit 2; }
+	$(FORMS_RUNTIME) --install "$$FORMS_RUNTIME_DIR"
+
+forms-runtime-fetch:
+	$(FORMS_RUNTIME) --prepare
+
+test-forms-runtime:
+	python3 -B -m unittest tests.test_form_runtime
 
 build:
 	GALPI_ONEDIT_VERSION=2.0.2 npm run build -- --base /work/
@@ -89,7 +105,7 @@ test:
 	$(CHECK) COVERAGE_FILE=$(TOOLS)/.coverage $(TEST_DB) $(PY) -m coverage run -m pytest -q -rs
 	COVERAGE_FILE=$(TOOLS)/.coverage $(PY) -m coverage json -o $(TOOLS)/coverage.json
 	COVERAGE_FILE=$(TOOLS)/.coverage $(PY) -m coverage report --format=total --fail-under=89
-	node --test scripts/*_check.mjs scripts/reference_markdown.mjs
+	$(MAKE) test-js
 
 test-e2e:
 	$(CHECK) $(TEST_DB) $(PY) -m scripts.galpi_browser_smoke

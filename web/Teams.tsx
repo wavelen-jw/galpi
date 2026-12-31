@@ -150,6 +150,8 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
     if(invite && r.status===404)throw Error("동료를 다시 선택하거나 가입 이메일을 확인해 주세요.");
     if(invite && r.status===409)throw Error("이미 초대했거나 참여 중인 계정입니다.");
     if(r.status===409){
+      if(path.startsWith("/forms/collection/")&&path.endsWith("/access"))
+        throw Object.assign(Error("수신 설정이 변경되었습니다."),{status:409});
       const code=(await r.json().catch(()=>null))?.detail;
       if(code==="history_live")throw Error("공동편집 중에는 복원하거나 교체할 수 없습니다. 공동편집을 시작한 사람이나 관리자가 저장하고 모두의 편집을 종료한 뒤 다시 시도하세요.");
       if(code==="history_draft")throw Error("소유자의 개인 임시본이 남아 있습니다. 소유자가 업무공간에서 임시본을 저장한 뒤 다시 열어 주세요.");

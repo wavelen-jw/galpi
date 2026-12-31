@@ -8,6 +8,7 @@ type Access={group:string;edition:number;uploadOnly:boolean;password:boolean;upd
 export function IntakeControls({client,job}:{client:TeamClient;job:string}){
   const [state,set]=useState<Access>(),[message,say]=useState(""),[busy,lock]=useState(false);
   const path="/forms/collection/"+job;
+  const refresh=()=>request(client,path+"/access","POST",{action:"read"}) as Promise<Access>;
   async function configure(action:string,file?:File){
     if(busy)return;
     const password=action==="issue"?prompt("공용 링크 입장 암호 (선택, 6자 이상)",""):"";
@@ -16,19 +17,36 @@ export function IntakeControls({client,job}:{client:TeamClient;job:string}){
     if(file&&!confirm("아직 제출하지 않았고 공동편집을 시작하지 않은 대상에게 새 서식을 적용할까요? 기존 작성자는 사본을 보관한 뒤 새 서식을 열어야 합니다."))return;
     lock(true);say("");
     try{
-      if(file){
+      if(action==="read"){
+        set(await refresh());
+      }else if(file){
         const r=await fetch(client.apiRoot+"/teams"+path+"/replace",{method:"POST",body:file,
           headers:{...client.headers,"X-Edition":String(state?.edition)}});
-        if(!r.ok)throw Error();
+        if(r.status===401)client.onExpired?.();
+        if(!r.ok)throw Object.assign(Error(),{status:r.status});
         const value=await r.json();set(value);say(value.updated+"곳에 새 배포판을 적용했습니다.");
       }else set(await request(client,path+"/access","POST",{action,password,previous:state?.group||"",uploadOnly:!state?.uploadOnly}));
-    }catch{say("권한, 마감 여부, 암호 길이와 변경된 배포판을 확인하세요.");}
+    }catch(error){
+      if((error as {status?:number}).status===409){
+        try{
+          const current=await refresh();
+          set(current);
+          say(file&&state?.edition!==current.edition?
+            "다른 창에서 서식을 교체했습니다. 선택한 파일은 적용하지 않았습니다. 현재 배포판 v"+current.edition+"을 확인하세요.":
+            file?"교체할 수 있는 미제출 기관이 없습니다. 제출과 공동편집 상태를 확인하세요.":
+            "다른 창에서 수신 설정이 변경되었습니다. 최신 설정을 확인한 뒤 다시 시도하세요.");
+        }catch{set(undefined);say("최신 수신 설정을 확인하지 못했습니다. 다시 열어 주세요.");}
+      }else{
+        if(action==="read")set(undefined);
+        say("권한, 마감 여부, 암호 길이와 변경된 배포판을 확인하세요.");
+      }
+    }
     finally{lock(false);}
   }
   useEffect(()=>{void configure("read");},[job]);
   return <details className="intake-controls" onToggle={ev=>{
-    if(ev.currentTarget.open&&state?.group&&!busy)void configure("read");
-  }}><summary>수신 방식 · 공용 링크 · 배포판 v{state?.edition}
+    if(ev.currentTarget.open&&!busy)void configure("read");
+  }}><summary>수신 방식 · 공용 링크 · 배포판 {state?"v"+state.edition:"확인 중"}
     {!!state?.duplicates?.length&&" · 중복 이메일 "+state.duplicates.length+"건"}</summary>
     {state&&<><label><input type="checkbox" disabled={busy} checked={state.uploadOnly} onChange={()=>configure("mode")}/>PC 한/글 파일로만 제출받기</label>
       <p>공용 링크에서는 이름·부서·이메일을 직접 입력합니다. 본인 인증을 거친 정보가 아닙니다.</p>
