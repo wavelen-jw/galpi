@@ -21,3 +21,4 @@ dialog.form-agent{border:0;padding:0;margin:auto;width:min(1600px,98vw);max-widt
 .intake-row summary,.intake-row a{cursor:pointer;color:#215ed8}
 .intake-row .secondary{min-height:34px;padding:5px 8px;margin:2px}
 @media(max-width:700px){.intake-row{grid-template-columns:1fr 1fr}.intake-head{display:none}}
+dialog.form-agent.pick-template{width:min(660px,96vw);height:min(740px,92dvh)}

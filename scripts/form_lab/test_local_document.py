@@ -515,3 +515,35 @@ def test_skip_cleanup_across_field_boundaries():
         trim_cleared_breaks(root, [root[1], root[2]])
         assert len(root) == (3 if closed else 4)
         assert root[-1].get("pageBreak") == "1"
+
+
+def test_offline_archive_starts_and_bounds_xml(tmp_path):
+    import subprocess
+    import sys
+    from . import bundle
+
+    # -I keeps the checkout off sys.path. Only the shipped modules may satisfy imports.
+    with ZipFile(BytesIO(bundle.archive())) as z:
+        z.extractall(tmp_path)
+    subprocess.run([sys.executable, "-I", "-c", """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
+from scripts.form_lab.local_document import open_source
+from galpi.onedit.template_xml import parse_xml
+assert json.loads(open_source(Path(sys.argv[1]).read_bytes()))["handle"]
+for data in (b"<!DOCTYPE x><x/>", b"<x>" * 82 + b"</x>" * 82, b"<x>\\0</x>"):
+    try:
+        parse_xml(data)
+    except ValueError:
+        continue
+    raise AssertionError("invalid XML accepted")
+""", str(Path(__file__).resolve().parent / "examples/plan.hwpx")], cwd=tmp_path, check=True)
+
+
+def test_offline_archive_rejects_missing_dependency(monkeypatch):
+    from . import bundle
+
+    monkeypatch.setattr(bundle, "MODULES", [m for m in bundle.MODULES if m != "template_xml"])
+    with pytest.raises(ValueError, match=r"Missing form dependency: .*template_xml\.py"):
+        bundle.archive()

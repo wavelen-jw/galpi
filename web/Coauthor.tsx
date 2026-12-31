@@ -318,13 +318,13 @@ export function GuestPage({code,open,fill}:{code:string;fill:(account:string,aut
         account?"로그인한 계정으로 참여합니다. 작업이 끝날 때까지 ‘공동편집’에서 이 문서를 다시 열 수 있습니다.":
         "로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다."}</p>
       {!direct&&<button className="primary" disabled={busy}>{busy?"입장 중…":"참여하기"}</button>}
-      {canFill&&<><button type="button" className="secondary" disabled={busy} onClick={e=>{
+      {canFill&&<div className="guest-form-entry"><button type="button" className="secondary" disabled={busy} onClick={e=>{
         const form=e.currentTarget.form!;
         if(!form.reportValidity())return;
         const auth={doc,token,password:String(new FormData(form).get("password")??"")};
         if(account)fill(account,auth);else submitForm(auth);
       }}>{uploadOnly?"PC 한/글 파일 제출":"서식 채우기로 작성"}</button>
-        {!uploadOnly&&<small>빈 서식에서 개인 초안을 시작합니다. 공동편집 중인 내용은 가져오지 않으며 제출한 사본만 담당자에게 전달됩니다.</small>}</>}
+        {!uploadOnly&&<small>빈 서식에서 개인 초안을 시작합니다. 공동편집 중인 내용은 가져오지 않으며 제출한 사본만 담당자에게 전달됩니다.</small>}</div>}
     </form>}
     {note?<p role="alert">{note}</p>:needsPassword===undefined&&<p>링크 확인 중…</p>}
   </div></main>;

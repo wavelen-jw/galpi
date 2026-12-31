@@ -70,6 +70,8 @@ def select_directory(page, site, out, dialog, field):
     page.screenshot(path=out/"15-group.png")
     btn(picker,"선택한 명단 가져오기").click()
     expect(dialog).to_contain_text("메일 주소 포함 47곳")
+    expect(dialog.locator(".contact-list .contact-chip")).to_have_count(47)
+    expect(btn(dialog, "주소록·수신처 그룹")).to_be_visible()
     assert not lab.sent and lab.calls["contacts"] - before == 4
     (out/"directory.json").write_text(json.dumps(dict(tagMembers=48,pages=4,excluded=1,
         reused=47,sentOnImport=len(lab.sent),server="loopback HTTPS",browser=page.context.browser.version)))

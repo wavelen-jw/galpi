@@ -73,16 +73,17 @@ async function prepare(){
     initRenderer(base+assets.js,base+assets.wasm)
   ]);
   // Package resolution stays on the same, pinned path even if a wheel is missing.
-  python=await loadPyodide({indexURL:base,packageBaseUrl:base,packages:["lxml","pillow"],
+  const runtime:Python=await loadPyodide({indexURL:base,packageBaseUrl:base,packages:["lxml","pillow"],
     stdout:()=>{},stderr:()=>{},jsglobals:Object.create(null)});
-  python.unpackArchive(code,"zip",{extractDir:"/lab"});
-  python.runPython("import sys\nsys.path.insert(0, '/lab')\nfrom scripts.form_lab.local_document import open_source, packet_copy, dispatch, clear_job, prime, convert_artwork, preview_picture, import_form, extract, example_source");
-  python.globals.set("decode_jpeg",jpeg);
-  python.globals.set("decode_artwork",artwork);
-  python.globals.set("measure_appendix",measureAppendix);
-  python.runPython("from scripts.form_lab import local_document\nlocal_document.measure_appendix = measure_appendix");
-  dispatch=python.globals.get("dispatch");
-  clearJob=python.globals.get("clear_job");
+  runtime.unpackArchive(code,"zip",{extractDir:"/lab"});
+  runtime.runPython("import sys\nsys.path.insert(0, '/lab')\nfrom scripts.form_lab.local_document import open_source, packet_copy, dispatch, clear_job, prime, convert_artwork, preview_picture, import_form, extract, example_source");
+  runtime.globals.set("decode_jpeg",jpeg);
+  runtime.globals.set("decode_artwork",artwork);
+  runtime.globals.set("measure_appendix",measureAppendix);
+  runtime.runPython("from scripts.form_lab import local_document\nlocal_document.measure_appendix = measure_appendix");
+  dispatch=runtime.globals.get("dispatch");
+  clearJob=runtime.globals.get("clear_job");
+  python=runtime;
 }
 
 async function run({id,op,body,keep}:RequestItem){
@@ -205,8 +206,8 @@ self.onmessage=({data}:MessageEvent<RequestItem>)=>{
   jobs=jobs.then(async()=>{
     try{send({id:data.id,value:await run(data)});}
     catch{
-      send({id:data.id,failure:data.op==="open"?
-        "이 기기에서 서식 도구를 준비하지 못했습니다. 최신 PC 브라우저에서 다시 여세요.":
+      send({id:data.id,failure:!python?
+        "서식 도구를 불러오지 못했습니다. 새로고침 후에도 오류가 계속되면 관리자에게 서식 실행 파일 점검을 요청하세요.":
         "이 기기에서 작업을 계속할 수 없습니다. 원본은 변경되지 않았습니다."});
     }
   });

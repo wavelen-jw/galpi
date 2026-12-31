@@ -146,8 +146,9 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
   }}:mailbox;
   const stale=staleSelection(mailbox,mail);
   const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",weeklyToday&&!clock&&"제출 시각",!names.length&&"대상 기관"].filter(Boolean);
-  const ready=!stale&&!past&&!missing.length;
-  const hint=missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
+  const [pendingContacts,stageContacts]=useState(false);
+  const ready=!pendingContacts&&!stale&&!past&&!missing.length;
+  const hint=pendingContacts?"입력한 이메일을 확인해 명단에 추가하거나 비워 주세요.":missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
     missing[0]==="대상 기관"?(weeklyToday?"제출할 담당자나 부서를 한 줄씩 입력하세요.":"대상 기관을 선택하거나 붙여 넣으세요.") :
     missing.length?missing[0]+"을 입력해 주세요.":
     mail?"기존 회신부터 자동으로 모읍니다. 요청 메일은 다시 보내지 않습니다.":
@@ -349,10 +350,19 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
             <span><b>{weeklyToday?"제출할 담당자·부서":"대상 기관"} {count}</b><small>{preview}</small></span>
             <span>추가·수정 <Icon name="right" size={15}/></span>
           </button>}
-          {!compact&&!mail?.recipients.length&&!weeklyToday&&rosterActions}
-          {!weeklyToday&&!mail?.recipients.length&&<Contacts client={client} mailbox={mailbox} apply={addRows} existing={new Set(Object.values(addressBook).flat().map(x=>x.toLowerCase()))}/>}
-          {!!Object.keys(addressBook).length&&<small>메일 주소 포함 {Object.keys(addressBook).length}곳 ·
-            <button type="button" className="collection-more" onClick={()=>setContacts(new Map())}>주소 제외</button></small>}
+          {!mail?.recipients.length&&!weeklyToday&&rosterActions}
+          {!weeklyToday&&!mail?.recipients.length&&<Contacts pending={stageContacts} client={client} mailbox={mailbox} apply={addRows} existing={new Set(Object.values(addressBook).flat().map(x=>x.toLowerCase()))}/>}
+          {!!Object.keys(addressBook).length&&<div className="contact-list">
+            {Object.entries(addressBook).map(([name,emails])=>emails.map(email=>
+              <span className="contact-chip" key={name+"-"+email}>{name} · {email}
+                <button type="button" aria-label={email+" 주소 삭제"} onClick={()=>{
+                  const next=new Map(contacts),rows=new Set(emails);
+                  rows.delete(email);
+                  if(rows.size)next.set(name,rows);else next.delete(name);
+                  setContacts(next);requestId.current="";
+                }}>×</button></span>))}
+            <small>메일 주소 포함 {Object.keys(addressBook).length}곳 ·
+            <button type="button" className="collection-more" onClick={()=>{setContacts(new Map());requestId.current="";}}>주소 제외</button> · 주소를 삭제해도 대상 기관은 유지됩니다.</small></div>}
           {matched.length>0&&!editedRecipients&&<small className="collection-plan-count" role="status">
             대화에서 제외한 {Array.from(new Set(matched.map(r=>r.name))).join(", ")}의 기관명은 비워 뒀습니다. 대상 기관을 펼쳐 바꿀 수 있습니다.
           </small>}

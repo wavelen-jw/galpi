@@ -76,10 +76,11 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
   type ItemRow={id:string;name:string;version:number;mine:boolean;kind:string;shared:boolean};
   const [list,set]=useState<ItemRow[]>([]),[error,fail]=useState("");
   const [url,link]=useState(""),[password,secret]=useState("");
-  const reload=()=>api("").then(set).catch(()=>fail("서식 목록을 열 수 없습니다."));
+  const [loading,load]=useState(true),[picking,pick]=useState(false);
+  const reload=()=>api("").then(set).catch(()=>fail("서식 목록을 열 수 없습니다.")).finally(()=>load(false));
   useEffect(()=>{if(!host.trial&&!host.invitation)void reload();},[]);
   async function select(row:ItemRow,action=""){
-    fail("");
+    fail("");pick(true);
     try{
       const path="/item/"+row.id;
       if(!action||action==="collect"){
@@ -93,6 +94,7 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
       if(action==="share"?!email:!confirm(action==="delete"?"이 판본과 공유를 삭제할까요?":"이 판본의 모든 공유를 해제할까요?"))return;
       await api(path,{action,email});await reload();
     }catch(e){fail((e as Error).message);}
+    finally{pick(false);}
   }
   const [receiving,setReceiving]=useState(false);
 
@@ -111,6 +113,21 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
     finally{setReceiving(false);}
   }
   if(host.invitation)return <Delivery auth={host.invitation} receive={receive}/>;
+  if(host.picker)return <section className="intro shelf template-picker">
+    <p>취합에 사용할 빈 서식을 선택하세요. 선택한 판본을 요청서에 연결합니다.</p>
+    {error&&<p role="alert" className="warn">{error}</p>}
+    {loading?<p role="status">저장한 서식을 불러오는 중…</p>:[true,false].map(mine=>{
+      const rows=list.filter(r=>r.kind==="form"&&r.mine===mine);
+      return <section className="library" key={String(mine)}>
+        <h2>{mine?"내 서식":"공유받은 서식"} <small>{rows.length}개</small></h2>
+        {rows.map(row=><div key={row.id} className="bar"><b>{row.name} · v{row.version}</b>
+          <button className="secondary" disabled={picking} onClick={()=>select(row,"collect")}>서식 선택</button></div>)}
+        {!rows.length&&<small>{mine?"계정에 저장한 빈 서식이 없습니다.":"공유받은 빈 서식이 없습니다."}</small>}
+      </section>;
+    })}
+    <Library open={open} busy={picking} picker/>
+    <button className="secondary" onClick={host.close}>요청 작성으로 돌아가기</button>
+  </section>;
   return <section className="intro shelf">{!manage&&<><h1>받은 서식에 답변하기</h1>
     {receiving&&<p role="status">취합 권한과 원본 서식을 확인하고 있습니다.</p>}
     <p>한글 파일과 근거자료를 함께 넣으세요. 칸을 지정하지 않아도 서식에 맞춰 초안을 작성합니다.</p>
@@ -135,7 +152,7 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
       <button disabled={busy} className="secondary" onClick={demo}>사업 계획 예시로 체험 →</button></div>
     </>}
     {error&&<p className="warn" role="alert">{error}</p>}
-    <Library open={open} manage busy={busy}/>{!host.trial&&["작성 중인 문서","내 서식","공유받은 서식"].map((heading,i)=>{
+    <Library open={open} manage={manage} busy={busy}/>{!host.trial&&["작성 중인 문서","내 서식","공유받은 서식"].map((heading,i)=>{
       const rows=list.filter(r=>i===0?r.kind==="draft":r.kind==="form"&&r.mine===(i===1));
       return <section key={heading}><h2>{heading} <small>{rows.length}</small></h2>
       {rows.map(row=><div className="bar" key={row.id}><b>{row.name} · v{row.version}</b><div className="actions">
@@ -183,7 +200,7 @@ export function LocalSave({item,done}:{item:Pick<Item,"name"|"file">;done?:()=>v
   }
   return <button className="primary" disabled={!!state} onClick={save}>{state||"이 PC에 저장"}</button>;
 }
-export function Library({open,busy,manage=false,action="작성하기"}:{open:(file:File)=>void;busy:boolean;manage?:boolean;action?:string}){
+export function Library({open,busy,manage=false,picker=false,action="작성하기"}:{picker?:boolean;open:(file:File)=>void;busy:boolean;manage?:boolean;action?:string}){
   const [list,set]=useState<string[]>([]),[error,fail]=useState("");
   useEffect(()=>{
     const refresh=()=>{void shelf(false,s=>s.getAllKeys()).then(keys=>set(keys.map(String))).catch(()=>fail(failure));};
@@ -208,13 +225,13 @@ export function Library({open,busy,manage=false,action="작성하기"}:{open:(fi
       <button className="secondary" disabled={busy} onClick={async()=>{
         try{
           const item=await shelf<Item>(false,s=>s.get(name));
-          if(await decide("이 PC의 빈 서식을 취합 요청에 사용할까요?","대상과 기한을 검토한 뒤 직접 시작하세요.","서식 선택"))collect(item.file);
+          if(picker||await decide("이 PC의 빈 서식을 취합 요청에 사용할까요?","대상과 기한을 검토한 뒤 직접 시작하세요.","서식 선택"))collect(item.file);
         }catch{fail("서식 파일을 확인하세요.");}
-      }}>문서 취합 요청</button>
+      }}>{picker?"서식 선택":"문서 취합 요청"}</button>
       {manage&&<><button className="secondary" disabled={busy} onClick={()=>select(name,true)}>삭제</button>
         <button className="secondary" onClick={()=>share(name).catch(()=>fail(failure))}>공유 파일 받기</button></>}
-      <button className="secondary" disabled={busy} onClick={()=>select(name)}>{action}</button></div></div>)}
-    {!list.length&&<p>아직 저장된 서식이 없습니다. {manage?"아래에서 한글 파일(.hwpx)을 올려 첫 빈 서식을 만들어 보세요.":"위에서 받은 서식을 바로 열거나 서식 관리에서 새 빈 서식을 만드세요."}</p>}
+      {!picker&&<button className="secondary" disabled={busy} onClick={()=>select(name)}>{action}</button>}</div></div>)}
+    {!list.length&&<p>아직 저장된 서식이 없습니다. {picker?"요청 화면에서도 기기의 HWPX를 직접 선택할 수 있습니다.":manage?"아래에서 한글 파일(.hwpx)을 올려 첫 빈 서식을 만들어 보세요.":"위에서 받은 서식을 바로 열거나 서식 관리에서 새 빈 서식을 만드세요."}</p>}
     {error&&<p className="warn">{error}</p>}
     <small>현재 브라우저에만 저장됩니다. 공용 PC에서는 사용 후 삭제하세요.</small>
   </section>;

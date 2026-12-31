@@ -2,7 +2,7 @@ import {changes,type Preview} from "./browser/pageReview";
 import {useEffect,useRef,useState} from "react";
 import {LocalForms} from "./browser/client";
 
-export function Topbar({step,back,home,next,writer}:{writer?:boolean;step:number;back?:()=>void;home?:()=>void;next?:()=>void}){
+export function Topbar({step,back,home,next,writer,switchMode}:{switchMode?:()=>void;writer?:boolean;step:number;back?:()=>void;home?:()=>void;next?:()=>void}){
   const guide=useRef<HTMLDialogElement>(null);
   return <header className="lab-top"><div>
     <button type="button" className="lab-brand" onClick={home}><i>갈</i>{writer?"서식 채우기":"서식 관리"}</button>
@@ -11,7 +11,10 @@ export function Topbar({step,back,home,next,writer}:{writer?:boolean;step:number
       return <button key={name} type="button" disabled={!go||step===i} aria-current={step===i?"step":undefined} onClick={go}>
         <i>{step>i?"✓":i+1}</i>{name}</button>;
     })}</nav>
-    <button type="button" className="lab-help" onClick={()=>guide.current?.showModal()}>사용 안내</button>
+    <div className="lab-tools">
+      {switchMode&&<button type="button" className="lab-help" onClick={switchMode}>{writer?"서식 관리":"서식 채우기"}</button>}
+      <button type="button" className="lab-help" onClick={()=>guide.current?.showModal()}>사용 안내</button>
+    </div>
     <dialog ref={guide}><h2>한글 서식 채우기</h2>
       <p><a href="/?forms=collect" target="_blank" rel="noopener">문서 취합</a> · <a href="/?forms=fill" target="_blank" rel="noopener">서식 채우기</a> · <a href="/?forms=manage" target="_blank" rel="noopener">서식 관리</a></p>
       <p><b>문서 취합</b><br/>빈 서식 확인 후 ‘문서 취합 요청’을 누르세요. 받은 링크에서 ‘서식 채우기로 작성’을 누르거나 ‘취합 작성 링크로 열기’에 주소를 붙여 넣습니다. 작성 후 ‘이 사본 제출’을 눌러야 담당자에게 전달됩니다.</p>

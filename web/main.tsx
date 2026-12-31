@@ -77,8 +77,8 @@ function Collections(props:CollectionProps) {
   const Screen=screen;
   if(Screen)return <Screen {...props}/>;
   return <Modal title={props.weekly?"주간업무보고":"문서 취합"} close={props.close}>
-    {screen===null?<p role="alert">문서 취합 화면을 불러오지 못했습니다. 닫은 뒤 다시 열어 주세요.</p>
-      :<p role="status">불러오는 중…</p>}
+    <div className="panel-body">{screen===null?<p role="alert">문서 취합 화면을 불러오지 못했습니다. 닫은 뒤 다시 열어 주세요.</p>
+      :<p role="status">불러오는 중…</p>}</div>
   </Modal>;
 }
 

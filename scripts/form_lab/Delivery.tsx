@@ -152,10 +152,11 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
           const a=document.createElement("a");a.href=URL.createObjectURL(raw);a.download=raw.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
         }}>배포 서식 받기</button>
         <div className="actions">
-          <input disabled={busy} ref={input} aria-label="제출할 HWPX" type="file" accept=".hwpx" onChange={e=>{pick(e.target.files?.[0]);markRecovered(false);}}/>
+          <button type="button" className="secondary" disabled={busy} onClick={()=>input.current?.click()}>{file?"파일 변경":"작성본 선택"}</button>
+          <input hidden disabled={busy} ref={input} aria-label="제출할 HWPX" type="file" accept=".hwpx" onChange={e=>{pick(e.target.files?.[0]);markRecovered(false);}}/>
           <button className="primary" disabled={!file||busy} onClick={()=>file&&send(file).catch(()=>{})}>{data.previous?"수정 제출":"파일 제출"}</button>
         </div>
-        {file&&!busy&&!error&&<small role="status">선택한 파일은 아직 제출되지 않았습니다.</small>}
+        {file&&<small role="status">{file.name}{!busy&&!error&&" · 아직 제출되지 않았습니다."}</small>}
       </article>
     </div>
     {busy&&<p role="status">접수 상태를 확인하고 있습니다.</p>}
