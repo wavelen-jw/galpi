@@ -1,9 +1,11 @@
+import {deliver,edit as editCopy} from "./Delivery";
 import {api,host,bind,collect,type Launch,type Link} from "./member";
-import {Library,Publish,Shelf,SaveButton,Share} from "./Shelf";
+import {Publish,Shelf,SaveButton,Share} from "./Shelf";
 import {Draft} from "./Draft";
 import {PictureGallery} from "./PictureGallery";
 import {LocalForms,type Opened} from "./browser/client";
 import {useLabRequest} from "./request";
+import {Examples,sampleInputs,type Example} from "./Examples";
 import {parse,serialize,type Inputs} from "./entry";
 import {useEffect,useMemo,useRef,useState} from "react";
 import {createRoot} from "react-dom/client";
@@ -18,7 +20,7 @@ import "./member.css";
 import {Topbar,CopyView} from "./Workspace";
 
 declare const __DEMO_PRESS__:string, __DEMO_PLAN__:string;
-type Recipient={link?:Link;label?:string;restored?:{values:Inputs;mapping?:LayoutMap};original?:File;refs:File[];plan?:Awaited<ReturnType<LocalForms["recipient"]>>};
+type Recipient={example?:Example;link?:Link;label?:string;restored?:{values:Inputs;mapping?:LayoutMap};original?:File;refs:File[];plan?:Awaited<ReturnType<LocalForms["recipient"]>>};
 type Source=Opened&{reply?:Recipient;shared?:Awaited<ReturnType<LocalForms["openShared"]>>;demo?:string;restored?:number;name:string;upload?:boolean;local:LocalForms};
 type Result={file:string;info:{layoutChanges?:string[];layoutNotes?:string[];filled:string[];included?:string[];excluded?:string[];pending?:string[];unplaced?:string[];retained?:string[];omittedPictures?:number}};
 const prefix="";
@@ -162,16 +164,14 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       note("초안 저장 완료 · v"+row.version);
     }catch{fail("초안을 저장하지 못했습니다. 파일 크기와 저장 공간을 확인하세요.");}finally{wait(false);}
   }
-  async function deliver(){
-    if(!reply?.link||!previewFile||!confirm(reply.label+"에 현재 사본을 제출할까요? 기존 공동편집 문서는 바뀌지 않습니다."))return;
+  async function send(file:File){
+    if(!reply?.link||busy||sent)return false;
     wait(true);fail("");
     try{
-      const data=new FormData();data.set("file",previewFile);data.set("link",JSON.stringify(reply.link));
-      const res=await host.api("/submit",{method:"POST",body:data});
-      if(!res.ok)throw Error();
-      const receipt=await res.json();
-      submitted(true);note(receipt.review?"제출 완료 · 담당자 확인 필요":"제출 완료");
-    }catch{fail("제출 결과를 확인하지 못했습니다. 작성 링크를 다시 열어 제출 상태를 확인하세요.");}finally{wait(false);}
+      const receipt=await deliver(reply.link,file,reply.label||"제출처");
+      if(!receipt)return false;
+      submitted(true);note(receipt);return true;
+    }catch(e){fail((e as Error).message);throw e;}finally{wait(false);}
   }
   const leaveDialog=useRef<HTMLDialogElement>(null);
   function leave(){
@@ -189,7 +189,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     <div className="file-line">
       <strong title={source.name}>{source.name}</strong>
       {reply?.label&&<b>{reply.label}</b>}
-      {reply&&!reply.link&&!host.trial&&!editing&&<button className="secondary" disabled={busy} onClick={saveDraft}>초안 저장</button>}
+      {reply&&!reply.example&&!reply.link&&!host.trial&&!editing&&<button className="secondary" disabled={busy} onClick={saveDraft}>초안 저장</button>}
       {savedNote&&<span role="status">{savedNote}</span>}
       <small className="local-badge">{reply?"이 PC에서 작성 · AI 전송은 선택":"이 PC에서 처리 중"}</small>
       {editing&&<select aria-label="검사 방식" disabled={!!map||busy} value={press?"press":"general"} onChange={e=>mode(e.target.value==="press")}><option value="general">일반 문서</option><option value="press">보도자료</option></select>}
@@ -197,7 +197,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
         <button className="secondary" disabled={busy} onClick={()=>pick(picked?undefined:current)}>그림 선택</button>
         <small>{source.applied?"선택":"추천"} · 유지 {current.length} / 제외 {pictures.length-current.length}</small>
       </>}
-      {!reply?.link&&!editing&&(blank&&shared?.mapping===map?<><small>빈 서식만 저장·공유</small><SaveButton item={blank}/><button className="secondary" onClick={()=>collect(blank.file)}>문서 취합 요청</button><Share item={blank}/></>:
+      {!reply?.example&&!reply?.link&&!editing&&(blank&&shared?.mapping===map?<><small>빈 서식만 저장·공유</small><SaveButton item={blank}/><button className="secondary" onClick={()=>collect(blank.file)}>문서 취합 요청</button><Share item={blank}/></>:
         map&&<Publish review={title=>hostApi(auth,"export",{title,press,mapping:map})} write={writeForm}/>)}
       {!reply?.link&&<button className="secondary" disabled={busy&&!local} onClick={leave}>다른 서식 열기</button>}
     </div>
@@ -284,8 +284,8 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
         {!reply&&<button className="secondary" disabled={busy} onClick={()=>edit(true)}>← 칸 다시 고르기</button>}
         <button className="save-copy" disabled={!previewFile||pending} onClick={()=>previewFile&&download(previewFile,reply?(source.packet&&!source.packet.whole&&!source.packet.failed?"제출용.hwpx":"작성본.hwpx"):"서식-시험본.hwpx")}>{source.packet&&!source.packet.whole&&!source.packet.failed?"제출용 ":""}HWPX 사본 저장</button>
         {source.preview&&<button disabled={!previewFile||busy||pending} className="secondary" onClick={downloadWhole}>전체본 저장</button>}
-        <button className={local?"primary":"secondary edit-copy"} disabled={!result||pending} onClick={()=>previewFile&&host.editor(previewFile).catch(()=>fail("온편집을 열 수 없습니다. 사본을 저장해 주세요."))}>온편집에서 바로 다듬기</button>
-        {reply?.link&&<button className="primary" disabled={!previewFile||pending||sent||busy} onClick={deliver}>{sent?"제출 완료":"이 사본 제출"}</button>}
+        {!reply?.example&&(!host.trial||reply?.link)&&<button className={local?"primary":"secondary edit-copy"} disabled={!result||pending||sent||busy} onClick={()=>previewFile&&(reply?.link?editCopy(previewFile,reply.label||"제출처",reply.link,send):host.editor(previewFile)).catch(()=>fail("온편집을 열 수 없습니다. 사본을 저장해 주세요."))}>온편집에서 바로 다듬기</button>}
+        {reply?.link&&<button className="primary" disabled={!previewFile||pending||sent||busy} onClick={()=>previewFile&&send(previewFile).catch(()=>{})}>{sent?"제출 완료":"이 사본 제출"}</button>}
       </div>
     </section><CopyView compare={result?received:undefined} original={!!received&&!result} file={previewFile??(!ready?(blankFile??received):undefined)} pending={pending} local={local}/></div>}
   </main></>;
@@ -372,9 +372,9 @@ function Lab(){
         if(context.restored?.mapping)context.restored.mapping.handle=data.handle;
         wait(null);launch({handle:data.handle,name:data.name,local,shared:data,reply:{...context,original:file,refs:refs??[]}});return;
       }
-      const details=await local.open(file,refs?(bounds??[]):undefined);
+      const details=await local.open(file,refs?(bounds??[]):undefined,!!context.example);
       if(session.current!==local)return;
-      const converted=file!==local.inputFile;
+      const converted=!context.example&&file!==local.inputFile;
       file=local.inputFile??file;
       let reply:Recipient|undefined;
       if(refs){
@@ -383,6 +383,9 @@ function Lab(){
         try{reply.plan=await local.recipient();}
         catch{if(session.current!==local)return;}
         if(session.current!==local)return;
+      }
+      if(reply?.example&&reply.plan){
+        reply.restored={values:sampleInputs(reply.example,Object.values(reply.plan.mapping.slots))};
       }
       if(reply?.restored?.mapping){
         const saved=reply.restored.mapping;
@@ -413,14 +416,19 @@ function Lab(){
     {source?<Work rescope={bounds=>{
       const r=source.reply;
       if(!r?.original||!window.confirm("범위를 바꾸면 입력한 내용과 초안은 지워집니다. 원본과 처음 첨부한 자료로 다시 열까요?"))return;
-      exit();void open(r.original,undefined,r.refs,bounds);
+      if(!host.invitation)exit();else closeLocal();
+      launchInfo.current={link:r.link,label:r.label,example:r.example};void open(r.original,undefined,r.refs,bounds);
     }} writeForm={writeForm} reopen={launch} key={source.handle} source={source} exit={exit} progress={progress}/>:<main className="lab-start">
       {!host.invitation&&<div className="roles">{["서식 채우기","서식 관리"].map((role,i)=><button key={role} aria-pressed={writer===!i} disabled={busy}
         onClick={()=>{writing(!i);fail("");setRetry(undefined);}}>{role}</button>)}</div>}
-      {writer?<Shelf restore={restore} receive={(file,link,label)=>{launchInfo.current={link,label};writeForm(file);}} open={writeForm} busy={busy} demo={()=>writeForm(
+      <Shelf manage={!writer} restore={restore} receive={(file,link,label)=>{launchInfo.current={link,label};writeForm(file);}} open={writeForm} busy={busy} demo={()=>writeForm(
         new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],"사업 계획.hwpx"),
-        [new File(["사업명은 숲 체험 교실이며 교육과가 주관하고 가람문화원이 협조한다. 9월부터 11월까지 운영하며 소요예산은 300만 원이다.\n매주 토요일에 숲 해설과 나무 관찰 활동을 진행한다."],"가상 사업 자료.txt")])}/>:<>
-      <Library manage busy={busy} open={writeForm}/><section className="intro"><h1>함께 쓸 한글 서식 만들기</h1>
+        [new File(["사업명은 숲 체험 교실이며 교육과가 주관하고 가람문화원이 협조한다. 9월부터 11월까지 운영하며 소요예산은 300만 원이다.\n매주 토요일에 숲 해설과 나무 관찰 활동을 진행한다."],"가상 사업 자료.txt")])}/>{!writer&&<>
+
+      <Examples busy={busy} open={example=>{
+        launchInfo.current={example,label:example.name+" · 연습용"};
+        writeForm(new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],example.name+".hwpx"));
+      }}/><section className="intro"><h1>함께 쓸 한글 서식 만들기</h1>
       <p>문서에서 바꿀 칸을 지정하고 시험해 본 뒤 빈 서식을 저장하거나 공유하세요.</p>
       <label className={"drop-form"+(drag?" dragging":"")} onDragOver={e=>{e.preventDefault();setDrag(true);}}
         onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);const f=e.dataTransfer.files[0];if(f&&!busy)void open(f);}}>

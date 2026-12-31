@@ -46,7 +46,7 @@ export function Contacts({client,mailbox,apply,existing}:Props){
     if(!rows.length)return fail("추가할 주소가 없습니다. 중복과 검색 조건을 확인하세요.");
     if(!confirm(rows.length+"명 추가 · 중복 "+(selected.length-rows.length)+"명 제외\n"+rows.map(p=>p.name+" "+p.email).join("\n")+"\n명단만 추가하며 메일은 발송하지 않습니다."))return;
     apply(rows.map(p=>({name:p.dept||p.name,email:p.email})));
-    save([...rows,...recent.filter(p=>!byMail.has(p.email))].slice(0,30));set([]);text("");fail("");
+    save([...rows,...recent.filter(p=>!byMail.has(p.email))].slice(0,50));set([]);text("");fail("");
   }
   return <details className="intake-controls"><summary>담당자 이메일 · CSV · 최근 담당자</summary>
     <textarea value={paste} aria-label="이메일 여러 명 붙여넣기" placeholder="김담당 &lt;staff@example.test&gt;" onChange={e=>text(e.target.value)}/>

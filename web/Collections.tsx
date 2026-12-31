@@ -406,6 +406,7 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
     finally{lock(false);}
   }
   async function summarizeForm(){
+    if(!selectedForms.length||selectedForms.length>8){fail("최초 서식의 근거로 사용할 제출본은 1~8건을 선택하세요.");return;}
     lock(true);fail("");
     try{
       const p=await request(client,"/forms/collection/"+board.id);
@@ -504,7 +505,7 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
     {!board.weekly&&board.applied>0&&formAgent&&<>
       <details><summary>원본 서식에 활용할 제출본 선택 · {selectedForms.length}/{appliedForms.length}</summary>
-        <p>현재 반영본을 근거로 새 초안을 만듭니다. 원본과 취합 결과는 바뀌지 않습니다. AI 작성 전 전송할 글자를 확인하세요.</p>
+        <p>선택한 반영본만 사용합니다. 최초 서식 작성은 8건, 다운로드는 100건까지 선택하세요. 원본과 취합 결과는 바뀌지 않습니다. AI 작성 전 전송할 글자를 확인하세요.</p>
         {appliedForms.map(({name,item})=><label key={item.source}><input type="checkbox" disabled={busy}
           checked={useForm(item.source)} onChange={e=>{
             const next=new Set(selectedForms.map(({item})=>item.source));

@@ -1037,11 +1037,12 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   };
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
   React.useEffect(()=>{
-    const route=new URLSearchParams(location.search).get("forms");
-    if(!directory||!demo?.workspace||!route||!["collect","fill","manage"].includes(route))return;
+    const query=new URLSearchParams(location.search);
+    const route=query.get("forms")??query.get("tool");
+    if(!directory||!demo?.workspace||!route||!["collect","fill","manage","cases"].includes(route))return;
     window.history.replaceState(null,"",location.pathname);
     if(route==="collect")showCollections(true);
-    else setForm({account:demo.workspace,manage:route==="manage"});
+    else setForm({account:demo.workspace,manage:route==="manage"||route==="cases",cases:route==="cases"});
   },[directory,demo?.workspace]);
   const tools=useChatTools({
     demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,canPickSkill,blocked,store:draftStore,bundleChat,

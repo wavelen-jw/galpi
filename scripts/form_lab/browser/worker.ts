@@ -76,7 +76,7 @@ async function prepare(){
   python=await loadPyodide({indexURL:base,packageBaseUrl:base,packages:["lxml","pillow"],
     stdout:()=>{},stderr:()=>{},jsglobals:Object.create(null)});
   python.unpackArchive(code,"zip",{extractDir:"/lab"});
-  python.runPython("import sys\nsys.path.insert(0, '/lab')\nfrom scripts.form_lab.local_document import open_source, packet_copy, dispatch, clear_job, prime, convert_artwork, preview_picture, import_form, extract");
+  python.runPython("import sys\nsys.path.insert(0, '/lab')\nfrom scripts.form_lab.local_document import open_source, packet_copy, dispatch, clear_job, prime, convert_artwork, preview_picture, import_form, extract, example_source");
   python.globals.set("decode_jpeg",jpeg);
   python.globals.set("decode_artwork",artwork);
   python.globals.set("measure_appendix",measureAppendix);
@@ -91,6 +91,12 @@ async function run({id,op,body,keep}:RequestItem){
       await initRenderer(base+assets.js,base+assets.wasm);
       return upgradeHwp(new Uint8Array(await body.arrayBuffer()));
     }catch{return "";}
+  }
+  if(op==="example"&&body instanceof File){
+    if(!python)await prepare();
+    const fn=python.globals.get("example_source");
+    try{return fn(new Uint8Array(await body.arrayBuffer()),body.name.replace(/\.hwpx$/i,""));}
+    finally{fn.destroy();}
   }
   if(op==="copy-preview"&&body instanceof File){
     try{

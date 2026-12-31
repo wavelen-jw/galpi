@@ -3,7 +3,7 @@ import type {TeamClient} from "./Teams";
 import type {Invitation,Launch} from "../scripts/form_lab/member";
 import "./formAgent.css";
 
-export type FormStart={guest?:boolean;trial?:boolean;manage?:boolean;account:string;invitation?:Invitation;file?:File;refs?:File[];author?:boolean;accept?:(file:File)=>void};
+export type FormStart={cases?:boolean;guest?:boolean;trial?:boolean;manage?:boolean;account:string;invitation?:Invitation;file?:File;refs?:File[];author?:boolean;accept?:(file:File)=>void};
 const manifests=new WeakMap<File,string>();
 export function manifest(file:File){return manifests.get(file);}
 export function useAgentPins(client?:TeamClient){

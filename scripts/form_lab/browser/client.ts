@@ -38,10 +38,14 @@ export class LocalForms {
   private handle="";
   constructor(private progress:(message:string)=>void,private fatal?:(message:string)=>void){}
 
-  async open(file:File,bounds?:number[]):Promise<Opened>{
+  async open(file:File,bounds?:number[],example=false):Promise<Opened>{
     if(this.sequence||!file.size||file.size>30*1024**2)throw Error("editor_size");
     this.progress("이 기기에서 서식 분석을 준비하고 있습니다.");
     this.startWorker();
+    if(example){
+      const encoded=await this.call("example",file);
+      file=new File([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],file.name);
+    }
     const header=new Uint8Array(await file.slice(0,8).arrayBuffer());
     if(header.join()==="208,207,17,224,161,177,26,225"){
       this.progress("온편집으로 이 PC에서 HWPX 사본을 만드는 중입니다.");
@@ -100,9 +104,22 @@ export class LocalForms {
     };
   }
 
+  // Keep at most four pages in this workbench. Only identical immutable File objects share work.
+  private previews:{file:File;page:number;until:number;task:Promise<string>}[]=[];
   async preview(file:File,page:number,signal:AbortSignal){
     if(!this.worker)this.startWorker();
-    const value=await this.call("copy-preview",file,signal,[page]);
+    if(signal.aborted)throw abort();
+    this.previews=this.previews.filter(p=>p.until>Date.now());
+    let pending=this.previews.find(p=>p.file===file&&p.page===page);
+    if(!pending){
+      const task=this.call("copy-preview",file,null,[page]);
+      pending={file,page,until:Date.now()+30000,task};
+      this.previews=[pending,...this.previews.slice(0,3)];
+      const remove=()=>{this.previews=this.previews.filter(p=>p.task!==task);};
+      task.then(data=>{if(data==="{}"||data.length>2000000)remove();},remove);
+    }
+    const value=await pending.task;
+    if(signal.aborted)throw abort();
     return JSON.parse(value) as {svg:string;count:number};
   }
 
@@ -139,6 +156,7 @@ export class LocalForms {
   }
 
   close(error:Error=abort()){
+    this.previews=[];
     this.worker?.terminate();
     this.worker=undefined;
     this.original=undefined;
@@ -151,6 +169,7 @@ export class LocalForms {
     return new Promise<string>((resolve,reject)=>{
       const worker=this.worker;
       if(!worker||signal?.aborted)return reject(abort());
+      if(this.jobs.size>=6)return reject(Error("서식 처리 대기 중입니다. 진행 중인 작업이 끝난 후 다시 시도하세요."));
       const id=++this.sequence;
       const timer=setTimeout(()=>this.fail("처리 시간이 길어 작업을 종료했습니다. 서식 범위나 용량을 줄여 다시 여세요."),90000);
       const done=()=>{

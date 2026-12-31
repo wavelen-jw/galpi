@@ -86,7 +86,9 @@ def test_market_publisher_follows_source_not_registration_or_title(four, browser
     assert find(reader, copy["key"])["author"] == NAME
     for member in (owner, reader, newcomer):
         page = market(member, view=dict(term=name, detail="skill/"+original["id"]))
-        assert {"보고서", "말씀자료", "보도자료", "파일 합치기", "자료 취합"} <= {c["name"] for c in page["items"]}
+        assert {"보고서", "말씀자료", "보도자료", "파일 합치기", "문서 취합", "서식 채우기"} <= {c["name"] for c in page["items"]}
+        legacy = market(member, view=dict(term="자료 취합"))
+        assert any(c["name"] == "문서 취합" for c in legacy["items"])
         assert all(c["author"] == name and c["id"] != copy["key"] for c in page["items"])
         assert page["detail"]["author"] == name
         assert PUBLISHER not in str(page)

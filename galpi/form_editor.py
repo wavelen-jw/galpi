@@ -60,11 +60,21 @@ def command(bridge,user,login,action,data,*,exercise=False):
             transient.track(bridge,db,s)
             return dict(sessionId=s.sid,sessionProof=token,ticket=ticket,editorOrigin=bridge.config.editor,
                         permissions=SCOPES,**s.draft)
-        s=transient.load(bridge,db,ident(data.get("sessionId")))
-        check(s.submission and s.submission.get("user","")==user and login==s.web_session and matches(data.get("sessionProof"),s.proof))
+        sid=ident(data.get("sessionId"))
         if action=="close":
-            s.retired=True
+            # A successful submission invalidates the stamp immediately. Cleanup only,
+            # with the same proof and login. Never reopen a stale editor session.
+            import json
+            row=db.execute("SELECT data FROM editor_transient WHERE sid=?",(sid,)).fetchone()
+            if row:
+                saved=json.loads(row[0])["session"]
+                ref=saved.get("submission")
+                check(ref and ref.get("user","")==user and saved["web_session"]==login
+                      and matches(data.get("sessionProof"),saved["proof"]))
+                db.execute("DELETE FROM editor_transient WHERE sid=?",(sid,))
             return {"ok":True}
+        s=transient.load(bridge,db,sid)
+        check(s.submission and s.submission.get("user","")==user and login==s.web_session and matches(data.get("sessionProof"),s.proof))
         check(action=="approve")
         s.same(data.get("binding"))
         d=s.draft

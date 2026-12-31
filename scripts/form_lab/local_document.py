@@ -366,3 +366,23 @@ def dispatch(op, body):
         return _response(_run, op, body)
     finally:
         share_form.jpeg_decoder.reset(token)
+
+
+def example_source(source, name):
+    """Generate only from the bundled fictional plan before opening the practice copy."""
+    from lxml import etree
+    result = BytesIO()
+    replacements = {"사업 추진 계획": name, "도서관 시민 강좌": name.split("] ")[-1],
+                    "협조기관": "담당자", "가람도서관": "예시 담당자"}
+    raw = source.to_py() if hasattr(source, "to_py") else source
+    with ZipFile(BytesIO(bytes(raw))) as template, ZipFile(result, "w") as output:
+        for item in template.infolist():
+            content = template.read(item)
+            if item.filename == "Contents/section0.xml":
+                tree = etree.fromstring(content)
+                for node in tree.iter("{*}t"):
+                    if node.text in replacements:
+                        node.text = replacements[node.text]
+                content = etree.tostring(tree, encoding="utf-8", xml_declaration=True)
+            output.writestr(item, content)
+    return base64.b64encode(result.getvalue()).decode()

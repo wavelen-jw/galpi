@@ -61,7 +61,7 @@ export function Publish({review,write}:{review:(name:string)=>Promise<Review>;wr
       </>}
     </dialog></>;
 }
-export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>void;receive:(file:File,link:Link,label:string)=>void;open:(file:File,refs?:File[])=>void;busy:boolean;demo:()=>void}){
+export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boolean;restore:(file:string)=>void;receive:(file:File,link:Link,label:string)=>void;open:(file:File,refs?:File[])=>void;busy:boolean;demo:()=>void}){
   const [pending,ask]=useState<File[]>([]);
   const [over,drag]=useState(false);
   function attach(files:File[]){
@@ -81,9 +81,10 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
     fail("");
     try{
       const path="/item/"+row.id;
-      if(!action){
+      if(!action||action==="collect"){
         const {file}=await api(path);
-        if(row.kind==="draft")restore(file);
+        if(action==="collect")collect(file);
+        else if(row.kind==="draft")restore(file);
         else open(asFile({file,name:row.name}));
         return;
       }
@@ -93,7 +94,7 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
     }catch(e){fail((e as Error).message);}
   }
   const [receiving,setReceiving]=useState(false);
-  
+
   async function accept(auth?:Invitation){
     if(receiving||busy)return;
     setReceiving(true);fail("");
@@ -109,7 +110,7 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
     finally{setReceiving(false);}
   }
   if(host.invitation)return <Delivery auth={host.invitation} receive={receive}/>;
-  return <section className="intro shelf"><h1>받은 서식에 답변하기</h1>
+  return <section className="intro shelf">{!manage&&<><h1>받은 서식에 답변하기</h1>
     {receiving&&<p role="status">취합 권한과 원본 서식을 확인하고 있습니다.</p>}
     <p>한글 파일과 근거자료를 함께 넣으세요. 칸을 지정하지 않아도 서식에 맞춰 초안을 작성합니다.</p>
     <label className={"drop-form"+(over?" dragging":"")}
@@ -126,15 +127,16 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
         onClick={()=>{ask([]);open(f,pending.filter(x=>x!==f&&!/\.galpi$/i.test(x.name)));}}>{f.name}</button>)}</div>}
     <div className="bar receive-note"><small>파일 분석은 이 PC에서 처리합니다. AI 작성 시에는 확인한 글자만 보냅니다.</small>
       <button disabled={busy} className="secondary" onClick={demo}>사업 계획 예시로 체험 →</button></div>
-    <details><summary>취합 작성 링크로 열기</summary>
+    {!host.trial&&<details><summary>취합 작성 링크로 열기</summary>
       <div className="actions"><input aria-label="취합 작성 링크" placeholder="받은 작성 링크" autoComplete="off" value={url} onChange={e=>link(e.target.value)}/>
       <input aria-label="작성 링크 암호" type="password" autoComplete="off" placeholder="암호가 있는 경우" value={password} onChange={e=>secret(e.target.value)}/>
-      <button className="secondary" disabled={!url||busy||receiving} onClick={()=>void accept()}>작성 링크 열기</button></div></details>
+      <button className="secondary" disabled={!url||busy||receiving} onClick={()=>void accept()}>작성 링크 열기</button></div></details>}</>}
     {error&&<p className="warn" role="alert">{error}</p>}
     <Library open={open} manage busy={busy}/>{!host.trial&&["작성 중인 문서","내 서식","공유받은 서식"].map((heading,i)=>{
       const rows=list.filter(r=>i===0?r.kind==="draft":r.kind==="form"&&r.mine===(i===1));
       return <section key={heading}><h2>{heading} <small>{rows.length}</small></h2>
       {rows.map(row=><div className="bar" key={row.id}><b>{row.name} · v{row.version}</b><div className="actions">
+        {i>0&&<button className="secondary" disabled={busy} onClick={()=>select(row,"collect")}>문서 취합 요청</button>}
         {row.mine&&row.kind==="form"&&<button className="secondary" disabled={busy} onClick={()=>select(row,"share")}>공유</button>}
         {row.mine&&row.shared&&<button className="secondary" disabled={busy} onClick={()=>select(row,"revoke")}>공유 해제</button>}
         {row.mine&&<button className="secondary" disabled={busy} onClick={()=>select(row,"delete")}>삭제</button>}
@@ -200,6 +202,12 @@ export function Library({open,busy,manage=false,action="작성하기"}:{open:(fi
   return <section className="library">
     <h2>이 PC의 빈 서식 <small>{list.length}개 · 취합과 채우기 공용</small></h2>
     {list.map(name=><div className="bar" key={name}><b>{name}</b><div className="actions">
+      <button className="secondary" disabled={busy} onClick={async()=>{
+        try{
+          const item=await shelf<Item>(false,s=>s.get(name));
+          if(await decide("이 PC의 빈 서식을 취합 요청에 사용할까요?","대상과 기한을 검토한 뒤 직접 시작하세요.","서식 선택"))collect(item.file);
+        }catch{fail("서식 파일을 확인하세요.");}
+      }}>문서 취합 요청</button>
       {manage&&<><button className="secondary" disabled={busy} onClick={()=>select(name,true)}>삭제</button>
         <button className="secondary" onClick={()=>share(name).catch(()=>fail(failure))}>공유 파일 받기</button></>}
       <button className="secondary" disabled={busy} onClick={()=>select(name)}>{action}</button></div></div>)}
@@ -208,4 +216,3 @@ export function Library({open,busy,manage=false,action="작성하기"}:{open:(fi
     <small>현재 브라우저에만 저장됩니다. 공용 PC에서는 사용 후 삭제하세요.</small>
   </section>;
 }
-

@@ -96,3 +96,63 @@ def test_expiry_and_owner_cookie(manager,browsers,monkeypatch):
     form_trial.clean(store)
     with store.db() as db:
         assert not db.execute("SELECT 1 FROM galpi_form_packets WHERE parent=?",(job["id"],)).fetchone()
+
+
+def test_exercise_model_consent_quotas_and_provider_guard(manager, browsers, monkeypatch):
+    from galpi import weekly_plan
+    store = manager.web.work.state.store
+    path = guest+"trial/"
+    c = browsers()
+    def set_policy(**updates):
+        cfg = dict(form_links.DEFAULTS, trial=True, model="luna", calls=1)
+        cfg.update(updates)
+        with store.db() as db:
+            db.execute("INSERT OR REPLACE INTO settings(name,value) VALUES(?,?)", (market_access.POLICY,
+                dump(dict(revision=1, rules={"":{"intake":cfg}}))))
+    calls = []
+    async def replay(req, provider, payload, recheck, prompt):
+        recheck()
+        calls.append(provider.key)
+        return json.dumps(dict(fields=[dict(name="신청 인원", value="12명",lines=[1])]))
+    monkeypatch.setattr(weekly_plan,"ask",replay)
+    set_policy(cents=1)
+    assert c.post(path+"list",json={}).is_success
+    p = dict(fields=["신청 인원"],request="신청 현황",source="총 12명",consent=True)
+    url=path+"write/luna"
+    assert c.post(url,json=dict(p,consent=False)).status_code==400
+    assert c.post(path+"write/solar",json=p).status_code==403
+    assert c.post(url,json=p).status_code==429
+    assert not calls
+    set_policy()
+    assert c.post(url,json=p).json()["fields"][0]["quote"]=="총 12명"
+    assert c.post(url,json=p).status_code==429
+    assert len(calls)==1
+    job=start(manager,names=["가상기관"]).json()
+    link=invitation(job["targets"][0])
+    packet=c.post(guest+"receive",json=link).json()
+    link.update(version=packet["version"])
+    assert c.post(guest+"write/luna",json=dict(p,invitation=link)).is_success
+    set_policy(model="")
+    assert c.post(guest+"write/luna",json=dict(p,invitation=link)).status_code==403
+    assert len(calls)==2
+    assert send(c,link).is_success
+
+
+def test_closed_exercise_must_bind_explicitly_activated_internal_model(monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from galpi import closed_models
+    provider = closed_models.Internal(dict(id="internal_1",url="http://127.0.0.1:10101",
+                                          model="mock",protocol="responses",revision=1))
+    models = SimpleNamespace(closed=True,allowed={"internal_1":provider},pause_reason=lambda _:None)
+    active={}
+    monkeypatch.setattr(closed_models,"state",lambda db:dict(active=active))
+    for m in ("internal_1","luna"):
+        with pytest.raises(HTTPException):
+            form_trial.approved(models,None,m)
+    active["internal_1"]=provider.key
+    assert form_trial.approved(models,None,"internal_1") is provider
+    active.clear()
+    with pytest.raises(HTTPException):
+        form_trial.approved(models,None,"internal_1")

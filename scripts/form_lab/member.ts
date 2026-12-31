@@ -1,7 +1,7 @@
 export type Link={doc:string;token:string;password:string;version:string}
 export type PacketFile={file:string;portable:boolean;title:string;name:string;version:string;previous:boolean;latest?:{hash:string;number:number};model?:string;replaced?:boolean;uploadOnly?:boolean}
 export type Invitation=Omit<Link,"version">;
-export type Launch={editing:(active:boolean)=>void;trial?:boolean;guest?:boolean;manage?:boolean;invitation?:Invitation;file?:File;refs?:File[];author?:boolean;model:string;close:()=>void;
+export type Launch={cases?:boolean;editing:(active:boolean)=>void;trial?:boolean;guest?:boolean;manage?:boolean;invitation?:Invitation;file?:File;refs?:File[];author?:boolean;model:string;close:()=>void;
   collect:(file:File,manifest:string)=>void;editor:(file:File)=>Promise<void>;
   api:(path:string,init?:RequestInit)=>Promise<Response>};
 export let host:Launch;
