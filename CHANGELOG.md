@@ -4,6 +4,7 @@
 
 ## 2.8.1
 
+- `28bb0f061863` `ci: scope storage key false positive to original fingerprint`
 - `2dc4dd030954` `fix(forms): clarify field types and guard missing host state before use`
 - `aa590995f46f` `fix(forms): 사본 범위와 제출 절차를 안내하고 동시 접수와 복합 서식 검증`
 - `d14623cad5ca` `fix(install): 구버전 백업의 서식 테이블 복원과 새 프로세스의 접수 확인 검증`
