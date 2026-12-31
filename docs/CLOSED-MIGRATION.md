@@ -2,7 +2,7 @@
 
 **목표**는 인터넷과 외부 AI를 차단한 상태에서 먼저 로그인과 문서 업무를 복구하고, 기관이 승인한 내부 AI와 자료원만 시험한 뒤 단계적으로 여는 것이다. 내부 모델을 준비하지 못해도 기본 업무의 인수 검사를 진행한다. 이 문서와 연결 문서를 망 안에 함께 반입하면 AI 도움 없이 설치·점검·복구 순서를 확인할 수 있다.
 
-대상은 갈피 2.7.2 기반 폐쇄망 관리 기능 포함본과 온편집 2.2.12다. 같은 버전 문자열도 빌드가 다를 수 있다. 반입 전에 승인한 Git 커밋과 `/work/ops/closed` 지원 여부를 확인한다. 기존 운영 2.7.2에 새 설정만 추가하는 방식으로 진행하지 않는다.
+대상은 갈피 2.7.2 기반 폐쇄망 관리 기능 포함본과 온편집 2.2.13이다. 같은 버전 문자열도 빌드가 다를 수 있다. 반입 전에 승인한 Git 커밋과 `/work/ops/closed` 지원 여부를 확인한다. 기존 운영 2.7.2에 새 설정만 추가하는 방식으로 진행하지 않는다.
 
 ## 1. 이전 방식 결정
 
@@ -28,12 +28,12 @@
 
 1. 승인한 소스 커밋의 깨끗한 복제본에서 실행한다. `KIT`에는 같은 판본의 온편집 SDK, 런타임, 공동편집 서버와 `PIN.json`, `SHA256SUMS`가 든 키트의 절대 경로를 지정한다.
 2. 아래 명령은 빌드 전용 사본에만 적용한다. 기존 설치의 `.onedit/current`를 교체하지 않는다. `scripts/offline.sh`는 Git HEAD를 묶으므로 폐쇄망 변경과 문서가 커밋에 실제 포함되어 있어야 한다.
-3. 묶음에는 공동편집 서버 원본도 포함한다. 2.2.12를 사용하려면 `GALPI_LINK_ARCHIVE`를 지정한다. 이전 개인 편집판을 기본으로 선택하는 빌드 명령을 섞지 않는다.
+3. 묶음에는 공동편집 서버 원본도 포함한다. 2.2.13을 사용하려면 `GALPI_LINK_ARCHIVE`를 지정한다. 이전 개인 편집판을 기본으로 선택하는 빌드 명령을 섞지 않는다.
 
 ```bash
 set -euo pipefail
 umask 077
-: "${KIT:?온편집 2.2.12 키트 경로 필요}"
+: "${KIT:?온편집 2.2.13 키트 경로 필요}"
 test -z "$(git status --porcelain)"
 git rev-parse HEAD
 git grep -q 'GALPI_CLOSED_MODE' HEAD -- galpi
@@ -42,11 +42,11 @@ make install-python
 python3.12 -m venv .venv-qa
 .venv-qa/bin/python -m pip install -r requirements-qa.txt
 npm ci --ignore-scripts
-.venv/bin/python scripts/stage_onedit.py --dev-2212 "$KIT"
-ln -sT releases/2.2.12 .onedit/current
+.venv/bin/python scripts/stage_onedit.py --dev-2213 "$KIT"
+ln -sT releases/2.2.13 .onedit/current
 node_modules/.bin/tsc --noEmit
-GALPI_ONEDIT_DEV_KIT=2.2.12 node_modules/.bin/vite build --base /work/
-cmp dist/onedit.json .onedit/releases/2.2.12/release.json
+GALPI_ONEDIT_DEV_KIT=2.2.13 node_modules/.bin/vite build --base /work/
+cmp dist/onedit.json .onedit/releases/2.2.13/release.json
 make sbom
 GALPI_LINK_ARCHIVE="$KIT/onedit-link-workspace.tar.gz" bash scripts/offline.sh
 sha256sum output/galpi-offline.tar.gz
@@ -83,8 +83,8 @@ tar -xzf galpi-offline.tar.gz
 cd galpi
 sha256sum --quiet -c SHA256SUMS
 cat REVISION
-cmp dist/onedit.json .onedit/releases/2.2.12/release.json
-test "$(readlink .onedit/current)" = releases/2.2.12
+cmp dist/onedit.json .onedit/releases/2.2.13/release.json
+test "$(readlink .onedit/current)" = releases/2.2.13
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --no-index --find-links wheels -r requirements.lock -r requirements-link.txt
@@ -285,7 +285,7 @@ python -c 'from galpi.closed_models import bindings; print(len(bindings())-1)'
 ```bash
 set -eu
 umask 077
-export LINK_KIT=/srv/galpi/link-2.2.12
+export LINK_KIT=/srv/galpi/link-2.2.13
 python -c 'from pathlib import Path; import os; from scripts.stage_onedit import read_workspace_archive,unpack_local_tree; unpack_local_tree(read_workspace_archive(Path(".onedit/onedit-link-workspace.tar.gz")), Path(os.environ["LINK_KIT"]))'
 (cd "$LINK_KIT" && sha256sum --quiet -c SHA256SUMS)
 ```
