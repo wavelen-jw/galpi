@@ -1,3 +1,4 @@
+import {DirectorySearch} from "./CollectionContacts";
 import {useEffect,useState} from "react";
 import {Modal} from "./ui";
 import {request,type TeamClient} from "./Teams";
@@ -97,8 +98,15 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
           <button className="collection-more" disabled={busy} aria-label={g.title+" 삭제"} onClick={()=>void save(g)}>삭제</button>
         </div>)}
       </>}
+      {!works?.available&&<div className="directory-empty">
+        <b>네이버웍스 주소록 미연결</b>
+        <p>현재 환경에서는 네이버웍스 주소록을 사용할 수 없습니다. 요청서에서 이메일을 입력하거나 주소록 CSV를 가져오세요.</p>
+      </div>}
       {works?.available&&<>
         <b>네이버웍스 주소록</b>
+        <DirectorySearch client={client} mailbox={mailbox} display={rows=>display(rows,"기관 주소록")}/>
+        {!works.canReadDirectory&&<button className="secondary" disabled={mailbox.busy}
+          onClick={()=>void mailbox.connect(false,true,true)}>네이버웍스 조직도·주소록 연결</button>}
         {works.canReadContacts?<div className="roster-actions">
           <select aria-label="주소록 태그" disabled={busy} value="" onChange={e=>{
             const t=tags.find(tag=>tag.id===e.target.value);
@@ -112,9 +120,10 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
           <small>메일 연결과 주소록 읽기 권한을 요청합니다. 연결만으로 메일을 보내지 않습니다.</small>
           <button className="secondary" disabled={mailbox.busy} onClick={()=>void mailbox.connect(false,true)}>
             {mailbox.busy?"연결 확인 중…":"네이버웍스 주소록 연결"}</button>
-          {mailbox.error&&<small role="alert">{mailbox.error}</small>}
         </>}
+        {mailbox.error&&<small role="alert">{mailbox.error}</small>}
       </>}
+      {!saved.length&&<small>저장한 수신처 그룹이 없습니다. </small>}
       {!saved.length&&!current.length&&<small>{works?.available?"태그를 고르면 그룹 전체가 선택됩니다. 필요한 기관만 남겨 내 그룹으로 저장할 수 있습니다.":"대상 기관에 명단을 붙여 넣은 뒤 내 그룹으로 저장할 수 있습니다."}</small>}
       </>}
       {error&&<p role="alert">{error} <button className="collection-more" onClick={()=>{fail("");retry(n=>n+1);}}>다시 확인</button></p>}

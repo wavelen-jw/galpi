@@ -28,6 +28,7 @@ export function FormAgent({initial,client,model,close,editor,collect}:{
   editor:(file:File)=>Promise<void>;collect:(file:File)=>void
 }){
   const [editing,setEditing]=useState(false);
+  const picker=!!initial.accept&&!initial.file;
   const dialog=useRef<HTMLDialogElement>(null);
   const frame=useRef<HTMLIFrameElement>(null);
   const current=useRef<Launch|null>(null);
@@ -39,10 +40,11 @@ export function FormAgent({initial,client,model,close,editor,collect}:{
   function loaded(){
     const w=frame.current?.contentWindow;
     if(!w||w.location.pathname!=="/work/forms/index.html")return;
-    const launch:Launch={...initial,model,close,editing:setEditing,
+    const launch:Launch={...initial,picker,model,close,editing:setEditing,
       api:(path,init)=>fetch((initial.trial?"/work/guest/forms/trial":initial.guest?"/work/guest/forms":client.apiRoot+"/teams/forms")+path,{...init,credentials:"same-origin",
         headers:{...client.headers,...init?.headers},redirect:"error",cache:"no-store"}),
       collect:(data,layout)=>{
+        if(current.current!==launch||!dialog.current?.open)return;
         // Recreate in the host realm so existing File checks remain effective.
         const file=new File([data],data.name);
         manifests.set(file,layout);
@@ -56,8 +58,8 @@ export function FormAgent({initial,client,model,close,editor,collect}:{
     current.current=launch;
     w.dispatchEvent(new CustomEvent("galpi-form-open",{detail:launch}));
   }
-  return <dialog className="form-agent" ref={dialog} aria-label="서식 채우기" onCancel={e=>{e.preventDefault();if(!editing)leave();}}>
+  return <dialog className={"form-agent"+(picker?" pick-template":"")} ref={dialog} aria-label={picker?"취합 서식 선택":"서식 채우기"} onCancel={e=>{e.preventDefault();if(!editing)leave();}}>
     <button hidden={editing} className="secondary" onClick={leave}>닫기</button>
-    <iframe ref={frame} title="서식 채우기" src="/work/forms/index.html" onLoad={loaded}/>
+    <iframe ref={frame} title={picker?"취합 서식 선택":"서식 채우기"} src="/work/forms/index.html" onLoad={loaded}/>
   </dialog>;
 }

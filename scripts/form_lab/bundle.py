@@ -27,7 +27,7 @@ for package in LOCK["packages"].values():
 
 # Reuse the document algorithms only. Do not distribute server storage, sharing,
 # session, conversion subprocesses, or auth modules to a public browser.
-MODULES = "body_tables footer_group form_color form_check form_guide form_scope layout_map layout_preview placement press_layout raster repeat_rows share_form static_fields template_fill variable_body".split()
+MODULES = "body_tables footer_group form_color form_check form_guide form_scope layout_map layout_preview placement press_layout raster repeat_rows share_form static_fields template_fill template_xml variable_body".split()
 LAB = "document flow local_document pictures recipient".split()
 OMIT = {
     "layout_preview": {"preview"},
@@ -57,7 +57,7 @@ def source(path):
 
 def definitions(path, names):
     tree = ast.parse((ROOT / path).read_text())
-    nodes = {n.name:n for n in tree.body if isinstance(n, ast.FunctionDef)}
+    nodes = {n.name:n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
     nodes.update({n.targets[0].id:n for n in tree.body if isinstance(n, ast.Assign)
                   and isinstance(n.targets[0], ast.Name)})
     return "\n".join(ast.unparse(nodes[k]) for k in names)
@@ -83,10 +83,43 @@ def archive():
         for mod in names:
             filename = prefix + mod + ".py"
             files[filename] = source(filename)
+    # Reuse the server's exact structure budgets, without its OCR, filesystem
+    # or process dependencies. Pyodide ships ElementTree, not defusedxml.
+    files["galpi/backend/extraction.py"] = (
+        "from dataclasses import dataclass\nfrom xml.etree.ElementTree import XMLParser, TreeBuilder, ParseError\n" +
+        definitions("galpi/backend/extraction.py", [
+            "MAX_XML", "MAX_XML_TOTAL", "MAX_XML_NODES", "MAX_XML_ATTRIBUTES",
+            "MAX_XML_NAMESPACES", "MAX_XML_TEXT_EVENTS", "ExtractionLimit",
+            "_XmlBudget", "_BoundedTree",
+        ]) + """
+class _NoDTD(_BoundedTree):
+    def doctype(self, name, pubid, system):
+        raise ValueError("invalid_document_xml")
+
+def validate_xml(data):
+    if len(data) > MAX_XML:
+        raise ExtractionLimit("xml_size_limit")
+    if bytes(1) in data:
+        raise ValueError("unsupported_xml_declaration")
+    parser = XMLParser(target=_NoDTD(_XmlBudget(), build=False))
+    try:
+        for offset in range(0, len(data), 65536):
+            parser.feed(data[offset:offset + 65536])
+        parser.close()
+    except (ParseError, LookupError) as exc:
+        raise ValueError("invalid_document_xml") from exc
+""")
     result = BytesIO()
     with ZipFile(result, "w") as z:
         for name, code in files.items():
-            compile(code, name, "exec")
+            # Compiling each file alone misses imports left out of forms.zip.
+            tree = ast.parse(code, filename=name)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) and node.level and node.module:
+                    path = Path(name).parents[node.level - 1] / (node.module.replace(".", "/") + ".py")
+                    if path.as_posix() not in files:
+                        raise ValueError(f"Missing form dependency: {name} -> {path}")
+            compile(tree, name, "exec")
             z.writestr(ZipInfo(name), code, compress_type=ZIP_DEFLATED)
         blank = "galpi/onedit/blank-1.8.0.hwpx"
         z.writestr(ZipInfo(blank), (ROOT / blank).read_bytes())

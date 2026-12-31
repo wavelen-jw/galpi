@@ -155,17 +155,17 @@ export function Collections(props:Props){
     <button onClick={()=>confirmDiscard(undefined)}>취소</button> <button className="danger" onClick={clearDraft}>작성 내용 지우기</button></div></Modal>;
   return <Modal title={weekly&&!screen?"주간업무보고":"문서 취합"} variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {discardDialog}
-    {copying&&<Modal title="새 요청으로 복제할까요?" close={()=>{if(!loading)copy(undefined);}}>
+    {copying&&<Modal variant="collection-copy" title="새 요청으로 복제할까요?" close={()=>{if(!loading)copy(undefined);}}>
       <div className="panel-body">
         <strong>{copying.title}</strong>
         <p>처음 배포한 서식과 대상 명단을 새 초안으로 가져옵니다. 기한을 다시 정하고 기관명을 확인하세요.</p>
         <p>제출본, 링크, 암호, 자동 발송, AI 분석 동의는 가져오지 않습니다. 취합 시작 전에는 요청이 생성되지 않습니다.</p>
-        <label><input type="checkbox" checked={includeAddresses} onChange={e=>addresses(e.target.checked)}/>기존 담당자 이메일도 가져오기</label>
+        <label className="copy-addresses"><input type="checkbox" checked={includeAddresses} onChange={e=>addresses(e.target.checked)}/>기존 담당자 이메일도 가져오기</label>
         {savedFile&&<p role="alert">작성 중인 취합 초안이 교체됩니다. 보존하려면 취소하세요.</p>}
-        <button disabled={loading} className="secondary" onClick={()=>copy(undefined)}>취소</button>
-        <button disabled={loading} className="primary" onClick={duplicate}>{savedFile?"초안 교체 후 복제":"복제해서 검토"}</button>
+        <div className="organize-actions"><button disabled={loading} className="secondary" onClick={()=>copy(undefined)}>취소</button>
+        <button disabled={loading} className="primary" onClick={duplicate}>{savedFile?"초안 교체 후 복제":"복제해서 검토"}</button></div>
       </div></Modal>}
-    {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} clone={()=>{addresses(false);copy(screen.board);}} initial={screen.board} entry={screen.entry} home={home}/>:
+    {fromChat?<p className="panel-body" role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} clone={()=>{addresses(false);copy(screen.board);}} initial={screen.board} entry={screen.entry} home={home}/>:
       creating?<Create weeklyToday={weekly?period:undefined} key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
         busy={loading} lock={lock} home={home} done={(board,ai)=>{if(creating!=="previous"&&(!entry||chatStep!=="form"))draft.save();props.refresh();open({board,entry:ai?"settings":"created"});}}/>:
       weekly?<><WeeklyReports initialPlan={resumePlan} client={props.client} planActions={props.planActions} refresh={props.refresh} home={()=>showWeekly(false)} jobs={jobs} busy={loading} lock={lock}

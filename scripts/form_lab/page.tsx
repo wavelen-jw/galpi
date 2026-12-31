@@ -495,24 +495,21 @@ function Lab(){
     const encoded=kind==="press"?__DEMO_PRESS__:__DEMO_PLAN__;
     void open(new File([Uint8Array.from(atob(encoded),c=>c.charCodeAt(0))],name+".hwpx"),kind);
   }
-  return <>{!source&&<Topbar writer={writer} step={0}/>}
-
+  return <>{!source&&(host.picker?<header className="lab-top"><div><strong>취합 서식 선택</strong></div></header>:
+    <Topbar writer={writer} step={0} switchMode={host.invitation||busy?undefined:()=>{
+      writing(!writer);fail("");setRetry(undefined);window.scrollTo(0,0);
+    }}/>)}
     {source?<Work rescope={bounds=>{
       const r=source.reply;
       if(!r?.original||!window.confirm("범위를 바꾸면 입력한 내용과 초안은 지워집니다. 원본과 처음 첨부한 자료로 다시 열까요?"))return;
       if(!host.invitation)exit();else closeLocal();
       launchInfo.current={link:r.link,label:r.label,example:r.example};void open(r.original,undefined,r.refs,bounds);
     }} writeForm={writeForm} reopen={launch} key={source.handle} source={source} exit={exit} progress={progress}/>:<main className="lab-start">
-      {!host.invitation&&<div className="roles">{["서식 채우기","서식 관리"].map((role,i)=><button key={role} aria-pressed={writer===!i} disabled={busy}
-        onClick={()=>{writing(!i);fail("");setRetry(undefined);}}>{role}</button>)}</div>}
       <Shelf manage={!writer} restore={restore} receive={(file,link,label)=>{launchInfo.current={link,label};writeForm(file);}} open={writeForm} busy={busy} demo={()=>writeForm(
         new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],"사업 계획.hwpx"),
         [new File(["사업명은 숲 체험 교실이며 교육과가 주관하고 가람문화원이 협조한다. 9월부터 11월까지 운영하며 소요예산은 300만 원이다.\n매주 토요일에 숲 해설과 나무 관찰 활동을 진행한다."],"가상 사업 자료.txt")])}/>{!writer&&<>
 
-      <Examples busy={busy} open={example=>{
-        launchInfo.current={example,label:example.name+" · 연습용"};
-        writeForm(new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],example.name+".hwpx"));
-      }}/><section className="intro"><h1>함께 쓸 한글 서식 만들기</h1>
+      <section className="intro"><h1>함께 쓸 한글 서식 만들기</h1>
       <p>입력할 칸을 지정하고 시험한 뒤 ‘서식 저장·공유’에서 빈 서식을 확인하세요.</p>
       <label className={"drop-form"+(drag?" dragging":"")} onDragOver={e=>{e.preventDefault();setDrag(true);}}
         onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);const f=e.dataTransfer.files[0];if(f&&!busy)void open(f);}}>
@@ -527,6 +524,10 @@ function Lab(){
           <svg width="32" height="32" viewBox="0 0 32 32" stroke="currentColor" strokeWidth="1.7" fill="none" strokeLinejoin="round" aria-hidden="true"><rect x="4" y="4" width="24" height="24" rx="3"/><path d={kind==="press"?"M9 10h14M9 15h5v7H9zM17 15h6m-6 4h6m-6 4h6":"M4 11h24M4 19h24M13 11v17"}/></svg>
           <span><b>{name} 예시로 시작</b><small>{desc}</small></span>›</button>)}</div>
       </section>
+      <Examples busy={busy} open={example=>{
+        launchInfo.current={example,label:example.name+" · 연습용"};
+        writeForm(new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],example.name+".hwpx"));
+      }}/>
       <details className="local-note"><summary>파일 처리와 개인정보 안내</summary>
         <strong>내 파일은 PC에서 처리합니다.</strong> HWP는 온편집으로 HWPX 사본을 만들어 분석합니다. 변환 결과를 확인하세요. 계정 저장·취합·온편집으로 열기를 선택하면 해당 파일이 갈피에 저장됩니다.
         <small>첫 사용 시 갈피에서 처리 도구 다운로드 · HWPX 최대 30MiB · 압축 해제 후 최대 64MiB · 작업을 마치기 전에 사본을 내려받으세요.</small>

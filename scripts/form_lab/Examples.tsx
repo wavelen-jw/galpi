@@ -1,5 +1,5 @@
 import {host} from "./member";
-import {useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import type {Inputs} from "./entry";
 
 // Non-identifying catalogue keys only. Never ship a ministry file, name or contact.
@@ -37,7 +37,9 @@ export function Examples({open,busy}:{open:(item:Example)=>void;busy:boolean}){
   const [q,search]=useState(""),[type,filter]=useState(""),[index,pick]=useState(0);
   const found=records.filter(r=>(!type||r.category===type)&&[r.id,r.subject,r.category].join(" ").toLowerCase().includes(q.trim().toLowerCase()));
   const item=found.find(r=>r.index===index)??found[0];
-  return <details className="case-library" open={host.cases}><summary>업무 사례 {records.length}종으로 연습하기</summary>
+  const section=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{if(host.cases)section.current?.scrollIntoView({block:"start"});},[]);
+  return <details ref={section} className="case-library" open={host.cases}><summary>업무 사례 {records.length}종으로 연습하기</summary>
     <p>업무별 12가지 서식에 가상 담당자와 예시를 채웁니다. 예산 검토·점검 결과 등은 행을 추가해 볼 수 있습니다. 원본과 적용본을 비교하고 항목을 바꿔 보세요.</p>
     <div className="actions"><input type="search" placeholder="번호 또는 업무 검색" aria-label="사례 검색" value={q} onChange={e=>search(e.target.value)}/>
     <select aria-label="사례 구분" value={type} onChange={e=>filter(e.target.value)}><option value="">전체 업무</option>{types.map(t=><option key={t}>{t}</option>)}</select>

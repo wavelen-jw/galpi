@@ -29,3 +29,5 @@
 .coauthor-source [aria-pressed=true]{background:var(--canvas);color:var(--brand);box-shadow:var(--tab-shadow)}
 .coauthor input[type=file][hidden]{display:none}
 .coauthor .invite-ready [role=status]{min-height:28px;color:var(--brand);font-size:14px;margin-top:6px}
+.guest-form-entry {display:grid;gap:8px;margin-top:12px}
+.guest-form-entry small {display:block;line-height:1.6}
