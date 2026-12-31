@@ -40,7 +40,7 @@ def decode(bridge, db, raw):
     if expired:
         cause, overdue = expired
         raise HostRejection("editor_session",cause,s,overdue=overdue)
-    validate_access(db, s)
+    validate_access(db, s, bridge.store)
     return s
 
 

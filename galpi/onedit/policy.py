@@ -94,7 +94,10 @@ def record(db, owner, sid):
     check(row, "editor_original_gone",404)
     return dict(row)
 
-def validate_access(db, s):
+def validate_access(db, s, store=None):
+    if s.submission:
+        from ..form_editor import validate
+        return validate(db,s,store)
     if s.web_session:
         from ..web_access import identify
         if identify(db, s.web_session) != s.owner.partition("-")[2]:
@@ -128,6 +131,7 @@ class Session:
     cookie: str = ''
     connected: bool = False
     web_session: str = ""
+    submission: dict | None = None
     current: dict | None = None
     active: dict | None = None
     draft: dict | None = None
@@ -180,6 +184,9 @@ class Session:
 
     def decide(self, db, data):
         method = ident(data.get('method'))
+        if self.submission:
+            from ..form_editor import ALLOWED
+            check(method in ALLOWED)
         check(method in SCOPE and SCOPE[method] in self.permissions)
         if method=='connect':
             check(not self.connected and data.get('permissions') == list(self.permissions))
@@ -517,7 +524,7 @@ class Policy:
                     return False
                 check(matches(cookie,s.cookie) and matches(data.get('sessionProof'),s.proof)
                     and all(data.get(k)==v for k,v in WIRE.items()) and data.get('origin')==self.config.host)
-                validate_access(db,s)
+                validate_access(db,s,self.store)
                 s.decide(db,data)
             return True
         except (HTTPException, ValueError, TypeError, KeyError):

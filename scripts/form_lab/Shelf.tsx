@@ -1,5 +1,6 @@
+import {Delivery} from "./Delivery";
 import {decide} from "./decide";
-import {api,host,collect,fromPacket,type Link,type Invitation} from "./member";
+import {api,host,collect,type Link,type Invitation} from "./member";
 import {useEffect,useRef,useState} from "react";
 import {explain} from "../../web/onedit";
 
@@ -92,10 +93,7 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
     }catch(e){fail((e as Error).message);}
   }
   const [receiving,setReceiving]=useState(false);
-  useEffect(()=>{
-    const auth=host.invitation;
-    if(auth){void accept(auth);}
-  },[]);
+  
   async function accept(auth?:Invitation){
     if(receiving||busy)return;
     setReceiving(true);fail("");
@@ -105,12 +103,12 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
         if(u.origin!==location.origin||!match)throw Error();
         auth={doc:match[1],token:match[2],password};
       }
-      const data=await api("/receive",auth);
-      receive(fromPacket(data),{...auth,version:data.version},data.title+" · "+data.name+(data.previous?" · 수정 제출":""));
+      await api("/receive",auth);
+      host.invitation=auth;
     }catch{fail("취합 작성 링크와 암호, 제출 권한을 확인하세요. 주간업무보고는 전용 메뉴에서 작성하세요.");}
     finally{setReceiving(false);}
   }
-  if(host.invitation)return <section className="intro"><h1>제출용 서식</h1>{error?<p role="alert">{error}</p>:<p>받은 서식을 여는 중…</p>}</section>;
+  if(host.invitation)return <Delivery auth={host.invitation} receive={receive}/>;
   return <section className="intro shelf"><h1>받은 서식에 답변하기</h1>
     {receiving&&<p role="status">취합 권한과 원본 서식을 확인하고 있습니다.</p>}
     <p>한글 파일과 근거자료를 함께 넣으세요. 칸을 지정하지 않아도 서식에 맞춰 초안을 작성합니다.</p>

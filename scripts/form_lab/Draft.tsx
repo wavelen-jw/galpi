@@ -128,13 +128,15 @@ export function Draft({packet,rescope,local,url,names,files,values,apply,editing
     commit(updates,origins);
   }
   async function draft(){
+    if(!host.model){fail("이 경로는 AI 작성이 허용되지 않습니다. 직접 입력하세요.");return;}
+    if(!await decide("선택한 근거와 요청을 "+host.model+" 모델로 전송할까요?","항목과 작성방법이 함께 전송됩니다. 개인정보나 비공개 정보가 포함되었는지 확인하세요.","전송하고 작성"))return;
     reset();
     progress(mode==="report"?"AI가 보고서 지침에 따라 집필하고 편집합니다.":"AI가 근거를 확인하고 표를 채웁니다.");
     const job=new AbortController();controller.current=job;
     try{
       const response=await host.api(url,{method:"POST",signal:job.signal,
         headers:{"Content-Type":"application/json","X-Form-Lab":"1"},
-        body:JSON.stringify({fields,request:task,source,guide,mode,consent:true})});
+        body:JSON.stringify({...(host.guest&&host.invitation?{invitation:host.invitation}:{}),fields,request:task,source,guide,mode,consent:true})});
       const data=await response.json();
       if(!response.ok){fail(messages[data.detail]||"초안을 만들지 못했습니다. 잠시 뒤 다시 시도하세요.");return;}
       const updates=empty(),origins:Record<string,Basis>=Object.create(null);
