@@ -68,7 +68,7 @@ export async function lookup(data:object){
 // This small module runs independently of the chat bundle. Only look up
 // the exact link in this tab. Joining, granting membership and redeeming a
 // proof always require the form submission, including on signed-in visits.
-type Invitation={account?:string;password:boolean;liveOrigin?:string;collection?:boolean};
+type Invitation={account?:string;password:boolean;liveOrigin?:string;collection?:boolean;form?:boolean};
 const valid=/^T[a-f0-9]{16}\.[a-f0-9]{64}$/;
 function inspect(code:string):Promise<Invitation>{
   if(!valid.test(code))return Promise.reject(Error("초대 링크를 확인해 주세요."));

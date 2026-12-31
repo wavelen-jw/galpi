@@ -1,4 +1,5 @@
 import exampleForm from "./collection-example.hwpx?url";
+import {manifest} from "./FormAgent";
 import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {request} from "./Teams";
@@ -53,7 +54,7 @@ function LibraryPicker({read,spaces,choose,close}:Pick<Props,"read"|"spaces"|"cl
   </Modal>;
 }
 
-export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer,draft,discard,reuse}:Props & {
+export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,lock,mailbox,initialProvider,composer,draft,discard,reuse}:Props & {
   weeklyToday?:string;mailbox:Mailbox;initialProvider?:Provider;reuse?:boolean;discard:()=>void;draft:ReturnType<typeof collectionDrafts>;
   home:()=>void;done:(result:Board,openAi:boolean)=>void;busy:boolean;lock:(pending:boolean)=>void;
 }){
@@ -196,7 +197,11 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
     if(mail)form.set("mail",JSON.stringify({id:mail.id,recipients}));
     if(selected)form.set("attachment",selected.id);
     else if(previous)form.set("previous",previous.id);
-    else if(source instanceof File)form.set("file",source);
+    else if(source instanceof File){
+      form.set("file",source);
+      const data=manifest(source);
+      if(data&&!weeklyToday)form.set("manifest",data);
+    }
     else if(source)form.set("source",source.id);
     try{done(await request(client,"/collections","POST",form),openAi);}
     catch(e){
@@ -313,6 +318,8 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
             {mail?.files.some(f=>f.expired)&&<small>만료된 첨부는 사용할 수 없습니다. 다른 첨부나 원본 HWPX를 선택하세요.</small>}
             {plan&&choice.startsWith("chat:")&&mail?.files.some(f=>!f.expired)&&
               <small>대화에 첨부한 서식을 선택했습니다. 메일 첨부 서식으로 바꿀 수 있습니다.</small>}
+            {!weeklyToday&&formAgent&&<button type="button" className="secondary" onClick={()=>formAgent(undefined,[],choose)}>내 서식·공유 서식</button>}
+            {!weeklyToday&&formAgent&&source instanceof File&&<button type="button" className="secondary" onClick={()=>formAgent(source,[],choose,true)}>작성 칸 확인·배포용 사본 만들기</button>}
             <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
             <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>문서함에서 선택</button>
           </div>

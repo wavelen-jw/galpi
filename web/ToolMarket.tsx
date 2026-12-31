@@ -35,7 +35,7 @@ type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin"|"operation"|"features">&{permissions?:string[]};
 type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
   automatic?:AutoSources;entry?:{bundle:string;plugin?:string};
-  skillQuery?:string;collections?:(agent:"collection"|"weekly-report")=>void;
+  skillQuery?:string;collections?:(agent:"form-fill"|"collection"|"weekly-report")=>void;
   start:(question:string,bundle:string)=>void;
   onAction:(action:Action,kind:Kind,item?:ToolActionItem)=>void};
 type Origin="list"|"manage"|"notifications";
@@ -222,7 +222,7 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
   start:(question:string)=>void;showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
 }){
   const {kind}=item;
-  const agent=item.id==="collection"||item.id==="weekly-report"?item.id:undefined;
+  const agent=item.id==="form-fill"||item.id==="collection"||item.id==="weekly-report"?item.id:undefined;
   const native=kind==="plugin"&&!!item.builtin;
   const manage=!item.builtin&&kind!=="bundle"&&(kind==="connector"?catalog.admin:kind==="plugin"||skills);
   const usable=item.available&&(kind!=="skill"||skills)&&(!native||skills&&compilation(item));
@@ -237,7 +237,7 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
       <Tags item={item} automatic={automatic} continued={continued} detail/>
       {((kind!=="agent"&&!native)||!item.removed)&&<button className="secondary" aria-pressed={item.pinned} disabled={busy}
         onClick={()=>submit({action:"market.pin",pinned:!item.pinned,sourceGroup:item.sourceGroup})}>
-        <Icon name="pin" size={16}/>{kind==="bundle"&&!item.owned?
+        <Icon name="pin" size={16}/>{kind==="agent"?(item.pinned?"왼쪽 메뉴에서 숨기기":"왼쪽 메뉴에 고정"):kind==="bundle"&&!item.owned?
           (item.pinned?"내 도구에서 제거":"내 도구에 추가"):(item.pinned?"고정 해제":"즐겨찾기 고정")}
       </button>}
     </div>
@@ -257,9 +257,9 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
         {item.installed&&agent&&<button className="primary" disabled={busy||!collections}
           onClick={()=>collections?.(agent)}>{item.name} 열기</button>}
       </div>
-      <small>{agent==="weekly-report"
+      <small>{agent==="form-fill"?"등록 해제 후에도 저장한 서식과 개인 초안은 유지됩니다.":agent==="weekly-report"
         ?"내 도구에서 제거해도 반복 일정은 유지됩니다. 새 회차 준비를 멈추려면 주간업무보고 → 일정·지난 보고 → 반복 중지를 누르세요."
-        :"내 도구에서 제거해도 진행 중인 요청과 제출 자료는 왼쪽 자료 취합 메뉴에서 확인할 수 있습니다."}</small>
+        :"내 도구에서 제거해도 진행 중인 요청과 제출 자료는 유지됩니다. 왼쪽 메뉴의 표시 여부는 별도로 설정합니다."}</small>
     </>}
     <ReviewStatus item={item}/>
     {kind==="bundle"&&<>
@@ -439,6 +439,7 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
           return;
         }
       }
+      if(data.kind==="agent")window.dispatchEvent(new Event("agent-pins"));
       if(data.action==="market.agentRegistration"||data.action==="market.pluginRegistration")notify(data.enabled?"내 도구에 등록했습니다.":"내 도구에서 제거했습니다. 기존 업무와 자료는 유지됩니다.");
       if(data.action==="market.bundle.create")notify("묶음을 만들었습니다. 직접 공유하거나 마켓에 게시할 수 있습니다.");
       if(data.action==="market.bundle.update")notify("묶음을 편집했습니다. 직접 공유 설정은 유지됩니다.");

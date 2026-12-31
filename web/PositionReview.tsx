@@ -79,7 +79,7 @@ export function PositionReview({auth,file,model,current,confirm,close,locked}:Pr
     {!!covered.size&&<p>행 반복을 설정한 표의 머리글과 데이터 칸은 개별 연결할 수 없습니다. 모든 표의 행 반복을 해제하면 AI 제안을 다시 받을 수 있습니다.</p>}
     {notice && <p role="status">{notice}</p>}
     {scan && <>
-      {canvas && <PositionCanvas auth={auth} scan={scan} slots={slots} name={file.name} suggested={suggested}
+      {canvas && <PositionCanvas assign={(id,value)=>setSlots(old=>({...old,[id]:value}))} auth={auth} scan={scan} slots={slots} name={file.name} suggested={suggested}
         covered={covered} toggleTable={toggleTable} locked={busy||locked}
         rules={rules} proposed={proposed} changeRule={changeRule} change={setSlots} close={()=>openCanvas(false)} disabled={disabled} confirm={apply}/>}
       <p>원고의 항목명을 선택하거나 직접 입력하세요. 빈칸은 원문 유지, ‘비우기’는 기존 내용 삭제입니다. 연결한 값이 없으면 기본적으로 비웁니다. 같은 항목은 구역 안에서 문단 순서대로 채웁니다.</p>

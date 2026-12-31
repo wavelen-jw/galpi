@@ -1,0 +1,16 @@
+.form-check,.form-plan { scroll-margin-top:12px; margin:12px 0; padding:14px; border-radius:12px; background:var(--surface,var(--canvas)); border:1px solid var(--line); font-size:14px; overflow-wrap:anywhere; }
+.form-links {display:flex; flex-wrap:wrap; gap:6px; max-height:155px; overflow:auto; padding:3px;}
+.form-links button,.form-result p button {background:transparent; border:1px solid var(--line); color:var(--ink); padding:6px 10px; border-radius:9px; font-size:13px; overflow-wrap:anywhere;}
+.form-links button[aria-pressed=true],.form-links button:hover {background:var(--ink); color:var(--canvas);}
+.form-result {display:grid; grid-template-columns:minmax(140px, 45%) minmax(0,1fr); gap:16px; align-items:start; margin-top:10px;}
+.form-result.enlarged {grid-template-columns:1fr;}
+.form-result button.form-image {display:block; background:white; border:1px solid var(--line); width:100%; padding:0; cursor:zoom-in;}
+.enlarged button.form-image {cursor:zoom-out;}
+.form-image img {width:100%;height:auto; display:block;}
+.form-result small {display:block; margin-top:8px;}
+@media(max-width:680px){.form-result{grid-template-columns:1fr;}.form-result:not(.enlarged) .form-image{max-width:230px; margin-inline:auto;}}
+.form-result.comparing{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.form-result.comparing .form-image{display:block;background:white;width:100%;max-width:none;box-sizing:border-box;border:1px solid var(--line);margin-top:6px}
+.form-result.comparing.enlarged{overflow-x:auto;grid-template-columns:repeat(2,minmax(480px,1fr))}
+.form-result.comparing .form-findings{grid-column:1/-1}
+@media(max-width:680px){.form-result.comparing{gap:6px;font-size:12px}.form-result.comparing.enlarged{grid-template-columns:repeat(2,minmax(100%,1fr))}.form-result.comparing .form-findings{font-size:14px}}

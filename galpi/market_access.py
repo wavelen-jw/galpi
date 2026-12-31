@@ -150,6 +150,11 @@ def configure(registry, db, uid, payload, data, reason):
     rule = {k: data.get(k) for k in KINDS}
     if not all(v in MODES for v in rule.values()):
         raise Problem("직접 공유 범위를 선택하세요.")
+    form=data.get("form",config["rules"].get(org,{}).get("form","inherit"))
+    if form not in (*MODES,"inherit"):
+        raise Problem("서식 공유 범위를 확인하세요.")
+    if form!="inherit":
+        rule["form"]=form
     sheet=data.get("sheet",config["rules"].get(org,{}).get("sheet","basic"))
     if sheet not in ("basic","warn","block"):
         raise Problem("표 파일 보호 범위를 확인하세요.")
@@ -159,6 +164,7 @@ def configure(registry, db, uid, payload, data, reason):
     config["revision"] += 1
     db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (POLICY, dump(config)))
     labels = {"open":"허용", "org":"기관 내부", "market":"마켓만"}
+    form_label = {"inherit":"스킬 기준","market":"중지","open":"허용","org":"기관 내부"}[form]
     store.log_event(db, uid, "정책 변경", "policy", POLICY, "",
-                    "직접 공유 · 스킬 "+labels[rule["skill"]]+" / 플러그인 "+labels[rule["plugin"]]+" / 인사정보 열 "+{"basic":"기본","warn":"경고","block":"차단"}[sheet],
+                    "직접 공유 · 스킬 "+labels[rule["skill"]]+" / 플러그인 "+labels[rule["plugin"]]+" / 빈 서식 "+form_label+" / 인사정보 열 "+{"basic":"기본","warn":"경고","block":"차단"}[sheet],
                     org or "모두의 행정AI 전체", reason, revision=config["revision"])

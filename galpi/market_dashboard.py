@@ -86,6 +86,9 @@ def market_panel():
 <label>적용 대상<select id="market-policy-org"></select></label>
 <label>스킬<select id="market-policy-skill"></select></label>
 <label>플러그인<select id="market-policy-plugin"></select></label>
+<label>빈 서식 직접 공유<select id="market-policy-form">
+<option value="inherit">스킬 기준 따름</option><option value="open">허용</option>
+<option value="org">기관 내부만</option><option value="market">직접 공유 중지</option></select></label>
 <label>표 가져오기 · 성명·사번·주소 등 추가 점검<select id="market-policy-sheet">
 <option value="basic">기본 검사만</option><option value="warn">경고 후 확인</option><option value="block">전달 차단</option>
 </select></label><small>개인정보·인증정보 패턴 차단은 항상 적용합니다. 전체와 소속 기관 중 엄격한 기준을 적용합니다.</small>
@@ -792,9 +795,11 @@ MARKET_SCRIPT = r"""
       menu.replaceChildren(...Object.entries(scopeNames).map(([key,text])=>new Option(text,key)));
       menu.value=rules[org]?.[kind] || 'open';
     }
+    get('policy-form').value=rules[org]?.form||'inherit';
     get('policy-sheet').value=rules[org]?.sheet||'basic';
     get('minimum').textContent=org?'전체 기준 · 스킬 '+scopeNames[rules['']?.skill||'open']+
-      ' / 플러그인 '+scopeNames[rules['']?.plugin||'open']:'';
+      ' / 플러그인 '+scopeNames[rules['']?.plugin||'open']+
+      ' / 빈 서식 '+({market:'중지',org:'기관 내부',open:'허용'}[rules['']?.form]||'스킬 기준'):'';
   }
   function controls(value) {
     const duty=value.duty || 'root';
@@ -831,7 +836,7 @@ MARKET_SCRIPT = r"""
     if (!reason) return focus(get('policy-reason'));
     if (confirm((org||'모두의 행정AI 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
       request('policy',{org,reason,policyRevision:catalogue.policyRevision,
-        skill:get('policy-skill').value,plugin:get('policy-plugin').value,sheet:get('policy-sheet').value},'직접 공유 정책을 저장했습니다.');
+        skill:get('policy-skill').value,plugin:get('policy-plugin').value,form:get('policy-form').value,sheet:get('policy-sheet').value},'직접 공유 정책을 저장했습니다.');
   };
   get('delegate').onclick=()=>{
     const account=get('person').value, reason=get('role-reason').value.trim();

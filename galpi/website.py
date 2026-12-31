@@ -32,7 +32,7 @@ from .app import build
 from .models import Destinations, LUNA, SOLAR
 from .onedit.assets import Config
 from .sidebar import sidebar
-from .web_assets import asset_response, entry_hints, precompress
+from .web_assets import asset_response, entry_hints, precompress, encoding_allowed
 from .tool_market_store import bundles_enabled
 
 ASSESSMENT = {"/model-assessment", "/model-assessment/", "/model-assessment/index.html"}
@@ -127,6 +127,8 @@ class Site:
         work.state.store.model_usage = self.usage
         from .connectors import Registry
         self.connectors = Registry(self) if accounts else None
+        if self.connectors:
+            work.state.store.form_directory = self.connectors
         from .plugins import PluginHost
         self.plugins = PluginHost(self) if accounts else None
         if self.plugins:
@@ -278,12 +280,19 @@ class Site:
                     "Content-Security-Policy": (
                         "default-src 'self'; script-src 'self'; style-src 'self'; "
                         "img-src 'self' data: blob:; frame-src " + self.config.editor +
-                        " " + self.config.host + "/work/plugin-frame/; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
+                        " " + self.config.host + "/work/forms/ " + self.config.host + "/work/plugin-frame/; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'"
                     ),
                 })
-                if (path in self.versioned_assets and message["status"] == 200
+                if ((path in self.versioned_assets or path.startswith("/work/forms/local/"))
+                        and message["status"] == 200
                         and req.method in ("GET", "HEAD") and "set-cookie" not in headers):
                     headers["Cache-Control"] = "private, max-age=31536000, immutable"
+                if path.startswith("/work/forms/"):
+                    headers["X-Frame-Options"]="SAMEORIGIN"
+                    headers["Content-Security-Policy"]=(
+                        "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
+                        "worker-src 'self'; img-src 'self' data: blob:; frame-ancestors 'self'; frame-src 'none'; "
+                        "base-uri 'none'; object-src 'none'; form-action 'none'")
                 if path == "/work/ops/connectors":
                     from .connector_dashboard import CSP
                     headers["Content-Security-Policy"] = CSP
@@ -340,6 +349,20 @@ class Site:
             elif path in {"/work", "/work/"} or path in {f"/work/{m}/" for m in self.models.allowed}:
                 # Existing bookmarks all lead to the same application.
                 response = RedirectResponse("/?model=" + path.split("/")[2] if path.count("/") == 3 else "/")
+            elif re.fullmatch(r"/work/forms/(?:index.html|assets/[\w.-]+|local/[a-f0-9]{64}/[\w.-]+)",path):
+                relative = path.removeprefix("/work/")
+                # Only the offline runtime has pre-compressed, immutable variants.
+                kind = Path(relative).suffix
+                mime = {".js":"text/javascript", ".mjs":"text/javascript",
+                        ".wasm":"application/wasm", ".json":"application/json"}
+                packed = relative.startswith("forms/local/") and kind in mime
+                use_gzip = packed and "range" not in req.headers and encoding_allowed(req.headers,"gzip")
+                response = await self.static.get_response(relative + (".gz" if use_gzip else ""),scope)
+                if packed:
+                    response.headers.add_vary_header("Accept-Encoding")
+                    if use_gzip and response.status_code == 200:
+                        response.headers["Content-Encoding"]="gzip"
+                        response.headers["Content-Type"]=mime[kind]
             elif re.fullmatch(r"/work/assets/[A-Za-z0-9_.-]+", path):
                 response = await asset_response(self.static, self.packed_assets, path, req)
             elif path == "/api/demo/archive/unlock":

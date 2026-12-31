@@ -1,0 +1,59 @@
+import {useEffect,useRef,useState} from "react";
+import type {TeamClient} from "./Teams";
+import type {Invitation,Launch} from "../scripts/form_lab/member";
+import "./formAgent.css";
+
+export type FormStart={account:string;invitation?:Invitation;file?:File;refs?:File[];author?:boolean;accept?:(file:File)=>void};
+const manifests=new WeakMap<File,string>();
+export function manifest(file:File){return manifests.get(file);}
+export function useAgentPins(client?:TeamClient){
+  const [pins,set]=useState(["form-fill","collection","weekly-report"]);
+  useEffect(()=>{
+    if(!client)return;
+    let current=0;
+    function refresh(){
+      if(!client)return;
+      const n=++current;
+      fetch(client.apiRoot+"/teams/forms/pins",{headers:client.headers,cache:"no-store"})
+        .then(r=>r.ok?r.json():null).then(p=>{if(n===current&&Array.isArray(p))set(p);}).catch(()=>{});
+    }
+    refresh();window.addEventListener("agent-pins",refresh);
+    return ()=>{current++;window.removeEventListener("agent-pins",refresh);};
+  },[client?.apiRoot,client?.headers["X-Galpi-Workspace"]]);
+  return pins;
+}
+
+export function FormAgent({initial,client,model,close,editor,collect}:{
+  initial:FormStart;client:TeamClient;model:string;close:()=>void;
+  editor:(file:File)=>Promise<void>;collect:(file:File)=>void
+}){
+  const dialog=useRef<HTMLDialogElement>(null);
+  const frame=useRef<HTMLIFrameElement>(null);
+  useEffect(()=>{const d=dialog.current!;d.showModal();return ()=>d.close();},[]);
+  function leave(){
+    if(!frame.current?.contentDocument?.querySelector(".work")||confirm("저장하지 않은 작성 내용을 닫을까요?"))close();
+  }
+  function loaded(){
+    const w=frame.current?.contentWindow;
+    if(!w||w.location.pathname!=="/work/forms/index.html")return;
+    const launch:Launch={...initial,model,close,
+      api:(path,init)=>fetch(client.apiRoot+"/teams/forms"+path,{...init,credentials:"same-origin",
+        headers:{...client.headers,...init?.headers},redirect:"error",cache:"no-store"}),
+      collect:(data,layout)=>{
+        // Recreate in the host realm so existing File checks remain effective.
+        const file=new File([data],data.name);
+        manifests.set(file,layout);
+        (initial.accept??collect)(file);
+      },
+      editor:async file=>{
+        if(!confirm("작성 사본을 내 문서함에 추가하고 온편집에서 열까요? 작성 초안을 이어가려면 먼저 저장하세요."))return;
+        await editor(new File([file],"서식 작성본.hwpx"));
+      }
+    };
+    w.dispatchEvent(new CustomEvent("galpi-form-open",{detail:launch}));
+  }
+  return <dialog className="form-agent" ref={dialog} aria-label="서식 채우기" onCancel={e=>{e.preventDefault();leave();}}>
+    <button className="secondary" onClick={leave}>닫기</button>
+    <iframe ref={frame} title="서식 채우기" src="/work/forms/index.html" onLoad={loaded}/>
+  </dialog>;
+}
