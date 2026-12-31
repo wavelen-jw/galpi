@@ -2,6 +2,12 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.8.0
+
+- `0b56f36e20c6` `Add offline installation, VM inventory and closed network handover instructions`
+- `7dbd5ff6acb7` `Register Onedit 2.2.13 for multi-column end navigation in isolated Galpi builds`
+- `705f8c67119a` `feat(galpi): add offline-first closed-network setup wizard and migration guide`
+
 ## 2.7.2
 
 - `338c60c4ab94` `Register Onedit 2.2.12 for multi-column document end navigation (OE-106)`
