@@ -1092,6 +1092,8 @@ class Run(engine.Run):
                     receipt["error"] = "cancelled" if self.status == "cancelled" else self.error or "policy_format_unavailable"
                 elif receipt.get("onePage"):
                     self.receipts[-1]["onePage"] = True
+        if self.access.changes and self.status != "completed":
+            self.answer = ""
         if self.drafting or (self.status == "cancelled" and any(
                 r.get("operation") == "policy_format" for r in self.receipts)):
             # Neither buffered pass has been accepted as a visible answer.

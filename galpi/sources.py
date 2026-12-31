@@ -321,6 +321,15 @@ class Library(Sources):
         if getattr(self.store, "common", False) and self.history:
             from .recall import project
             records = project(self, db, row, provider, frames)
+            event = getattr(self.store, "memory_event", None)
+            if event and self.personal and self.store.auto_memory and not getattr(self.store.references, "fresh", False):
+                from .personal import change_status, no_topic
+                from .recurrence import stated
+                # Keep the result of a withheld action, not its text or arguments.
+                if not no_topic(self, row["question"]) and (
+                        event.immediate and "forget" in event.actions
+                        or self.store.retry_change or stated(row["question"])):
+                    records.insert(0, change_status(self.store))
             if row["workspace"]:
                 from .work_memo import load
                 note = load(db, self.owner, row["workspace"])["text"]

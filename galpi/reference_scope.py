@@ -217,8 +217,12 @@ def defer_attachments(frames):
     if _FOLLOW.search(q.strip()) or _RECALL.search(q) or reuse_draft(q):
         return False
     words = tuple(w for w in terms(q) if not w.isdecimal())
+    # A handle often costs more than a short excerpt plus a return trip.
+    # Keep complete small attachments near the latest exchange within one
+    # shared allowance. All sources were already admitted by assemble().
+    remaining = 2048
     deferred = False
-    for frame in frames[:-1]:
+    for distance, frame in enumerate(reversed(frames[:-1]), 1):
         if not frame.addressable or frame.media or frame.correction or frame.selected:
             continue
         for i, rec in enumerate(frame.records):
@@ -230,6 +234,11 @@ def defer_attachments(frames):
                    any(word in part.get("body", "").casefold() for part in rec["passages"])
                    for word in words):
                 continue
+            if distance <= 2 and remaining and len(rec["passages"]) == rec["blocks"]:
+                size = len(json.dumps(rec["passages"], ensure_ascii=False).encode())
+                if size <= remaining:
+                    remaining -= size
+                    continue
             handle = {key: rec[key] for key in ("source", "name", "version", "ref")}
             frame.records[i] = dict(handle, deferred_blocks=rec["blocks"], access="search/read")
             deferred = True

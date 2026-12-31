@@ -8,6 +8,7 @@ from copy import deepcopy
 import json
 import re
 import time
+from typing import NamedTuple
 
 from galpi.backend.compaction import policy
 from galpi.backend.embeddings import EmbeddingError
@@ -47,7 +48,7 @@ ACCOUNT_MEMORY["description"] = (
     "Manage durable personal memory automatically, including explicit remember requests. "
     "Quote the current user exactly with conditions/reason. Skip one-off requests, assistant suggestions and silence. "
     "Use repeat only for recurring user preferences. Adopt/exclude require an explicit user decision. "
-    "Correct or forget a known record by ID, never widen its scope. Published only on successful completion.")
+    "Correct or forget by S reference, never widen scope or display internal metadata. Published only on successful completion.")
 _fields = ACCOUNT_MEMORY["parameters"]["properties"]
 _fields["action"]["enum"].append("repeat")
 _fields["kind"]["enum"].extend(["adopt", "exclude", *ACCOUNT_KINDS])
@@ -56,7 +57,7 @@ _fields["kind"]["description"] = (
     "work_method: recurring convention for a named task. method: this thread. preference_all_work: personal default. "
     "fact: confirmed fact. adopt/exclude: user's explicit decision with reason.")
 _fields["record"]["description"] = ("For repeat use the S reference of an earlier user request with the same preference "
-                                  "or null for an exact repeat. Null on save. Otherwise use a memory ID or S reference.")
+                                  "or null for an exact repeat. Null on save. Otherwise use the visible S reference.")
 CHOICES = ("adopt", "exclude")
 
 
@@ -93,7 +94,7 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
         memories = evidence.memory_rows(db)
         evidence.recall_timings = {"memoryReadSeconds": round(time.monotonic() - started, 4)}
         started = time.monotonic()
-    if not memories:
+    if not memories or (getattr(evidence.store, "common", False) and no_topic(evidence, row["question"])):
         return []
     # The user's chosen work label is not necessarily in the question. Without
     # it the model cannot tell whether a scoped writing method applies here.
@@ -189,6 +190,9 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
                                            dense=False, semantic_floor=PROFILE_FLOOR)
     # In a full profile, keep both the user's style and the most relevant work record.
     candidates = styles[:1] + matches[:1] + styles[1:] + matches[1:]
+    from .reference_scope import recall_requested
+    show_records = recall_requested(query)
+    supplied = 0
     for m in candidates:
         data = dict(memory=m["body"], record=m["id"], kind=m["kind"], scope=m["scope"] or "current_branch",
                     updated=m["updated"], source=m["source"])
@@ -208,17 +212,72 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
                 data["usage"] = "같은 종류의 작업에서 이번 요청에 다른 지정이 없을 때 적용할 작성 선호"
         if m.get("decision"):
             data["decision"] = decision_context(m["decision"])
+        origin = None
+        if (getattr(evidence.store, "common", False) and m["kind"] in ("preference", "method", "work_method")
+                and not (m["source"] or "").startswith(memory_import.ORIGIN)):
+            # The citation already resolves the live record. Keep the original
+            # request in its own turn instead of repeating it beside a follow-up.
+            data.pop("record")
+            data.pop("source")
+            data.pop("updated")
+            if not show_records and not m.get("matchingWork"):
+                frame = by_turn.get(m["source"])
+                if frame and m["body"] in frame.question and not m.get("daily"):
+                    origin = frame
         size = limits(dump(data)) + 32
         if size <= room:
             data["ref"] = evidence.cite(m["id"], "record", m["scope"])
-            result.append(data)
+            supplied += 1
+            if origin:
+                origin.records.append(data)
+            else:
+                result.append(data)
             room -= size
     scope = getattr(evidence.store, "references", None)
-    if (not scope or scope.history or scope.documents) and sum("memory" in entry for entry in result) < len(memories):
+    if (not scope or scope.history or scope.documents) and supplied < len(memories):
         result.append({"confirmed_records_available": "search memory for other relevant records"})
     if hasattr(evidence, "recall_timings"):
         evidence.recall_timings["profileSeconds"] = round(time.monotonic() - started, 4)
     return result
+
+
+class MemoryEvent(NamedTuple):
+    sequence: int
+    actions: list[str]
+    immediate: bool
+    turn: str
+
+
+def committed_actions(row):
+    return [action for receipt in json.loads(row["receipts"])
+            for action in receipt.get("memoryActions", ()) if action in ("save", "update", "forget")]
+
+
+def change_status(store):
+    event = getattr(store, "memory_event", None)
+    if not event:
+        return {"last_memory_change": None}
+    result = dict(last_memory_change=event.actions, status="completed", previous_turn=event.immediate)
+    if getattr(store, "retry_change", False):
+        names = {"save": "저장", "update": "수정", "forget": "삭제"}
+        result["처리 결과"] = [names[op] + " 완료" for op in event.actions]
+        result["meaning"] = "같은 요청의 기존 처리 이력입니다. 다시 실행하지 않습니다."
+    elif "forget" in event.actions:
+        result["meaning"] = "삭제 완료. 삭제한 내용은 다시 제공받아야 저장 가능."
+    return result
+
+
+def _delivery(access):
+    # No success text is visible until commit and publication both succeed.
+    changes = access.changes
+    refs = {r["source"]: f"S{i}" for i, r in enumerate(access.evidence.refs, 1)
+            if r["location"] == "record"}
+    return {"반영": [{"작업": {"save": "저장", "update": "수정", "forget": "삭제"}[op],
+                    **({"ref": refs[key]} if key in refs else {}),
+                    **({"내용": body} if op != "forget" else {})}
+                   for key, op, _, _, body, _ in changes],
+            "변경하지 않은 참조": [ref for key, ref in refs.items() if not any(c[0] == key for c in changes)],
+            "안내": "목록의 변경만 답변과 함께 반영됩니다. 요청 중 미처리 항목이 있으면 그 항목만 처리하세요."}
 
 
 def stage(access, args):
@@ -237,6 +296,10 @@ def stage(access, args):
         kind = "method"
     account = getattr(ev.store, "common", False)
     kinds = (*KINDS, *ACCOUNT_KINDS) if account else KINDS
+    if account and getattr(ev.store, "retry_change", False):
+        with ev.store.db() as db:
+            access.guard(db)
+            return change_status(ev.store)
     if account and kind == "preference" and action in ("repeat", "save") and isinstance(quote, str) and recurrence.qualified(quote):
         kind = "work_method"
     recurring = account and action == "repeat"
@@ -313,6 +376,8 @@ def stage(access, args):
                 and scope == prior["scope"]):
             return {"status": "already_remembered"}
     access.changes.append((key, action, scope, kind, quote, prior))
+    if account:
+        return _delivery(access)
     return {"status": "on_completion", "action": action, "scope": scope}
 
 
@@ -372,6 +437,24 @@ def retire(db, owner, memory):
     omit(db,owner,source,primary)
 
 
+def _standalone_memory_value(quote, question, answer):
+    """A short uncited answer can be the value alone, without its instruction.
+
+    Require the entire visible reply to be a separate phrase in the linked
+    record. An independent mention in the user request is not evidence of reuse.
+    """
+    value = answer.strip(" \r\n\t*_~`'‘’“”\"「」.,!?。！？，")
+    if not value or not quote or value in question or value not in quote:
+        return False
+    # Korean case particles attach to the value without a word boundary.
+    # Match the whole value, never a shared fragment inside a different word.
+    for start in re.finditer(r"(?<!\w)(?=\w)", quote):
+        if quote.startswith(value, start.start()) and re.match(
+                r"(?:으로|로|이라고|라고|은|는|이|가|을|를)?(?!\w)", quote[start.start()+len(value):]):
+            return True
+    return False
+
+
 def retire_copies(db, owner, memory, quote):
     """A retired value can otherwise return via an answer that quoted it.
 
@@ -386,9 +469,20 @@ def retire_copies(db, owner, memory, quote):
     for row in rows:
         refs = [i for i,r in enumerate(json.loads(row["refs"]),1) if r["source"]==memory]
         cited = any(f"[S{i}]" in row["answer"] for i in refs)
-        if refs and (cited or quote and quote in row["answer"]):
+        # A reply may quote only the substantive clause of a labelled preference.
+        # Never carry the rest of a paraphrase across a withdrawal.
+        partial = memory in row["answer"] or any(
+            len(piece.strip()) >= 6 and piece.strip() in row["answer"]
+            for piece in re.split(r"[:：\n]", quote or "") if piece != quote)
+        # A list of choices may change the ending of a quoted sentence.
+        # Retire only linked replies reproducing a substantial literal prefix.
+        prefix = (quote or "").rsplit(maxsplit=1)
+        if len(prefix) == 2 and len(prefix[0]) >= 10 and prefix[0] not in row["question"]:
+            partial |= prefix[0] in row["answer"]
+        if refs and (cited or partial or quote and quote in row["answer"]
+                     or _standalone_memory_value(quote, row["question"], row["answer"])):
             withheld = True
-            omit(db,owner,row["id"],quote,reply=True,cited=cited)
+            omit(db,owner,row["id"],quote,reply=True,cited=cited or partial)
         elif refs and markers:
             # The answer can reproduce a requested prefix without quoting the
             # instruction. A marker independently given by the user stays.

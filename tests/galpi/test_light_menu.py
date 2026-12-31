@@ -35,7 +35,7 @@ def test_first_menu_and_new_turn(site):
     send(site, _thread(site), "내 선호를 기억해", **AUTO)
     assert set(seen[-2][0]) == {"search", "search_in", "writing_method", "request_tools"}
     assert set(seen[-1][0]) == set(seen[-2][0]) | {"personal_memory"}
-    assert result(p, "open") == {"enabled": "memory", "executed": False}
+    assert result(p, "open")["status"] == "ready" and result(p, "open")["group"] == "memory"
     send(site, _thread(site), "새 질문", **AUTO)
     assert set(seen[-1][0]) == {"search", "search_in", "writing_method", "request_tools"}
     assert "memory" in seen[-1][0]["request_tools"]["parameters"]["properties"]["group"]["enum"]

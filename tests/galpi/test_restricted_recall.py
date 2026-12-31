@@ -65,17 +65,21 @@ def test_previous_attachments_without_account_recall(library, question, mode):
     start = len(model.inputs)
     model.replies = ["## 도서관 개관\n\n○ 행사 계획"]
     params = {"writing_mode": mode} if mode != "direct" else {"onedit": selected()}
-    if mode != "off":
+    # A request to compare two files does not imply a writing skill.
+    # Exercise both the ordinary comparison and the explicit report request.
+    lookup = mode == "auto" and question == FILES_AND_CORRECTION
+    report_expected = mode == "direct" or lookup
+    if report_expected:
         model.replies.insert(0, "개관 행사 원고")
-    if mode == "auto":
+    if lookup:
         from tests.galpi.test_tool_market import publications
         report = publications(client)["보고서"]
         model.replies.insert(0, action("writing_method", "w", method=report["id"]))
     say(client, path, "solar", question, **params)
-    assert len(menus) == {"off": 1, "auto": 3, "direct": 2}[mode]
-    assert ("writing_method" in menus[0]) == (mode == "auto")
+    assert len(menus) == 1 + int(lookup) + int(report_expected)
+    assert ("writing_method" in menus[0]) == lookup
     packets = model.inputs[start:]
-    if mode == "off":
+    if not report_expected:
         assert_restricted(packets, menus)
     else:
         assert_restricted(packets[:-1], menus[:-1])

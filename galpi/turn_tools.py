@@ -123,7 +123,7 @@ def _restricted(store, owner, params, evidence, model, config, limit):
     if getattr(params, "writing_mode", None) == "auto":
         writing = Lookup.for_model(model)
         writing.config = config
-        option = writing.offer(store, None, None, preference_owner=owner)
+        option = writing.offer(store, {"question": params.text, "parent": None}, None, preference_owner=owner)
     limited = restricted_menu(readable=bool(evidence.readable_files),
                               unread=bool(evidence.current_files) or limit.mode == "files",
                               writing=option)

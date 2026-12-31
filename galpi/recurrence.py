@@ -231,7 +231,7 @@ def collect(run, db):
     ev, access = run.evidence, run.access
     if (not getattr(ev.store,"common",False) or not run.receipts or run.params.web
             or not _eligible(ev) or ev.store.explicit_target
-            or access.public_only or getattr(access,"memory_attempted",False)):
+            or getattr(ev.store, "retry_change", False) or access.public_only or getattr(access,"memory_attempted",False)):
         return
     scope,kind = (ev.workspace,"method") if ev.workspace else ("global","preference")
     # An unambiguous first-person declaration is already explicit. Never

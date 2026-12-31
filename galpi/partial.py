@@ -31,6 +31,8 @@ def stream(run):
         nonlocal saved, pending, last
         if kind == "done":
             # finish() has already committed the authoritative answer.
+            if run.access.changes and value["status"] != "completed":
+                return await send(kind, value)
             if pending and value["status"] != "interrupted" and run.answer == saved + pending:
                 await send("delta", pending)
             return await send(kind, value)
@@ -39,6 +41,9 @@ def stream(run):
             last = None
         elif kind == "delta":
             pending += value
+            # A confirmation must not escape before the DB commit succeeds.
+            if run.access.changes:
+                return
             if not pending or (last is not None and time.monotonic() - last < .25):
                 return
         else:

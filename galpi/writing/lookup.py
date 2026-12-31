@@ -77,8 +77,17 @@ def shortlist(methods, query, previous, similarities=None):
         title = "".join(item["title"].casefold().split())
         fields = [item["description"], item.get("outputType", ""), *item.get("tags", [])]
         description = " ".join("".join(field.casefold().split()) for field in fields)
+        # A single incidental mention in explanatory prose is weak evidence.
+        # Titles, tags, previous editions and semantic matches stand on their own.
+        tags = ["".join(tag.casefold().split()) for tag in item.get("tags", [])]
+        hits = [w for w in words if w in description]
+        if (title not in compact and not any(w in title for w in words)
+                and not any(w in compact for w in terms(item["title"]))
+                and not any(tag and tag in compact for tag in tags)
+                and len(hits) < 2 and not any(len(w) >= 4 for w in hits)):
+            return 0
         # Both directions matter for Korean compounds and particles.
-        return (100 * (title in compact)
+        return (100 * (title in compact) + 10 * any(tag and tag in compact for tag in tags)
                 + sum(min(len(w), 8) * (3 if w in title else 1) for w in words if w in title or w in description)
                 + sum(min(len(w), 8) for w in terms(item["title"]) if w in compact))
 
@@ -230,6 +239,8 @@ class Lookup:
         self.previous = previous
         self.original, self.origin, self.source = original, origin, source
         if restricted:
+            if row:
+                self.methods = shortlist(self.methods, self.query, previous)
             return self._menu()
         if self.methods.keys() - PROFILES.keys():
             self.pool = self.methods
