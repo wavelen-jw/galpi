@@ -272,12 +272,14 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
                 onClick={()=>{include(skills.filter(i=>i.key!==s.key));changed();}}><Icon name="cross" size={16}/></button>
             </div>)}
             <div className="studio-line">
-              <select aria-label="초안 모델" value={model} onChange={e=>{choose(e.target.value);changed();}}>
+              <select aria-label="초안 모델" value={model} disabled={!models.length} onChange={e=>{choose(e.target.value);changed();}}>
+                {!models.length && <option value="">AI 연결 대기</option>}
                 {models.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
               </select>
               <button className="primary" disabled={!canGenerate} onClick={generate}>AI 초안 작성</button>
             </div>
-            <small>선택한 모델에 위 자료와 설명을 보냅니다. 초안과 시험 답변은 제작 기록에만 남습니다.</small>
+            <small>{models.length ? "선택한 모델에 위 자료와 설명을 보냅니다. 초안과 시험 답변은 제작 기록에만 남습니다." :
+              "AI 연결 전에도 지침을 직접 작성하고 저장할 수 있습니다. AI 초안 작성과 시험 실행은 연결 후 이용하세요."}</small>
           </fieldset>
         </details>
         {task==="create" && <div className="studio-line"><span role="status">초안을 작성하고 있습니다…</span>

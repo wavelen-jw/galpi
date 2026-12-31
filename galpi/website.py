@@ -287,7 +287,13 @@ class Site:
                 if path == "/work/ops/connectors":
                     from .connector_dashboard import CSP
                     headers["Content-Security-Policy"] = CSP
-                if path == "/work/ops/instructions":
+                if path in ("/work/ops/closed", "/work/ops/instructions"):
+                    # Native POST forms need an Origin, even with strict cross-site privacy.
+                    headers["Referrer-Policy"] = "same-origin"
+                if path == "/work/ops/closed":
+                    from .closed_dashboard import CSP
+                    headers["Content-Security-Policy"] = CSP
+                elif path == "/work/ops/instructions":
                     from .instruction_ui import CSP
                     headers["Content-Security-Policy"] = CSP
                 elif path in ("/work/ops", "/work/ops/usage"):
@@ -299,7 +305,7 @@ class Site:
                 if path in {"/about", "/about/"} or path in ASSESSMENT:
                     headers["Cache-Control"] = "private, no-store, no-transform"
                     headers["Content-Security-Policy"] = ASSESSMENT_CSP if path in ASSESSMENT else (
-                        "default-src 'none'; style-src 'sha256-gQqvBKmVslFWijhivBKYKbZKfHRdxAbrVRkZWwAd0Pk='; img-src data:; "
+                        "default-src 'none'; style-src 'sha256-jocTS2tXzL1Rey7dIsk6VRtZpcZ1wEcYmFolxXjYBDU='; img-src data:; "
                         "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
                     )
             await send(message)
@@ -413,7 +419,7 @@ class Site:
                 elif path in ("/work/ops/connectors", "/work/connectors"):
                     response = await self.connector_request(req, name)
                 elif path in ("/work/ops","/work/ops/data","/work/ops/event",
-                              "/work/ops/instructions", "/work/ops/usage","/work/ops/usage/data"):
+                              "/work/ops/closed", "/work/ops/instructions", "/work/ops/usage","/work/ops/usage/data"):
                     response = await self.operations(req,name)
                 elif path == "/work/model-improvement":
                     response = await self.model_improvement_request(req, name)
@@ -447,25 +453,7 @@ class Site:
                     else:
                         return await self.legacy(scope, receive, protect)
                 else:
-                    match = re.fullmatch(r"/work/([^/]+)(/api/.*)", path)
-                    if not match or match[1] not in self.models.allowed or match[2].startswith("/api/demo"):
-                        raise HTTPException(404)
-                    owner = await asyncio.to_thread(
-                        self.who, name, browser, req.headers.get("x-galpi-workspace"), match[1]
-                    ) if name else None
-                    if not owner:
-                        note(scope,stage="identity",cause="no_login" if not name else (
-                            "no_workspace" if not req.headers.get("x-galpi-workspace") else "unverified"))
-                        raise HTTPException(401)
-                    if portal and (path.endswith("/send") or "/references/" in path):
-                        await asyncio.to_thread(oauth_sessions.prepare,self.connectors,req.headers.get("x-galpi-workspace"))
-                    inner = dict(scope, path=match[2], raw_path=match[2].encode())
-                    inner.pop("galpi.verified_identity", None)
-                    inner["galpi.owner"] = owner
-                    if isinstance(owner, shared.Member) and getattr(self.team_link, "panel", None):
-                        owner.panel_login = name
-                    inner["galpi.session"] = name
-                    return await self.work(inner, receive, protect)
+                    return await self._member_api(scope, receive, protect, req, path, name, browser, portal)
         except StorageUnavailable:
             note(scope,stage="storage",cause="storage_unavailable")
             response = JSONResponse({"detail": "storage_unavailable"}, status_code=503)
@@ -476,6 +464,41 @@ class Site:
             response = JSONResponse({"detail": "work_access" if exc.status_code == 401 else "work_request"},
                                     status_code=exc.status_code)
         await response(scope, receive, protect)
+
+    async def _member_api(self, scope, receive, protect, req, path, name, browser, portal):
+        from .ops_diagnostics import note
+        match = re.fullmatch(r"/work/([^/]+)(/api/.*)", path)
+        if not match or match[1] not in self.models.allowed or match[2].startswith("/api/demo"):
+            raise HTTPException(404)
+        # Pin editor sessions to account storage, never to a replaceable AI route.
+        storage = "offline" if self.models.closed and match[2].startswith("/api/onedit/") else match[1]
+        owner = await asyncio.to_thread(
+            self.who, name, browser, req.headers.get("x-galpi-workspace"), storage
+        ) if name else None
+        if not owner and self.models.closed and name and storage != "offline":
+            # A save is followed by account metadata reads on the tab's old route.
+            # Reauthenticate for document storage only. Never replay a model action.
+            owner = await asyncio.to_thread(self.who, name, browser, req.headers.get("x-galpi-workspace"), "offline")
+            safe_read = ((req.method == "GET" and match[2] in ("/api/me", "/api/memories", "/api/files"))
+                         or (req.method == "POST" and match[2] in (
+                             "/api/account/library/lookup", "/api/account/library/saved-preview")))
+            if owner and not safe_read:
+                return await JSONResponse({"detail": "model_unavailable"}, status_code=403)(scope, receive, protect)
+        if not owner:
+            note(scope,stage="identity",cause="no_login" if not name else (
+                "no_workspace" if not req.headers.get("x-galpi-workspace") else "unverified"))
+            raise HTTPException(401)
+        if self.models.blocks_request(match[1],match[2]):
+            return await JSONResponse({"detail": "ai_unavailable"}, status_code=403)(scope, receive, protect)
+        if portal and (path.endswith("/send") or "/references/" in path):
+            await asyncio.to_thread(oauth_sessions.prepare,self.connectors,req.headers.get("x-galpi-workspace"))
+        inner = dict(scope, path=match[2], raw_path=match[2].encode())
+        inner.pop("galpi.verified_identity", None)
+        inner["galpi.owner"] = owner
+        if isinstance(owner, shared.Member) and getattr(self.team_link, "panel", None):
+            owner.panel_login = name
+        inner["galpi.session"] = name
+        return await self.work(inner, receive, protect)
 
     async def model_improvement_request(self, req, name):
         if not self.accounts or not name:
@@ -663,6 +686,9 @@ class Site:
             return Response(status_code=204)
         if not self.ops.admin(uid):
             raise HTTPException(403)
+        if req.url.path == "/work/ops/closed":
+            from .closed_dashboard import handle
+            return await handle(req, self, uid, name)
         if req.url.path == "/work/ops/instructions":
             from .instruction_settings import handle
             return await handle(req, self.work.state.store)
@@ -765,6 +791,8 @@ class Site:
             if not details["verified"] and not details["localId"] and not trial_remaining(details.get("email") or ""):
                 uid=None
         # Match the libraries just checked for this request, including an empty grant.
+        if grants:
+            grants = self.models.visible(grants)
         allowed = grants if uid and grants is not None else self.models.available()
         if startup and uid and grants:
             # describe() validated the browser session, resolved grants and
@@ -833,7 +861,7 @@ class Site:
 
     def account_models(self, uid):
         with self.db() as db:
-            return self.models.for_workspace(db,uid) if self.accounts else self.models.available()
+            return self.models.visible(self.models.for_workspace(db,uid)) if self.accounts else self.models.available()
 
     def who(self, name, browser, workspace, model=None):
         """Resolve this request's workspace or model principal with one grant check."""
@@ -887,7 +915,13 @@ class Site:
 def create_site(*, bindings=None, skills=(), editor=None):
     """Load the pinned preview under its own namespace, with its original static tree."""
     from .core import gemma
-    if editor is None:
+    from .closed_env import enabled
+    if enabled():
+        from .closed_models import bindings as closed_bindings
+        if bindings is not None or editor:
+            raise ValueError("closed_installation_manages_bindings")
+        bindings, editor = closed_bindings(), False
+    elif editor is None:
         editor = gemma.configured() or False
     from .pg_primary import check_work_store
     check_work_store(Path(os.environ["GALPI_WORK_DATA"]))

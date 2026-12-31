@@ -88,6 +88,7 @@ type Props = {
   combined?: Turn[];
   openSource: TranscriptProps["source"];
   studio?: boolean;
+  offline?: boolean;
   noteClient?:TeamClient;
   noteReview?:{turn:string;revision:string};
   collection?:{card?:React.ReactNode;historical:boolean};
@@ -102,7 +103,7 @@ type Props = {
   save: (answer: string, name?:string) => void; copy: (answer: string, report?:boolean) => void; latest:boolean; repeat: (regen: boolean|"continue") => void;
 };
 
-type TranscriptProps = Pick<Props,"studio"|"noteReview"|"noteClient"|"files"|"download"|"save"|"restoreDraft"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
+type TranscriptProps = Pick<Props,"studio"|"offline"|"noteReview"|"noteClient"|"files"|"download"|"save"|"restoreDraft"|"showText"|"blocked"|"readOnly"|"archiveFiles"> & {
   turns: Turn[];
   spotlight?: Turn;
   gap?: React.ReactNode;
@@ -160,7 +161,7 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
   const item=(t:Turn,index:number)=><Message key={t.id} turn={t} latest={index===p.turns.length-1} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     openSource={p.source} combined={p.readOnly ? undefined : continuationParts(p.turns,index)}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
-    studio={p.studio} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
+    studio={p.studio} offline={p.offline} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
     memories={p.personal ? p.memories : undefined} readOnly={p.readOnly} archiveFiles={p.archiveFiles}
     importLabels={p.personal ? p.importLabels : undefined}
     copied={p.copied?.id===t.id?(p.copied.report?"report":"original"):null} blocked={p.blocked}
@@ -384,9 +385,9 @@ function Message(p: Props) {
           </button>
         </>}
         {p.combined && <button onClick={()=>setCombined(true)}>이어 쓴 답변 전체 보기</button>}
-        {canRepeat && p.latest && t.status==="interrupted" && t.answer && t.receipts?.some(r=>r.operation==="partial_answer") &&
+        {canRepeat && !p.offline && p.latest && t.status==="interrupted" && t.answer && t.receipts?.some(r=>r.operation==="partial_answer") &&
           <button disabled={p.blocked} title="저장된 부분 다음부터 새 요청으로 작성" onClick={()=>p.repeat("continue")}>이어서 작성</button>}
-        {canRepeat && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
+        {canRepeat && !p.offline && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
           <Icon name="refresh" size={17}/>
         </button>}
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}

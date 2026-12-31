@@ -7,6 +7,7 @@ import {ToolMarket} from "./ToolMarket";
 import {marketSkill} from "./WritingSkills";
 import {Icon, useAction} from "./ui";
 import {explain} from "./onedit";
+import {OFFLINE_MODEL} from "./turnStream";
 import type {useDocuments} from "./documents";
 import type {Demo} from "./chatTypes";
 
@@ -141,7 +142,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     details={plugin=>openMarket({bundle:bundleLink.id,plugin})}
     use={tool=>performTool(tool.kind==="skill"?"apply":tool.kind==="plugin"?"run":"query",tool.kind,tool)}/>;
   const sources=<>
-    {canConsult&&!blocked&&!skillSource&&!selectedSources.length&&!marketOpen&&!sourceDialog&&!plugins.dialog&&
+    {model!==OFFLINE_MODEL&&canConsult&&!blocked&&!skillSource&&!selectedSources.length&&!marketOpen&&!sourceDialog&&!plugins.dialog&&
       <FirstUseNotice auto={automatic} open={()=>showSources()}/>}
     {skillSource && canConsult && (!selectedSources.length || wrongSource) &&
       <div className="skill-source-callout" role="group" aria-label="스킬 연결 자료원">

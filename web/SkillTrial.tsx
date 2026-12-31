@@ -155,8 +155,8 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
     <fieldset className="skill-form" disabled={disabled}>
       <div className="trial-row">
         <h3>시험 실행</h3>
-        <select aria-label="시험 모델" value={current?.id??""} onChange={e=>setModel(e.target.value)}>
-          {!current && <option disabled value="">모델 선택</option>}
+        <select aria-label="시험 모델" disabled={!models.length} value={current?.id??""} onChange={e=>setModel(e.target.value)}>
+          {!current && <option disabled value="">{models.length?"모델 선택":"AI 연결 대기"}</option>}
           {models.map(m=><option key={m.id} value={m.id}>{m.name} · {m.service}</option>)}
         </select>
       </div>

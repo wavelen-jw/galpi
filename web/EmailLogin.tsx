@@ -180,7 +180,7 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
 }
 
 type Member={name:string;email:string;id:string;models:string[];last:string;created:number;admin:boolean;verified:boolean;suspended:boolean};
-type Listing={codes?:{id:string;label:string;remaining:number;expires:number}[];devices?:{label:string;expires:number;id:string;current:boolean}[];members?:Member[];models?:string[];mode:string;domains:string[]};
+type Listing={internalModels?:Record<string,string>;codes?:{id:string;label:string;remaining:number;expires:number}[];devices?:{label:string;expires:number;id:string;current:boolean}[];members?:Member[];models?:string[];mode:string;domains:string[]};
 const date=(t:string|number)=>localTime(Number(t)*1000);
 const policies:Record<string,string>={code:"가입코드",invite:"초대 전용",domain:"허용 도메인",open:"자유 가입"};
 const memberStatus=(m:Member)=>m.suspended?"이용 정지":m.verified?"인증 완료":m.email.includes("@")?"이메일 미인증":"아이디 가입";
@@ -269,9 +269,10 @@ export function AccountManager({admin,close,workspace,operations}:{operations?:b
           </summary>
           <div className="member-permissions">
           <small>가입 {date(m.created)} · 마지막 로그인 {m.last?date(m.last):"기록 없음"}</small>
-          <b>사용 가능한 모델</b>
-          <form onSubmit={e=>{e.preventDefault();const models=new FormData(e.currentTarget).getAll("models");if(models.length)void change({action:"models",id:m.id,models});else notify("모델을 하나 이상 선택하세요.");}}>
-            {list.models?.map(k=><label key={k}><input type="checkbox" name="models" value={k} defaultChecked={m.models.includes(k)}/> {k} </label>)}
+          <b>{list.internalModels?"사용을 허용할 내부 AI":"사용 가능한 모델"}</b>
+          {list.internalModels&&<small>현재 운영 중인 모델에만 연결됩니다. 모두 해제하면 문서 전용으로 이용합니다.</small>}
+          <form onSubmit={e=>{e.preventDefault();const models=new FormData(e.currentTarget).getAll("models");if(models.length||list.internalModels)void change({action:"models",id:m.id,models});else notify("모델을 하나 이상 선택하세요.");}}>
+            {list.models?.map(k=><label key={k}><input type="checkbox" name="models" value={k} defaultChecked={m.models.includes(k)}/> {list.internalModels?.[k]??k} </label>)}
             <button className="secondary">모델 저장</button>
           </form>
           {!m.admin&&<button className="secondary" onClick={()=>{if(m.suspended||confirm(m.email+" 계정을 정지하고 모든 기기에서 로그아웃할까요?"))void change({action:"suspend",id:m.id,enabled:!m.suspended});}}>{m.suspended?"정지 해제":"이용 정지"}</button>}

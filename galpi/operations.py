@@ -95,6 +95,9 @@ def artifacts():
 def check(mode):
     if mode=="artifacts":
         return artifacts()
+    from .closed_env import enabled
+    if mode=="probe" and enabled():
+        raise RuntimeError("use_closed_admin_probe")
     if mode=="probe":
         models = configured()
         if not models:
@@ -108,7 +111,11 @@ def check(mode):
     if mode=="preflight":
         if not Config.configured():
             raise RuntimeError("onedit_origins_unset")
-        if not all(os.getenv(k) for k in ("OPENAI_API_KEY","UPSTAGE_API_KEY")):
+        if enabled():
+            from .closed_models import bindings
+            closed_profiles = bindings()
+            result["closed_candidates"] = len(closed_profiles)-1
+        elif not all(os.getenv(k) for k in ("OPENAI_API_KEY","UPSTAGE_API_KEY")):
             raise RuntimeError("model_configuration_missing")
         result.update(artifacts())
     with postgres() as pg:
@@ -127,7 +134,12 @@ def check(mode):
                     raise RuntimeError("upgrade_model_usage_required")
                 from .model_usage import Settings
                 Settings()
-            models = configured()
+            if enabled():
+                for spec, _ in closed_profiles:
+                    prior = pg.execute("SELECT value FROM settings WHERE name=%s", ("work.model."+spec.id,)).fetchone()
+                    if prior and prior[0]!=digest(spec.destination.encode()):
+                        raise RuntimeError("changed_work_destination")
+            models = [] if enabled() else configured()
             if not models and os.getenv("GALPI_INKLING_ACCOUNTS"):
                 raise RuntimeError("inkling_unconfigured")
             for spec, adapter in models:

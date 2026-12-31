@@ -259,6 +259,25 @@ test("an expired opening cannot silently replace the original receipt even if ta
   assert.deepEqual(keys,[keys[0],keys[0]]);
 });
 
+test("the document-only binding cannot send a chat, skill or plugin request",async t=>{
+  const sent=[];
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    sent.push(JSON.parse(init.body).model);
+    return new Response("ok");
+  });
+  const options={common:true,preview:false};
+  const request={text:"초안",files:["saved-v3"],model:"offline"};
+  for(const path of ["/chats/new/send","/chats/C1/send","/skill-studio/run","/plugins/run"]){
+    await assert.rejects(postTurn(path,{},request,{
+      ...options,opening:path==="/chats/new/send",receipt:{claim(){assert.fail("no opening receipt");}},
+    }),/내부 AI.*새로고침/);
+  }
+  assert.deepEqual(sent,[]);
+  for(const model of ["internal_1","solar",undefined])
+    await postTurn("/chats/C1/send",{},{...request,model},options);
+  assert.deepEqual(sent,["internal_1","solar",undefined]);
+});
+
 test("ordinary sends never retry, keyed sends never fall back to a legacy URL",async t=>{
   const urls=[];
   t.mock.method(globalThis,"fetch",async url=>{

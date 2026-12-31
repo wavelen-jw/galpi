@@ -236,6 +236,13 @@ def restore(src, dest, expected):
             "OR name LIKE 'work.session.%' OR name LIKE 'work.browser.%' "
             "OR name LIKE 'work.legacy.%' OR name LIKE 'work.email-otp.%' OR name LIKE 'work.device-info.%'"
         )
+        # A restored installation must not inherit AI activation or cutover sign-off.
+        from .closed_models import SETTING
+        closed = pg.execute("SELECT value FROM settings WHERE name=%s", (SETTING,)).fetchone()
+        if closed:
+            wizard = json.loads(closed[0])
+            wizard.update(active={}, tests={}, done=[], revision="", install="")
+            pg.execute("UPDATE settings SET value=%s WHERE name=%s", (json.dumps(wizard), SETTING))
         pg.execute(ABANDON)
         pg.execute("DELETE FROM run_leases")
         if json.loads((src / "scope.json").read_bytes())["scope"] == "saved":

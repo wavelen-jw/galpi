@@ -244,7 +244,8 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
             known = db.execute(
                 "SELECT 1 FROM galpi_accounts WHERE email=?", (email,)
             ).fetchone()
-            allowed = known or eligibility(db, email) != "blocked"
+            from .closed_models import signup_open
+            allowed = known or (signup_open(db) and eligibility(db, email) != "blocked")
             write(db, key, json.dumps(record if allowed else {"sent": now}))
         if audit is not None:
             audit["result"] = "member" if known else "new" if allowed else "blocked"
@@ -391,6 +392,8 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
                 ).fetchone()
             ):
                 raise AccountError(409, "enrollment")
+            from .closed_models import allow_signup
+            allow_signup(db)
             if mode == "code" and signup_code.startswith("join-"):
                 consume_signup(db, signup_code)
             db.execute(
@@ -474,11 +477,14 @@ def manage(accounts, session, data, peer, workspace):
                         last=read(db, "work.last-login." + member),
                         verified=bool(read(db, "work.verified." + member)),
                         suspended=bool(read(db, "work.suspended." + member)),
-                        models=list(accounts.models.for_workspace(db, member)),
+                        models=accounts.models.assigned(db, member),
                     )
                 )
             return dict(
-                members=items, models=list(accounts.models.allowed), codes=list(enrollment_codes(db)), **policy(db)
+                members=items, models=[k for k in accounts.models.allowed if k != "offline"],
+                **(dict(internalModels={m.id:m.name for m in accounts.models.profiles if m.id != "offline"})
+                   if accounts.models.closed else {}),
+                codes=list(enrollment_codes(db)), **policy(db)
             )
         if action == "issue-code":
             days, uses = data.get("days"), data.get("uses")
@@ -542,14 +548,18 @@ def manage(accounts, session, data, peer, workspace):
                 models = data.get("models")
                 if (
                     not isinstance(models, list)
-                    or not models
+                    or not models and not accounts.models.closed
                     or not all(
-                        isinstance(m, str) and m in accounts.models.allowed
+                        isinstance(m, str) and m in accounts.models.allowed and m != "offline"
                         for m in models
                     )
                 ):
                     raise AccountError(400, "request")
-                write(db, "work.models." + member, ",".join(models))
+                prefix = "work.closed.models." if accounts.models.closed else "work.models."
+                if accounts.models.closed:
+                    # Preserve a temporarily uninstalled slot when updating another one.
+                    models += [m for m in accounts.models.assigned(db,member) if m not in accounts.models.allowed]
+                write(db, prefix + member, ",".join(dict.fromkeys(models)))
                 shared.ensure(db, member, accounts.models.for_workspace(db, member))
         else:
             raise AccountError(400, "request")

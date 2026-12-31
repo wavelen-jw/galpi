@@ -450,7 +450,7 @@ class Registry:
     def options(self, db):
         accounts = {uid:(display or "사용자")+" · "+uid[:8] for uid, display in db.execute(
             "SELECT workspace,display_name FROM galpi_accounts WHERE first_login IS NOT NULL ORDER BY display_name,workspace")}
-        models = {m.id:m.name for m in self.site.models.profiles if m.id in shared.ACCOUNT_MODELS}
+        models = {m.id:m.name for m in self.site.models.profiles if m.id in shared.ACCOUNT_MODELS and m.id != "offline"}
         orgs = sorted({self.organizations[u] for u in accounts if u in self.organizations})
         options: dict = dict(models=models,accounts=accounts,orgs=orgs)
         if self.provider:

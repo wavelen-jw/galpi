@@ -38,7 +38,7 @@ export function SearchScope({label,writing,automatic,disabled,count,sources,chat
 }
 
 export function QuickStart({report,open,join,collections,disabled,draft,hasForm}:{
-  report:()=>void;open?:()=>void;join?:()=>void;collections?:()=>void;disabled:boolean
+  report?:()=>void;open?:()=>void;join?:()=>void;collections?:()=>void;disabled:boolean
   draft:boolean;hasForm:boolean
 }) {
   if(draft){

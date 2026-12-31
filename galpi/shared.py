@@ -11,10 +11,11 @@ import unicodedata
 from starlette.exceptions import HTTPException
 
 from . import web_access as access
+from .closed_models import SLOTS
 
 
 PAIR = ("solar", "luna")
-ACCOUNT_MODELS = (*PAIR, "inkling")
+ACCOUNT_MODELS = (*PAIR, "inkling", "offline", *SLOTS)
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS galpi_memory_basis(
     memory TEXT NOT NULL, turn TEXT NOT NULL, location TEXT, PRIMARY KEY(memory,turn));

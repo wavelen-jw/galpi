@@ -14,7 +14,7 @@ import { composeHint } from "./composeHints";
 import { transfer, uploadFiles, type UploadItem } from "./uploadQueue";
 import {TurnSessions} from "./turnSessions";
 import { readChat, recoveredTurnStatus, readOlder, recentChatPath, onAccountResume } from "./chatSync";
-import { downloadFile, downloadBlob, openingReceipt, postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
+import { downloadFile, downloadBlob, OFFLINE_MODEL, OFFLINE_NOTICE, openingReceipt, postTurn, responseNotice, policyFormatNotice, StreamInterrupted, readReply, recoverTranscript, TemporaryReadFailure } from "./turnStream";
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
@@ -178,6 +178,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const info = (id?: Model | null) => catalog.find(m => m.id === id);
   const [storage, setStorage] = useState<Model>("");
   const [model, setModel] = useState<Model>("");
+  const offline=model===OFFLINE_MODEL;
+  const internal=model.startsWith("internal_");
   const apiRoot = apiFor(storage);
   // Reading a transcript changes only its composer, never the next blank chat.
   const lastChoice=useRef<Model>("");
@@ -285,7 +287,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   const [startedAt,setStartedAt]=useState(0);
   const [streaming,setStreaming]=useState(false);
   const [acceptedChat,setAcceptedChat]=useState<string>();
-  const approvedForSend = demo?.enabled || directChat || approve;
+  const approvedForSend = !offline && (demo?.enabled || directChat || approve);
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
@@ -321,7 +323,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   useEffect(()=>setRewrite(undefined),[chat?.id]);
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
   const materialNotice=demo?.enabled?"공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.":
-    demo?.institutionLogin&&demo.closedAttachmentsApproved?"행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다.":hosted?"질문과 자료가 외부 AI에 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요.":"기관의 AI 전송 기준에 맞는 자료만 사용하세요.";
+    offline?"문서 편집과 파일 첨부, 이전 대화 열람은 계속할 수 있습니다.":
+    demo?.institutionLogin&&demo.closedAttachmentsApproved?"행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다.":
+    internal?"기관의 내부 AI 이용 기준에 맞는 자료만 사용하세요.":
+    hosted?"질문과 자료가 외부 AI에 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요.":"기관의 AI 전송 기준에 맞는 자료만 사용하세요.";
   const [evidence, setEvidence] = useState("");
   const [connectorEvidence,setConnectorEvidence] = useState<ConnectorEvidence>();
   const [origin, setOrigin] = useState<string>();
@@ -944,7 +949,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       files:selectedFiles,
       ...writingSources,
       workspace:chatScope ?? workspace,
-      studio:common && demo?.workspace ? {account:demo.workspace,model,models:catalog.filter(m=>me?.commonModels?.includes(m.id))} : undefined,
+      studio:common && demo?.workspace ? {account:demo.workspace,model,models:catalog.filter(m=>m.id!==OFFLINE_MODEL && me?.commonModels?.includes(m.id))} : undefined,
       prepareSummary:(ids,tableOnly)=>{
         if (selected.some(id=>!ids.includes(id)) &&
           !confirm("취합 목록에 없는 첨부는 이번 요청에서 제외할까요? 업무공간의 원본은 유지됩니다.")) return false;
@@ -1740,6 +1745,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
   }
   async function repeatQuestion(t: Turn, regen: boolean|"continue") {
     if (!chat || chat.studio) return;
+    if (regen && offline) { E(OFFLINE_NOTICE); return; }
     if (regen==="continue") {
       if (!approvedForSend) { E("이어서 작성할 내용을 모델에 전송하도록 먼저 승인하세요."); return; }
       if (t.model!==model) { E("중단된 답변을 작성하던 모델로 전환해 주세요."); return; }
@@ -2211,7 +2217,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     ? work.editor.draftLocation?.place : undefined;
   const restrictTo=homeProject?.space || editorPlace;
   const allowChatOnly=hosted && directChat && !studio;
-  const showScope=!example && !web && !studio && !!(allowChatOnly||canConsult||searchSpace||restrictTo||editorPlace!==undefined||me?.workspaces?.length);
+  const showScope=!offline && !example && !web && !studio && !!(allowChatOnly||canConsult||searchSpace||restrictTo||editorPlace!==undefined||me?.workspaces?.length);
   const viewingImports=importsOnly&&importedMemories.length>0;
   const filteredMemories=settings==="memories"?mem.filter((m):m is Memory=>m.kind!=="decision")
     .filter(m=>!viewingImports||m.imported)
@@ -2365,7 +2371,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 <button onClick={()=>{setJump(undefined);goToEnd();}}>최신으로 이동</button>
               </div>} noteReview={noteReview} noteClient={!example&&!studio?teams:undefined} turns={savedTurns} files={filesById}
               label={label}
-              readOnly={!!example} studio={studio} archiveFiles={example?.kind==="reference"}
+              readOnly={!!example} studio={studio} offline={offline} archiveFiles={example?.kind==="reference"}
               copied={copied} blocked={blocked || !!backgroundTurn} web={web}
               documents={work.enabled && !example ? documentActions : undefined}
               personal={directChat && !example && !studio && !threadOnly}
@@ -2429,7 +2435,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
       </div> : <div className="composer-area">
         {hosted&&me&&demo.workspace&&!demo.enabled&&demo.showPrivacyNotice&&
           <div className="privacy-first" role="status">
-            기억 활용과 이전 대화 검색, 자동 기억 생성, AI 모델 개선 참여는 기본으로 켜집니다. 프로필 › 개인화에서 언제든 끌 수 있습니다.
+            {offline?"문서 전용으로 이용 중입니다. 내부 AI 연결 전에는 자동 기억을 생성하지 않습니다. 개인화 설정은 프로필에서 확인하세요.":
+              "기억 활용과 이전 대화 검색, 자동 기억 생성, AI 모델 개선 참여는 기본으로 켜집니다. 프로필 › 개인화에서 언제든 끌 수 있습니다."}
             <button disabled={noticeBusy} onClick={async()=>{
               setNoticeBusy(true);
               try {
@@ -2444,7 +2451,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         <div className="column">
           {empty && <div className="welcome">
             <WelcomeBook/>
-            <h1>{welcomeMessages[welcomeIndex]}</h1>
+            <h1>{offline?"문서를 열거나 새로 작성하세요":welcomeMessages[welcomeIndex]}</h1>
             {resumeQuestion && <button className="secondary resume-recent" disabled={navigationBlocked}
               onClick={()=>void openChat(resumeQuestion)}>
               작성 중인 질문 이어쓰기 · {otherDraftLabels.get(resumeQuestion.id)}
@@ -2593,6 +2600,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             {plugins.menu}
             {plugins.pending && <small role="status">플러그인을 여는 중입니다…</small>}
             {slash.menu}
+            {offline && <div className="compose-help" role="status">{OFFLINE_NOTICE}</div>}
             <textarea disabled={!me || navigating || signingIn || (busy ? !acceptedChat : work.blocked)} ref={connectComposer} aria-label="메시지" rows={1} {...slash.aria}
               value={busy && !acceptedChat ? "" : input} onChange={e => {
                 bundleLink.edited(e.target.value);
@@ -2600,7 +2608,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 setHint(undefined);
                 slash.update(e.target.value);
               }}
-              placeholder={busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : work.automatic ?
+              placeholder={offline ? "질문을 미리 작성할 수 있습니다" : busy && !acceptedChat ? "질문 전송 중…" : busy || backgroundTurn ? "답변 작성 중 · 다음 질문을 입력하세요" : work.automatic ?
                   work.automatic.canEdit?"선택한 글에 대해 질문하거나 수정을 요청하세요":"선택한 글에 대해 질문하세요" :
                   (work.shared?.pin ?? work.editor?.pin)?.mode==="edit" ? "이 부분을 어떻게 바꿀까요?" :
                 (work.shared?.pin ?? work.editor?.pin)?.mode==="ask" ? "선택한 부분에서 무엇이 궁금하세요?" :
@@ -2612,7 +2620,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               onKeyDown={e => {
                 if (e.nativeEvent.isComposing || e.keyCode === 229 || plugins.key(e) || slash.key(e) || e.key !== "Enter" || e.shiftKey || e.altKey) return;
                 if (!e.ctrlKey && !e.metaKey && window.matchMedia("(pointer: coarse)").matches) return;
-                if (awaitingPermission) { e.preventDefault(); return; }
+                if (offline || awaitingPermission) { e.preventDefault(); return; }
                 if (canSend && !e.repeat) {e.preventDefault();send();}
               }}
             />
@@ -2662,25 +2670,25 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <AttachmentFormats/>
                 </Popover>}
               </>}
-              {!compactOptions && skillAvailable && (work.canPick || work.canSwitchToSkill) &&
+              {!offline && !compactOptions && skillAvailable && (work.canPick || work.canSwitchToSkill) &&
                 <button className="writing-trigger" aria-label="작성 스킬" aria-haspopup="dialog"
                   disabled={blocked} title={work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성 스킬 선택":"이번 요청의 작성법 선택"} onClick={work.pickSkill}>
                   <Icon name="book" size={16}/><span>작성법</span>{!work.canSwitchToSkill&&<small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>}
                 </button>}
-              {hosted ? <><label className="model work-model" title={chat?.head?"이 대화에서 쓰던 모델 · 변경하면 다음 답변부터 적용됩니다.":"다음 답변에 사용할 모델"}>
+              {offline ? <span className="model" title={OFFLINE_NOTICE}>{currentModel}</span> : hosted ? <><label className="model work-model" title={chat?.head?"이 대화에서 쓰던 모델 · 변경하면 다음 답변부터 적용됩니다.":"다음 답변에 사용할 모델"}>
                 <span aria-hidden="true">{currentModel}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
                   {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{modelUse(m)?" · "+modelUse(m):""}</option>)}
                 </select><Icon name="down" size={14}/>
               </label>
-                {!demo.enabled && <a className="model-assessment" aria-label="모델 종합평가" title="모델 종합평가" target="_blank" rel="noreferrer" href="/model-assessment/">
+                {!demo.enabled && !internal && <a className="model-assessment" aria-label="모델 종합평가" title="모델 종합평가" target="_blank" rel="noreferrer" href="/model-assessment/">
                   <span>모델 종합평가</span><Icon name="external" size={15}/>
                 </a>}
               </> : <span className="model" title={currentModel}>
                 <Brand size={18}/>{directChat ? <span>{currentModel}</span> : currentModel}
               </span>}
-              {!demo.enabled && !directChat && <label className="consent"><input type="checkbox" disabled={blocked}
+              {!demo.enabled && !offline && !directChat && <label className="consent"><input type="checkbox" disabled={blocked}
                 checked={approve} onChange={e => A(e.target.checked)}/>모델 전송 승인</label>}
               {bottomScope && scopeActions}
               {demo.enabled && input.length > 6400 && <small className="counter">{input.length.toLocaleString()} / 8,000</small>}
@@ -2697,7 +2705,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   void stopping.catch(()=>stopFailed(turn));
                 }}><Icon name="stop" size={18}/></button>
               : <button className="send primary" disabled={!canSend} aria-label="전송"
-                title={awaitingPermission ? directChat ? "차단된 자료를 확인하세요" : "첨부 전송을 허용해 주세요" :
+                title={offline ? OFFLINE_NOTICE : awaitingPermission ? directChat ? "차단된 자료를 확인하세요" : "첨부 전송을 허용해 주세요" :
                   !approvedForSend ? "모델 전송 승인이 필요합니다" : "전송"}
                 onClick={() => send()}><Icon name="send" size={21}/></button>}
             </div>
@@ -2705,7 +2713,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           {!comparing && (empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !web && !work.visible && !work.attached &&
             <QuickStart collections={openCollections} key={demo.workspace} disabled={blocked||work.blocked}
               draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
-              report={()=>{
+              report={offline?undefined:()=>{
                 I(reportExample);
                 requestComposerFocus(true);
               }} open={work.enabled?()=>work.choose("open"):undefined}
@@ -2814,12 +2822,13 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
         {settings==="library"&&openingFile&&<div role="status">온편집에서 여는 중… {openingFile.name} · v{openingFile.version}</div>}
         {me.previousPrivate && <div className="data-row">
           <b>이전 모델별 자료</b>
+          {offline||internal?<p>이전 모델 전용으로 보관한 대화·자료·기억은 내부 AI에 자동으로 제공하지 않습니다.</p>:<>
           <p>통합 전 대화·자료·기억은 기존 모델에서만 사용합니다. 공동 사용을 허용해도 차단한 파일과 철회한 기억은 제외됩니다.</p>
           <button className="secondary" disabled={blocked} onClick={()=>{
             if(confirm("기존에 허용한 대화·자료·기억을 다음 질문부터 "+
               (me.commonModels?.map(id=>info(id)?.name??id).join(", ")||"현재 모델")+"에서 함께 사용하도록 할까요?"))
               void navigate(async()=>{await req("/account/share-previous","POST"); await refresh();});
-          }}>{me.commonModels?.length===2?"두 모델에서 함께 사용":"허용 모델에서 함께 사용"}</button>
+          }}>{me.commonModels?.length===2?"두 모델에서 함께 사용":"허용 모델에서 함께 사용"}</button></>}
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>

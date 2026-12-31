@@ -55,7 +55,9 @@ def create_site():
     root = data_dir()
     if not (root / "access.json").is_file() or root.stat().st_mode & 0o077:
         raise ValueError("Initialize a private GALPI_HOME first")
-    if not os.getenv("OPENAI_API_KEY") or not os.getenv("UPSTAGE_API_KEY"):
+    from .closed_env import enabled
+    closed = enabled()
+    if not closed and (not os.getenv("OPENAI_API_KEY") or not os.getenv("UPSTAGE_API_KEY")):
         raise ValueError("Set OPENAI_API_KEY and UPSTAGE_API_KEY on the server")
     os.environ.update(
         GALPI_PREVIEW_DIR=str(Path(__file__).resolve().parents[1]),
@@ -65,6 +67,8 @@ def create_site():
         CHATNEXT_DATA=str(root / "preview"),
         GALPI_WORK_DATA=str(root / "work"),
     )
+    if closed:
+        return site()
     solar = production_provider(api_key=os.environ["UPSTAGE_API_KEY"])
     return site(bindings=[(LUNA, Luna()), (SOLAR, solar), *inkling()])
 

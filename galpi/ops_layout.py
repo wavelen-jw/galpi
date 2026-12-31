@@ -33,8 +33,11 @@ def sidebar(current, hours=24):
             items.append("<small>" + ("모니터링" if key == "home" else "서비스 분석") + "</small>")
         active = ' aria-current="page"' if key == current else ""
         items.append(f'<a href="{link(key,hours)}"{active}>{icon(key)}{label}</a>')
+    from .closed_env import enabled
+    closed = ('<a href="/work/ops/closed"' + (' aria-current="page"' if current == "closed" else '')
+              + '>폐쇄망 설정 마법사</a>') if enabled() else ""
     menu = f"""<nav aria-label="관리자 메뉴">{''.join(items)}
-    <small>설정</small>
+    <small>설정</small>{closed}
     <a href="/work/ops/connectors">커넥터 <span>↗</span></a>
     <a href="/work/ops/connectors#market">업무도구 마켓 <span>↗</span></a>
     <a href="/work/ops/instructions">AI 지침 관리 <span>↗</span></a></nav>"""

@@ -121,7 +121,7 @@ def reconnect(db, owner, key, confirmation):
 def bind(db,owner,key):
     """Pin the active model on enable, or the first eligible send for existing accounts."""
     model = owner.destinations.get(key)
-    if model:
+    if model and model != "offline":
         db.execute("""INSERT OR IGNORE INTO galpi_daily(owner,model,destination,generation)
                       VALUES (?,?,?,?)""", (owner,model,digest(key.encode()),uid()))
 

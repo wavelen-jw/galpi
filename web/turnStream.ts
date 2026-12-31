@@ -1,5 +1,9 @@
 import type { WorkingEdit } from "./onedit";
 
+// This account binding serves saved data even when no model is available.
+export const OFFLINE_MODEL = "offline";
+export const OFFLINE_NOTICE = "현재 사용할 수 있는 내부 AI가 없습니다. 관리자가 연결과 권한을 설정한 뒤 새로고침하세요.";
+
 // One request, one turn. A dropped stream is reconciled by GET, never by replaying POST.
 export class StreamInterrupted extends Error {}
 
@@ -300,6 +304,9 @@ export async function postTurn(
   options: {preview:boolean; common:boolean; opening?:boolean; receipt?:ReturnType<typeof openingReceipt>;
             commonOpenings?:string[];signal?:AbortSignal},
 ) {
+  // Applies to chat, plugin requests and the skill studio before allocating
+  // an opening receipt or attempting any network request.
+  if(payload.model===OFFLINE_MODEL)throw Error(OFFLINE_NOTICE);
   const body=JSON.stringify(payload);
   const request:RequestInit = {
     signal:options.signal,
@@ -332,6 +339,8 @@ export async function postTurn(
   if (options.preview && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
+    if (failure.detail==="ai_unavailable") throw Error(OFFLINE_NOTICE);
+    if (failure.detail==="model_unavailable") throw Error("선택한 모델을 사용할 수 없습니다. 새로고침한 뒤 사용 가능한 모델을 확인하세요.");
     if (failure.detail==="attachment_storage_unavailable")
       throw Error("첨부 원본을 확인할 수 없어 전송하지 않았습니다. 잠시 후 다시 시도하거나 같은 원본을 다시 첨부하세요.");
     if (failure.detail==="expired_request_id") throw Error("접수 번호가 만료됐습니다. 기기의 날짜와 시간, 최근 대화를 확인한 뒤 새 대화를 시작하세요.");

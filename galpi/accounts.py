@@ -304,6 +304,8 @@ class Accounts:
         deliver = bool(self.mailer) and not self.otp
         with self.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            from .closed_models import allow_signup
+            allow_signup(db)
             db.execute("DELETE FROM galpi_accounts WHERE first_login IS NULL AND temporary_until<=?", (now,))
             if db.execute("SELECT 1 FROM galpi_accounts WHERE email=?", (email,)).fetchone():
                 raise AccountError(409, "registered")

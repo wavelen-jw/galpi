@@ -57,6 +57,17 @@ class MailDelivery:
             service = cls("smtp.gmail.com", 465, user, user, path)
             service.otp = True
             return service
+        from .closed_env import enabled
+        if mode == "smtp-otp" and enabled():
+            service = cls(os.getenv("GALPI_SMTP_HOST"), int(os.getenv("GALPI_SMTP_PORT", "465")),
+                          os.getenv("GALPI_SMTP_FROM"), os.getenv("GALPI_SMTP_USER"),
+                          os.getenv("GALPI_SMTP_PASSWORD_FILE"))
+            if service.password_file:
+                path = Path(service.password_file)
+                if not path.is_file() or path.stat().st_mode & 0o077 or not path.read_text().strip():
+                    raise ValueError("private_smtp_password_file_required")
+            service.otp = True
+            return service
         if mode != "smtp":
             raise ValueError("invalid_galpi_account_delivery")
         return cls(os.getenv("GALPI_SMTP_HOST"), int(os.getenv("GALPI_SMTP_PORT", "465")),
@@ -86,5 +97,5 @@ class MailDelivery:
     def send(self, message, email):
         with smtplib.SMTP_SSL(self.host, self.port, context=ssl.create_default_context(), timeout=12) as smtp:
             if self.user:
-                smtp.login(self.user, Path(self.password_file).read_text().strip().replace(" ", "") if self.otp else Path(self.password_file).read_text().rstrip("\r\n"))
+                smtp.login(self.user, Path(self.password_file).read_text().strip().replace(" ", "") if self.otp and self.host == "smtp.gmail.com" else Path(self.password_file).read_text().rstrip("\r\n"))
             smtp.send_message(message, from_addr=self.sender, to_addrs=[email])

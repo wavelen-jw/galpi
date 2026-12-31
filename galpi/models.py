@@ -82,6 +82,7 @@ class Destinations:
     key = "work/openai-gpt-6-luna+upstage-solar-mini-4-5-261203/1"
 
     def __init__(self, bindings):
+        from .closed_models import Documents, Internal, SLOTS
         specs, providers = {}, {}
         for spec, provider in bindings:
             if (not isinstance(spec, Model) or spec.id in specs
@@ -95,10 +96,17 @@ class Destinations:
                     or any(m.matches(provider.key) or spec.matches(providers[m.id].key)
                            for m in specs.values())):
                 raise ValueError("conflicting_work_destination")
+            if ((spec.id == "offline") != (type(provider) is Documents)
+                    or (spec.id in SLOTS) != (type(provider) is Internal)):
+                raise ValueError("reserved_closed_model_id")
             specs[spec.id] = spec
             providers[spec.id] = provider
         if not specs:
             raise ValueError("empty_work_destinations")
+        self.closed = "offline" in providers
+        if any(m in SLOTS for m in providers) and not self.closed or (
+                self.closed and set(providers) - {"offline", *SLOTS}):
+            raise ValueError("invalid_closed_bindings")
         self.profiles = tuple(specs.values())
         self.account_schema = False
         self._specs = specs
@@ -128,6 +136,10 @@ class Destinations:
         store.model_health = self
         store.model_profiles = self.profiles
         self._db = store.db
+        if self.closed:
+            for slot, provider in self.allowed.items():
+                if slot != "offline":
+                    provider.db = store.db
 
     def failure(self,key,reason):
         # Never switch to another destination, or pause on per-user limits.
@@ -140,9 +152,34 @@ class Destinations:
         until,reason=self.paused.get(key,(0,None))
         return reason if until>time.monotonic() else None
 
+    def blocks_request(self, model, path):
+        route = path.rstrip("/")
+        return self.closed and model == "offline" and (
+            route.endswith("/send") or route in ("/api/plugins/run", "/api/skill-studio/run"))
+
     def available(self, email=None):
+        if self.closed:
+            return {"offline": self.allowed["offline"]}
         return {m.id:self.allowed[m.id] for m in self.profiles
                 if m.accounts is None or email in m.accounts}
+
+    def closed_grants(self, db, uid, legacy):
+        """Keep allowlists separate from both live availability and public-site grants."""
+        row = db.execute("SELECT value FROM settings WHERE name=?", ("work.closed.models."+uid,)).fetchone()
+        if row:
+            return row[0].split(",") if row[0] else []
+        return [] if legacy is not None else [k for k in self.allowed if k != "offline"]
+
+    def assigned(self, db, uid):
+        if not self.closed:
+            return list(self.for_workspace(db, uid))
+        row = db.execute("SELECT value FROM settings WHERE name=?", ("work.models."+uid,)).fetchone()
+        return self.closed_grants(db, uid, row[0] if row else None)
+
+    def visible(self, granted):
+        if self.closed and len(granted) > 1:
+            return {k:v for k,v in granted.items() if k != "offline"}
+        return granted
 
     def for_workspace(self, db, uid):
         if not self.account_schema and not db.execute(
@@ -153,6 +190,13 @@ class Destinations:
                             LEFT JOIN settings s ON s.name=?
                             WHERE workspace=? AND first_login IS NOT NULL""",
                          ("work.models."+uid, uid)).fetchone()
+        if self.closed:
+            from .closed_models import state
+            active = state(db)["active"]
+            # The editor's account-storage route survives changing the AI gateway.
+            ids = self.closed_grants(db,uid,row[1]) if row else []
+            return self.available() | {k:v for k,v in self.allowed.items()
+                                      if k in ids and k != "offline" and active.get(k) == v.key}
         if row and row[1] is not None:
             ids = row[1].split(",")
             return {k:v for k,v in self.allowed.items() if k in ids}
@@ -167,7 +211,7 @@ class Destinations:
     def resolve(self, model, owner=None):
         if model not in self.allowed:
             raise HTTPException(422, "model_unavailable")
-        if self._specs[model].accounts is not None:
+        if self._specs[model].accounts is not None or self.closed and model != "offline":
             if owner is None:
                 raise HTTPException(403, "model_unavailable")
             with self._db() as db:

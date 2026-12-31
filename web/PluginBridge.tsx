@@ -5,7 +5,7 @@ import type {Chat,Doc} from "./chatTypes";
 import {ConnectorSources,type ConnectorPick} from "./ConnectorSources";
 import type {HostAccess} from "./onedit";
 import {getStudioData,readIsolatedReply} from "./studioRun";
-import {postTurn} from "./turnStream";
+import {OFFLINE_MODEL, OFFLINE_NOTICE, postTurn} from "./turnStream";
 import {Modal,useAction} from "./ui";
 import {PluginWork} from "./PluginWork";
 import {PluginFrame} from "./PluginFrame";
@@ -103,6 +103,7 @@ export function PluginBridge({src,run,item,context,collapse,service,resume,previ
     if(typeof method!=="string"||!item.permissions.includes(permission)||!args||typeof args!=="object"||Array.isArray(args)){
       reply(port,false,"허용되지 않은 기능 또는 요청입니다.");return;
     }
+    if(method==="ai"&&model===OFFLINE_MODEL){reply(port,false,OFFLINE_NOTICE);return;}
     if(current.current||context.blocked||document.querySelector("dialog.plugin-service:modal")){reply(port,false,"진행 중인 작업을 마친 뒤 다시 시도하세요.");return;}
     const entry={port,method,args,cancel:new AbortController()};
     current.current=entry;

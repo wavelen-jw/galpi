@@ -9,6 +9,8 @@ from .provider import original
 
 
 class Local:
+    verify_model = False
+
     def __init__(self, url, model):
         parsed = urlparse(url)
         if (
@@ -57,6 +59,8 @@ class Local:
                     ],
                 )
                 c = r.choices[0]
+                if self.verify_model and r.model != self.model:
+                    raise ValueError("local_model_mismatch")
                 return dict(
                     status="completed" if c.finish_reason == "stop" else "incomplete",
                     reason=c.finish_reason,
@@ -71,6 +75,8 @@ class Local:
                 input=packet,
                 max_output_tokens=cap,
             )
+            if self.verify_model and r.model != self.model:
+                raise ValueError("local_model_mismatch")
             return dict(
                 status=r.status,
                 text=r.output_text,
@@ -92,7 +98,7 @@ class Local:
                 model=self.model,
                 store=False,
                 input=wire,
-                instructions=GUIDE,
+                instructions=getattr(self, "instructions", GUIDE),
                 stream=True,
                 tools=tools,
                 tool_choice="none" if final else "auto",
@@ -100,6 +106,9 @@ class Local:
             )
             async with s:
                 async for e in s:
+                    if (self.verify_model and e.type in ("response.created", "response.completed", "response.incomplete")
+                            and getattr(getattr(e, "response", None), "model", None) != self.model):
+                        raise ValueError("local_model_mismatch")
                     if e.type == "response.output_text.delta":
                         yield "delta", e.delta
                     elif e.type == "response.completed" or e.type == "response.incomplete":
@@ -117,7 +126,7 @@ class Local:
         ]
         stream = await api.chat.completions.create(
             model=self.model,
-            messages=chat_messages(inputs),
+            messages=chat_messages(inputs, getattr(self, "instructions", GUIDE)),
             tools=functions,
             tool_choice="none" if final else "auto",
             max_tokens=cap,
@@ -130,6 +139,8 @@ class Local:
         tokens = {}
         async with stream:
             async for chunk in stream:
+                if self.verify_model and chunk.model != self.model:
+                    raise ValueError("local_model_mismatch")
                 if chunk.usage:
                     tokens = usage(chunk.usage)
                 for c in chunk.choices:
@@ -194,8 +205,8 @@ def usage(value):
     )
 
 
-def chat_messages(items):
-    messages: list[dict] = [{"role": "system", "content": GUIDE}]
+def chat_messages(items, instructions=GUIDE):
+    messages: list[dict] = [{"role": "system", "content": instructions}]
     for i in items:
         kind = i.get("type")
         if kind == "function_call":
