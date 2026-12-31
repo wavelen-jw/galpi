@@ -8,7 +8,7 @@ from tests.galpi.test_connector_config import restart
 from tests.galpi.test_connector_defaults import admin
 from tests.galpi.test_connector_use import user
 from tests.galpi.test_tool_bundles import create, ref
-from tests.galpi.test_tool_market import account, find, market
+from tests.galpi.test_tool_market import account, find, market, publish
 from tests.galpi.test_website import _thread, site
 
 
@@ -123,6 +123,11 @@ def test_source_card_keeps_feature_pins_search_and_distinct_users(admin, browser
     register(member, SECOND)
     law = cards(member)["law"]
     primary, cases, _ = law["features"]
+    assert [r["id"] for r in law["exampleRows"]] == [f["id"] for f in law["features"]]
+    population = cards(member)["kosis"]["exampleRows"][-1]
+    assert "DT_1B040A3" not in population["task"] and "DT_1B040A3" in population["text"]
+    for term in (population["task"], "DT_1B040A3"):
+        assert market(member, view=dict(type="connector", term=term))["items"][0]["sourceGroup"] == "kosis"
     page = market(member, view=dict(type="connector", term="판례", detail="connector/" + cases["id"]))
     assert page["items"] == [law] and page["detail"]["name"] == cases["name"]
     market(member, "pin", page["detail"], pinned=True)
@@ -140,7 +145,20 @@ def test_source_card_keeps_feature_pins_search_and_distinct_users(admin, browser
     card = cards(member)["law"]
     assert (card["uses"], card["users"], card["popularity"]) == (3, 2, 7)
     market(admin, "stop", find(admin, cases["id"], ops=True), ops=True)
-    assert cards(member)["law"]["uses"] == 1
+    remaining = cards(member)["law"]
+    assert remaining["uses"] == 1
+    assert all(row["id"] != cases["id"] for row in remaining["exampleRows"])
+
+
+def test_operator_example_keeps_both_lines_with_its_own_operation(admin, browsers):
+    member = browsers()
+    register(member, SECOND)
+    cases = cards(member)["law"]["features"][1]
+    custom = "임대차 관련 판례 검색\n선고일과 사건번호 확인"
+    publish(admin, find(admin, cases["id"], ops=True), scope="all", field="법령·제도", example=custom, ops=True)
+    law = cards(member)["law"]
+    assert len(law["exampleRows"]) == len(law["features"]) == 3
+    assert law["exampleRows"][1] == dict(id=cases["id"], task=custom, text=custom)
 
 
 def test_bundles_retain_individual_operations_and_pin_consent(admin, monkeypatch):

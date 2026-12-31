@@ -24,6 +24,7 @@ export type MarketItem={
   feedback?:string;draftChanged?:boolean;sharing?:boolean;
   latest?:string;workKey?:string;workUpdated?:number|null;revision:number;
   uses:number;users:number;popularity:number;recommended:boolean;pinned:boolean;created:number;marketVersion?:string;
+  exampleRows?:{id:string;task:string;text:string}[];
   sourceGroup?:SourceGroup;features?:{id:string;name:string}[];
   removed?:boolean;updatedEdition?:boolean;automatic?:boolean;
   questions?:string[];suggestions?:string[];requiresLogin?:boolean;authLabel?:string;blocked?:boolean;
@@ -54,7 +55,7 @@ const audience=(it:MarketItem)=>(it.live??it).scope==="org"?"기관 마켓":"전
 const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"모두의 행정AI 전체";
 function matches(item:MarketItem,words:string[]){
   if(!words.length)return true;
-  const text=[item.name,item.description,item.author,...item.tags,...(item.aliases??[]),item.short||"",item.example||"",item.field||"",labels[item.kind]]
+  const text=[item.name,item.description,item.author,...item.tags,...(item.aliases??[]),item.short||"",item.example||"",...(item.exampleRows?.map(r=>r.task)??[]),item.field||"",labels[item.kind]]
     .map(compact).join("\n");
   return words.every(word=>text.includes(word));
 }
@@ -79,7 +80,7 @@ const agentSummary:Record<string,string>={
 };
 function summary(item:MarketItem){
   if(item.kind==="agent"&&item.builtin)return agentSummary[item.id]||item.description;
-  if(item.sourceGroup==="data")return "공공데이터포털의 파일·API·표준데이터 검색";
+  if(item.sourceGroup==="data")return "공공데이터포털에서 자료 찾기";
   return item.short?.trim()||item.description.trim()||empty[item.kind];
 }
 
@@ -143,32 +144,22 @@ function sections(items:MarketItem[]){
   return Array.from(groups);
 }
 
-function Tags({item,automatic,continued}:{item:MarketItem;automatic?:AutoSources;continued:boolean}){
-  const enabled=automatic?.settings?.groups.find(group=>group.id===item.sourceGroup)?.enabled??item.automatic;
+function Tags({item}:{item:MarketItem}){
   const reviewShown=item.owned&&item.kind!=="bundle"&&(item.draftChanged||item.feedback||
     item.status==="pending"||item.status==="rejected");
   return <span className="tm-tags">
     {item.members&&<span>도구 {item.members.length}개</span>}
     {item.recommended&&<strong>관리자 추천</strong>}
-    {item.field&&item.field!=="기타"&&<span>{item.field}</span>}
     {item.requiresLogin&&<strong>로그인 필요</strong>}
-    {item.sourceGroup&&<span>{!enabled?"직접 조회만":automatic?.settings?.consent==="granted"?"AI 자동 검색":
-      automatic?.settings?.consent==="denied"?"자동 검색 꺼짐":"자동 검색 동의 필요"}</span>}
-    {item.kind==="plugin"&&item.builtin&&compilation(item)&&<span>직접 실행</span>}
-    {(item.kind==="agent"||item.kind==="plugin"&&item.builtin)&&<span>{item.installed?"내 도구에 등록됨":"미등록"}</span>}
-    {item.kind==="skill"&&!item.operation&&(item.removed?<span>미등록</span>:
-      item.installed&&<span>{item.automatic?"자동 선택":"직접 선택만"}</span>)}
-    {item.builtin?(item.kind!=="skill"&&<span>기본 제공</span>):<>
+    {!item.builtin&&<>
       {item.owned?<span>내가 등록</span>:item.direct&&<span>직접 공유</span>}
-      {!reviewShown&&(item.published?<span>{audience(item)}{item.marketVersion&&item.version!==item.marketVersion?" · "+version(item,item.marketVersion):""}</span>:
-        item.owned&&<span>{item.status?statuses[item.status]:"미게시"}</span>)}
+      {!reviewShown&&item.owned&&(item.published?<span>{audience(item)}{item.marketVersion&&item.version!==item.marketVersion?" · "+version(item,item.marketVersion):""}</span>:
+        <span>{item.status?statuses[item.status]:"미게시"}</span>)}
     </>}
     {!reviewShown&&item.live&&item.status&&<strong>{version(item,item.reviewVersion)} {statuses[item.status]}</strong>}
     {item.draftChanged&&!reviewShown&&<strong>미제출 변경</strong>}
     {item.blocked&&<strong>긴급 차단</strong>}
-    {newer(item)&&<strong>업데이트</strong>}
     {item.updatedEdition&&<strong>새 버전 확인</strong>}
-    {continued&&<strong>이어서 작업</strong>}
     {!item.available&&!item.blocked&&<strong>이용 조건 확인</strong>}
   </span>;
 }
@@ -293,7 +284,7 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
   const exampleVersion=item.reviewVersion||item.marketVersion;
   const useExample=!usable?undefined:
     kind==="skill"&&!item.removed?(text:string)=>act("apply",kind,item,text):
-    kind==="connector"?(_:string,i:number)=>act("query",kind,{...item,id:item.features?.[i]?.id??item.id}):
+    kind==="connector"?(_:string,i:number)=>act("query",kind,{...item,id:item.exampleRows?.[i]?.id??item.features?.[i]?.id??item.id}):
     kind==="agent"&&item.installed&&agent&&collections?()=>collections(agent):
     kind==="plugin"&&native&&item.installed?()=>act("run",kind,item):
     kind==="plugin"&&!native?()=>act("preview",kind,item):undefined;
@@ -349,14 +340,14 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
     {kind==="skill"&&!item.operation&&<SkillControls {...item} busy={busy}
       register={enabled=>submit({action:"market.skillRegistration",enabled})}
       setAuto={enabled=>submit({action:"market.skillAutomatic",enabled})}/>}
-    {kind==="agent"&&<small>{agent==="form-fill"?"등록 해제 후에도 저장한 서식과 개인 초안은 유지됩니다.":agent==="weekly-report"
-        ?"내 도구에서 제거해도 반복 일정은 유지됩니다. 새 회차 준비를 멈추려면 주간업무보고 → 일정·지난 보고 → 반복 중지를 누르세요."
-        :"내 도구에서 제거해도 진행 중인 요청과 제출 자료는 유지됩니다. 왼쪽 메뉴의 표시 여부는 별도로 설정합니다."}</small>}
+    {kind==="agent"&&item.installed&&<small>{agent==="form-fill"?"제거해도 서식과 초안은 남습니다.":agent==="weekly-report"
+        ?"제거해도 반복 일정은 계속됩니다. 중지하려면 ‘일정·지난 보고’에서 ‘반복 중지’를 선택하세요."
+        :"제거해도 진행 중인 요청과 제출 자료는 남습니다."}</small>}
     {item.sourceGroup&&automatic&&<AutoMarketSettings auto={automatic} id={item.sourceGroup}/>}
-    {native&&<small>내 도구에서 제거해도 저장한 문서와 요약은 유지됩니다. 대화에 HWPX 파일을 첨부해 직접 합칠 수도 있습니다.</small>}
+    {native&&item.installed&&<small>제거해도 저장한 문서와 요약은 남습니다.</small>}
     {canPublish&&<div className="tm-owner" inert={busy}>
       <div><strong>마켓 게시</strong><p>{kind==="bundle"?"직접 공유한 동료·조직과 마켓 공개 범위는 따로 관리합니다.":
-        labels[kind]+" 관리에서 원본과 직접 공유 설정을 변경하세요. 마켓 게시는 별도로 관리됩니다."}</p></div>
+        "직접 공유는 ‘"+labels[kind]+" 관리’에서 설정하세요."}</p></div>
       <div className="tm-actions">
         {(item.published||item.status==="pending"||item.status==="outdated")&&<button className="tm-link" onClick={()=>open("stop")}>
           {item.status==="pending"&&!item.published?"요청 취소":"게시 중지"}</button>}
@@ -366,8 +357,8 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
       </div>
     </div>}
     <MarketExamples key={identity(item)+item.version} item={item} edition={exampleVersion} choose={useExample} busy={busy}/>
-    <p className="tm-full">{item.description||empty[kind]}</p>
-    <Tags item={item} automatic={automatic} continued={continued}/>
+    {!item.sourceGroup&&<p className="tm-full">{item.description||empty[kind]}</p>}
+    <Tags item={item}/>
     <ReviewStatus item={item}/>
     {kind==="bundle"&&<>
       <BundleMembers item={item} items={bundleItems(catalog)} show={showMember} busy={busy} skills={skills}
@@ -378,19 +369,30 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
         <button className="primary" onClick={()=>open("share")}>직접 공유</button>
       </div>}
     </>}
-    <section className="tm-access">
-      <h4><Icon name="shield" size={18}/>권한과 데이터</h4>
+    {item.sourceGroup&&automatic?.settings?.groups.some(group=>group.id===item.sourceGroup)?<details className="tm-info">
+      <summary>조회 방법과 전송 정보</summary>
+      <p className="tm-full">{item.description}</p>
       <dl className="tm-facts"><Permissions item={item}/></dl>
-    </section>
+    </details>:<section className="tm-access">
+      <h4><Icon name="shield" size={18}/>권한과 데이터</h4>
+      {item.sourceGroup&&<p className="tm-full">{item.description}</p>}
+      <dl className="tm-facts"><Permissions item={item}/></dl>
+    </section>}
     {kind==="plugin"&&!native&&usable&&<EditionCompatibility account={account} id={item.id} version={Number(item.version)}/>}
-    <dl className="tm-facts tm-meta">
-      {!item.builtin&&<div><dt>버전</dt><dd>{version(item).replace(/^버전 /,"")}</dd></div>}
-      {!!item.tags.length&&<div><dt>키워드</dt><dd>{item.tags.join(" · ")}</dd></div>}
-      {kind==="agent"?null:kind==="bundle"?item.owned&&<div><dt>공유 대상</dt><dd>동료 {item.shareUsers?.length??0}명 · 조직 {item.shareOrgs?.length??0}곳</dd></div>:
-        <div><dt>최근 30일</dt><dd>{item.users.toLocaleString("ko-KR")}명 사용 · {item.uses.toLocaleString("ko-KR")}회 이용</dd></div>}
-      {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
-    </dl>
-    {item.builtin&&catalog.admin&&<details><summary>관리 정보</summary>{version(item)}</details>}
+    <details className="tm-info">
+      <summary>도구 정보</summary>
+      <dl className="tm-facts tm-meta">
+        {item.published&&!item.owned&&!item.builtin&&<div><dt>게시 범위</dt><dd>{audience(item)}</dd></div>}
+        {item.field&&item.field!=="기타"&&<div><dt>분야</dt><dd>{item.field}</dd></div>}
+        {!item.builtin&&<div><dt>버전</dt><dd>{version(item).replace(/^버전 /,"")}</dd></div>}
+        {!!item.tags.length&&<div><dt>키워드</dt><dd>{item.tags.join(" · ")}</dd></div>}
+        {kind==="agent"?null:kind==="bundle"?item.owned&&<div><dt>공유 대상</dt><dd>동료 {item.shareUsers?.length??0}명 · 조직 {item.shareOrgs?.length??0}곳</dd></div>:
+          (item.users>0||item.uses>0)&&<div><dt>최근 30일</dt><dd>{item.users.toLocaleString("ko-KR")}명 사용 · {item.uses.toLocaleString("ko-KR")}회 이용</dd></div>}
+        {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
+        {!item.owned&&item.marketVersion&&item.version!==item.marketVersion&&<div><dt>게시 버전</dt><dd>{version(item,item.marketVersion)}</dd></div>}
+        {item.builtin&&catalog.admin&&<div><dt>관리 정보</dt><dd>{version(item)}</dd></div>}
+      </dl>
+    </details>
     {item.published&&!item.owned&&<div className="tm-report-link"><button disabled={busy} className="tm-link" onClick={()=>open("report")}>신고</button></div>}
     {kind==="bundle"&&item.owned&&item.version!==(item.reviewVersion??item.marketVersion)&&(item.reviewVersion||item.marketVersion)&&
       <p className="tm-help">편집본 v{item.version}은 아직 제출하지 않았습니다.

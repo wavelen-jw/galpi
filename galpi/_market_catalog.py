@@ -196,7 +196,8 @@ def _plugins(registry, db, uid):
                      sharing=bool(app.get("users") or app.get("orgs")), _offerTime=offer_time,
                      marketVersion=str(app.get("marketVersion", "")), latest=str(latest),
                      workKey=app.get("workKey"), workUpdated=app.get("workUpdated"), conditions=conditions,
-                     example="미리보기 후 내 도구에 추가하고 @" + app["name"] + "으로 실행하세요.")
+                     example=("대화에서 @" + app["name"] + " 입력하기" if app["installed"]
+                              else "미리보기 후 내 도구에 추가하기"))
 
 
 def records(db, uid=None):
@@ -323,6 +324,8 @@ def _group_connectors(db, uid, payload, detail):
                     short=("공공데이터포털에서 파일·API·표준데이터 목록과 이용 조건을 확인합니다."
                            if group == "data" else " · ".join(c["name"].split(" · ")[-1] for c in children)),
                     features=[dict(id=c["id"], name=c["name"]) for c in children],
+                    exampleRows=[dict(id=c["id"], task=store.example_task(c["template"], c["example"]),
+                                      text=c["example"]) for c in children if c["example"]],
                     aliases=[c["name"] for c in children],
                     description=" ".join(dict.fromkeys(c["description"] for c in children)),
                     example="\n".join(c["example"] for c in children if c["example"]),
