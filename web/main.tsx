@@ -1,3 +1,4 @@
+import {IntakeClaim} from "./FormIntake";
 import {FormAgent,useAgentPins,type FormStart} from "./FormAgent";
 import {AlertCenter, useAlerts} from "./AlertCenter";
 import {workspaceRequest} from "./workspaceRequest";
@@ -1035,6 +1036,13 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     setMobileOpen(false);showSettings(null);setForm({account:demo.workspace,file,refs,accept,author});
   };
   const openCollections=directory?()=>{setMobileOpen(false);showSettings(null);showCollections(true);}:undefined;
+  React.useEffect(()=>{
+    const route=new URLSearchParams(location.search).get("forms");
+    if(!directory||!demo?.workspace||!route||!["collect","fill","manage"].includes(route))return;
+    window.history.replaceState(null,"",location.pathname);
+    if(route==="collect")showCollections(true);
+    else setForm({account:demo.workspace,manage:route==="manage"});
+  },[directory,demo?.workspace]);
   const tools=useChatTools({
     demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,canPickSkill,blocked,store:draftStore,bundleChat,
     input,setInput:I,fail:E,work,openCollections:directory?agent=>{
@@ -3126,6 +3134,15 @@ const root=createRoot(document.getElementById("root")!);
 let invitation:string|undefined;
 let navigation=0;
 function enterRoute(){
+  if(hosted&&(location.hash==="#practice"||location.hash.startsWith("#practice="))){
+    if(navigation){location.reload();return;}
+    const code=location.hash.slice(10);
+    void import("./FormExercise").then(({default:Exercise})=>root.render(<Exercise key={code} code={code}/>));return;
+  }
+  if(hosted&&location.hash.startsWith("#intake=")){
+    if(navigation){location.reload();return;}
+    root.render(<IntakeClaim code={location.hash.slice(8)}/>);return;
+  }
   const code=hosted && location.hash.startsWith("#join=") ? location.hash.slice(6) : undefined;
   // The account app also accepts one-use member invitations and shared versions.
   // Pasting a fragment into an existing tab must run the same checks as a fresh visit.

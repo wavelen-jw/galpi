@@ -219,8 +219,13 @@ async def attached(bridge):
     await asyncio.to_thread(backfill, bridge.store)
 
     async def poll():
+        from .form_trial import clean
+        last_clean=0
         while not stop.is_set():
             try:
+                if now()-last_clean>=60:
+                    await asyncio.to_thread(clean,bridge.store)
+                    last_clean=now()
                 for job in await asyncio.to_thread(due, bridge.store):
                     if stop.is_set():
                         break

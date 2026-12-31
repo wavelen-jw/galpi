@@ -291,7 +291,7 @@ class Site:
                     headers["X-Frame-Options"]="SAMEORIGIN"
                     headers["Content-Security-Policy"]=(
                         "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; "
-                        "worker-src 'self'; img-src 'self' data: blob:; frame-ancestors 'self'; frame-src 'none'; "
+                        "worker-src 'self'; img-src 'self' data: blob:; frame-ancestors 'self'; frame-src " + self.config.editor + "; "
                         "base-uri 'none'; object-src 'none'; form-action 'none'")
                 if path == "/work/ops/connectors":
                     from .connector_dashboard import CSP
@@ -403,6 +403,9 @@ class Site:
                     response = await asyncio.to_thread(oauth_sessions.callback,self,req,name)
                 elif self.accounts and path in (works_auth.CALLBACK, works_auth.CALLBACK+".js"):
                     response = await asyncio.to_thread(works_auth.callback,self.work.state.store,origin,req,name)
+                elif path.startswith("/work/guest/forms/"):
+                    from .form_public import route
+                    response = await route(self,req,name,path.removeprefix("/work/guest/forms/"))
                 elif path == "/work/guest/submission":
                     from .collection_submit import submit
                     response = JSONResponse(await submit(self.team_link, req))

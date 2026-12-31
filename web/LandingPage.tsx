@@ -268,6 +268,13 @@ const collectionSteps = [
 
 function CollectionExample() {
   const [index,select]=useState(0);
+  const [practice,showPractice]=useState(false);
+  useEffect(()=>{
+    const abort=new AbortController();
+    fetch("/work/guest/forms/trial/available",{method:"POST",body:"{}",signal:abort.signal,redirect:"error"})
+      .then(r=>r.ok?r.json():null).then(v=>showPractice(v?.enabled===true)).catch(()=>{});
+    return ()=>abort.abort();
+  },[]);
   const [view,setView]=useState<"preview"|"fit"|"zoom">("preview");
   const {title,image,detail,alt}=collectionSteps[index];
   const [preview,setPreview]=useState({image:"",failed:false});
@@ -283,6 +290,7 @@ function CollectionExample() {
             onClick={()=>{if(index!==i)setPreview({image:"",failed:false});select(i);}}>{item.title}</button>)}
         </div>
         <p className="collection-detail" aria-live="polite">{detail}</p>
+        {practice&&<a href="/#practice" onClick={e=>{e.preventDefault();location.hash="practice";location.reload();}}>로그인 없이 가상 자료로 체험</a>}
         <a className="collection-start" href="#login">로그인하고 시작하기<Icon name="arrow" size={18}/></a>
       </div>
       <figure>

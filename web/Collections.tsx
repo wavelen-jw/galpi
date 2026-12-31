@@ -1,3 +1,4 @@
+import {IntakeControls} from "./FormIntake";
 import {useEffect,useRef,useState} from "react";
 import {Icon,Modal,useAction} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
@@ -392,6 +393,18 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
   });
   const useForm=(source:string)=>sources?sources.has(source):appliedForms.length<=8;
   const selectedForms=appliedForms.filter(({item})=>useForm(item.source));
+  async function selectedDownload(kind:"hwpx"|"zip"){
+    if(busy)return;
+    lock(true);fail("");
+    try{
+      const res=await fetch(client.apiRoot+"/teams/forms/collection/"+board.id+"/download",{
+        method:"POST",headers:{...client.headers,"Content-Type":"application/json"},redirect:"error",
+        body:JSON.stringify({kind,sources:selectedForms.map(({item})=>item.source)})});
+      if(!res.ok)throw Error();
+      download(await res.blob(),board.title+(kind==="zip"?"_선택 원본.zip":"_선택 합본.hwpx"));
+    }catch{fail("선택한 제출본과 용량을 다시 확인하세요. 다운로드는 100건, 합계 96MB까지 가능합니다.");}
+    finally{lock(false);}
+  }
   async function summarizeForm(){
     lock(true);fail("");
     try{
@@ -487,6 +500,7 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
       <div><h3>{board.title}</h3><span>제출 기한 {board.deadline}{board.weekly&&" "+board.weekly.time+" · 주간업무보고"}</span></div>
       {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> {board.weekly?"제출 반영":"기관 제출 반영"}</div>}
     </div>
+    {!board.closed&&!board.weekly&&<IntakeControls key={board.id} client={client} job={board.id}/>}
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
     {!board.weekly&&board.applied>0&&formAgent&&<>
       <details><summary>원본 서식에 활용할 제출본 선택 · {selectedForms.length}/{appliedForms.length}</summary>
@@ -498,6 +512,8 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
             pickSources(next);
           }}/>{name} · {edition(item)}</label>)}
       </details>
+      <button className="secondary" disabled={busy||stale||!selectedForms.length} onClick={()=>selectedDownload("zip")}>선택 원본 ZIP</button>
+      <button className="secondary" disabled={busy||stale||!selectedForms.length} onClick={()=>selectedDownload("hwpx")}>선택 합본 HWPX</button>
       <button className="secondary" disabled={busy||stale||!selectedForms.length} onClick={summarizeForm}>반영한 제출본으로 최초 서식 작성</button>
     </>}
     {board.closed&&<div className="collection-notice" role="status">취합 마감 · {hhmm.format(board.closed.time*1000)} 기준 · 제출과 회신 확인이 중지됐습니다.</div>}
@@ -582,9 +598,24 @@ function Dashboard({composer,client,formAgent,editReport,planActions,home,initia
     </div>
     {!rows.length&&<p className="collection-no-rows">{term?"조건에 맞는 기관이 없습니다.":"이 상태의 기관이 없습니다."}
       <button className="collection-more" onClick={()=>choose("all")}>전체 기관 보기</button></p>}
+    {!board.weekly&&!!rows.length&&<div className="intake-row intake-head"><b>담당자</b><b>상태</b><b>제출 링크</b><b>합본 반영</b></div>}
     {rows.map(t=>{
       const used=applied(t),latest=pending(t)??used;
       const candidates=board.candidates?.filter(c=>c.target===t.id).length;
+      if(!board.weekly)return <div className="intake-row" key={t.id}>
+        <strong>{t.name}<small>{latest?when(latest):""}{t.protected?" · 암호 필요":""}{candidates?" · 후보 "+candidates:""}</small></strong>
+        <span>{statusLabel(t.status)}{t.revising?" · 수정 중":""}</span>
+        <div>{url(t)&&!board.closed&&<a href={url(t)} target="_blank" rel="noopener noreferrer">제출 화면</a>} {link(t)}
+        <button className="collection-more" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세</button></div>
+        <div>{used?"v"+used.number:"대기"}<details><summary>더보기</summary>
+          {used&&<button className="secondary" onClick={()=>save(submitted(t,used)).catch(()=>fail("원본을 받지 못했습니다."))}>원본 저장</button>}
+          {used&&<button className="secondary" onClick={()=>view(submitted(t,used))}>제출본 열기</button>}
+          {!board.closed&&url(t)&&<>{t.emails?.map(address=><a key={address} href={"mailto:"+encodeURIComponent(address)+"?subject="+encodeURIComponent(board.title)+"&body="+encodeURIComponent(t.name+" 제출 링크 "+url(t))}>메일 작성 · {address}</a>)}
+            <button className="secondary" disabled={busy} onClick={()=>confirm(t.name+" 링크를 회수할까요?")&&change(t,"stop")}>링크 회수</button></>}
+          {!used&&t.status==="editing"&&primary(t)}{t.status==="review"&&primary(t)}
+          <button className="secondary" onClick={()=>show(t.id)}>암호·제출 이력</button>
+        </details></div>
+      </div>;
       return <div className="collection-row" key={t.id}>
       <strong>{t.name}{latest&&<small>{channels(latest)}</small>}
         {t.doc&&!t.token&&<small>링크 중지됨</small>}{t.protected&&<small>암호 필요</small>}

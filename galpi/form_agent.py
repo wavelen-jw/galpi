@@ -8,7 +8,7 @@ from threading import BoundedSemaphore
 from fastapi import Request, HTTPException
 from pydantic import BaseModel, Field, ConfigDict
 
-from . import (market_access, form_portable, collection, collection_close, collection_submit, collection_validation,
+from . import (form_links, market_access, form_portable, collection, collection_close, collection_submit, collection_validation,
                form_writer, guest_edit, weekly_routes, weekly_handoff)
 from .backend.store import uid, now, dump, digest
 from .backend.extraction import MAX_UPLOAD, valid_empty_hwpx
@@ -52,7 +52,7 @@ class Link(BaseModel):
     version: str = Field(default="",max_length=64)
 
 
-def target(db, user, link, key):
+def target(db, user, link, key, store=None):
     access, record = guest_edit.read(db,link.doc,key)
     require(weekly_routes.writable(db,user,access),403)
     row=db.execute("""SELECT t.id,t.name,t.applied,c.id AS job,c.title,c.manager,c.template
@@ -61,7 +61,8 @@ def target(db, user, link, key):
         AND NOT EXISTS (SELECT 1 FROM weekly_rounds WHERE job=c.id)""",
         (link.doc,access["team"],access["account"])).fetchone()
     require(row,403)
-    require(not collection_close.receipt(db,row["job"]),423)
+    opts=form_links.gate(db,link.doc,user,store)
+    row=dict(row,**opts)
     last=db.execute("SELECT id FROM hwpx_submissions WHERE target=? ORDER BY rowid DESC LIMIT 1",(row["id"],)).fetchone()
     version=digest(dump([user,dict(row),key,record["verifier"],last and last[0]]).encode())
     return row,version
@@ -83,17 +84,25 @@ def exchange(store,user,link,raw=None):
     weekly_handoff.authorize(store,link,key)
     with store.db() as db:
         db.execute("BEGIN")
-        row,version=target(db,user,link,key)
+        row,version=target(db,user,link,key,store)
+        revised=db.execute("SELECT content FROM galpi_form_packets WHERE id=? AND parent=? AND kind='edition'",
+                           (row["replacement"],row["job"])).fetchone() if row["replacement"] else None
+        require(not row["replacement"] or revised,409)
         if raw is None:
-            return dict(packet(store,db,row["job"],row["manager"]),version=version,
-                        title=row["title"],name=row["name"],previous=bool(row["applied"]))
+            latest=db.execute("""SELECT s.hash,h.number FROM hwpx_submissions h JOIN sources s ON s.id=h.source
+                WHERE h.target=? ORDER BY h.rowid DESC LIMIT 1""",(row["id"],)).fetchone()
+            content=(dict(file=base64.b64encode(revised[0]).decode(),portable=False) if revised else
+                     packet(store,db,row["job"],row["manager"]))
+            return dict(content,version=version,uploadOnly=row["uploadOnly"],replaced=bool(revised),
+                        latest=dict(latest) if latest else None,model=form_links.rules(db,row["org"])["model"],
+                        title=row["title"],name=row["name"],previous=bool(latest))
     require(link.version==version,409)
     require(raw and len(raw)<=MAX_UPLOAD and valid_empty_hwpx(raw),422)
-    issues=collection_validation.inspect(store,row["job"],raw)
+    issues=collection_validation.inspect(store,row["job"],raw,revised[0] if revised else None)
     result={}
     def reserve(db,sid,status):
         require(status in ("extracted","partial"),422)
-        current,stamp=target(db,user,link,key)
+        current,stamp=target(db,user,link,key,store)
         require(stamp==version,409)
         db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,sid,""))
         number=db.execute("SELECT coalesce(max(number),0)+1 FROM hwpx_submissions WHERE target=?",(row["id"],)).fetchone()[0]
@@ -110,6 +119,25 @@ def install(app,routes,user_auth):
     pending=set()
     # One bounded image/ZIP cleanup per web process. Never hold a write lock here.
     cleaning=BoundedSemaphore(1)
+
+    @routes.post(path+"/collection/{job}/access")
+    def access(user: Annotated[str,user_auth],job:str,data:dict):
+        if data.get("action")=="read":
+            with store.db() as db:
+                collection.managed(db,user,job)
+                return form_links.public_options(form_links.options(db,job))
+        return form_links.configure(store,user,job,data)
+
+    @routes.post(path+"/collection/{job}/replace")
+    async def replacement(user: Annotated[str,user_auth],job:str,request:Request):
+        size=request.headers.get("content-length","")
+        require(size.isdecimal() and int(size)<=MAX_UPLOAD,413)
+        return await asyncio.to_thread(form_links.replace,store,user,job,await request.body(),request.headers.get("x-edition"))
+
+    @routes.post(path+"/editor/{action}")
+    def editing(user: Annotated[str,user_auth],action:str,data:dict,request:Request):
+        from . import form_editor
+        return form_editor.command(app.state.onedit,user,request.scope.get("galpi.session",""),action,data)
 
     @routes.get(path)
     def library(user: Annotated[str,user_auth]):
@@ -128,6 +156,12 @@ def install(app,routes,user_auth):
         with store.db() as db:
             return [k for k in ("form-fill","collection","weekly-report") if not db.execute(
                 "SELECT 1 FROM settings WHERE name=?",("galpi.agent.hidden."+k+"."+user,)).fetchone()]
+
+    @routes.post(path+"/collection/{job}/download")
+    def selected(user: Annotated[str,user_auth],job:str,data:dict):
+        from fastapi import Response
+        return Response(form_links.selected(app.state.onedit,user,job,data.get("sources"),data.get("kind")),
+                        media_type="application/octet-stream",headers={"Cache-Control":"private, no-store"})
 
     @routes.get(path+"/collection/{job}")
     def summary(user: Annotated[str,user_auth],job:str):

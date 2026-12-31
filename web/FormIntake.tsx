@@ -1,0 +1,65 @@
+import {useEffect,useState} from "react";
+import {request,type TeamClient} from "./Teams";
+import {FormAgent} from "./FormAgent";
+import type {Invitation} from "../scripts/form_lab/member";
+
+const url=(code:string)=>location.origin+"/#"+code;
+type Access={group:string;edition:number;uploadOnly:boolean;password:boolean;updated?:number};
+export function IntakeControls({client,job}:{client:TeamClient;job:string}){
+  const [state,set]=useState<Access>(),[message,say]=useState(""),[busy,lock]=useState(false);
+  const path="/forms/collection/"+job;
+  async function configure(action:string,file?:File){
+    if(busy)return;
+    const password=action==="issue"?prompt("공용 링크 입장 암호 (선택, 6자 이상)",""):"";
+    if(password===null||state?.group&&["stop","issue"].includes(action)&&
+        !confirm("이 공용 링크에서 발급한 개인 링크도 모두 회수합니다. 기존 제출 이력은 보존됩니다. 계속할까요?"))return;
+    if(file&&!confirm("아직 제출하지 않았고 공동편집을 시작하지 않은 대상에게 새 서식을 적용할까요? 기존 작성자는 사본을 보관한 뒤 새 서식을 열어야 합니다."))return;
+    lock(true);say("");
+    try{
+      if(file){
+        const r=await fetch(client.apiRoot+"/teams"+path+"/replace",{method:"POST",body:file,
+          headers:{...client.headers,"X-Edition":String(state?.edition)}});
+        if(!r.ok)throw Error();
+        const value=await r.json();set(value);say(value.updated+"곳에 새 배포판을 적용했습니다.");
+      }else set(await request(client,path+"/access","POST",{action,password,previous:state?.group||"",uploadOnly:!state?.uploadOnly}));
+    }catch{say("권한, 마감 여부, 암호 길이와 변경된 배포판을 확인하세요.");}
+    finally{lock(false);}
+  }
+  useEffect(()=>{void configure("read");},[job]);
+  return <details className="intake-controls"><summary>수신 방식 · 공용 링크 · 배포판 v{state?.edition}</summary>
+    {state&&<><label><input type="checkbox" disabled={busy} checked={state.uploadOnly} onChange={()=>configure("mode")}/>PC 한/글 파일로만 제출받기</label>
+      <p>공용 링크에서는 이름·부서·이메일을 직접 입력합니다. 본인 인증을 거친 정보가 아닙니다.</p>
+      <div className="actions">
+        <button className="secondary" disabled={busy} onClick={()=>configure("issue")}>{state.group?"공용 링크 재발급":"공용 링크 발급"}</button>
+        {state.group&&<><button className="secondary" onClick={()=>navigator.clipboard.writeText(url("intake="+job+"."+state.group)).then(()=>say("공용 링크 복사됨"),()=>say("클립보드 권한을 확인하세요."))}>공용 링크 복사{state.password?" · 암호 있음":""}</button>
+        <button className="secondary" disabled={busy} onClick={()=>configure("stop")}>공용 링크 회수</button></>}
+        <label className="secondary">미제출자 서식 교체 <input type="file" accept=".hwpx" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void configure("replace",f);e.target.value="";}}/></label>
+      </div></>}{message&&<p role="status">{message}</p>}
+  </details>;
+}
+
+export function IntakeClaim({code}:{code:string}){
+  const [error,fail]=useState(""),[busy,lock]=useState(false);
+  async function receive(form:HTMLFormElement){
+    const [job,group]=code.split(".");
+    lock(true);
+    try{
+      const r=await fetch("/work/guest/forms/claim",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({job,group,...Object.fromEntries(["name","dept","email","password"].map(k=>[k,new FormData(form).get(k)]))})});
+      if(!r.ok)throw Error();
+      const {doc,token}=await r.json();
+      location.replace(url("join="+doc+"."+token));
+    }catch{fail("접근할 수 없습니다. 로그인 필요 여부, 링크와 암호를 확인하세요.");lock(false);}
+  }
+  return <main className="guest-page"><form className="organize" onSubmit={e=>{e.preventDefault();void receive(e.currentTarget);}}>
+    <h1>문서 취합 참여</h1><p>직접 입력한 정보로 새 제출 링크를 받습니다. 이전에 받은 개인 링크는 다시 표시되지 않습니다.</p>
+    {["name","dept","email","password"].map((k,i)=><label key={k}>{["이름","부서","이메일","입장 암호 (설정된 경우)"][i]}
+      <input name={k} type={i<2?"text":k} maxLength={64} required={i!==3}/></label>)}
+    <button disabled={busy} className="primary">개인 제출 링크 받기</button>{error&&<p role="alert">{error}</p>}
+  </form></main>;
+}
+
+export function GuestForm({invitation,close}:{invitation:Invitation;close:()=>void}){
+  return <FormAgent initial={{account:"",guest:true,invitation}} client={{apiRoot:"",headers:{}}}
+    model="" close={close} collect={()=>{}} editor={async()=>{}}/>;
+}

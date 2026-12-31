@@ -223,11 +223,16 @@ async def entry(panel, req, login=""):
                             LEFT JOIN weekly_rounds w ON w.job=t.collection WHERE t.doc=?""", (doc,)).fetchone()
                 if target:
                     response["collection"] = True
-                    if user and not target[0]:
+                    if not target[0]:
+                        from .form_links import gate
+                        limits=gate(db,doc,user,panel.store)
+                        response.update(uploadOnly=limits["uploadOnly"],replaced=bool(limits["replacement"]))
                         response["form"] = True
                 if user:
                     response["account"] = user
                 return JSONResponse(response)
+            from .form_links import gate
+            gate(db,doc,user,panel.store,editor=True)
         require(body.get("account") == user and (user or "account" not in body), 409)
         name, password = body.get("name"), body.get("password", "")
         require(

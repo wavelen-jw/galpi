@@ -603,6 +603,8 @@ def install(app, routes, user_auth):
             if not row or not row["doc"]:
                 raise HTTPException(404)
             require(active_token(row) == change.previous, 409)
+            from .form_links import lookup
+            require(not lookup(db,"retired."+target),410)
             if change.stop:
                 require(bool(change.previous), 409)
                 guest_edit.revoke(db, row["doc"])

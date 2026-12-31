@@ -199,14 +199,14 @@ def compare(template, submitted):
             yield from compare_table(a, b, prefix + f"표 {i}")
 
 
-def inspect(store, job, data):
+def inspect(store, job, data, override=None):
     with store.db() as db:
         row = db.execute(
             """SELECT s.hash FROM hwpx_collections c JOIN sources s ON s.id=c.template
             WHERE c.id=?""",
             (job,),
         ).fetchone()
-    template = original(store, row)
+    template = override or original(store, row)
     try:
         return list(compare(template, data))
     except (KeyError, ValueError, ParseError, BadZipFile, RecursionError):

@@ -233,6 +233,9 @@ def authorize(db, data, user, login, team, doc):
         (data.room,),
     ).fetchone()
     require(row, 403)
+    from .form_links import options,lookup
+    require(not options(db,row["collection"]).get("uploadOnly")
+            and not lookup(db,"edition."+row["id"]),403)
     if user:
         actor = team_panel.active(db, data.sessionId, user)
         require(

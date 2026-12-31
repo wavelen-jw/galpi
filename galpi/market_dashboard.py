@@ -92,6 +92,16 @@ def market_panel():
 <label>표 가져오기 · 성명·사번·주소 등 추가 점검<select id="market-policy-sheet">
 <option value="basic">기본 검사만</option><option value="warn">경고 후 확인</option><option value="block">전달 차단</option>
 </select></label><small>개인정보·인증정보 패턴 차단은 항상 적용합니다. 전체와 소속 기관 중 엄격한 기준을 적용합니다.</small>
+<fieldset><legend>문서 취합 · 외부 제출과 비회원 체험</legend>
+<label>제출 경로<select id="market-external"><option value="guest">초대받은 비회원 포함</option><option value="member">로그인 필요</option><option value="off">외부 제출 중지</option></select></label>
+<label><input type="checkbox" id="market-trial"> 비회원 체험 열기</label>
+<label>체험 시간(분)<input type="number" min="1" max="1440" id="market-minutes"></label>
+<label>최대 인원<input type="number" min="1" max="100" id="market-people"></label>
+<label>파일 크기(MiB)<input type="number" min="1" max="8" id="market-mib"></label>
+<label>외부 작성 AI<select id="market-model"><option value="">사용 안 함</option><option value="solar">Solar</option><option value="luna">Luna</option><option value="inkling">Inkling</option><option value="internal_1">폐쇄망 내부 모델 1</option><option value="internal_2">폐쇄망 내부 모델 2</option><option value="internal_3">폐쇄망 내부 모델 3</option><option value="internal_4">폐쇄망 내부 모델 4</option><option value="internal_5">폐쇄망 내부 모델 5</option><option value="internal_6">폐쇄망 내부 모델 6</option><option value="internal_7">폐쇄망 내부 모델 7</option><option value="internal_8">폐쇄망 내부 모델 8</option></select></label>
+<label>요청별 24시간 비용 상한 (미국 센트)<input type="number" min="1" max="100000" id="market-cents"></label>
+<label>요청별 24시간 최대 초안 수<input type="number" min="1" max="20" id="market-calls"></label>
+<small>전체 정책에서 허용한 범위 안에서만 사용합니다. 비회원 체험은 전체 설정을 따릅니다.</small></fieldset>
 <small id="market-minimum"></small>
 <small>양쪽 기관과 전체 정책 중 가장 좁은 범위를 즉시 적용합니다. 제한을 풀면 기존 직접 공유도 재개됩니다. 마켓만 허용할 때에는 새 게시에 검수가 필요합니다.</small>
 <label>정책 변경 사유<input id="market-policy-reason" maxlength="500"></label>
@@ -795,6 +805,8 @@ MARKET_SCRIPT = r"""
       menu.replaceChildren(...Object.entries(scopeNames).map(([key,text])=>new Option(text,key)));
       menu.value=rules[org]?.[kind] || 'open';
     }
+    const intake={external:'guest',trial:false,minutes:120,people:50,mib:8,model:'',calls:3,cents:500,...rules['']?.intake,...rules[org]?.intake};
+    for(const k of Object.keys(intake))get(k)[k==='trial'?'checked':'value']=intake[k];
     get('policy-form').value=rules[org]?.form||'inherit';
     get('policy-sheet').value=rules[org]?.sheet||'basic';
     get('minimum').textContent=org?'전체 기준 · 스킬 '+scopeNames[rules['']?.skill||'open']+
@@ -835,7 +847,8 @@ MARKET_SCRIPT = r"""
     const reason=get('policy-reason').value.trim(), org=get('policy-org').value;
     if (!reason) return focus(get('policy-reason'));
     if (confirm((org||'모두의 행정AI 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
-      request('policy',{org,reason,policyRevision:catalogue.policyRevision,
+      request('policy',{org,reason,intake:{external:get('external').value,trial:get('trial').checked,
+        minutes:+get('minutes').value,people:+get('people').value,mib:+get('mib').value,model:get('model').value,calls:+get('calls').value,cents:+get('cents').value},policyRevision:catalogue.policyRevision,
         skill:get('policy-skill').value,plugin:get('policy-plugin').value,form:get('policy-form').value,sheet:get('policy-sheet').value},'직접 공유 정책을 저장했습니다.');
   };
   get('delegate').onclick=()=>{

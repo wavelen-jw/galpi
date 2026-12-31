@@ -160,6 +160,19 @@ def configure(registry, db, uid, payload, data, reason):
         raise Problem("표 파일 보호 범위를 확인하세요.")
     if sheet!="basic":
         rule["sheet"]=sheet
+    intake=data.get("intake",config["rules"].get(org,{}).get("intake"))
+    if intake is not None:
+        from .form_links import DEFAULTS
+        from .closed_models import SLOTS
+        if isinstance(intake,dict):
+            intake={"cents":DEFAULTS["cents"], **intake}
+        if (not isinstance(intake,dict) or set(intake)!=set(DEFAULTS)
+                or type(intake["trial"]) is not bool or intake["external"] not in ("off","member","guest")
+                or intake["model"] not in ("","solar","luna","inkling",*SLOTS)
+                or any(type(intake[k]) is not int or not 1<=intake[k]<=n
+                       for k,n in (("minutes",1440),("people",100),("mib",8),("calls",20),("cents",100000)))):
+            raise Problem("체험 및 외부 제출 정책을 확인하세요.")
+        rule["intake"]=intake
     config["rules"][org] = rule
     config["revision"] += 1
     db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (POLICY, dump(config)))

@@ -2,3 +2,15 @@ dialog.form-agent{border:0;padding:0;margin:auto;width:min(1600px,98vw);max-widt
 .form-agent::backdrop{background:#101c32a3}
 .form-agent iframe{display:block;width:100%;height:100%;border:0}
 .form-agent>button{position:absolute;right:22px;top:16px}
+.exercise{width:min(1040px,100%);height:100dvh;overflow:auto;margin:auto;padding:32px 24px}
+.exercise section,.intake-controls{margin:16px 0;padding:16px;border:1px solid #dce3ee;border-radius:14px;background:var(--canvas,#fff)}
+.exercise label,.intake-controls label,.intake-controls summary{display:block;margin:10px 0}
+.exercise input,.exercise textarea{display:block;padding:10px;background:var(--rail,#f4f6fa);border-radius:8px;width:100%}
+.exercise button,.intake-controls button{margin:4px;min-height:36px;padding:6px 12px}
+.intake-controls summary{cursor:pointer;font-weight:600}
+.intake-row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.7fr) minmax(0,1.65fr) minmax(0,.8fr);align-items:center;gap:10px;padding:12px 10px;border-bottom:1px solid #dde5ef;font-size:14px;overflow-wrap:anywhere}
+.intake-head{background:#f2f6fd;color:#284669}
+.intake-row small,.intake-row details a{display:block;color:#52647a}
+.intake-row summary,.intake-row a{cursor:pointer;color:#215ed8}
+.intake-row .secondary{min-height:34px;padding:5px 8px;margin:2px}
+@media(max-width:700px){.intake-row{grid-template-columns:1fr 1fr}.intake-head{display:none}}

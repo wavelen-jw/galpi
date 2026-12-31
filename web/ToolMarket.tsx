@@ -585,6 +585,9 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
           <button type="button" className="icon-btn" disabled={busy} aria-label="목록 새로고침" title="목록 새로고침" onClick={()=>void send()}>
             <Icon name="refresh" size={17}/></button>
       </label>}
+      {page==="list"&&catalog&&<details className="tm-link"><summary>한글 서식 업무</summary>
+        <a href="/?forms=collect" target="_blank" rel="noopener">문서 취합</a> · <a href="/?forms=fill" target="_blank" rel="noopener">서식 채우기</a> · <a href="/?forms=manage" target="_blank" rel="noopener">서식 관리</a>
+      </details>}
       {page==="list"&&catalog?.toolBundles&&<button className="tm-link" disabled={busy} onClick={()=>go("create")}>묶음 만들기</button>}
       {page==="list"&&catalog&&<button className="tm-link tm-alert-link" aria-label="알림"
         aria-description={"읽지 않은 알림 "+(catalog.unread??0)+"건"} disabled={busy}
