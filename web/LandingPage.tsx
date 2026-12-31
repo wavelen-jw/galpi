@@ -10,7 +10,7 @@ import "./landing.css";
 // Synthetic stories only. Advancing a scene never sends mail, edits files or calls a model.
 const stories = [
   {
-    id:"collection", label:"자료 취합", icon:"report", time:"오전 9시 50분", event:"10시 간부회의",
+    id:"collection", label:"문서 취합", icon:"report", time:"오전 9시 50분", event:"10시 간부회의",
     title:"민원 창구 교육 실적 보고", team:"교육지원과",
     steps:[
       {
@@ -92,7 +92,7 @@ function CollectionPaper({step}:{step:number}) {
       {step===1 && <><del>2,021</del><Icon name="arrow" size={24}/></>}
       {step===0?"2,021":"2,031"}<small>명</small>
     </div>
-    <a className="story-detail" href="#collection-example" aria-label="자료 취합 화면 보기">
+    <a className="story-detail" href="#collection-example" aria-label="문서 취합 화면 보기">
       전체 47개 기관 제출 완료<Icon name="right" size={15}/>
     </a>
     <strong>후속 조치</strong>
@@ -252,7 +252,7 @@ const collectionSteps = [
   {
     title:"제출 현황", image:board,
     detail:"47곳 중 30곳이 제출했습니다. 미제출 15곳과 작성 중인 2곳을 한눈에 확인하세요.",
-    alt:"자료 취합 현황판에서 30/47 기관 반영과 미반영·보완 17곳을 표시한 화면",
+    alt:"문서 취합 현황판에서 30/47 기관 반영과 미반영·보완 17곳을 표시한 화면",
   },
   {
     title:"중간보고", image:interim,
@@ -275,10 +275,10 @@ function CollectionExample() {
   return <section className="intro-collection" id="collection-example" aria-labelledby="collection-heading" tabIndex={-1}>
     <div className="intro-wrap">
       <div>
-        <strong>자료 취합</strong>
+        <strong>문서 취합</strong>
         <h2 id="collection-heading">부서별 회신을 모아{" "}<br/>한 쪽 보고서로</h2>
         <p>메일 회신과 공동편집 제출본을 한곳에서 확인하세요. AI 작성을 켜면 새 자료가 들어올 때마다 보고서 초안도 갱신됩니다.</p>
-        <div className="example-steps" role="group" aria-label="자료 취합 예시">
+        <div className="example-steps" role="group" aria-label="문서 취합 예시">
           {collectionSteps.map((item,i)=><button key={item.title} aria-pressed={i===index}
             onClick={()=>{if(index!==i)setPreview({image:"",failed:false});select(i);}}>{item.title}</button>)}
         </div>
@@ -299,7 +299,7 @@ function CollectionExample() {
         <figcaption>가상 기관 47곳의 교육 실적 취합 예시</figcaption>
       </figure>
     </div>
-    {view!=="preview" && <Modal title={title+" · 자료 취합 예시"} variant="intro-screen" close={()=>setView("preview")}>
+    {view!=="preview" && <Modal title={title+" · 문서 취합 예시"} variant="intro-screen" close={()=>setView("preview")}>
       <button className="intro-zoom" onClick={()=>setView(view==="fit"?"zoom":"fit")}>
         <Icon name="expand" size={16}/>{view==="fit"?"화면 확대":"너비에 맞추기"}
       </button>

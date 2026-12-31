@@ -4,15 +4,15 @@ import {LocalForms} from "./browser/client";
 export function Topbar({step,back,home,next,writer}:{writer?:boolean;step:number;back?:()=>void;home?:()=>void;next?:()=>void}){
   const guide=useRef<HTMLDialogElement>(null);
   return <header className="lab-top"><div>
-    <button type="button" className="lab-brand" onClick={home}><i>갈</i>한글 서식 채우기</button>
-    <nav aria-label="진행 단계">{(writer?["서식과 자료","초안 검토"]:["서식 올리기","칸 지정","시험·저장"]).map((name,i)=>{
+    <button type="button" className="lab-brand" onClick={home}><i>갈</i>{writer?"서식 채우기":"서식 관리"}</button>
+    <nav aria-label="진행 단계">{(writer?["서식과 자료","작성·저장"]:["서식 올리기","칸 지정","시험·저장"]).map((name,i)=>{
       const go=[home,back,next][i];
       return <button key={name} type="button" disabled={!go||step===i} aria-current={step===i?"step":undefined} onClick={go}>
         <i>{step>i?"✓":i+1}</i>{name}</button>;
     })}</nav>
     <button type="button" className="lab-help" onClick={()=>guide.current?.showModal()}>사용 안내</button>
     <dialog ref={guide}><h2>한글 서식 채우기</h2>
-      <p><b>자료 취합</b><br/>빈 서식 확인 후 ‘자료 취합 요청’을 누르세요. 갈피에 로그인한 뒤 받은 링크에서 ‘서식 채우기로 작성’을 누르거나 ‘취합 작성 링크로 열기’에 주소를 붙여 넣습니다. 작성 후 ‘이 사본 제출’을 눌러야 담당자에게 전달됩니다.</p>
+      <p><b>문서 취합</b><br/>빈 서식 확인 후 ‘문서 취합 요청’을 누르세요. 받은 링크에서 ‘서식 채우기로 작성’을 누르거나 ‘취합 작성 링크로 열기’에 주소를 붙여 넣습니다. 작성 후 ‘이 사본 제출’을 눌러야 담당자에게 전달됩니다.</p>
       <p><b>받은 서식으로 답변하기</b><br/>일반 HWP·HWPX와 근거자료를 함께 넣으세요. 보낼 글자를 확인하고 ‘AI로 초안 작성’을 누르면 새 사본이 만들어집니다. 기존 답변이 있으면 ‘완성 원고 넣기’로 옮기세요. 항목별로 고치고 위치가 어긋난 경우에만 ‘위치 수정’을 여세요.</p>
       <p>갈피가 서식의 글자·문단 모양을 따라 값을 배치합니다. 새로 입력하는 내용에는 기울임을 쓰지 않습니다. 글머리표가 있는 항목은 둘째 줄부터 내용 시작점에 맞춥니다. 글머리표 뒤의 빨간 예시문을 대신하는 작성값은 검정으로 넣고, 보도시점 등의 강조색은 유지합니다. 미리보기에서 원본을 대조한 뒤 온편집에서 쪽 나눔, 문구와 배치를 다듬고 최종본을 저장하세요.</p>
       <h3>서식 만들기·배포</h3><p><b>1　서식 올리기</b><br/>HWPX를 선택하거나 예시 서식으로 시작하세요. 내 파일은 PC에서 처리합니다.</p>
@@ -59,7 +59,7 @@ export function CopyView({local,file,pending,original,compare}:{compare?:File;or
         <button type="button" aria-label="확대" disabled={zoom>=180} onClick={()=>setZoom(zoom+20)}>+</button></div>
     </div>
     <div ref={scroll} className="copy-scroll" aria-busy={working}>
-      {image?.svg&&(shown||pending)?<img alt={(viewingOriginal?"원본 ":"사본 ")+(page+1)+"쪽"} style={{width:zoom+"%"}} src={"data:image/svg+xml;base64,"+image.svg}/>:
+      {image?.svg&&(shown||pending)?<img alt={(viewingOriginal?"원본 ":"사본 ")+(page+1)+"쪽"} style={{width:zoom+"%",maxWidth:640*zoom/100}} src={"data:image/svg+xml;base64,"+image.svg}/>:
         <div className="empty-copy">{working?"원고를 배치하고 있습니다.":file?"미리보기를 열지 못했습니다. 온편집에서 확인하세요.":local?"왼쪽에 원고를 입력하면 사본이 여기에 표시됩니다.":"원고를 입력하고 사본 만들기를 누르세요."}</div>}
     </div>
   </section>;

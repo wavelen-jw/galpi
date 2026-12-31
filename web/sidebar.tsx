@@ -445,7 +445,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <Icon name="people" size={18}/>공동편집</button>}
       {p.forms&&<button className="side-item" disabled={p.blocked} onClick={p.forms}><Icon name="file" size={18}/>서식 채우기</button>}
       {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
-        <Icon name="report" size={18}/>자료 취합</button>}
+        <Icon name="report" size={18}/>문서 취합</button>}
       {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}
         title="이번 주 할 일"><Icon name="clock" size={18}/>주간업무보고</button>}
       <button className="side-item library-trigger" aria-current={p.libraryActive?"page":undefined} onClick={()=>p.settings("library")}><Icon name="cabinet" size={18}/>문서함</button>

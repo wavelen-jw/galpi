@@ -11,7 +11,7 @@ type Line = {blank?:boolean;id:string; x:number; y:number; w:number; h:number};
 type Sheet = {page:number; count:number; width:number; height:number; svg:string; lines:Line[]; resized:number};
 type Values = Record<string,string>;
 type Props = {
-  inline?:{tools:ReactNode;panel:ReactNode;protectedIds:Set<string>};
+  inline?:{finishLabel?:string;tools:ReactNode;panel:ReactNode;protectedIds:Set<string>};
   cut?:(id:string)=>void;assign:(id:string,key:string)=>void;auth:HostAccess; scan:Scan; name:string; slots:Values; suggested?:Values;
   covered:Map<string,string>; toggleTable:(item:Position)=>void; locked:boolean; leadOption?:ReactNode;
   rules:Rules; proposed?:Rules; changeRule:(id:string,r:Rule)=>void;
@@ -35,7 +35,7 @@ export function PositionCanvas({inline,cut,assign,auth,scan,name,slots,suggested
   const [pop,open]=useState<{x:number;y:number;height:number}>();
   const [custom,nameField]=useState("");
   const [page,go] = useState(0);
-  const [zoom,scale] = useState(inline?90:100);
+  const [zoom,scale] = useState(100);
   const [sheet,show] = useState<Sheet>();
   const [looking,find]=useState("");
   const [missed,miss]=useState("");
@@ -175,16 +175,19 @@ export function PositionCanvas({inline,cut,assign,auth,scan,name,slots,suggested
         <div className="pc-scroll" onScroll={()=>{if(inline&&pop)open(undefined);}} key={page}>
           {error ? <div role="alert">이 쪽을 열 수 없습니다. 목록에서 위치를 확인하세요.</div> :
             !active ? <div role="status">온편집에서 원본을 여는 중…</div> :
-            <div ref={paper} className="pc-paper" style={{width:active.width*zoom/100,aspectRatio:active.width+"/"+active.height}}>
+            <div ref={paper} className="pc-paper" style={{width:inline?zoom+"%":active.width*zoom/100,maxWidth:inline?640*zoom/100:undefined,aspectRatio:active.width+"/"+active.height}}>
               <img src={"data:image/svg+xml;base64,"+active.svg} alt={name+" 원본 "+(page+1)+"쪽"} draggable={false} onError={()=>fail(true)}/>
               {pop&&active.lines.some(l=>l.id===id)&&<div style={{position:"absolute",left:0,right:0,pointerEvents:"none",borderTop:"2px dashed #145aca",top:Math.max(...active.lines.filter(l=>l.id===id).map(l=>l.y+l.h))*100/active.height+"%"}}/>}
               {!hidden && active.lines.map((line,i)=>{
                 const k = line.id, label = covered.get(k) || slots[k]?.trim() || "원문 유지";
                 const first = !starts.has(k);
                 starts.add(k);
+                // Keep badges in the paper margin. Interior cells expose the
+                // role on focus or hover instead of covering the adjacent cell.
+                const margin=inline&&line.x>active.width*.24&&line.x+line.w<active.width*.76;
                 return <button type="button" key={i} data-position={k} aria-pressed={k===id}
                   data-role={inline&&first?(protectedIds?.has(k)?"보호":slots[k]||undefined):undefined}
-                  data-side={line.x>active.width*.28?"left":"right"} className={"pc-line "+(protectedIds?.has(k)?"protected ":"")+(line.blank?"pc-empty ":"")+(edited(k)?"changed":slots[k]?.trim()||covered.has(k)?"linked":"fixed")}
+                  data-side={inline?(line.x+line.w/2<active.width/2?"left":"right"):line.x>active.width*.28?"left":"right"} className={"pc-line "+(margin?"compact-badge ":"")+(protectedIds?.has(k)?"protected ":"")+(line.blank?"pc-empty ":"")+(edited(k)?"changed":slots[k]?.trim()||covered.has(k)?"linked":"fixed")}
                   aria-label={k+" · "+label} title={(line.blank?"빈칸 · ":"")+label} tabIndex={first?0:-1}
                   style={{left:line.x/active.width*100+"%",top:line.y/active.height*100+"%",
                     width:line.w/active.width*100+"%",height:line.h/active.height*100+"%"}}
@@ -199,7 +202,7 @@ export function PositionCanvas({inline,cut,assign,auth,scan,name,slots,suggested
               })}
             </div>}
         </div>
-        <div className="pc-legend"><span>연결</span><span>선택</span><span>원문 유지</span>
+        <div className="pc-legend"><span>연결</span><span>선택</span>{inline&&<><span>보호</span><span>비우기</span></>}<span>원문 유지</span>
           {active?.lines.some(l=>l.blank)&&<small>초록색 ＋ 빈칸을 눌러 연결하세요.</small>}
           {suggested && scan.items.some(x=>edited(x.id)) && <span>수정</span>}
           {!!active?.resized && <small>미리보기에서만 큰 이미지 해상도 조정</small>}
@@ -208,6 +211,7 @@ export function PositionCanvas({inline,cut,assign,auth,scan,name,slots,suggested
       <div className="pc-side">
         <div className="pc-controls">
           {inline&&<>
+            <small>문서에서 바꿀 칸을 클릭하세요.</small>
             <div className="pc-row"><strong>연결된 칸</strong><span>{linked.length}곳</span></div>
             <div className="map-chips">{linked.map(x=><button key={x.id} type="button" title={x.location}
               aria-pressed={x.id===selected} disabled={!active} onClick={()=>locate(x.id)}>{slots[x.id]}</button>)}
@@ -221,7 +225,7 @@ export function PositionCanvas({inline,cut,assign,auth,scan,name,slots,suggested
         <div className="pc-footer">
           <div className="pc-row"><b>전체 {scan.items.length}곳</b><span>{inline?"연결 "+linked.length+"곳 · 비우기 "+Object.values(slots).filter(v=>v==="비우기").length+"곳":positionSummary(slots,rules)}</span></div>
           <div><button className="secondary" type="button" onClick={close}>전체 목록</button>
-            <button type="button" className="primary" disabled={disabled} onClick={confirm}>{inline?"이 위치로 원고 채우기 →":"위치 확정"}</button></div>
+            <button type="button" className="primary" disabled={disabled} onClick={confirm}>{inline?inline.finishLabel??"이 위치로 원고 채우기 →":"위치 확정"}</button></div>
         </div>
       </div>
     </div>

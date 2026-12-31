@@ -45,8 +45,8 @@ export function QuickStart({report,open,join,collections,disabled,draft,hasForm}
     if(!collections||!hasForm)return null;
     const hint="첨부한 서식으로 시작";
     return <button className="quick-collection" disabled={disabled} onClick={collections}
-      aria-label="기관 자료 취합" aria-description={hint}>
-      <Icon name="report" size={16}/>기관 자료 취합<small>{hint}</small><Icon name="right" size={14}/>
+      aria-label="기관 문서 취합" aria-description={hint}>
+      <Icon name="report" size={16}/>기관 문서 취합<small>{hint}</small><Icon name="right" size={14}/>
     </button>;
   }
   const actions={editor:open,report,coauthor:join,collection:collections};

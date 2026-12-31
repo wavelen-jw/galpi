@@ -48,10 +48,10 @@ function GuideReview({scan,slots,rules,locked,apply}:{
   </details>;
 }
 
-type Props={pictureSelection?:boolean;press:boolean;auth:HostAccess;file:TemplateFile;model:string;current?:LayoutMap;
+type Props={finishLabel?:string;pictureSelection?:boolean;press:boolean;auth:HostAccess;file:TemplateFile;model:string;current?:LayoutMap;
   confirm:(map:LayoutMap)=>void;close:()=>void;locked:boolean};
 
-export function PositionReview({pictureSelection,press,auth,file,model,current,confirm,close,locked}:Props){
+export function PositionReview({finishLabel,pictureSelection,press,auth,file,model,current,confirm,close,locked}:Props){
   const [correction,offer]=useState<{changes:string[],next:LayoutMap,apply:(preview?:FormReport)=>void}>();
   const dialog=useRef<HTMLDialogElement>(null);
   const [selected,pickIds]=useState<string[]>([]);
@@ -452,8 +452,7 @@ export function PositionReview({pictureSelection,press,auth,file,model,current,c
       covered={covered} toggleTable={toggleTable} locked={fixed} leadOption={leadOption}
       rules={rules} proposed={proposed} changeRule={changeRule} change={setSlots} close={advanced}
       disabled={disabled} confirm={apply}
-      inline={{protectedIds:new Set(protect?labels.map(x=>x.id):[]),tools:<div className="map-tools">
-        <b>문서에서 바꿀 칸을 클릭하세요</b>
+      inline={{finishLabel,protectedIds:new Set(protect?labels.map(x=>x.id):[]),tools:<div className="map-tools">
         {!!labels.length&&<button type="button" aria-pressed={protect} disabled={fixed} onClick={toggleProtection}>표 머리글 보호 {protect?"켜짐":"꺼짐"}</button>}
         <button type="button" disabled={fixed} onClick={()=>resetDialog.current?.showModal()}>전체 그대로 두기</button>
         <button type="button" disabled={fixed} onClick={()=>void generate(true)}>자동 추천 복원</button>
@@ -475,7 +474,7 @@ export function PositionReview({pictureSelection,press,auth,file,model,current,c
           {!!problems.length&&(!fitPlacement||flow||move||placement||titleFit)&&<button type="button" disabled={disabled} onClick={()=>correct(false)}>보정안 확인·재검사</button>}
           <button type="button" onClick={advanced}>검사 상세 · 범위와 전체 목록 →</button>
         </section>
-        <section className="map-options"><strong>배치 보정</strong>
+        <details className="map-options"><summary>고급 배치 설정</summary>
           {([["fitPlacement","표와 제목 맞춤","긴 제목과 표의 겹침을 줄입니다.",fitPlacement],
              ["labTrim","빈 문단 정리","비운 본문 주변의 빈 줄을 줄입니다.",trimTail],
              ["labArt","그림과 앞 표 함께 배치","그림 앞의 빈 줄을 정리합니다.",art],
@@ -486,7 +485,7 @@ export function PositionReview({pictureSelection,press,auth,file,model,current,c
                 if(key!=="fitPlacement")return setOption(key,!on);
                 setFitPlacement(!on);if(mapping&&!disabled)void check({...mapping,fitPlacement:!on||undefined});
               }}><span>{label}<small>{help}</small></span><i/></button>)}
-        </section>
+        </details>
       </>}}/>}
     {visual&&!scan&&scanning&&<div role="status" className="map-loading">서식의 표와 문단을 확인하고 있습니다…</div>}
     {(!visual||!scan&&!scanning)&&<>

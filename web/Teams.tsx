@@ -829,7 +829,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         <button type="button" className="secondary" onClick={()=>nameBlank(undefined)}>취소</button>
         <button className="primary" disabled={!blankName.trim()}>만들고 열기</button>
       </form>}
-    {team.kind==="file"&&data.docs[0]&&data.collectionInfo&&<section className="team-card" aria-label="자료 취합 현황">
+    {team.kind==="file"&&data.docs[0]&&data.collectionInfo&&<section className="team-card" aria-label="문서 취합 현황">
       <b>{data.collectionInfo.title} · {data.collectionInfo.closed?"취합 종료":"취합 진행 중"}</b>
       <div>{data.collectionInfo.agency} · 최신 저장본 v{data.docs[0].number}</div>
       {data.collectionInfo.review&&<div>제출 v{data.collectionInfo.review.number} · 확인 필요 · {localTime(data.collectionInfo.review.time*1000)}</div>}

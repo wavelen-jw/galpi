@@ -304,7 +304,7 @@ export function GuestPage({code,open,fill}:{code:string;fill:(account:string,aut
   }
   if(entry)return <GuestEditor entry={entry} retry={()=>admit(undefined)}/>;
   return <main className="guest-page"><div className="organize coauthor">
-    <strong>모두의 행정AI</strong><h2>{collection?"자료 취합":"공동편집"}</h2>
+    <strong>모두의 행정AI</strong><h2>{collection?"문서 취합":"공동편집"}</h2>
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();void join(new FormData(e.currentTarget));}}>
       {!account&&<label>이름<input name="name" autoFocus required maxLength={10} placeholder="참여자에게 표시할 이름"/></label>}
       {needsPassword&&<label>입장 암호<input autoFocus={!!account} name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
@@ -402,7 +402,7 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
     return ()=>{active=false;stop();client?.close();};
   },[entry,attempt,failed]);
   if(failed)return <main className="guest-page"><div className="organize coauthor">
-    <h2>{entry.collection?"자료 취합":"공동편집"}</h2><p role="status">{note}</p>
+    <h2>{entry.collection?"문서 취합":"공동편집"}</h2><p role="status">{note}</p>
     <button className="primary" onClick={retry}>다시 참여</button>
   </div></main>;
   return <main className="guest-editor"><header className="editor-status">게스트 · 공동편집 <span role="status">{note==="동기화됨"&&hint?hint:note}</span></header>

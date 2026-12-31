@@ -135,11 +135,11 @@ export function SubmissionBar({session,disabled}:{session:SubmissionSession;disa
     finally{sending.current=false;setBusy(false);session.lock?.(false);}
   }
 
-  if(closed)return <section className="submission-bar" aria-label="자료 취합">
+  if(closed)return <section className="submission-bar" aria-label="문서 취합">
     <strong>{collection.name} · 취합 마감</strong> 작성본을 고쳐도 마감 결과는 바뀌지 않습니다. 정정은 총괄자에게 재개를 요청하세요.
   </section>;
   const latest=current&&((current.number?"v"+current.number:"메일")+" · "+clock.format(current.time*1000));
-  return <><section className="submission-bar" aria-label="자료 취합">
+  return <><section className="submission-bar" aria-label="문서 취합">
     <div className="submission-target">
       <strong>{collection.name}</strong> · {collection.title}
       <small>{collection.deadline}까지</small>

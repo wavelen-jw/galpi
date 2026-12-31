@@ -1,5 +1,5 @@
 import {api,host,bind,collect,type Launch,type Link} from "./member";
-import {Publish,Shelf,SaveButton,Share} from "./Shelf";
+import {Library,Publish,Shelf,SaveButton,Share} from "./Shelf";
 import {Draft} from "./Draft";
 import {PictureGallery} from "./PictureGallery";
 import {LocalForms,type Opened} from "./browser/client";
@@ -14,6 +14,7 @@ import "../../web/style.css";
 import "../../web/skillStudio.css";
 import "./page.css";
 import "./workspace.css";
+import "./member.css";
 import {Topbar,CopyView} from "./Workspace";
 
 declare const __DEMO_PRESS__:string, __DEMO_PLAN__:string;
@@ -188,7 +189,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     <div className="file-line">
       <strong title={source.name}>{source.name}</strong>
       {reply?.label&&<b>{reply.label}</b>}
-      {reply&&!editing&&<button className="secondary" disabled={busy} onClick={saveDraft}>초안 저장</button>}
+      {reply&&!reply.link&&!host.trial&&!editing&&<button className="secondary" disabled={busy} onClick={saveDraft}>초안 저장</button>}
       {savedNote&&<span role="status">{savedNote}</span>}
       <small className="local-badge">{reply?"이 PC에서 작성 · AI 전송은 선택":"이 PC에서 처리 중"}</small>
       {editing&&<select aria-label="검사 방식" disabled={!!map||busy} value={press?"press":"general"} onChange={e=>mode(e.target.value==="press")}><option value="general">일반 문서</option><option value="press">보도자료</option></select>}
@@ -196,9 +197,9 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
         <button className="secondary" disabled={busy} onClick={()=>pick(picked?undefined:current)}>그림 선택</button>
         <small>{source.applied?"선택":"추천"} · 유지 {current.length} / 제외 {pictures.length-current.length}</small>
       </>}
-      {!editing&&(blank&&shared?.mapping===map?<><small>빈 서식만 저장·공유</small><SaveButton item={blank}/><button className="secondary" onClick={()=>collect(blank.file)}>자료 취합 요청</button><Share item={blank}/></>:
+      {!reply?.link&&!editing&&(blank&&shared?.mapping===map?<><small>빈 서식만 저장·공유</small><SaveButton item={blank}/><button className="secondary" onClick={()=>collect(blank.file)}>문서 취합 요청</button><Share item={blank}/></>:
         map&&<Publish review={title=>hostApi(auth,"export",{title,press,mapping:map})} write={writeForm}/>)}
-      <button className="secondary" disabled={busy&&!local} onClick={leave}>다른 서식 열기</button>
+      {!reply?.link&&<button className="secondary" disabled={busy&&!local} onClick={leave}>다른 서식 열기</button>}
     </div>
     {local&&editing&&!reply&&pictures.length>0&&<>
       {picked&&<PictureGallery local={local} pictures={pictures} picked={picked} pick={pick} apply={applyPictures}
@@ -291,7 +292,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
 }
 
 function Lab(){
-  const [writer,writing]=useState(true);
+  const [writer,writing]=useState(!host.manage);
   const [source,start]=useState<Source>();
   const [error,fail]=useState("");
   const [opening,wait]=useState<"local"|null>(null);
@@ -324,6 +325,7 @@ function Lab(){
     start(s);fail("");setRetry(undefined);report("");window.scrollTo(0,0);
   }
   function exit(){
+    if(host.invitation){host.close();return;}
     if(source?.local)closeLocal();
     launchInfo.current={};
     start(undefined);window.scrollTo(0,0);
@@ -413,12 +415,12 @@ function Lab(){
       if(!r?.original||!window.confirm("범위를 바꾸면 입력한 내용과 초안은 지워집니다. 원본과 처음 첨부한 자료로 다시 열까요?"))return;
       exit();void open(r.original,undefined,r.refs,bounds);
     }} writeForm={writeForm} reopen={launch} key={source.handle} source={source} exit={exit} progress={progress}/>:<main className="lab-start">
-      <div className="roles">{["받은 서식으로 답변하기","서식 만들기·배포"].map((role,i)=><button key={role} aria-pressed={writer===!i} disabled={busy}
-        onClick={()=>{writing(!i);fail("");setRetry(undefined);}}>{role}</button>)}</div>
+      {!host.invitation&&<div className="roles">{["서식 채우기","서식 관리"].map((role,i)=><button key={role} aria-pressed={writer===!i} disabled={busy}
+        onClick={()=>{writing(!i);fail("");setRetry(undefined);}}>{role}</button>)}</div>}
       {writer?<Shelf restore={restore} receive={(file,link,label)=>{launchInfo.current={link,label};writeForm(file);}} open={writeForm} busy={busy} demo={()=>writeForm(
         new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],"사업 계획.hwpx"),
         [new File(["사업명은 숲 체험 교실이며 교육과가 주관하고 가람문화원이 협조한다. 9월부터 11월까지 운영하며 소요예산은 300만 원이다.\n매주 토요일에 숲 해설과 나무 관찰 활동을 진행한다."],"가상 사업 자료.txt")])}/>:<>
-      <section className="intro"><h1>함께 쓸 한글 서식 만들기</h1>
+      <Library manage busy={busy} open={writeForm}/><section className="intro"><h1>함께 쓸 한글 서식 만들기</h1>
       <p>문서에서 바꿀 칸을 지정하고 시험해 본 뒤 빈 서식을 저장하거나 공유하세요.</p>
       <label className={"drop-form"+(drag?" dragging":"")} onDragOver={e=>{e.preventDefault();setDrag(true);}}
         onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);const f=e.dataTransfer.files[0];if(f&&!busy)void open(f);}}>

@@ -1,3 +1,4 @@
+import {decide} from "./decide";
 import {api,host,collect,fromPacket,type Link,type Invitation} from "./member";
 import {useEffect,useRef,useState} from "react";
 import {explain} from "../../web/onedit";
@@ -24,7 +25,7 @@ export function SaveButton({item,done}:{item:Pick<Item,"name"|"file">;done?:()=>
       set("저장됨 · v"+r.version);done?.();
     }catch(e){set("");window.alert((e as Error).message);}
   }
-  return <button className="primary" disabled={!!state} onClick={save}>{state||"내 서식에 저장"}</button>;
+  return <><LocalSave item={item}/>{!host.trial&&<button className="primary" disabled={!!state} onClick={save}>{state||"내 계정에 저장"}</button>}</>;
 }
 export function Publish({review,write}:{review:(name:string)=>Promise<Review>;write:(file:File)=>void}){
   const dialog=useRef<HTMLDialogElement>(null);
@@ -54,7 +55,7 @@ export function Publish({review,write}:{review:(name:string)=>Promise<Review>;wr
           {data.images.map((src,i)=><img key={i} src={src} alt={"유지할 그림 "+(i+1)}/>)}</div>
         <p><label><input type="checkbox" checked={ok} onChange={e=>confirm(e.target.checked)}/> {data.images.length?"그림 속 정보까지 확인했고":"남는 문구를 확인했고"} 이 내용을 공유해도 됩니다.</label></p>
         <p>저장한 서식은 내 서식에서 동료에게 공유할 수 있습니다. 이미 전달한 사본은 회수할 수 없습니다.</p>
-        {ok&&<div className="actions"><SaveButton item={item}/><button className="secondary" onClick={()=>collect(item.file)}>자료 취합 요청</button><Share item={item}/>
+        {ok&&<div className="actions"><SaveButton item={item}/><button className="secondary" onClick={()=>collect(item.file)}>문서 취합 요청</button><Share item={item}/>
           <button className="secondary" onClick={()=>write(asFile(item))}>이 서식으로 작성 →</button></div>}
       </>}
     </dialog></>;
@@ -74,7 +75,7 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
   const [list,set]=useState<ItemRow[]>([]),[error,fail]=useState("");
   const [url,link]=useState(""),[password,secret]=useState("");
   const reload=()=>api("").then(set).catch(()=>fail("서식 목록을 열 수 없습니다."));
-  useEffect(()=>{void reload();},[]);
+  useEffect(()=>{if(!host.trial&&!host.invitation)void reload();},[]);
   async function select(row:ItemRow,action=""){
     fail("");
     try{
@@ -93,7 +94,7 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
   const [receiving,setReceiving]=useState(false);
   useEffect(()=>{
     const auth=host.invitation;
-    if(auth){delete host.invitation;void accept(auth);}
+    if(auth){void accept(auth);}
   },[]);
   async function accept(auth?:Invitation){
     if(receiving||busy)return;
@@ -109,6 +110,7 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
     }catch{fail("취합 작성 링크와 암호, 제출 권한을 확인하세요. 주간업무보고는 전용 메뉴에서 작성하세요.");}
     finally{setReceiving(false);}
   }
+  if(host.invitation)return <section className="intro"><h1>제출용 서식</h1>{error?<p role="alert">{error}</p>:<p>받은 서식을 여는 중…</p>}</section>;
   return <section className="intro shelf"><h1>받은 서식에 답변하기</h1>
     {receiving&&<p role="status">취합 권한과 원본 서식을 확인하고 있습니다.</p>}
     <p>한글 파일과 근거자료를 함께 넣으세요. 칸을 지정하지 않아도 서식에 맞춰 초안을 작성합니다.</p>
@@ -131,7 +133,7 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
       <input aria-label="작성 링크 암호" type="password" autoComplete="off" placeholder="암호가 있는 경우" value={password} onChange={e=>secret(e.target.value)}/>
       <button className="secondary" disabled={!url||busy||receiving} onClick={()=>void accept()}>작성 링크 열기</button></div></details>
     {error&&<p className="warn" role="alert">{error}</p>}
-    {["작성 중인 문서","내 서식","공유받은 서식"].map((heading,i)=>{
+    <Library open={open} manage busy={busy}/>{!host.trial&&["작성 중인 문서","내 서식","공유받은 서식"].map((heading,i)=>{
       const rows=list.filter(r=>i===0?r.kind==="draft":r.kind==="form"&&r.mine===(i===1));
       return <section key={heading}><h2>{heading} <small>{rows.length}</small></h2>
       {rows.map(row=><div className="bar" key={row.id}><b>{row.name} · v{row.version}</b><div className="actions">
@@ -144,3 +146,68 @@ export function Shelf({open,busy,demo,restore,receive}:{restore:(file:string)=>v
     <small>저장할 때마다 새 판본으로 보관합니다. 공유한 판본에는 이후 수정 내용이 반영되지 않습니다.</small>
   </section>;
 }
+async function shelf<T>(write:boolean,run:(table:IDBObjectStore)=>IDBRequest<T>){
+  const db=await new Promise<IDBDatabase>((resolve,reject)=>{
+    const req=indexedDB.open("galpi-form-lab",1);
+    req.onupgradeneeded=()=>req.result.createObjectStore("forms",{keyPath:"name"});
+    req.onsuccess=()=>resolve(req.result);
+    req.onerror=()=>reject(req.error);
+  });
+  try{
+    return await new Promise<T>((resolve,reject)=>{
+      const tx=db.transaction("forms",write?"readwrite":"readonly");
+      const req=run(tx.objectStore("forms"));
+      tx.oncomplete=()=>resolve(req.result);
+      tx.onabort=()=>reject(tx.error);
+    });
+  }finally{db.close();}
+}
+const failure="이 브라우저에 저장할 수 없습니다. 저장 공간과 사이트 설정을 확인하세요.";
+export function LocalSave({item,done}:{item:Pick<Item,"name"|"file">;done?:()=>void}){
+  const [state,set]=useState("");
+  async function save(){
+    set("저장 중…");
+    try{
+      const data={...item,when:Date.now()};
+      try{await shelf(true,s=>s.add(data));}
+      catch(err){
+        if(!(err instanceof DOMException&&err.name==="ConstraintError"))throw err;
+        if(!await decide("같은 이름의 서식을 새 서식으로 바꿀까요?")){set("");return;}
+        await shelf(true,s=>s.put(data));
+      }
+      set("저장됨");window.dispatchEvent(new Event("lab-shelf"));done?.();
+    }catch{set("");set(failure);}
+  }
+  return <button className="primary" disabled={!!state} onClick={save}>{state||"이 PC에 저장"}</button>;
+}
+export function Library({open,busy,manage=false,action="작성하기"}:{open:(file:File)=>void;busy:boolean;manage?:boolean;action?:string}){
+  const [list,set]=useState<string[]>([]),[error,fail]=useState("");
+  useEffect(()=>{
+    const refresh=()=>{void shelf(false,s=>s.getAllKeys()).then(keys=>set(keys.map(String))).catch(()=>fail(failure));};
+    refresh();window.addEventListener("lab-shelf",refresh);
+    return ()=>window.removeEventListener("lab-shelf",refresh);
+  },[]);
+  async function select(name:string,remove=false){
+    if(remove&&!await decide("이 브라우저에서 ‘"+name+"’ 서식을 삭제할까요?"))return;
+    try{
+      if(remove){await shelf(true,s=>s.delete(name));set(old=>old.filter(n=>n!==name));}
+      else open(asFile(await shelf<Item>(false,s=>s.get(name))));
+    }catch{fail("서식 목록이 변경됐거나 저장소를 열 수 없습니다. 새로고침해 주세요.");}
+  }
+  async function share(name:string){
+    const item=await shelf<Item>(false,s=>s.get(name));
+    const a=document.createElement("a");a.href=URL.createObjectURL(asFile(item));a.download=asFile(item).name;a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  }
+  return <section className="library">
+    <h2>이 PC의 빈 서식 <small>{list.length}개 · 취합과 채우기 공용</small></h2>
+    {list.map(name=><div className="bar" key={name}><b>{name}</b><div className="actions">
+      {manage&&<><button className="secondary" disabled={busy} onClick={()=>select(name,true)}>삭제</button>
+        <button className="secondary" onClick={()=>share(name).catch(()=>fail(failure))}>공유 파일 받기</button></>}
+      <button className="secondary" disabled={busy} onClick={()=>select(name)}>{action}</button></div></div>)}
+    {!list.length&&<p>아직 저장된 서식이 없습니다. {manage?"아래에서 한글 파일(.hwpx)을 올려 첫 빈 서식을 만들어 보세요.":"위에서 받은 서식을 바로 열거나 서식 관리에서 새 빈 서식을 만드세요."}</p>}
+    {error&&<p className="warn">{error}</p>}
+    <small>현재 브라우저에만 저장됩니다. 공용 PC에서는 사용 후 삭제하세요.</small>
+  </section>;
+}
+

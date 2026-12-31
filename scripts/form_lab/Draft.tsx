@@ -1,3 +1,5 @@
+import {FieldControl,LabIcon} from "./LabControls";
+import {decide} from "./decide";
 import {parse,serialize} from "./entry";
 import {useEffect,useRef,useState} from "react";
 import type {Inputs} from "./entry";
@@ -7,7 +9,7 @@ import {host} from "./member";
 type Row={index:number;value:string;quote:string;lines?:number[]};
 const messages:Record<string,string>={
   busy:"앞선 요청을 처리하고 있습니다. 잠시 뒤 다시 시도하세요.",
-  rate:"작성 요청이 많습니다. 1분 뒤 다시 시도하세요.",
+  rate:"요청이 많습니다. 1분 뒤 다시 시도하세요.",
   quota:"AI 이용 한도를 모두 사용했습니다. 직접 입력은 가능합니다.",
   unavailable:"현재 AI 작성이 연결되어 있지 않습니다.",
   input:"항목 수와 글자 수를 확인하세요.",
@@ -17,7 +19,7 @@ const messages:Record<string,string>={
 type Evidence={label:string;text:string;shortened?:boolean};
 type Basis={label:string;quote:string;value:string;lines?:number[];source?:string};
 type Props={packet?:Packet;rescope:(bounds:number[])=>void;local:LocalForms;url:string;names:string[];files:File[];values:Inputs;apply:(values:Inputs)=>void;
-  editing:boolean;correct:()=>void;locked:(busy:boolean)=>void;notes:string[];unmapped:boolean};
+  editing:boolean;correct?:(()=>void);locked:(busy:boolean)=>void;notes:string[];unmapped:boolean};
 const empty=():Inputs=>Object.create(null);
 
 async function extract(file:File,local:LocalForms):Promise<Evidence>{
@@ -63,7 +65,7 @@ export function Draft({packet,rescope,local,url,names,files,values,apply,editing
   const [basis,cite]=useState<Record<string,Basis>>(()=>Object.create(null));
   const [before,save]=useState<{values:Inputs;basis:Record<string,Basis>}>();
   const [target,setTarget]=useState(""),[preview,compare]=useState<Basis>();
-  const [open,compose]=useState(true),[skip,exclude]=useState<string[]>([]);
+  const [open,compose]=useState(false),[skip,exclude]=useState<string[]>([]);
   const [manuscript,setManuscript]=useState("");
   const [paste,pasting]=useState(false),[copy,status]=useState("");
   const controller=useRef<AbortController>(null);
@@ -149,7 +151,7 @@ export function Draft({packet,rescope,local,url,names,files,values,apply,editing
   }
   const orphan=Object.keys(values).filter(k=>!names.includes(k)&&values[k]?.trim());
   return <div className="reply" ref={panel}>
-    <div className="bar"><strong>{open?"답변 초안 작성":"초안 검토"}</strong>
+    <div className="bar"><strong>직접 입력</strong>
       <small>{names.length-missing.length} / {names.length}개 작성</small></div>
     {packet?.failed&&<p className="warn">제출 영역 분리를 확인하지 못했습니다. 전체 원본에서 위치와 포함 내용을 확인하세요.</p>}
     {packet?.blocks&&<details className="send-list">
@@ -163,13 +165,13 @@ export function Draft({packet,rescope,local,url,names,files,values,apply,editing
         <button className="secondary" disabled={!!busy||start<0||start>=stop||stop>packet.blocks.length||!Number.isInteger(start+stop)} onClick={()=>rescope([start,stop])}>범위 변경</button>
       </div>
     </details>}
-    {unmapped&&<p className="warn">작성 위치를 판단하기 어렵습니다. 우선 답변 원고를 만든 뒤 ‘위치 수정’에서 연결하세요.</p>}
-    {!open&&<div className="actions revise-actions">
-      <button className="secondary" onClick={()=>{compose(true);reset();}}>근거·요청 변경</button>
-      {before&&<button className="secondary" onClick={()=>{
-        if(!window.confirm("마지막 초안을 적용하기 전으로 돌아갈까요? 이후 직접 수정한 값도 바뀝니다."))return;
+    {unmapped&&correct&&<p className="warn">작성 위치를 판단하기 어렵습니다. 우선 답변 원고를 만든 뒤 ‘위치 수정’에서 연결하세요.</p>}
+    <div className="actions revise-actions">
+      <button className="ai-drawer" disabled={!!busy} aria-expanded={open} onClick={()=>{compose(!open);setTarget("");reset();}}><LabIcon name="spark"/> AI로 초안 채우기{refs.length?" · 근거 "+refs.length+"건":""}<LabIcon name="down" size={16}/></button>
+      {before&&<button className="secondary" onClick={async()=>{
+        if(!await decide("마지막 초안을 적용하기 전으로 돌아갈까요? 이후 직접 수정한 값도 바뀝니다."))return;
         apply(before.values);cite(before.basis);save(undefined);compose(true);
-      }}>적용 취소</button>}</div>}
+      }}>적용 취소</button>}</div>
     {open&&<section className="reply-compose">
       {target&&<div className="bar"><b>{target}만 다시 작성</b><button className="secondary" disabled={!!busy}
         onClick={()=>{setTarget("");compose(false);reset();}}>돌아가기</button></div>}
@@ -220,36 +222,36 @@ export function Draft({packet,rescope,local,url,names,files,values,apply,editing
         {task.length>2000&&<p className="warn">작성 요청을 2,000자 이내로 줄여 주세요.</p>}
         {!source&&!task.trim()&&!busy&&<small>근거자료가 없으면 작성 요청에 확인한 사실을 적어 주세요. 원본의 예시 값은 근거로 쓰지 않습니다.</small>}
         <small>선택한 항목명, 작성방법, 요청과 위 근거 글자만 선택한 모델({host.model==="luna"?"GPT-6 Luna":host.model==="solar"?"Solar Mini 4.5":host.model})로 보냅니다. 개인정보와 비공개 내용은 지워 주세요.</small>
-        <button className="primary generate" onClick={draft} disabled={!!busy||guide.length>3000||!fields.length||overflow||source.length>12000||task.length>2000||!(task.trim()||source)}>
+        <button className="secondary generate" onClick={draft} disabled={!!busy||guide.length>3000||!fields.length||overflow||source.length>12000||task.length>2000||!(task.trim()||source)}>
           {target?"이 항목만 다시 작성":"AI로 초안 작성"}</button>
         {!target&&!fields.length&&<small>입력한 값은 보호됩니다. 아래에서 개별 항목을 다시 작성할 수 있습니다.</small>}
       </>}
-      {paste&&<button className="primary generate" disabled={!!busy||!manuscript.trim()||!fields.length} onClick={insert}>AI 호출 없이 빈칸 채우기</button>}
+      {paste&&<button className="secondary generate" disabled={!!busy||!manuscript.trim()||!fields.length} onClick={insert}>AI 호출 없이 빈칸 채우기</button>}
       {busy&&<p role="status">{busy} {controller.current&&<button className="secondary" onClick={()=>controller.current?.abort()}>응답 대기 중단</button>}</p>}
       {error&&<p role="alert" className="warn">{error}</p>}
       {preview&&<div className="revision">
         <b>기존 값</b><p>{values[target]}</p>
         <b>새 제안</b><p>{preview.value}</p><small>{preview.label}　{preview.quote}</small>
-        <button className="primary" onClick={()=>commit({[target]:preview.value},{[target]:preview})}>이 값으로 교체</button>
+        <button className="secondary" onClick={()=>commit({[target]:preview.value},{[target]:preview})}>이 값으로 교체</button>
       </div>}
     </section>}
-    {!!missing.length&&<div className="missing-fields"><small>확인 필요 {missing.length}개</small>
-      {missing.map(k=><button key={k} onClick={()=>panel.current?.querySelectorAll<HTMLTextAreaElement>(".field textarea")[names.indexOf(k)]?.focus()}>{k}</button>)}</div>}
+    {!open&&!!error&&<p className="warn" role="alert">{error}</p>}
+    {!!missing.length&&missing.length<names.length&&<div className="missing-fields"><small>확인 필요 {missing.length}개</small>
+      {missing.map(k=><button key={k} onClick={()=>panel.current?.querySelectorAll<HTMLElement>(".field :is(input,textarea)")[names.indexOf(k)]?.focus()}>{k}</button>)}</div>}
     {!!uncited.length&&<details className="unquoted">
       <summary>초안에 인용되지 않은 근거 {uncited.length}행</summary>
       <small>제외 조건이나 수치가 빠졌는지 확인하세요. 인용되지 않은 행도 요약에 포함됐을 수 있습니다.</small>
       {uncited.map((line,i)=><p key={i}><b>{line!.label}</b><br/>{line!.text}</p>)}
     </details>}
     {notes.length>0&&<details><summary>서식 확인 사항 {notes.length}건</summary>{notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
-    <div className="bar correct"><b>항목별 수정</b>
-      <button className="secondary" disabled={!!busy} onClick={correct}>위치 수정</button></div>
+    <div className="bar correct"><b>작성할 항목</b>
+      {correct&&<button className="secondary" disabled={!!busy} onClick={correct}>위치 수정</button>}</div>
     {names.map(k=>{
       const proof=basis[k],match=proof&&proof.value===values[k];
       return <section className="answer-item" key={k}>
-        <div className="bar"><b>{k}</b><button disabled={!!busy} onClick={()=>{reset();setTarget(k);pasting(false);compose(true);top();}}>다시 작성</button></div>
-        <label className="field"><textarea aria-label={k} disabled={!!busy} value={values[k]??""}
-          rows={["본문","전체"].includes(k)?7:2} placeholder="직접 입력 가능"
-          onChange={e=>{change(k,e.target.value);if(target===k)compare(undefined);}}/></label>
+        <div className="bar"><b>{k}</b>{values[k]?.trim()&&<button disabled={!!busy} onClick={()=>{reset();setTarget(k);pasting(false);compose(true);top();}}>다시 작성</button>}</div>
+        <label className="field"><FieldControl name={k} busy={!!busy} value={values[k]??""}
+          change={text=>{change(k,text);if(target===k)compare(undefined);}}/></label>
         {match?(proof.quote?<details className="proof"><summary>{proof.label} · 원문 보기</summary><q>{proof.quote}</q></details>:
           <small>{proof.label}</small>):
           values[k]&&<small>직접 입력{proof?" · 수정한 내용은 근거를 다시 확인하세요.":""}</small>}

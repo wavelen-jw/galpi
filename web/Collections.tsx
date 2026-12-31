@@ -133,7 +133,7 @@ export function Collections(props:Props){
   const discardDialog=discarding&&<Modal title="작성 중인 취합 요청을 지울까요?" close={()=>confirmDiscard(undefined)}>
     <div className="panel-body"><p>원본 파일과 기존 취합은 유지됩니다.</p>
     <button onClick={()=>confirmDiscard(undefined)}>취소</button> <button className="danger" onClick={clearDraft}>작성 내용 지우기</button></div></Modal>;
-  return <Modal title={weekly&&!screen?"주간업무보고":"자료 취합"} variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
+  return <Modal title={weekly&&!screen?"주간업무보고":"문서 취합"} variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {discardDialog}
     {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
       creating?<Create weeklyToday={weekly?period:undefined} key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}

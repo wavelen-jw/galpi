@@ -123,8 +123,8 @@ export function CollectionCard({cards,plan,turn,files,disabled}:{
   const labels=job?[job.mailPending&&!job.applied?"대상 "+job.total+"곳":"현재 "+job.applied+"/"+job.total+"곳 반영",job.mailPending&&"첫 회신 확인 전",
       !job.brief&&!job.mailPending&&job.attention>0&&"미반영·보완 "+job.attention+"곳"]:
     [count?count+"곳":"대상 확인",plan.mail&&"메일 회신",plan.report&&"AI 한 쪽 작성"];
-  return <section className="collection-card" aria-label="대화에서 자료 취합">
-    <div><strong><Icon name="report" size={17}/>{title||"기관 자료 취합"}</strong>
+  return <section className="collection-card" aria-label="대화에서 문서 취합">
+    <div><strong><Icon name="report" size={17}/>{title||"기관 문서 취합"}</strong>
       <span>{[...labels,due&&due+"("+weekday+")까지"].filter(Boolean).join(" · ")}</span>
       {job?.briefFailed&&<button className="secondary" onClick={cards.retry}>세부 현황 다시 확인</button>}
       {job?.headline&&!job.briefFailed&&<b>{job.headline}</b>}
