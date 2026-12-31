@@ -61,6 +61,10 @@ def test_restore_native_database_and_reconnect(tmp_path, monkeypatch):
             check(store)
             with pytest.raises(ValueError, match="stop_web"):
                 pg_backup.backup(src, backup, [link])
+            with stalled_client(monkeypatch, tmp_path, "pg_dump"):
+                with pytest.raises(TimeoutError, match="pg_dump"):
+                    pg_backup.backup(src, backup, [link], quiesced=True)
+            assert not backup.exists()
             digest = pg_backup.backup(src, backup, [link], quiesced=True)
             with pytest.raises(ValueError, match="unused_schema"):
                 pg_backup.restore(backup, tmp_path / "conflict", digest)
@@ -70,6 +74,11 @@ def test_restore_native_database_and_reconnect(tmp_path, monkeypatch):
             with postgres() as fresh:
                 fresh.execute("CREATE EXTENSION pg_trgm")
             dest = tmp_path / "restored"
+            with stalled_client(monkeypatch, tmp_path, "pg_restore"):
+                with pytest.raises(TimeoutError, match="pg_restore"):
+                    pg_backup.restore(backup, dest, digest)
+            assert not dest.exists()
+            assert pg_backup.checksum(backup / "manifest.json") == digest
             pg_backup.restore(backup, dest, digest)
             assert (dest / "link/0/private.json").read_bytes() == (
                 link / "private.json"
@@ -199,4 +208,22 @@ def test_client_uses_configured_directory_and_only_database_settings(name, monke
 def test_client_rejects_relative_installation(directory, monkeypatch):
     monkeypatch.setenv("GALPI_TEST_PG_BIN", directory)
     with pytest.raises(ValueError, match="absolute_pg_bin_required"):
+        pg_backup._run_client("pg_dump", ["-w"])
+
+
+@contextmanager
+def stalled_client(monkeypatch, tmp_path, name):
+    client = tmp_path / name
+    client.write_text("#!/bin/sh\nexec /bin/sleep 20\n")
+    client.chmod(0o700)
+    with monkeypatch.context() as patch:
+        patch.setenv("GALPI_TEST_PG_BIN", str(tmp_path))
+        patch.setenv("GALPI_" + name.upper() + "_TIMEOUT", "1")
+        yield
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "604801", "nan"])
+def test_no_unbounded_client(monkeypatch, limit):
+    monkeypatch.setenv("GALPI_PG_DUMP_TIMEOUT", limit)
+    with pytest.raises(ValueError):
         pg_backup._run_client("pg_dump", ["-w"])

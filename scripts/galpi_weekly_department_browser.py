@@ -6,7 +6,6 @@ import json
 import re
 import time
 from unittest.mock import patch
-from xml.etree.ElementTree import fromstring
 from zipfile import ZipFile
 
 from playwright.sync_api import expect
@@ -16,7 +15,7 @@ from galpi.onedit.weekly_plan import render
 from galpi_collection_browser import _rendered
 from galpi_collection_mail_browser import MANAGER, _ready_results, _worker
 from galpi_collection_review_browser import _native, _REOPEN
-from galpi_weekly_ui import calendar, more_plans
+from galpi_weekly_ui import calendar, more_plans, rendered_text
 from galpi_panel_browser import btn, find, title
 from galpi_test_works import WorksLab
 from galpi_weekly_department_model import CORRECTED, ORIGINAL
@@ -167,7 +166,7 @@ def check_document(path, assets, corrected, *, level):
         assert "사무용품" not in text
         assert organization in text and "대회의실" in text
     pages = _native(assets, _REOPEN, raw)
-    glyphs = "".join(node.text or "" for page in pages for node in fromstring(page).findall(".//{*}text"))
+    glyphs = rendered_text(pages)
     assert pages and "".join(glyphs.split()) == text
     return dict(sha256=sha256(raw).hexdigest(), pages=len(pages), lines=lines)
 

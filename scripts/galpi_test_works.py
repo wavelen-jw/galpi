@@ -19,6 +19,11 @@ import tempfile
 import threading
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+if __package__:
+    from .qa_tools import qa_tool
+else:
+    from qa_tools import qa_tool
+
 _AUTH = "/oauth2/v2.0/"
 _MAIL = "/v1.0/users/me/mail/"
 _FOLDERS = ("받은 편지함", "보낸 편지함")
@@ -287,7 +292,7 @@ class WorksLab:
             self.ca = str(root / "lab.pem")
             key = root / "key.pem"
             subprocess.run([
-                "openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
+                qa_tool("openssl"), "req", "-newkey", "rsa:2048", "-nodes", "-x509", "-days", "1",
                 "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
                 "-keyout", str(key), "-out", self.ca,
             ], check=True, capture_output=True)

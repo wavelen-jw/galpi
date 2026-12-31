@@ -10,7 +10,7 @@ root = Path.cwd()
 out = root / "output/qa"
 out.mkdir(exist_ok=True, parents=True)
 result = subprocess.run(
-    ["node_modules/.bin/pyright", "--outputjson"], capture_output=True
+    [root / "node_modules/.bin/pyright", "--outputjson"], capture_output=True
 )
 if result.returncode not in (0, 1):
     sys.exit(result.stderr.decode())

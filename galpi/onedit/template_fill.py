@@ -6,6 +6,8 @@ from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED, ZIP_STORED
 
 from fastapi import HTTPException, Response
 import lxml.etree as etree
+
+from .template_xml import parse_xml
 from PIL import Image
 
 from ..backend.store import digest
@@ -228,7 +230,7 @@ def normalize_empty_bullets(root):
 
 def compatible_asset(name, data, resized):
     if name == "Contents/header.xml" and b"bullet" in data and b"binaryItemIDRef" in data:
-        root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+        root = parse_xml(data)
         check(not root.getroottree().docinfo.doctype, "editor_template", 422)
         if normalize_empty_bullets(root):
             return etree.tostring(root, encoding="UTF-8", xml_declaration=True)
@@ -350,13 +352,13 @@ def render(raw, answer, *, labels=False, slots=None, properties=None, clear_othe
                     # Do not expose the previous document in a shell thumbnail.
                     continue
                 if slots and name == "Contents/content.hpf":
-                    package = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+                    package = parse_xml(data)
                     check(not package.getroottree().docinfo.doctype, "editor_template", 422)
                     for title in package.iter("{*}title"):
                         title.text = values.get("제목", "") if "제목" in slots.values() else ""
                     data = etree.tostring(package, encoding="UTF-8", xml_declaration=True)
                 if match := re.fullmatch(r"Contents/section(\d+)\.xml", name):
-                    root = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False))
+                    root = parse_xml(data)
                     check(not root.getroottree().docinfo.doctype, "editor_template", 422)
                     template_crops = template_crops or raster.has_crops(root)
                     color_runs = []

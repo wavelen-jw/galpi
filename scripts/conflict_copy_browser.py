@@ -169,7 +169,7 @@ def main():
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
         js = Path(tmp) / "app.js"
-        subprocess.run(["node_modules/.bin/esbuild", "--bundle", "--loader=tsx", "--loader:.svg=dataurl",
+        subprocess.run([ROOT / "node_modules/.bin/esbuild", "--bundle", "--loader=tsx", "--loader:.svg=dataurl",
                         "--jsx=automatic", '--define:import.meta.url="https://localhost/app.js"', f"--outfile={js}"], cwd=ROOT, input=HARNESS, text=True, check=True)
         browser = pw.chromium.launch(executable_path=args.chrome)
         try:

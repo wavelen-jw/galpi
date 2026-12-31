@@ -17,6 +17,7 @@ import httpx2
 from galpi.account_mail import AccountError, address
 from galpi.backend.compaction import AUTHOR_OUTPUT_TOKENS, Capabilities
 from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS, INKLING_ADDITION
+from galpi.backend.ocr import UPLOAD_FORMATS
 from galpi.backend.store import dump
 from galpi.models import Model
 from .solar import (FUN_FIELDS, PUBLIC_SUMMARY, ProviderProblem,
@@ -140,9 +141,10 @@ class OpenRouterTransport:
                     count += 1
                     try:
                         encoded = part["image_url"].split(",",1)[1]
-                        with Image.open(io.BytesIO(base64.b64decode(encoded,validate=True))) as img:
+                        raw = base64.b64decode(encoded,validate=True)
+                        with Image.open(io.BytesIO(raw), formats=UPLOAD_FORMATS) as img:
                             w,h = img.size
-                    except (OSError,ValueError,IndexError):
+                    except (OSError,ValueError,IndexError,Image.DecompressionBombError):
                         return None
                     visual_tokens += ((w+19)//20)*((h+19)//20)+128
                     parts.append({"type":"input_image"})

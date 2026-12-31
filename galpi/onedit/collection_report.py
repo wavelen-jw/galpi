@@ -189,12 +189,22 @@ def _render_once(bridge, markdown):
         return {"error": "runtime"}
     try:
         with TemporaryDirectory(prefix="galpi-report-") as tmp, sync_playwright() as pw:
-            browser = pw.chromium.launch(
-                executable_path=chrome,
-                chromium_sandbox=True,
-                env=dict(HOME=tmp, LANG="C.UTF-8", PATH=os.defpath),
-                args=["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"],
-            )
+            try:
+                browser = pw.chromium.launch(
+                    executable_path=chrome,
+                    chromium_sandbox=True,
+                    env=dict(HOME=tmp, LANG="C.UTF-8", PATH=os.defpath),
+                    args=["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"],
+                )
+            except BrowserTimeout:
+                raise
+            except Error as exc:
+                # Only classify launch errors. Never inspect document text for this signal.
+                message = str(exc)
+                if ("Failed to move to new namespace" in message and "Operation not permitted" in message
+                        or "No usable sandbox!" in message):
+                    return {"error": "sandbox"}
+                raise
             try:
                 return scratch.run(browser, markdown)
             finally:

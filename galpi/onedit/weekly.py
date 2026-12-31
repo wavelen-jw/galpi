@@ -15,7 +15,7 @@ from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import HTTPException
 
-from galpi.backend.extraction import MAX_ARCHIVE, MAX_UPLOAD, _tag, _xml
+from galpi.backend.extraction import MAX_ARCHIVE, MAX_UPLOAD, _XmlBudget, _tag, _xml
 from galpi.backend.store import digest
 from ..workspace import label, linked
 from .policy import check, exact, ident, record, sha
@@ -94,7 +94,10 @@ def _content(raw, sections=1):
     No HWPX parts are patched. Run boundaries and local style IDs can be remapped
     by the native importer. Each rendered page is compared separately in the worker.
     """
+    check(len(raw) <= MAX_UPLOAD and 0 < sections <= 8000, "editor_weekly_size", 413)
+    deadline = time.monotonic() + 50
     with ZipFile(BytesIO(raw)) as archive:
+        check(len(archive.infolist()) <= 8000, "editor_weekly_size", 413)
         size = sum(f.file_size for f in archive.infolist())
         check(size <= MAX_ARCHIVE, "editor_weekly_size", 413)
         names = archive.namelist()
@@ -105,9 +108,12 @@ def _content(raw, sections=1):
             raise ValueError
         if any(s.casefold().startswith("bindata/") and not s.endswith("/") for s in names):
             raise UnsupportedPart("media")
-        sections_xml = (_xml(archive, f"Contents/section{i}.xml") for i in range(sections))
+        budget = _XmlBudget()
+        sections_xml = (_xml(archive, f"Contents/section{i}.xml", budget) for i in range(sections))
         parts = []
-        for item in (node for part in sections_xml for node in part.iter()):
+        for index, item in enumerate(node for part in sections_xml for node in part.iter()):
+            if index % 1024 == 0:
+                check(time.monotonic() <= deadline, "editor_weekly_timeout", 413)
             tag = _tag(item)
             if tag in {"p", "tbl", "tr", "tc", "lineBreak", "tab", "nbSpace", "fwSpace", "hyphen"}:
                 parts.append(tag)

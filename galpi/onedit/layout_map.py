@@ -6,6 +6,8 @@ from zipfile import ZipFile, BadZipFile
 from fastapi import HTTPException
 import lxml.etree as etree
 
+from .template_xml import parse_xml
+
 from ..backend.store import digest
 from .policy import check, ident, record
 from .templates import LIST, front_only
@@ -214,8 +216,7 @@ def _styles(data):
         if "Contents/header.xml" not in z.namelist() or z.getinfo("Contents/header.xml").file_size > 2 * 1024**2:
             return {}
         try:
-            header = etree.fromstring(z.read("Contents/header.xml"),
-                                      etree.XMLParser(resolve_entities=False, no_network=True))
+            header = parse_xml(z.read("Contents/header.xml"))
         except (BadZipFile, ValueError, RuntimeError, etree.XMLSyntaxError):
             return {}
         if header.getroottree().docinfo.doctype:
@@ -317,7 +318,7 @@ def _scan(data, *, details, flow_position=None, unmapped=None, cell_geometry=Fal
         with ZipFile(BytesIO(data)) as z:
             entries = list(checked_entries(z))
             for info, match in checked_sections(entries):
-                root = etree.fromstring(z.read(info), etree.XMLParser(resolve_entities=False, no_network=True))
+                root = parse_xml(z.read(info))
                 check(not root.getroottree().docinfo.doctype, "editor_template", 422)
                 containers = {}
                 editable = set()

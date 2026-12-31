@@ -178,7 +178,8 @@ class BodyTables:
         return str(ident)
 
     def _paragraph(self, alignment):
-        assert self._paras is not None
+        if self._paras is None:
+            raise ValueError("missing_template_structure")
         if alignment not in self._styles:
             prop = deepcopy(self._paras.find("{*}paraPr"))
             prop.find("{*}align").set("horizontal", alignment)
@@ -205,7 +206,8 @@ class BodyTables:
     def _init_styles(self, run):
         if self._styles:
             return
-        assert self._chars is not None
+        if self._chars is None:
+            raise ValueError("missing_template_structure")
         base = next(
             (c for c in self._chars if c.get("id") == run.get("charPrIDRef")), self._chars.find("{*}charPr")
         )
@@ -352,7 +354,7 @@ class BodyTables:
                     )
                     cell_run = et.SubElement(para, _HP + "run", charPrIDRef=self._styles["char", header])
                     if not isinstance(part, str):
-                        assert place_object is not None
+                        check(callable(place_object), "editor_template", 422)
                         extra += place_object(cell_run, part, span - pad * 2)
                         continue
                     et.SubElement(cell_run, _HP + "t").text = part

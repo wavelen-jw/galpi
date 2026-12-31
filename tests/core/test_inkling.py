@@ -144,3 +144,25 @@ def test_account_binding_survives_instruction_updates(monkeypatch):
     monkeypatch.setattr(Inkling, "instructions", "updated guidance")
     second = Inkling("fixture")
     assert first.key == second.key != Inkling("other").key
+
+
+@pytest.mark.parametrize("fmt", ["PNG", "JPEG", "WEBP", "TIFF"])
+def test_media_estimate_limits_decoders(fmt, monkeypatch):
+    import base64
+    import io
+    from PIL import Image
+
+    data = io.BytesIO()
+    Image.new("RGB", (21, 20)).save(data, format=fmt)
+    encoded = base64.b64encode(data.getvalue()).decode()
+    mime = "png" if fmt == "TIFF" else fmt.lower()
+    items = [{"content":[{"type":"input_image","image_url":f"data:image/{mime};base64,{encoded}"}]}]
+    Image.init()
+    monkeypatch.setitem(Image.OPEN, "TIFF", (lambda *_: pytest.fail("unexpected TIFF decoder"), Image.OPEN["TIFF"][1]))
+    estimate = Inkling.media_input_estimate(None, items)
+    if fmt == "TIFF":
+        assert estimate is None
+    else:
+        assert estimate[1] == 1 and estimate[0] > 128
+        monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+        assert Inkling.media_input_estimate(None, items) is None

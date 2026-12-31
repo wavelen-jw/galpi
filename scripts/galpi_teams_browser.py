@@ -25,6 +25,7 @@ from galpi.backend import api
 from galpi.backend.preview import ConversationArchive, new_access_codes
 from galpi.backend.runtime import Luna
 from galpi.website import Site, private
+from scripts.qa_tools import qa_tool
 
 OUT = Path(os.getenv("GALPI_QA_OUT", "output/playwright/galpi-teams")).resolve()
 TEAM_TIMINGS = os.getenv("GALPI_TEAM_TIMINGS") == "1"
@@ -131,7 +132,7 @@ def init(tmp, wrap=None, *, lab=None):
     kit = tmp / "server"
     unpack_local_tree(payload, kit)
     del payload
-    subprocess.run(["sha256sum", "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True)
+    subprocess.run([qa_tool("sha256sum"), "--quiet", "-c", "SHA256SUMS"], cwd=kit, check=True)
     original = FIXTURE.read_bytes()
     assert hashlib.sha256(original).hexdigest() == FIXTURE_SHA256
     (kit / "공동작성.hwpx").write_bytes(original)
@@ -160,7 +161,7 @@ for(let resume=false;;resume=true){
 }
 process.exit(0);""")
     proc = subprocess.Popen(
-        ["node", str(js), *(["--warm"] if warm else [])],
+        [qa_tool("node"), str(js), *(["--warm"] if warm else [])],
         cwd=kit, stdin=subprocess.PIPE, stdout=subprocess.PIPE
     )
     private_file = kit / "local-runs/private.json"
@@ -183,7 +184,7 @@ process.exit(0);""")
         (tmp / "dist").symlink_to(OUT / "dist")
         subprocess.run(
             [
-                "openssl",
+                qa_tool("openssl"),
                 "req",
                 "-new",
                 "-newkey",

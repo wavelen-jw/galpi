@@ -99,7 +99,12 @@ def sandbox():
                 route.fulfill(body=body, content_type=mime+"; charset=utf-8")
 
             page.route("https://galpi.test/frame/*", serve)
-            page.locator("iframe").evaluate("f => f.src='https://galpi.test/frame/index.html'")
+            # A visible control can precede its ZIP script. Wait for the new
+            # document, not the previous frame's completed about:blank load.
+            url = "https://galpi.test/frame/index.html"
+            with page.expect_event("framenavigated", predicate=lambda frame: frame.url == url) as nav:
+                page.locator("iframe").evaluate("(frame, url) => frame.src = url", url)
+            nav.value.wait_for_load_state("load")
             return page.frame_locator("iframe")
 
         try:

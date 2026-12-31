@@ -7,7 +7,6 @@ import re
 import time
 from typing import NamedTuple
 from unittest.mock import patch
-from xml.etree.ElementTree import fromstring
 from zipfile import ZipFile
 
 from playwright.sync_api import expect
@@ -17,7 +16,7 @@ from galpi.backend.store import digest, dump
 from galpi.onedit.weekly_plan import render
 from galpi_collection_browser import _rendered
 from galpi_collection_review_browser import _native, _REOPEN
-from galpi_weekly_ui import calendar, more_plans
+from galpi_weekly_ui import calendar, more_plans, rendered_text
 from galpi_panel_browser import btn, find
 from galpi_weekly_model import WeeklyTrialModel
 from galpi_weekly_plan_browser import BASE, folder
@@ -165,7 +164,7 @@ def _download(page, result, out, bridge, label, *, expected=None):
         count, old = ("80명", "90명") if label == "personal" else ("90명", "80명")
         assert compact.count(count) == 1 and old not in compact and "출입증" not in compact
     pages = _native(bridge.assets, _REOPEN, raw)
-    glyphs = "".join(node.text or "" for svg in pages for node in fromstring(svg).findall(".//{*}text"))
+    glyphs = rendered_text(pages)
     assert pages and "".join(glyphs.split()) == compact
     return raw, dict(sha256=sha256(raw).hexdigest(), pages=len(pages), lines=lines)
 

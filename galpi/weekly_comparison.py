@@ -11,6 +11,8 @@ from pydantic import BaseModel, ConfigDict
 from . import collection_compile as books, collection_insight as insight, collection_report as reports
 from . import collection_text, collection_weekly as weekly, weekly_evidence
 from .backend.store import digest, dump, now, uid
+from fastapi import HTTPException
+
 from .team_access import original, require
 
 log = logging.getLogger(__name__)
@@ -97,7 +99,8 @@ def snapshot(store, db, user, job):
     managed(db, user, job)
     week = weekly.info(db, job)
     require(week)
-    assert week is not None
+    if week is None:
+        raise HTTPException(404, "team_unavailable")
     prior = previous(db, job)
     if prior:
         managed(db, user, prior["job"])

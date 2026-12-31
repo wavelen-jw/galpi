@@ -1,10 +1,10 @@
 """Loopback mail, disposable DB, and only documents generated inside the weekly browser scenario."""
 
 import json
-import os
 import time
 from datetime import date
 
+from scripts.galpi_eval_store import isolated_host
 from galpi import collection_text, weekly_evidence
 from galpi.backend.runtime import Luna, visible_answer_text
 from galpi.backend.store import digest, dump
@@ -33,9 +33,8 @@ def fixture(data):
 
 class WeeklyTrialModel(Luna):
     def __init__(self, out, *, live):
+        isolated_host()
         super().__init__()
-        if os.getenv("GALPI_TEST_PG") != "1" or not os.getenv("PGHOST", "").startswith("/tmp/galpi-check."):
-            raise ValueError("Disposable PostgreSQL required")
         self.live = live
         self.out = out
         self.allowed = set()

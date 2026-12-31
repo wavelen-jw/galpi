@@ -43,6 +43,7 @@ from galpi.website import private_models
 from scripts.galpi_collection_report_live import Measured
 from scripts.galpi_collection_report_samples import _GENERATE
 from scripts.galpi_eval_store import isolated_host
+from scripts.qa_tools import qa_tool
 
 
 @dataclass(frozen=True)
@@ -121,7 +122,7 @@ def save(path, value):
 
 def native(root, script, payload):
     return subprocess.run(
-        ["node", "--input-type=module", "-e", script], cwd=root, input=payload,
+        [qa_tool("node"), "--input-type=module", "-e", script], cwd=root, input=payload,
         env={"LANG": "C.UTF-8"}, check=True, capture_output=True, timeout=60,
     ).stdout
 
