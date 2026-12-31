@@ -1,3 +1,4 @@
+import {Contacts} from "./CollectionContacts";
 import exampleForm from "./collection-example.hwpx?url";
 import {manifest} from "./FormAgent";
 import {useEffect,useRef,useState} from "react";
@@ -349,6 +350,7 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
             <span>추가·수정 <Icon name="right" size={15}/></span>
           </button>}
           {!compact&&!mail?.recipients.length&&!weeklyToday&&rosterActions}
+          {!weeklyToday&&!mail?.recipients.length&&<Contacts client={client} mailbox={mailbox} apply={addRows} existing={new Set(Object.values(addressBook).flat().map(x=>x.toLowerCase()))}/>}
           {!!Object.keys(addressBook).length&&<small>메일 주소 포함 {Object.keys(addressBook).length}곳 ·
             <button type="button" className="collection-more" onClick={()=>setContacts(new Map())}>주소 제외</button></small>}
           {matched.length>0&&!editedRecipients&&<small className="collection-plan-count" role="status">

@@ -68,3 +68,19 @@ def test_saved_groups_private_and_versioned(manager, browsers):
     assert manager.post(GROUPS,json=dict(**delete,rows=[dict(name="나",email="a@b,c@d")])).status_code == 422
     assert manager.get(GROUPS).json() == [entry]
     assert manager.post(GROUPS,json=delete).json() == []
+
+
+def test_only_approved_directory_and_organization_members(manager, works):
+    state = connect(manager, works, "directory", "mail.read contact.read directory.read")
+    op = dict(generation=state["generation"], directory=True, search="가상")
+    result = manager.post(LOOKUP, json=op).json()
+    assert [g["name"] for g in result["groups"]] == ["가상행정과", "가상실무단"]
+    assert result["people"] == [dict(email="manager@example.test", name="가상행정과", person="김담당")]
+    for group in result["groups"]:
+        assert manager.post(LOOKUP, json=dict(op, group=group["id"])).json() == result["people"]
+    assert manager.post(LOOKUP, json=dict(op, group="group:other")).status_code == 403
+    assert not manager.post(MAIL + "/works/disconnect").json()["works"]["connected"]
+    state = connect(manager, works, "contacts", "mail.read contact.read")
+    assert manager.post(LOOKUP, json=op).status_code == 409
+    op.update(generation=state["generation"])
+    assert manager.post(LOOKUP, json=op).status_code == 403

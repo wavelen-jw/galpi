@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from http.client import HTTPSConnection, HTTPException as ProtocolError
 from importlib import import_module
 import json
+import re
 import os
 from pathlib import Path
 import secrets
@@ -287,18 +288,19 @@ def status(store, workspace, host, login=""):
     with store.db() as db:
         row = grant_row(db, (workspace, config.namespace))
         step = login_step(db, workspace, config.namespace, login)
-    connected = can_send = contacts = False
+    connected = can_send = contacts = directory = False
     if row and row["sealed"]:
         try:
             rights = scopes(config.unseal(workspace, row["sealed"]).get("scope", "mail.read"))
             can_send = "mail" in rights
             contacts = "contact.read" in rights
+            directory = "directory.read" in rights
             connected = True
         except Interrupted:
             pass
     return dict(
         available=True,
-        connected=connected, canSend=can_send, canReadContacts=contacts,
+        connected=connected, canSend=can_send, canReadContacts=contacts, canReadDirectory=directory,
         generation=row["generation"] if row else "",
         reauth=bool(row and not connected),
         step=step,
@@ -323,18 +325,22 @@ def disconnect(store, workspace, host):
 
 
 SCOPES = {
+    "directory": "mail.read contact.read directory.read", "directorysend": "mail contact.read directory.read",
     "read": "mail.read", "send": "mail",
     "contacts": "mail.read contact.read", "both": "mail contact.read",
 }
 
 
-def begin(store, workspace, login, host, send=False, contacts=False):
+def begin(store, workspace, login, host, send=False, contacts=False, directory=False):
     config = settings(host)
-    if send or contacts:
+    if send or contacts or directory:
         current = status(store, workspace, host)
+        directory = directory or current.get("canReadDirectory", False)
         send = send or current.get("canSend", False)
         contacts = contacts or current.get("canReadContacts", False)
     mode = ("both" if send else "contacts") if contacts else ("send" if send else "read")
+    if directory:
+        mode="directorysend" if send else "directory"
     state = mode + "_" + secrets.token_urlsafe(32)
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -588,9 +594,14 @@ class Session:
     def get(self, path, params=None, *, directory=False):
         base = self.config.mail_url
         if directory:
-            if not base.endswith("/mail") or path not in ("/contacts", "/contact-tags"):
+            if not base.endswith("/mail") or not (path in ("/contacts", "/contact-tags","/users","/groups") or re.fullmatch(r"/groups/[A-Za-z0-9._-]+/members",path)):
                 raise Interrupted(UNAVAILABLE)
-            base = base.removesuffix("/mail")
+            if path in ("/contacts", "/contact-tags"):
+                base = base.removesuffix("/mail")
+            elif base.endswith("/users/me/mail"):
+                base = base.removesuffix("/users/me/mail")
+            else:
+                raise Interrupted(UNAVAILABLE)
         token = self.access()
         for attempt in range(2):
             try:

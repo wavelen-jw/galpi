@@ -103,7 +103,7 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         args = dict(parse_qsl(url.query))
         if url.path == _AUTH + "authorize":
-            if (args.get("client_id") != lab.client or args.get("scope") not in ("mail.read", "mail", "mail.read contact.read", "mail contact.read")
+            if (args.get("client_id") != lab.client or args.get("scope") not in ("mail.read", "mail", "mail.read contact.read", "mail contact.read", "mail.read contact.read directory.read", "mail contact.read directory.read")
                     or args.get("redirect_uri") != lab.redirect or args.get("response_type") != "code"
                     or not args.get("state") or "client_secret" in args):
                 return self.respond(400)
@@ -127,6 +127,16 @@ class _Handler(BaseHTTPRequestHandler):
         if scheme != "Bearer" or not account or token in lab.expired:
             lab.calls["unauthorized"] += 1
             return self.respond(401, {"code": "UNAUTHORIZED", "description": "Token expired"})
+        if url.path in ("/v1.0/users", "/v1.0/groups", "/v1.0/groups/group01/members"):
+            if "directory.read" not in lab.scopes[token].split():
+                return self.respond(403)
+            if url.path == "/v1.0/users":
+                return self.respond(200, dict(users=[dict(userId="user01", email="manager@example.test",
+                    userName=dict(lastName="김", firstName="담당"),
+                    organizations=[dict(orgUnits=[dict(orgUnitId="dept01", orgUnitName="가상행정과")])])]))
+            if url.path == "/v1.0/groups":
+                return self.respond(200, dict(groups=[dict(groupId="group01",groupName="가상실무단")]))
+            return self.respond(200, dict(members=[dict(type="USER",id="user01")]))
         if url.path in ("/v1.0/users/me/contacts", "/v1.0/users/me/contact-tags"):
             if "contact.read" not in lab.scopes[token].split():
                 return self.respond(403)

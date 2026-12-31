@@ -143,6 +143,8 @@ def claim(db, user, job, row, mode, session):
         "SELECT 1 FROM hwpx_submissions WHERE target=? LIMIT 1", (row["target"],)
     ).fetchone():
         return False
+    if row["email"].casefold() not in addresses(db,job,{current["id"]:current["name"]}).get(current["name"],[]):
+        return False
     token = collection.active_token(current)
     if not token or identifier(job, row["target"], row["email"], token) != row["destination"]:
         return False

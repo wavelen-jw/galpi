@@ -48,6 +48,9 @@ class Lookup(BaseModel):
     generation: str
     # Missing selects tags. An explicit empty string selects all accessible contacts.
     tag: str | None = None
+    directory: bool = False
+    group: str = ""
+    search: str = ""
 
 
 class Address(BaseModel):
@@ -67,6 +70,51 @@ def groups(db, user):
     return key, json.loads(row[0]) if row else {}
 
 
+def directory_lookup(session,op):
+    import re
+    users,units,people={},{},{}
+    for u in pages(session,"/users","users"):
+        if u.get("isSuspended") or u.get("isDeleted"):
+            continue
+        mail=clean(u.get("email")).casefold()
+        if not EMAIL.fullmatch(mail):
+            continue
+        person=u.get("userName") or {}
+        full=clean(person.get("lastName"))+clean(person.get("firstName"))
+        departments=[v for org in u.get("organizations") or [] for v in org.get("orgUnits") or []]
+        department=next((v["orgUnitName"] for v in departments if v.get("orgUnitName")),"")
+        users[u["userId"]]=mail
+        people[mail]=dict(name=department or full,person=full,email=mail)
+        for unit in departments:
+            if unit.get("orgUnitId") and unit.get("orgUnitName"):
+                units.setdefault(unit["orgUnitId"],dict(name=unit["orgUnitName"],emails=[]))["emails"].append(mail)
+    if op.group:
+        prefix,_,key=op.group.partition(":")
+        if prefix=="unit":
+            require(key in units,409)
+            rows=units[key]["emails"]
+        else:
+            require(prefix=="group" and re.fullmatch("[a-zA-Z0-9._-]+",key) and key not in (".",".."),422)
+            require(any(g["groupId"]==key for g in pages(session,"/groups","groups")),403)
+            rows=[]
+            for entry in pages(session,"/groups/"+key+"/members","members",flatten="true"):
+                if entry["type"]=="USER" and entry["id"] in users:
+                    rows.append(users[entry["id"]])
+                elif entry["type"]=="ORGUNIT" and entry["id"] in units:
+                    rows.extend(units[entry["id"]]["emails"])
+                else:
+                    raise HTTPException(422,"partial_group")
+        return [people[m] for m in dict.fromkeys(rows)]
+    for item in pages(session,"/contacts","contacts"):
+        entry=recipient(item)
+        if entry["email"]:
+            people.setdefault(entry["email"],entry)
+    labels=[dict(id="unit:"+k,name=u["name"]) for k,u in units.items()]
+    labels.extend(dict(id="group:"+g["groupId"],name=g["groupName"]) for g in pages(session,"/groups","groups"))
+    query=op.search.strip().casefold()
+    return dict(people=[p for p in people.values() if query and query in " ".join(p.values()).casefold()][:12],
+                groups=[g for g in labels if query in g["name"].casefold()][:60])
+
 def install(app, routes, user_auth):
     store = app.state.store
 
@@ -80,6 +128,12 @@ def install(app, routes, user_auth):
             with store.db() as db:
                 value = session.config.unseal(user, session.check(db)["sealed"])
             require("contact.read" in works_auth.scopes(value.get("scope", "")), 403)
+            if op.directory:
+                require("directory.read" in works_auth.scopes(value.get("scope","")),403)
+                result=directory_lookup(session,op)
+                with store.db() as db:
+                    session.check(db)
+                return result
             if op.tag is None:
                 return [dict(id=r["contactTagId"], name=r["contactTagName"], company=r.get("type") == "COMPANY")
                         for r in pages(session, "/contact-tags", "contactTags")]
