@@ -2,7 +2,7 @@
 from copy import deepcopy
 import re
 
-from lxml import etree
+import lxml.etree as etree
 
 from .footer_group import bullet_prefix
 from .form_guide import _TIMES

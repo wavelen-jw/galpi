@@ -333,7 +333,7 @@ def _scan(data, *, details, flow_position=None, unmapped=None, cell_geometry=Fal
                         parent = p.getparent()
                         if parent not in containers:
                             containers[parent] = parent is not root and _table_anchor(p, root) is not None
-                        extra = {"canFlow": True} if containers[parent] else {}
+                        extra: dict[str, object] = {"canFlow": True} if containers[parent] else {}
                         if len(items) < 128:
                             extra["_para"] = p.get("paraPrIDRef")
                         if (cell_geometry or len(items) < 128) and p.getparent() is not root:
@@ -771,7 +771,7 @@ def value_text_index(p, key, info, start=0):
     # A body often begins with spaces or a short emphasis run. In a form cell,
     # the first nonblank run instead carries the field's own base typography.
     if counts and (key in ("본문","전체","부제") or (len(texts)>1 and re.fullmatch(r" *[○◯ㅇ▪•] *",texts[0].text or ""))):
-        return indexes[max(counts, key=counts.get)]
+        return indexes[max(counts, key=counts.__getitem__)]
     return first if first is not None else start
 
 

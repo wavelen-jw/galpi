@@ -102,7 +102,7 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
         yield entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
                      store.PUBLISHER_NAME, field=skill["field"], builtin=True, installed=not skill.get("removed"),
                      removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
-                     short=skill["short"], suggestions=directory.SUGGESTIONS.get(skill["key"], []),
+                     short=skill["short"], suggestions=directory.SUGGESTIONS.get(str(skill["key"]), []),
                      conditions=["대화에 적용하면 선택한 작성 지침을 사용합니다."],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
     visible = list(personal._visible(db, owner, discovery=True))

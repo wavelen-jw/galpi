@@ -217,7 +217,7 @@ def analyze(raw, handle, stamp, press, *, full=True):
     return _plan(scan, *_pick(scan["items"], scan.get("guides", {}), press))
 
 
-def _plan(scan, slots, mode, is_press):
+def _plan(scan, slots, mode, is_press) -> dict:
     props = {}
     if "본문" in slots.values():
         body = next(x for x in scan["items"] if slots.get(x["id"]) == "본문")

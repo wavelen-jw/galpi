@@ -78,7 +78,9 @@ def command(bridge,user,login,action,data,*,exercise=False):
         check(action=="approve")
         s.same(data.get("binding"))
         d=s.draft
-        check(d and not s.permit and not s.active and d["expiresAt"]>ms())
+        if not d:
+            raise HTTPException(403, "editor_denied")
+        check(not s.permit and not s.active and d["expiresAt"]>ms())
         value=fingerprint(["onedit-host",2,"1.0","checked-open-v1",s.sid,d["operationId"],s.current,d["file"],d["expiresAt"]])
         check(data.get("digest")==value)
         proof=secrets.token_urlsafe(32)

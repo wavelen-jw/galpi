@@ -4,7 +4,6 @@ import re
 
 from fastapi import HTTPException
 from galpi.onedit import form_guide as guide, layout_map as layout
-from galpi.onedit.policy import check
 from . import form_analysis as analysis
 
 # A guessed model-facing field must be a known structural term, never the
@@ -386,7 +385,8 @@ def recognize(raw, key, stamp, base, *, expand=True):
         if not target:
             target=next((x for x in scan["items"] if not guide._CELL.fullmatch(x["location"])
                          and x["length"]>=12 and not guide._metadata(x) and not _heading(x)),None)
-        check(target is not None,"editor_template_slots",422)
+        if target is None:
+            raise HTTPException(422, "editor_template_slots")
         slots[target["id"]]="본문"
         plan["review"].append("본문으로 보이는 위치를 하나 연결했습니다. 입력 위치를 확인하세요.")
     for x in scan["items"]:

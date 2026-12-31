@@ -4,7 +4,7 @@ from io import BytesIO
 import re
 from zipfile import ZipFile
 
-from lxml import etree
+import lxml.etree as etree
 from galpi.form_reply import _heading
 from galpi.onedit import form_scope as scope, share_form
 from galpi.onedit.policy import check
