@@ -342,7 +342,7 @@ function Message(p: Props) {
             <summary>참고한 자료 ({references.length+previous.length+webSources.length})</summary>
             {!!references.length&&<><b>근거 출처 · {documents.size>0&&<>파일 {documents.size}개 · </>}근거 {references.length}곳</b>{references}</>}
             {!!previous.length&&<><b>자동으로 전달된 이전 자료 · 답변에 인용되지 않음</b>{previous}</>}
-            {!!webSources.length&&<><b>그 밖의 웹 검색 자료</b>{webSources}</>}
+            {!!webSources.length&&<><b>그 밖의 웹 검색 자료 {webSources.length}곳</b>{webSources}</>}
           </details>}
         {!!missingFiles.length && <div className="context-sources attachment-originals">
           <small>답변에 출처 번호가 없는 첨부 파일 · 원문 확인</small>
