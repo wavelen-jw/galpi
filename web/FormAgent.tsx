@@ -7,7 +7,7 @@ export type FormStart={cases?:boolean;guest?:boolean;trial?:boolean;manage?:bool
 const manifests=new WeakMap<File,string>();
 export function manifest(file:File){return manifests.get(file);}
 export function useAgentPins(client?:TeamClient){
-  const [pins,set]=useState(["form-fill","collection","weekly-report"]);
+  const [pins,set]=useState(["form-fill","collection"]);
   useEffect(()=>{
     if(!client)return;
     let current=0;

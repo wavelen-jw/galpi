@@ -317,6 +317,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         {p.documents?<Icon name="chat" size={16}/>:!hosted && c.pinned && <Icon name="pin" size={15}/>}<span>{title}</span>
         {draft ? <small>질문 작성 중</small> : c.head_status === "running" && <small>작성 중</small>}
       </button>
+      <div className="row-actions">
       {hosted && <button className="icon-btn row-pin" aria-pressed={!!c.pinned}
         aria-label={c.title+(c.pinned?" 고정 해제":" 고정")} title={c.pinned?"고정 해제":"고정 목록으로 이동"}
         disabled={p.blocked} onClick={()=>change(c.pinned?{action:"unpin",id:c.id}:{action:"move",id:c.id,to:"pinned"})}>
@@ -324,6 +325,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button className="icon-btn row-more" aria-label={c.title+" 메뉴"} disabled={p.blocked} title="대화 관리"
         aria-expanded={menu?.type==="chat" && menu.row.id===c.id} {...dnd.handle(item)}
         onClick={e=>option(e,{type:"chat",anchor:e.currentTarget,row:c})}><Icon name="dots" size={17}/></button>
+      </div>
     </div>;
   }
   function nextPage(key:string){
@@ -438,8 +440,6 @@ const SidebarView = memo(function SidebarView(p: Props) {
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
     {!p.demo.enabled && <div className="side-library">
-      {p.market&&<button className="side-item" disabled={p.blocked} onClick={p.market}>
-        <Icon name="panel" size={18}/>업무도구</button>}
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="people" size={18}/>공동편집</button>}
       {p.forms&&<button className="side-item" disabled={p.blocked} onClick={p.forms}><Icon name="file" size={18}/>서식 채우기</button>}
@@ -447,9 +447,11 @@ const SidebarView = memo(function SidebarView(p: Props) {
         <Icon name="mail" size={18}/>네이버웍스</button>}
       {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
         <Icon name="report" size={18}/>문서 취합</button>}
+      <button className="side-item library-trigger" aria-current={p.libraryActive?"page":undefined} onClick={()=>p.settings("library")}><Icon name="cabinet" size={18}/>문서함</button>
+      {p.market&&<button className="side-item" disabled={p.blocked} onClick={p.market}>
+        <Icon name="panel" size={18}/>업무도구</button>}
       {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}
         title="이번 주 할 일"><Icon name="clock" size={18}/>주간업무보고</button>}
-      <button className="side-item library-trigger" aria-current={p.libraryActive?"page":undefined} onClick={()=>p.settings("library")}><Icon name="cabinet" size={18}/>문서함</button>
     </div>}
     <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container} onScroll={e=>{
       const nav=e.currentTarget;

@@ -56,7 +56,7 @@ def add_selected(registry, db, uid, model, payload, bundle, selected):
 def plugin(db, uid, item, enabled):
     if (item["kind"] != "plugin" or not item.get("builtin") or type(enabled) is not bool
             or item["id"] not in native_plugins.OPERATIONS):
-        raise Problem("온편집 플러그인 등록 설정을 확인하세요.")
+        raise Problem("온AI 플러그인 등록 설정을 확인하세요.")
     setting = native_plugins.removed_setting(uid, item["id"])
     if enabled:
         db.execute("DELETE FROM settings WHERE name=?", (setting,))
@@ -65,11 +65,21 @@ def plugin(db, uid, item, enabled):
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (setting, "1"))
 
 
+def weekly_registration(db, uid, enabled):
+    setting = "galpi.agent.registered.weekly-report." + uid
+    if enabled:
+        db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (setting, "1"))
+    else:
+        db.execute("DELETE FROM settings WHERE name=?", (setting,))
+
+
 def agent(db, uid, item, enabled):
     """Change discovery only. Existing collection jobs and their grants are independent."""
     if item["kind"] != "agent" or type(enabled) is not bool:
         raise Problem("에이전트 등록 설정을 확인하세요.")
     setting = agent_setting(uid, item["id"])
+    if item["id"] == "weekly-report":
+        weekly_registration(db, uid, enabled)
     if enabled:
         db.execute("DELETE FROM settings WHERE name=?", (setting,))
     else:
@@ -104,6 +114,8 @@ def pin(db, uid, item, pinned):
         db.execute("DELETE FROM galpi_market_pins WHERE account=? AND kind='skill' AND source=?",
                    (uid, item["id"]))
     if item["kind"]=="agent":
+        if item["id"] == "weekly-report" and item["installed"]:
+            weekly_registration(db, uid, True)
         setting="galpi.agent.hidden."+item["id"]+"."+uid
         if pinned:
             db.execute("DELETE FROM settings WHERE name=?",(setting,))

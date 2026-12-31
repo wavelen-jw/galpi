@@ -77,9 +77,9 @@ class MailDelivery:
     def __call__(self, email, password):
         message = EmailMessage()
         message["From"], message["To"] = self.sender, email
-        message["Subject"] = "온편집 베타 첫 로그인 안내"
-        message.set_content(f"온편집 임시 비밀번호는 {password} 입니다.\n\n"
-                            f"{MAIL_AGE // 60}분 안에 온편집에서 로그인해 주세요. "
+        message["Subject"] = "온AI 베타 첫 로그인 안내"
+        message.set_content(f"온AI 임시 비밀번호는 {password} 입니다.\n\n"
+                            f"{MAIL_AGE // 60}분 안에 온AI에서 로그인해 주세요. "
                             "첫 로그인 화면에 새 비밀번호가 한 번 표시됩니다.\n"
                             "직접 가입하지 않으셨다면 이 메일을 무시해 주세요.")
         self.send(message, email)
@@ -87,10 +87,10 @@ class MailDelivery:
     def notify(self, email, code=None):
         message = EmailMessage()
         message["From"], message["To"] = self.sender, email
-        message["Subject"] = "온편집 베타 " + ("인증번호" if code else "가입 초대")
+        message["Subject"] = "온AI 베타 " + ("인증번호" if code else "가입 초대")
         message.set_content(
             f"인증번호 {code} (5분간 유효)\n본인이 요청하지 않았다면 무시하세요. 인증번호를 타인에게 알려주지 마세요."
-            if code else f"온편집에 초대되었습니다. 24시간 안에 {os.getenv('GALPI_ONEDIT_HOST_ORIGIN','https://chat.govpress.cloud')}/#login 에서 이 이메일로 인증하세요."
+            if code else f"온AI에 초대되었습니다. 24시간 안에 {os.getenv('GALPI_ONEDIT_HOST_ORIGIN','https://chat.govpress.cloud')}/#login 에서 이 이메일로 인증하세요."
         )
         self.send(message, email)
 

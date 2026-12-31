@@ -1360,7 +1360,8 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     if (frame.current) d.attach(frame.current,e);
   }, [e]);
   const active=d.visible&&!d.shared&&d.editor===e;
-  useEditorFocus(frame,e.session.editorOrigin,active&&e.connected&&!!e.name&&!d.starting&&!d.candidate&&!d.standby);
+  useEditorFocus(frame,e.session.editorOrigin,active&&e.connected&&!!e.name&&!d.starting&&!d.candidate&&!d.standby,
+    e.lastEdit?.label==="적용됨"?e.lastEdit.turn:undefined);
   const locked = d.blocked || busy || !e.connected || !e.name || e.recoveryRequired;
   const state = e.state;
   const selected = state?.hasSelection && !state.composition && !e.operation && !e.pendingSave &&
@@ -1525,7 +1526,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             (e.batch?<BatchDialog batch={e.batch} disabled={locked||!!e.operation||!!e.pendingSave} check={i=>void d.work(()=>e.reviewMemo(i))}
               finish={()=>void d.work(async()=>{e.batch=undefined;})}/>:<MemoPicker create={e.canCreateMemo&&state?.hasSelection?d.beginMemo:undefined} client={e.client} disabled={locked||!!e.pendingSave||!!e.operation} pick={m=>d.capture(undefined,m)}/>)}
           {selected && (["edit","ask"] as const).map(mode=>
-            <button key={mode} className="use-selection direct-selection" title={e.selection?.hint}
+            <button key={mode} className="use-selection direct-selection" title={e.selection?.hint || (mode==="edit" ? e.selection?.editHint : undefined)}
               disabled={locked||e.selection?.disabled||e.selection?.status?.[mode==="edit"?"canEdit":"canAsk"]===false}
               onPointerDown={ev=>ev.preventDefault()} onClick={()=>d.capture(undefined,undefined,mode)}>
               {mode==="edit"?"AI로 수정":"질문하기"}

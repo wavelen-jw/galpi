@@ -1,4 +1,4 @@
-import { alignTableRules, foldCellBreaks } from "./tableMarkdown";
+import { alignTableRules, editorCellBreaks, foldCellBreaks } from "./tableMarkdown";
 import { strongBoundaries } from "./literalMarkdown";
 import type { Turn } from "./chatTypes";
 import type { Prepared } from "onedit-ai-host-sdk";
@@ -230,7 +230,7 @@ export function publicReport(turn:{id:string;answer:string;refs?:Turn["refs"];qu
   const planning=planningReport(turn.receipts);
   const scope=editorScope(turn.refs ?? [], planning);
   const definitions=linkDefinitions(raw);
-  const lines = foldCellBreaks(alignTableRules(planning ? titleLine(raw) : raw)).split("\n");
+  const lines = editorCellBreaks(alignTableRules(planning ? titleLine(raw) : raw)).split("\n");
   closeTableRows(lines);
   for (let i=0; i<lines.length; i++) {
     const original = lines[i].trim();
@@ -352,7 +352,7 @@ export function reportSource(markdown:string) {
 export function reportProblem(markdown:string) {
   if (!reportTitle(markdown)) return "첫 줄에 ‘## 문서 제목’을 적어 주세요.";
   if (!markdown.trim().includes("\n")) return "제목 아래에 보고서 본문을 적어 주세요.";
-  if (/(?:^|\n)\s*(?:`{3}|~{3})|<\/?[a-zA-Z][^<>\n]*>|<!--/.test(markdown)) return "HTML과 코드 울타리는 빼고 GFM 본문만 남겨 주세요.";
+  if (/(?:^|\n)\s*(?:`{3}|~{3})|<\/?[a-zA-Z][^<>\n]*>|<!--/.test(foldCellBreaks(markdown))) return "HTML과 코드 울타리는 빼고 GFM 본문만 남겨 주세요.";
   if (new TextEncoder().encode(reportSource(markdown)).byteLength>524288) return "온편집의 한 문서 입력 크기를 넘었습니다. 작성 범위를 나눠 주세요.";
   return "";
 }

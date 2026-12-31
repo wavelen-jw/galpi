@@ -12,8 +12,20 @@ completed client_stop task_cancelled permissions_changed editor_changed memory_c
 time_budget token_budget max_output_tokens upstream_timeout upstream_disconnect upstream_failed
 upstream_eof upstream_rate_limit upstream_protocol provider_incomplete stream_error
 skill_postprocess postprocess storage_unavailable finalization_error turn_inactive
-generation_error worker_interrupted empty_body
+generation_error worker_interrupted empty_body provider_price_limit
 """.split())
+
+
+def outcome_status(row):
+    if row["status"] in ("completed", "cancelled"):
+        return 200 if row["status"] == "completed" else 499
+    return {
+        "provider_incomplete": 502, "upstream_failed": 502, "upstream_disconnect": 502,
+        "upstream_protocol": 502, "upstream_eof": 502, "upstream_timeout": 504,
+        "time_budget": 504, "provider_price_limit": 503, "upstream_rate_limit": 429,
+        "permissions_changed": 403, "memory_changed": 409, "editor_changed": 409,
+        "max_output_tokens": 422, "token_budget": 422,
+    }.get(row["termination"], 500)
 
 
 def failure_reason(exc):
@@ -92,7 +104,7 @@ class ChatTiming:
                 counts=[u[key] for u in usages if type(u.get(key)) is int]
                 if counts:
                     metrics[field]=sum(counts)
-            emit("chat.timing",status={"completed":200,"cancelled":499}.get(str(row["status"]),500),
+            emit("chat.timing",status=outcome_status(row),
                  model=self.model,ms=row["totalMs"],data=metrics)
             sys.stderr.write(json.dumps(metrics, separators=(",", ":"), allow_nan=False) + "\n")
         except (OSError, TypeError, ValueError, AttributeError, OverflowError):
@@ -116,7 +128,7 @@ class ChatTiming:
         elif error == "time_budget":
             # Legacy clients receive the same error for local and network deadlines.
             reason = "upstream_timeout" if reason == "upstream_timeout" else "time_budget"
-        elif error in ("editor_changed","permissions_changed","memory_changed","token_budget","max_output_tokens","empty_body"):
+        elif error in ("provider_price_limit","provider_incomplete","editor_changed","permissions_changed","memory_changed","token_budget","max_output_tokens","empty_body"):
             reason = error
         elif status == "cancelled":
             reason = "client_stop" if error == "stopped" else "task_cancelled"

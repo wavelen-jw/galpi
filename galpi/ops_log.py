@@ -41,6 +41,9 @@ form-plan form-cancel review approve save-state discard save checkpoint weekly-c
 
 
 def diagnostics(event, data):
+    if event == "ocr.read":
+        reason = data.get("termination")
+        return {"termination":reason} if reason in ("ocr_text","ocr_unavailable","ocr_busy","ocr_limit","ocr_empty","ocr_failed") else {}
     if event == "chat.timing":
         from .backend.chat_timing import REASONS
         value = data.get("termination")
@@ -745,7 +748,7 @@ def dashboard(result,trace,hours,*,invalid_trace=False,view="home",status_filter
     """
     title = layout.VIEWS[view][0]
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · 서비스 운영 현황 · 온편집 베타</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · 서비스 운영 현황 · 온AI 베타</title>
     <style>{STYLE}</style><body class="console">{layout.sidebar(view,hours)}
     <main><header><h1>{title}</h1>{period_nav}</header>{body}
     <footer>{WORDMARK} · 한국시간 기준 · 빌드 {safe(result['build'])}</footer></main></body></html>"""

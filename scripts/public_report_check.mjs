@@ -60,7 +60,7 @@ assert.equal(reportSource("## 시설\n\n### 1 권역\n\n### 5 권역"),"## 시�
 const header='## 일정\n\n| 시기 | 확인 사항 |\n| --- | --- |\n';
 const timeline=header+'| 모의시험<br>2027.1.4 | **접수**<br />결과 |';
 const flat=render(timeline).markdown;
-assert.equal(flat,timeline.replace('<br>',' ').replace('<br />',' '));
+assert.equal(flat,timeline);
 assert.equal(render(flat).markdown,flat);
 assert.equal(reportProblem(flat),"");
 for(const line of ['일반<br>문장','| 표가<br>아님 |','| 가<br id=x>나 | 셋 |','| 가<br onerror=x>나 | 셋 |',
@@ -315,7 +315,7 @@ const blocks=["ㅇ (요지) 조건","□ 내용","○ (검토) 변경"];
 assert.ok(inspect(inside,blocks).valid);
 for(const draft of [blocks.slice(1),blocks.toReversed(),blocks.concat("ㅇ 추가"),["○ (요지) 조건",...blocks.slice(1)]])
   assert.ok(inspect(inside,draft).missing);
-assert.equal(render(header+"| 자료 <br/> 추가 | 확인 |").markdown,header+"| 자료 추가 | 확인 |");
+assert.equal(render(header+"| 자료 <br/> 추가 | 확인 |").markdown,header+"| 자료 <br/> 추가 | 확인 |");
 const linked="○ 자료 [S1] 참조 [S2]\n\n[S1]: https://example.org";
 assert.equal(editorMarkdown(linked,[],true),linked.replace(" [S2]",""));
 assert.equal(render(linked).markdown,linked.replace(" [S2]",""));

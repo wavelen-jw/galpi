@@ -115,7 +115,7 @@ def _examples(bridge, out):
 
 def _weekly(page):
     page.bring_to_front()
-    btn(page, "자료 취합").click()
+    btn(page, "문서 취합").click()
     panel = page.locator("dialog.collection")
     btn(panel, "주간업무보고").click()
     return panel
@@ -209,8 +209,7 @@ def _open(page, result, out, label, *, edit=False, count=None, station="솔빛�
 
 def _compose(page, step, model, approved, out):
     page.bring_to_front()
-    page.locator("#chat-sidebar .weekly-shortcut").click()
-    panel = page.locator("dialog.collection")
+    panel = _weekly(page)
     if step:
         card = panel.locator('.weekly-task[data-kind="manage"]')
         expect(card).to_contain_text("1/1")
@@ -246,8 +245,7 @@ def _generate(page, panel, step, model, approved, out, call):
 def _reopen(page, step, *, week="2027-01-04", direct=False, stages=DIRECT):
     page.reload()
     if direct:
-        page.locator("#chat-sidebar .weekly-shortcut").click()
-        panel = page.locator("dialog.collection")
+        panel = _weekly(page)
         btn(panel.locator('.weekly-task[data-kind="saved"]'), "저장본 열기").click()
         return panel.locator(".weekly-plan-result")
     panel = _weekly(page)

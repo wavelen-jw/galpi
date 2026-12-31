@@ -135,8 +135,8 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
       const button=(e.nativeEvent as SubmitEvent).submitter;
       void run(new FormData(e.currentTarget),false,button?.id==="code-only");
     }}>
-      {signup&&entering&&idSignup&&idSignup!=="open"&&<small className="auth-hint">
-        기관 승인 사용자 대상입니다.{idSignup==="code"&&!local&&" 가입코드는 소속 기관 담당자에게 받으세요."}
+      {signup&&entering&&!recovering&&<small className="auth-hint">
+        소속 기관이 승인한 공무원만 가입할 수 있습니다.{idSignup==="code"&&!local&&" 가입코드는 소속 기관 담당자에게 받으세요."}
       </small>}
       {local&&<span className="auth-hint">{recovering?"가입할 때 보관한 일회용 복구 코드를 입력하세요.":"메일 인증 없이 가입하면 비밀번호가 자동으로 발급됩니다."}</span>}
       {entering&&<label>{local?"아이디":step==="password"?"아이디 또는 이메일":"이메일"}<input autoFocus name="email" type={step==="email"?"email":"text"} autoComplete={signup&&!local?"email":"username"}

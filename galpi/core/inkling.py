@@ -50,7 +50,7 @@ class Profile:
     provider: str = "PrimeIntellect"
     route: str = "primeintellect/fp4"
     window: int = 1048576
-    prices: tuple[float, float] = (0.15, 0.50)
+    prices: tuple[float, float] = (0.30, 1.00)  # USD per million input/output tokens
 
 
 @dataclass
@@ -281,6 +281,10 @@ class OpenRouterTransport:
 
 
 class Inkling(OpenRouterTransport):
+    profile = Profile(provider="DeepInfra", route="deepinfra/fp4")
+    summary_settings = {**OpenRouterTransport.summary_settings, "route": profile.route}
+
+
     async def stream(self,inputs,tools,final,cap):
         messages = chat_messages(inputs,self.instructions,self.key,clean_solar=False,media=self.native_media)
         async with aclosing(self.request(messages,tools,final,cap)) as stream:
@@ -299,13 +303,18 @@ class Inkling(OpenRouterTransport):
         raise ProviderProblem("summary_stream_interrupted")
 
 
+class PrimeInkling(Inkling):
+    profile = Profile()
+    summary_settings = {**Inkling.summary_settings, "route": profile.route}
+
+
 class LegacyInkling(Inkling):
-    # Only the current route was evaluated for scoped tools and reduced effort.
+    # Keep Cloudflare on its original non-scoped writing path.
 
     def format_stream(self, inputs, cap):
         return self.stream(inputs, [], True, cap)
 
-    profile = Profile(provider="Cloudflare", route="cloudflare")
+    profile = Profile(provider="Cloudflare", route="cloudflare", prices=(0.15, 0.50))
     summary_settings = {**Inkling.summary_settings, "route": profile.route}
 
 
@@ -318,7 +327,11 @@ def optional():
         return ()
 
 
-def configured():
+ROUTES = {cls.profile.route: cls for cls in (Inkling, PrimeInkling, LegacyInkling)}
+WRITING_ROUTES = {c.profile.route:c.profile.provider for c in (Inkling, PrimeInkling)}
+
+
+def configured(*, route=None):
     """Server-only optional adapter. No configured accounts means no model."""
     emails = frozenset(address(value) for value in os.getenv("GALPI_INKLING_ACCOUNTS","").split(",") if value.strip())
     if not emails:
@@ -333,9 +346,10 @@ def configured():
         logging.getLogger(__name__).warning("Inkling unavailable: server credential missing")
         return ()
     # Keep an existing deployment bound to its original account destination.
-    route = os.getenv("GALPI_INKLING_ROUTE", Profile.route)
-    if route not in (Profile.route, "cloudflare"):
+    if route is None:
+        route = os.getenv("GALPI_INKLING_ROUTE", Inkling.profile.route)
+    if route not in ROUTES:
         raise ValueError("invalid_inkling_route")
-    adapter = LegacyInkling(key) if route == "cloudflare" else Inkling(key)
+    adapter = ROUTES[route](key)
     return ((Model("inkling","Inkling 2 Small","OpenRouter",adapter.key,
-                   scoped_writing=route == Profile.route,accounts=emails),adapter),)
+                   scoped_writing=route in WRITING_ROUTES,accounts=emails),adapter),)

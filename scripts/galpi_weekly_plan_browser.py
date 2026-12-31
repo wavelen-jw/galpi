@@ -121,11 +121,13 @@ def verify_weekly_plan(browser, host, code, site, out):
         page.screenshot(path=out/(label + ".png"))
 
     panel = page.locator("dialog.collection")
-    shortcut = page.locator("#chat-sidebar .weekly-shortcut")
+    def open_weekly():
+        btn(page, "문서 취합").click()
+        btn(panel, "주간업무보고").click()
 
     with patch.object(collection_weekly, "today", lambda: date.fromisoformat(PERIOD["today"])):
         page.set_viewport_size({"width": 1440, "height": 1000})
-        shortcut.click()
+        open_weekly()
         btn(panel, "내 다음 주 계획 작성").click()
         btn(panel, "업무공간 열기").click()
         if model.live:
@@ -250,7 +252,7 @@ def verify_weekly_plan(browser, host, code, site, out):
         shot("07-reopened")
         passed("v2 manual text persisted after reload and fresh open from workspace")
         page.reload()
-        shortcut.click()
+        open_weekly()
         btn(panel.locator('.weekly-task[data-kind="saved"]'), "저장본 열기").click()
         expect(result).to_contain_text("수정한 주간업무계획")
         with page.expect_download() as download:

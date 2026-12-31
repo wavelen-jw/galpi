@@ -89,3 +89,8 @@ assert.equal(labelled.body,"주요 내용");
 assert.equal(labelled.appendix,"붙임 1 안내");
 assert.deepEqual(labelled.contacts,[["자료과","담당자","","김예시","000"]]);
 assert.deepEqual(pressSpec(labelled).blocks[2].rows,[["배포일","3월 4일"]]);
+
+const footer=pressDraft({answer:"## 안전 안내\n\n본문\n\n문의: 안전과 김가상 000-000-0000"});
+assert.equal(footer.body,"본문");
+assert.deepEqual(footer.contacts,[["안전과","담당자","","김가상","000-000-0000"]]);
+assert.match(pressDraft({answer:"## 안전 안내\n\n본문\n문의: 기관 홈페이지 참고"}).body,/문의:/);

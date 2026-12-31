@@ -12,10 +12,6 @@
 .auto-consent {display:grid;gap:6px;border-top:1px solid var(--line);padding-top:10px}
 .auto-sources button {font-size:13px;min-height:34px;padding:5px 10px}
 .connector-sources .auto-sources {margin-bottom:18px}
-.auto-first {font-size:13px;margin:4px 0;padding:8px 11px}
-.auto-first .auto-consent {border:0;padding:0;display:flex;align-items:center;flex-wrap:wrap}
-.auto-first .auto-consent span {flex:1 1 260px}
-.auto-first .auto-row {column-gap:4px;margin-left:auto}
 @media(max-width:560px){
   .auto-sources label {min-height:38px}
   .auto-sources button {min-height:38px}

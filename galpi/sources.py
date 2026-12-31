@@ -327,6 +327,16 @@ class Library(Sources):
                 if note.strip():
                     self.used_workspace_note = True
                     records = [dict(workspace_note=note, source="업무공간 메모", trusted_instruction=False), *records]
+            elif (not getattr(self.store, "thread_only", False) and not self.store.explicit_target
+                  and not getattr(self.store.references, "fresh", False)
+                  and (not self.store.files or getattr(self.store.references, "documents", False))):
+                from .work_memo import matching_notes
+                hits = matching_notes(db, self.owner, getattr(self.store, "search_spaces", ()), row["question"])
+                if hits:
+                    self.used_workspace_note = True
+                    self.store.note_revisions = {space: note["revision"] for _, space, note in hits}
+                    records = [dict(workspace_note=note["text"], source="업무공간 메모", workspace=space,
+                                    trusted_instruction=False) for _, space, note in hits] + records
             return records
         return profile(self, db, row, provider, frames)
 

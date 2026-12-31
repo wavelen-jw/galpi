@@ -1,5 +1,7 @@
 """One Galpi site. Personal work and the original read-only archive have separate grants."""
 import asyncio
+import base64
+from functools import cached_property
 from contextlib import asynccontextmanager
 import importlib.util
 import hashlib
@@ -92,6 +94,21 @@ def private_models(root, bindings, *, skills=(), editor=None):
 
 
 class Site:
+    @cached_property
+    def _guide_csp(self) -> str:
+        # Pin just the single stylesheet in this release, never request data.
+        # Match browser HTML newline normalization before computing the digest.
+        assert self.static.directory is not None
+        source = (Path(self.static.directory) / "about/index.html").read_text(encoding="utf-8")
+        style = "'none'"
+        if source.count("<style>") == source.count("</style>") == 1:
+            css, end, _ = source.partition("<style>")[2].partition("</style>")
+            if end and css.strip():
+                digest = base64.b64encode(hashlib.sha256(css.encode()).digest()).decode("ascii")
+                style = f"'sha256-{digest}'"
+        return (f"default-src 'none'; style-src {style}; img-src data:; "
+                "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+
     @classmethod
     def members(cls, preview, work, archive):
         institution = Institution.configured()
@@ -313,10 +330,12 @@ class Site:
                         "default-src 'self';", "default-src 'self'; connect-src 'self' "+self.config.editor+"/link/open;")
                 if path in {"/about", "/about/"} or path in ASSESSMENT:
                     headers["Cache-Control"] = "private, no-store, no-transform"
-                    headers["Content-Security-Policy"] = ASSESSMENT_CSP if path in ASSESSMENT else (
-                        "default-src 'none'; style-src 'sha256-jocTS2tXzL1Rey7dIsk6VRtZpcZ1wEcYmFolxXjYBDU='; img-src data:; "
-                        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-                    )
+                    if path in ASSESSMENT:
+                        headers["Content-Security-Policy"] = ASSESSMENT_CSP
+                    elif path == "/about/" and message["status"] in (200, 206, 304):
+                        headers["Content-Security-Policy"] = self._guide_csp
+                    else:
+                        headers["Content-Security-Policy"] = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'"
             await send(message)
 
         try:

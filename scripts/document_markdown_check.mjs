@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { literalMarkdown } from "../web/literalMarkdown.ts";
 
 const files=await build({entryPoints:["web/documentMarkdown.ts"],platform:"node",format:"esm",bundle:true,write:false});
-const {documentFallback: project, verifyFallback: verify, plainDocument, basicReport, verifyBasic, rowsAsText} =
+const {documentStructure,conversionIssue,documentFallback: project, verifyFallback: verify, plainDocument, basicReport, verifyBasic, rowsAsText} =
   await import("data:text/javascript;base64,"+Buffer.from(files.outputFiles[0].contents).toString("base64"));
 const p=text=>({kind:"paragraph",text});
 const table="| 구분 | 단계 |\n|---|---|\n| **자료** | 계획 > 확정 |";
@@ -170,7 +170,7 @@ test("ordinary document preserves an explicit outline after a list or table",asy
   const table="| 구분 | 단위 |\n| --- | ---: |\n| 위 <br/> 아래 | 명 |";
   const source="1. 현황\n"+table+"\n※ 대상\nㅇ 안내\n  - 일부\nㅇ 참고";
   const copy=documentStructure(source);
-  assert.equal(copy,"1. 현황\n\n"+table.replace(" <br/> "," ")+"\n\n※ 대상\n\nㅇ 안내\n\n  - 일부\n\nㅇ 참고");
+  assert.equal(copy,"1. 현황\n\n"+table+"\n\n※ 대상\n\nㅇ 안내\n\n  - 일부\n\nㅇ 참고");
   assert.equal(documentStructure(copy),copy);
   assert.equal(conversionIssue(source),"");
   for (const raw of ["일반<br>문장","|비고<br/>확인|",table.replace("<br/>","<br onload=x>"),
@@ -190,4 +190,23 @@ for(const [input,expected] of [
  ["`X` / `Y`","X / Y"]
 ]) assert.equal(plainDocument(input)?.blocks[0].text,expected)
 for(const text of ["**굵게** `값`","~~~\nx\n~~~","- 목록","|표|\n|--|\n|값|","문법 `$\\times$`"])assert.equal(plainDocument(text),undefined)
+});
+
+test("checklists with GFM tables preserve task states, reject unsafe blocks",()=>{
+  const input=[table,table,table,"- [ ] 준비\n- [x] 완료"].join("\n\n");
+  const body=documentStructure(input);
+  assert.match(body,/☐ 준비/);
+  assert.match(body,/☑ 완료/);
+  assert.equal(basicReport(body).blocks.filter(b=>b.kind==="table").length,3);
+  assert.ok(conversionIssue(input+"\n\n<div>비지원</div>"));
+  assert.ok(conversionIssue(input+"\n\n~~~\n- [x] 예시\n~~~"));
+});
+
+test("previous editor kits still receive the single-line table projection",async()=>{
+  const old=await build({entryPoints:["web/documentMarkdown.ts"],platform:"node",format:"esm",bundle:true,
+    define:{__ONEDIT_CELL_BREAKS__:"false"},write:false});
+  const previous=await import("data:text/javascript;base64,"+Buffer.from(old.outputFiles[0].contents).toString("base64"));
+  const src="| 대상 | 실행 |\n| --- | --- |\n| 목록 | 준비<br>완료 |";
+  assert.equal(previous.documentStructure(src),src.replace("<br>"," "));
+  assert.match(previous.conversionIssue(src.replace("<br>","<br id=x>")),/HTML/);
 });

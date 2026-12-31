@@ -270,3 +270,23 @@ def test_document_box_confirmed_edition_and_space_counts(browsers,site):
     assert a.put(hub,json={"workspace":space,"chat":chat}).is_success
     assert a.get(hub+"/counts").json()=={space:1}
     assert b.get(hub+"/counts").json()=={}
+
+
+def test_general_note_discovery_scope(browsers,site):
+    from tests.galpi.test_account_continuity import say, _thread
+    c=browsers()
+    register(c,EMAIL)
+    one,_=site.models
+    space=c.post(LUNA+"/workspaces",json={"title":"업무공간"}).json()["name"]
+    marker="세종청사 대회의실"
+    c.post(LUNA+"/workspace-note",json=dict(space=space,text="GALPI-QA-9942 "+marker)).raise_for_status()
+    def check(expected, question="GALPI-QA-9942 회의 장소를 찾아줘"):
+        one.replies=["ok"]
+        say(c,_thread(c,LUNA),"luna",question)
+        assert (marker in str(one.inputs[-1])) == expected
+    check(False)
+    c.put(LUNA+"/workspaces/discovery",json=dict(workspace=space,enabled=True)).raise_for_status()
+    check(True)
+    check(False,"점심 메뉴 추천")
+    c.put(LUNA+"/workspaces/discovery",json=dict(workspace=space,enabled=False)).raise_for_status()
+    check(False)

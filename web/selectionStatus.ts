@@ -20,6 +20,8 @@ const reasons:Record<string,string> = {
 };
 export function restriction(status?:SelectionStatus) {
   if (!status || status.canAsk && status.canEdit) return "";
+  if(status.canAsk && status.editReason==="MULTIPLE_CELLS")
+    return "여러 셀은 질문만 가능합니다. 수정하려면 한 셀 안의 글을 선택하세요.";
   const reason = status.canAsk ? status.editReason : status.askReason;
   return (status.canAsk ? "질문만 가능 · " : status.canEdit ? "수정만 가능 · " : "") +
     (reasons[reason] || reasons.UNSUPPORTED);
@@ -39,6 +41,8 @@ export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:
   if (!__ONEDIT_210__ || !caps.notes.includes("selection-status-v1") ||
       !["getState","captureSelection","readSelection","releaseSnapshot"].every(n=>caps.methods.some(m=>m===n)))
     return;
+  const cellQuestions=caps.notes.includes("cell-question-v1");
+  const mixedEditing=caps.notes.includes("mixed-paragraph-edit-v1");
   let current:Checked|undefined;
   let epoch=0, closed=false, failed=false, pending=false;
   let timer:ReturnType<typeof setTimeout>|undefined;
@@ -95,7 +99,8 @@ export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:
     if (!available(selectionStatus,mode)) throw Error(restriction(selectionStatus));
     const params={selectionRevision,...(mode==="ask"?{purpose:"question" as const}:{})};
     const snap=await client.request("captureSelection",params as Input["captureSelection"],{binding});
-    if (current!==checked || !same(snap.binding,binding) || snap.selectionRevision!==selectionRevision ||
+    if (("cellBlock" in snap && (!cellQuestions || mode!=="ask")) ||
+        current!==checked || !same(snap.binding,binding) || snap.selectionRevision!==selectionRevision ||
         expected && (snap.sourceSha256!==expected.sourceSha256 || snap.start!==expected.start || snap.end!==expected.end)) {
       await release(snap);
       throw Error("STALE_DOCUMENT");
@@ -126,6 +131,10 @@ export function watchSelection(client:OneditHostClient,caps:Capabilities,redraw:
       } finally { await release(snap); }
     },
     get status(){return current?.selectionStatus;},
+    get editHint(){
+      return mixedEditing && current?.selectionStatus.canEdit ?
+        "서식이 섞인 문단은 반영 전 미리보기에서 변경 범위를 확인하세요." : "";
+    },
     get hint(){return current ? restriction(current.selectionStatus) :
       failed ? "선택을 확인하지 못했습니다. 다시 선택하세요." : "선택한 글 확인 중…";},
     get disabled(){return !current || (!current.selectionStatus.canAsk && !current.selectionStatus.canEdit);},

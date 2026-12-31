@@ -128,12 +128,16 @@ class ScanBudget:
             return self._read(data,warnings,page)
         start=time.monotonic()
         text=""
+        page_warnings=set()
         try:
-            text=self._read(data,warnings,page)
+            text=self._read(data,page_warnings,page)
             return text
         finally:
-            emit("ocr.read",ms=(time.monotonic()-start)*1000,status=200 if text else 422,
-                 data={"pages":1,"count":len(self.cells)})
+            warnings.update(page_warnings)
+            codes={"ocr_unavailable":503,"ocr_busy":503,"ocr_limit":504,"ocr_empty":422,"ocr_failed":422}
+            reason="ocr_text" if text else next((k for k in codes if k in page_warnings),"ocr_failed")
+            emit("ocr.read",ms=(time.monotonic()-start)*1000,status=codes.get(reason,200),
+                 data={"pages":1,"count":len(text),"termination":reason})
 
     def _read(self,data,warnings,page):
         self.cells = {}

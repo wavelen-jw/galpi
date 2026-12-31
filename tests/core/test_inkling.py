@@ -10,6 +10,7 @@ from galpi.core.solar import ProviderProblem
 
 
 def test_configured_account_only(monkeypatch):
+    monkeypatch.delenv("GALPI_INKLING_ROUTE",raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY","fictional-key")
     monkeypatch.delenv("GALPI_INKLING_KEY_FILE",raising=False)
     monkeypatch.delenv("GALPI_INKLING_ACCOUNTS",raising=False)
@@ -25,7 +26,7 @@ def test_configured_account_only(monkeypatch):
     assert legacy.destination != spec.destination
     assert client.params()["provider"]["only"] == ["cloudflare"]
     assert client.summary_settings["route"] == "cloudflare"
-    assert adapter.summary_settings["route"] == "primeintellect/fp4"
+    assert adapter.summary_settings["route"] == "deepinfra/fp4"
     monkeypatch.setenv("GALPI_INKLING_ROUTE","unknown")
     with pytest.raises(ValueError,match="invalid_inkling_route"):
         configured()
@@ -33,27 +34,30 @@ def test_configured_account_only(monkeypatch):
     assert configured()==()
 
 
-@pytest.mark.parametrize("provider",["PrimeIntellect","unexpected","overprice","small"])
+@pytest.mark.parametrize("provider",["DeepInfra","unexpected","overprice","output_overprice","small"])
 def test_pinned_inkling_wire_and_tool_continuation(provider):
     seen = []
     model = Inkling.profile.model
     def handler(request):
         if request.url.path.endswith("endpoints/zdr"):
             assert "authorization" not in request.headers
-            return httpx2.Response(200,json={"data":[{"model_id":model,"tag":"primeintellect/fp4","safety_retention":False}]})
+            return httpx2.Response(200,json={"data":[{"model_id":model,"tag":"deepinfra/fp4","safety_retention":False}]})
         if request.url.path.endswith("/endpoints"):
-            return httpx2.Response(200,json={"data":{"endpoints":[{"tag":"primeintellect/fp4",
+            return httpx2.Response(200,json={"data":{"endpoints":[{"tag":"deepinfra/fp4",
                 "supported_parameters":["reasoning","tools","tool_choice","max_tokens"],
                 "supports_tool_choice":{"auto":True,"none":True},
-                "pricing":{"prompt":"0.00000030" if provider=="overprice" else "0.00000015","completion":"0.00000050"},
+                "pricing":{"prompt":"0.00000031" if provider=="overprice" else "0.00000030",
+                           "completion":"0.00000101" if provider=="output_overprice" else "0.000001"},
                 "context_length":1048576,"max_completion_tokens":16384 if provider=="small" else 32768}]}})
         body = json.loads(request.content)
         seen.append(body)
         assert [m for m in body["messages"] if m["role"] == "system"] == [
             {"role": "system", "content": adapter.instructions}
         ]
-        assert body["model"]==model and body["provider"]["only"]==["primeintellect/fp4"]
+        assert body["model"]==model and body["provider"]["only"]==["deepinfra/fp4"]
         assert body["provider"]["allow_fallbacks"] is False
+        assert body["provider"]["max_price"]=={"prompt":0.30,"completion":1.00}
+        assert body["provider"]["zdr"] is True and body["provider"]["data_collection"]=="deny"
         assert body["max_tokens"]==32768
         if len(seen)==1:
             delta = {"reasoning_details":[{"type":"reasoning.text","index":0,"text":"lookup"}],
@@ -79,7 +83,7 @@ def test_pinned_inkling_wire_and_tool_continuation(provider):
         assert second["usage"]["cost_usd"]==0.001
         assert len(seen)==2 and second["reasoning_request"]=="high"
         assert adapter.params()["reasoning"]=={"effort":"high"}
-    if provider=="overprice":
+    if provider in ("overprice","output_overprice"):
         with pytest.raises(ProviderProblem,match="provider_price_limit"):
             asyncio.run(run())
         assert not seen
@@ -166,3 +170,45 @@ def test_media_estimate_limits_decoders(fmt, monkeypatch):
         assert estimate[1] == 1 and estimate[0] > 128
         monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
         assert Inkling.media_input_estimate(None, items) is None
+
+
+def test_inkling_pinned_estimate_and_separate_price_limits():
+    from galpi.core.inkling import LegacyInkling
+    from galpi.core.gemma import GemmaEditor
+    adapter = Inkling("fictional")
+    usage = adapter.normalize_usage({"prompt_tokens":1000,"completion_tokens":200,"total_tokens":1200})
+    assert usage["cost_usd"] == pytest.approx(0.0005)
+    assert usage["cost_source"] == "list_price_estimate"
+    assert LegacyInkling.profile.prices == (0.15, 0.50)
+    assert GemmaEditor.profile.prices == (0.12, 0.34)
+
+
+def test_explicit_route_transition(tmp_path,monkeypatch):
+    from galpi.backend.store import Store
+    from galpi.inkling_switch import switch
+    from galpi.models import Destinations
+    monkeypatch.delenv("GALPI_INKLING_KEY_FILE",raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY","synthetic")
+    monkeypatch.setenv("GALPI_INKLING_ACCOUNTS","user@example.org")
+    old = configured(route="primeintellect/fp4")
+    new = configured(route="deepinfra/fp4")
+    previous, target = old[0][1], new[0][1]
+    assert previous.key != target.key and previous.profile.provider == "PrimeIntellect"
+    assert previous.instructions == target.instructions and target.effort == "high"
+    store = Store(tmp_path)
+    Destinations(old).bind(store)
+    with pytest.raises(ValueError,match="changed_work_destination"):
+        Destinations(new).bind(store)
+    with store.db() as db:
+        with pytest.raises(RuntimeError,match="changed_work_destination"):
+            switch(db.pg,type(previous)("other"),target)
+        assert switch(db.pg,previous,target) == "switched"
+        assert switch(db.pg,previous,target) == "unchanged"
+    dest = Destinations(new)
+    dest.bind(store)
+    assert not dest.available("other@example.org")
+    assert dest.available("user@example.org")["inkling"].profile.provider == "DeepInfra"
+    assert dest.model_id(previous.key) is None
+    with store.db() as db:
+        assert switch(db.pg,target,previous) == "switched"
+    Destinations(old).bind(store)

@@ -102,3 +102,14 @@ test("table cell break is visible and notes do not become empty rows",()=>{
   assert.doesNotMatch(render(input.replace("<br />","<br id=x>"),[]),/<br id=/);
   assert.equal(reportCopy(input,[]),input);
 });
+
+test("single math symbols are display-only and totals compare complete columns",()=>{
+  const raw="진행 $\\rightarrow$ 결과 · `$\\times$`";
+  assert.match(render(raw,[]),/진행 → 결과/);
+  assert.match(render(raw,[]),/<code>\$\\times\$<\/code>/);
+  assert.equal(answerView(raw,[]).body,raw);
+  const table="|항목|예산|\n|---|---|\n|가|1,200만 원|\n|나|1,100만 원|\n|합계|2,400만 원|";
+  assert.match(render(table,[]),/세부 합은 2,300만원/);
+  for(const alt of ["1,200만 원","1,100원","","해당 없음"])
+    assert.doesNotMatch(render(table.replace("1,100만 원",alt),[]),/세부 합은/);
+});

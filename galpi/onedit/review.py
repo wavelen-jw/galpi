@@ -203,6 +203,23 @@ def plan(store, db, s, data, plugins=None):
     s.observed.discard('prepareDocument')
     return out
 
+def question_cells(block, text):
+    """One physical cell per LF-delimited value, including empty cells."""
+    lines = text.split("\n")
+    check(type(block) is list and 1 <= len(block) == len(lines) <= 64, "editor_selection", 422)
+    cells = []
+    for box, line in zip(block, lines):
+        exact(box, "row column rowSpan columnSpan")
+        check(all(type(n) is int and 1 <= n <= 65535 for n in box.values()), "editor_selection", 422)
+        r, c = box["row"], box["column"]
+        for prior in cells:
+            y, x = prior["row"], prior["column"]
+            check((y, x) < (r, c) and
+                  (y + prior["rowSpan"] <= r or x + prior["columnSpan"] <= c or c + box["columnSpan"] <= x),
+                  "editor_selection", 422)
+        cells.append(dict(box, text=line))
+    return cells
+
 def snapshot(s,value):
     snap=exact(value,'snapshotId targetId binding selectionRevision expiresAt start end sourceSha256 formatDigest')
     ident(snap['snapshotId'])
@@ -278,11 +295,19 @@ def for_model(store, db, s, rid, params, destination, workspace):
         fields += " memoBatch"
     exact(d,fields+' adjacent' if 'adjacent' in d else fields)
     check('readSelection' in s.observed and d.get('transfer') is True)
-    snap=snapshot(s,d['snapshot'])
+    raw=d['snapshot']
+    block=None
+    if mode=="ask" and "memoBatch" not in d and isinstance(raw, dict) and "cellBlock" in raw:
+        raw=raw.copy()
+        block=raw.pop("cellBlock")
+        check(type(block) is list, "editor_selection", 422)
+    snap=snapshot(s,raw)
     text=d['text']
     check(type(text) is str and 0<len(text)<=4000 and text.count('\n')<64
           and digest(text.encode())==sha(snap['sourceSha256']), 'editor_selection',409)
     data: dict = dict(origin,selection=text)
+    if block is not None:
+        data["cells"]=question_cells(block,text)
     if 'adjacent' in d:
         context=exact(d['adjacent'],'before after')
         check(all(type(v) is str and len(v)<=120 for v in context.values()),'editor_selection',422)

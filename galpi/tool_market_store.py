@@ -126,6 +126,23 @@ def delivered_skills(db, owner, receipts):
             record_use(db, owner.removeprefix("@account-"), "skill", key)
 
 
+def agent_state(db, uid, key):
+    """Return registration and sidebar visibility, preserving explicit legacy pins."""
+    removed, hidden, registered = (f"galpi.agent.{flag}.{key}.{uid}"
+                                   for flag in ("removed", "hidden", "registered"))
+    flags = {row[0] for row in db.execute("SELECT name FROM settings WHERE name IN (?,?,?)",
+                                          (removed, hidden, registered))}
+    if removed in flags:
+        return False, False
+    if key == "weekly-report":
+        if not db.execute("SELECT to_regclass('galpi_market_pins') IS NOT NULL").fetchone()[0]:
+            return registered in flags, False
+        pinned = db.execute("SELECT 1 FROM galpi_market_pins WHERE account=? AND kind='agent' AND source=?",
+                            (uid, key)).fetchone() is not None
+        return registered in flags or pinned, pinned and hidden not in flags
+    return True, hidden not in flags
+
+
 def enrich(db, payload: dict, uid=None) -> dict:
     # At most five points per person, regardless of the number of button
     # presses. A return on a later day carries more weight than same-day reuse.
@@ -163,10 +180,8 @@ def enrich(db, payload: dict, uid=None) -> dict:
             item["pinned"] = any(("connector", f["id"]) in pins for f in item["features"])
         else:
             key = (item["kind"], item["id"])
-            item["pinned"] = key in pins
-            if uid and item["kind"]=="agent":
-                item["pinned"]=item["installed"] and not db.execute("SELECT 1 FROM settings WHERE name=?",
-                    ("galpi.agent.hidden."+item["id"]+"."+uid,)).fetchone()
+            if item["kind"] != "agent":
+                item["pinned"] = key in pins
         if r := ranks.get(key):
             item.update(users=r["users"], uses=r["uses"], popularity=r["popularity"])
         if not uid:

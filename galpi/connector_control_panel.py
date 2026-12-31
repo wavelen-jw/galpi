@@ -224,7 +224,7 @@ if (data.office && !data.marketOnly) {
     state=await request('list');loadedAt=Date.now();
     const setup=state.installation;
     if (setup) {
-      const login={OIDC:'기관 OIDC',SSO:'기관 통합 인증',local:'온편집 계정'}[setup.authentication];
+      const login={OIDC:'기관 OIDC',SSO:'기관 통합 인증',local:'온AI 계정'}[setup.authentication];
       o('install').textContent=login+' · 소속 계정 '+setup.mappedAccounts+'명 · 승인 주소 '+setup.routes+
         '개 (기관 인증서 '+setup.privateCA+'개) · 비밀 참조 '+setup.secretReferences+'개 · 개인 위임 '+setup.delegated+'개';
     }

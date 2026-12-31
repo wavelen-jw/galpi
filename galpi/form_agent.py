@@ -189,9 +189,9 @@ def install(app,routes,user_auth):
 
     @routes.get(path+"/pins")
     def pins(user: Annotated[str,user_auth]):
+        from .tool_market_store import agent_state
         with store.db() as db:
-            return [k for k in ("form-fill","collection","weekly-report") if not db.execute(
-                "SELECT 1 FROM settings WHERE name=?",("galpi.agent.hidden."+k+"."+user,)).fetchone()]
+            return [k for k in ("form-fill","collection","weekly-report") if agent_state(db,user,k)[1]]
 
     @routes.post(path+"/collection/{job}/download")
     def selected(user: Annotated[str,user_auth],job:str,data:dict):

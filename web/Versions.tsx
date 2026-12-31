@@ -1,3 +1,4 @@
+import {ConfirmAction} from "./ConfirmAction";
 import {RevisionText} from "./RevisionText";
 import {Modal} from "./ui";
 import {fileTime,versionLabel} from "./versionLabel";
@@ -125,10 +126,12 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
         }}/>
         <button disabled={disabled||!allowUpload||row.liveRoom} onClick={()=>picker.current?.click()}>새 버전 추가</button>
       </>}
-      <button disabled={disabled} onClick={()=>{
+      {doc.final?<ConfirmAction key={doc.id} title={`v${doc.version}의 확정을 해제할까요?`}
+        description="문서와 기존 판본은 유지됩니다." action="확정 해제" disabled={disabled} run={()=>change(doc,"unconfirm")}>확정 해제</ConfirmAction>:
+        <button disabled={disabled} onClick={()=>{
         if(!doc.final && (older||final) && !confirm(confirmation(doc,history)))return;
-        change(doc,doc.final?"unconfirm":"confirm");
-      }}>{doc.final?"확정 해제":"확정본 지정"}</button>
+        change(doc,"confirm");
+      }}>확정본 지정</button>}
       <VersionBody key={doc.id+doc.historyToken} row={doc} read={read}/>
       {older && <button disabled={disabled} onClick={()=>setRestore(doc)}>이 버전으로 복원</button>}
       {restore&&older&&doc.id===restore.id&&doc.historyToken===restore.historyToken&&
@@ -317,7 +320,9 @@ export function EditorHistory({source,read,locked,changed}:{
       <div>{row.name}</div>
       <small>{row.created&&fileTime(row.created*1000)} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}{row.reviewed&&" · 검토 완료 "+fileTime(Number(row.reviewed)*1000)}</small>
       <div className="data-actions">
-        <button disabled={!!saving||locked} onClick={()=>void change(row,row.final?"unconfirm":"confirm")}>{row.final?"확정 해제":"확정본 지정"}</button>
+        {row.final?<ConfirmAction key={row.id} title={`v${row.version}의 확정을 해제할까요?`}
+        description="문서와 기존 판본은 유지됩니다." action="확정 해제" disabled={!!saving||locked} run={()=>void change(row,"unconfirm")}>확정 해제</ConfirmAction>:
+        <button disabled={!!saving||locked} onClick={()=>void change(row,"confirm")}>확정본 지정</button>}
         {i>0&&<button disabled={!!saving||locked} onClick={()=>setRestore(row)}>이 버전으로 복원</button>}
         {saving?.id===row.id&&<span className="editor-progress" role="status">{saving.label}</span>}
         <VersionBody key={row.id+row.historyToken} row={row} read={read}/>

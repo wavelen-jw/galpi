@@ -171,7 +171,7 @@ export function WeeklyUpdate({client,job,level,label,model,version,draft,revisio
             <small>변경 전 제출본 {previous.length}개 · {previous.join(", ")}</small>
             <small>현재 반영본 {current.length}개 · {current.join(", ")}</small>
           </details>
-          <small>{model}에 변경 전 제출본 {previous.length}개와 현재 반영본 {current.length}개의 본문·표 전문, 계획 기간과 AI가 작성한 초안을 보냅니다. 자료에 개인정보가 포함될 수 있습니다. 이 계획에서 직접 고친 문장은 온편집 안에서만 대조합니다.</small>
+          <small>{model}에 변경 전 제출본 {previous.length}개와 현재 반영본 {current.length}개의 본문·표 전문, 계획 기간과 AI가 작성한 초안을 보냅니다. 자료에 개인정보가 포함될 수 있습니다. 이 계획에서 직접 고친 문장은 온AI 안에서만 대조합니다.</small>
           <div className="weekly-line">
             <label><input type="checkbox" checked={consent} onChange={e=>agree(e.target.checked)}/>변경안 작성에 필요한 자료 전송에 동의합니다.</label>
             <button type="button" className="primary" disabled={!consent} onClick={()=>void proceed()}>변경안 확인</button>

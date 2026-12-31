@@ -3,12 +3,15 @@ import {openEditorReference} from "./editorFrame";
 
 // Focus a newly opened editor, never a preloaded or hidden one. If the user
 // has already returned to the composer while it loaded, leave them there.
-export function useEditorFocus(frame:RefObject<HTMLIFrameElement|null>, origin:string, ready:boolean) {
+export function useEditorFocus(frame:RefObject<HTMLIFrameElement|null>, origin:string, ready:boolean, applied?:string) {
+  const last=useRef(applied);
   useLayoutEffect(()=>{
+    const justApplied=!!applied && last.current!==applied;
+    last.current=applied;
     if(!ready)return;
     function focus(){
       const el=frame.current;
-      if(!el?.getClientRects().length || el.closest("[inert]") || document.activeElement!==document.body ||
+      if(!el?.getClientRects().length || el.closest("[inert]") || (!justApplied && document.activeElement!==document.body) ||
          document.querySelector("dialog[open]") || !document.hasFocus())return;
       el.focus({preventScroll:true});
       if(document.activeElement===el)el.contentWindow?.postMessage({type:"galpi-editor-focus"},origin);
@@ -18,7 +21,7 @@ export function useEditorFocus(frame:RefObject<HTMLIFrameElement|null>, origin:s
       const tick=requestAnimationFrame(focus);
       return ()=>cancelAnimationFrame(tick);
     }
-  },[frame,origin,ready]);
+  },[frame,origin,ready,applied]);
 }
 
 // A frame can request a dialog, never authorize an upload, a target version

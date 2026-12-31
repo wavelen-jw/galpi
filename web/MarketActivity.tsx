@@ -10,7 +10,7 @@ export function version(it:{kind:Kind;version:string},v=it.version){
   return it.kind==="skill"||/^[a-f0-9]{64}$/.test(v)?"버전 "+(/^[a-f0-9]{32,}$/.test(v)?v.slice(0,10):v):
     it.kind==="connector"?"버전 "+v:"v"+v;
 }
-const scopeName=(it:{scope?:string;org?:string})=>it.scope==="org"?it.org:"온편집 전체";
+const scopeName=(it:{scope?:string;org?:string})=>it.scope==="org"?it.org:"온AI 전체";
 
 export function ReviewStatus({item,publish=false}:{item:MarketItem;publish?:boolean}){
   if(!item.owned||item.kind==="bundle")return null;

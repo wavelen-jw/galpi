@@ -1,3 +1,5 @@
+import {totalWarnings} from "./tableTotals";
+import {expectedSymbols} from "./previewSymbols";
 import { literalMarkdown } from "./literalMarkdown";
 import Markdown from "react-markdown";
 import gfm from "remark-gfm";
@@ -88,7 +90,7 @@ function outlineBreaks() {
 }
 
 export default function MarkdownBody({ text,source:open,refs,labels }: {text:string;labels?:number[];source?:(i:number)=>void;refs?:Exclude<CitationScope,number>}) {
-  const raw=tableBoundaries(text),source=literalMarkdown(raw);
+  const raw=tableBoundaries(expectedSymbols(text)),source=literalMarkdown(raw);
   return <div className="markdown" dir="auto">
     <Markdown remarkPlugins={[gfm]} rehypePlugins={open&&(refs?.length||labels?.length)?[citationButtons(raw,source,refs??[],labels),outlineBreaks]:[outlineBreaks]} components={{
       button: ({value,children}) => <button type="button" className="inline-citation" aria-label={"근거 S"+(labels?.[Number(value)-1]??value)+" 원문 보기"}
@@ -106,7 +108,10 @@ export default function MarkdownBody({ text,source:open,refs,labels }: {text:str
         const length=start!==undefined && end!==undefined ? end-start : 0;
         return <td {...props} className={length>=36?"long-cell":length>=20?"medium-cell":undefined}/>;
       },
-      table: ({node: _node, ...props}) => <div className="table-view" tabIndex={0} role="region" aria-label="표"><table {...props}/></div>,
+      table: ({node, ...props}) => <>
+        <div className="table-view" tabIndex={0} role="region" aria-label="표"><table {...props}/></div>
+        {node&&totalWarnings(node).map((warning,i)=><aside key={i} className="sum-check">{warning}</aside>)}
+      </>,
     }}>{source}</Markdown>
   </div>;
 }

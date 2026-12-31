@@ -112,7 +112,7 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
 
     notice = f'<p role="alert" class="{"bad" if status != 200 else "notice"}">{escape(message)}</p>' if message else ""
     return f'''<!doctype html><html lang="ko"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI 지침 관리 · 온편집 베타</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI 지침 관리 · 온AI 베타</title>
     <style>{STYLE}</style><body><header><nav>
     <svg class="brand" aria-hidden="true" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M1 5q7-2 14 2v22q-7-4-14-2zM31 5q-7-2-14 2v22q7-4 14-2z"/>
     <path stroke="white" d="M5 11q3-.4 6 1m-6 4q3-.4 6 1m10-5q3-1.4 6-1m-6 6q3-1.4 6-1"/></svg>

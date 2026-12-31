@@ -395,11 +395,17 @@ def test_intro_is_public_read_only_no_login_or_external_content(site):
     assert "default-src 'none'" in r.headers['content-security-policy']
     assert all(unsafe not in r.text.lower() for unsafe in ("<script","<form","https://","/api/","<iframe"))
     assert "no-transform" in r.headers['cache-control']
-    assert b'id="architecture"' in content
-    assert b'href="/about/?download=html"' in content
+    assert b'id="architecture"' not in content
+    assert b'id="product"' in content and b"<!--web-licenses-->" in content
+    assert b"Galpi Source Available License" not in content and b"<!--galpi-license-->" not in content
+    assert "기술 문서" not in r.text
     assert "content-disposition" not in r.headers
     download=c.get('/about/?download=html')
     assert download.status_code==200 and download.content==content
+    assert download.headers["content-security-policy"] == r.headers["content-security-policy"]
+    assert "unsafe-inline" not in r.headers["content-security-policy"]
+    cached = c.get("/about/", headers={"If-None-Match": r.headers["etag"]})
+    assert cached.status_code == 304 and cached.headers["content-security-policy"] == r.headers["content-security-policy"]
     assert download.headers["content-type"]=="application/octet-stream"
     assert download.headers["content-disposition"]=='attachment; filename="galpi-guide.html"'
     assert not c.cookies and "set-cookie" not in download.headers

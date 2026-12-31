@@ -54,7 +54,13 @@ export function tableBoundaries(text:string) {
   return lines.join("\n");
 }
 
-// Onedit accepts one line per cell. Fold only an attribute-free break
+// Keep breaks for newer Markdown importers. Use a folded copy for validation
+// and for older kits that only support a single line per cell.
+declare const __ONEDIT_CELL_BREAKS__:boolean;
+export function editorCellBreaks(text:string) {
+  return typeof __ONEDIT_CELL_BREAKS__ !== "undefined" && !__ONEDIT_CELL_BREAKS__ ? foldCellBreaks(text) : text;
+}
+// Fold only an attribute-free break
 // between visible text in a table. Never enable HTML or change the answer.
 export function foldCellBreaks(text:string) {
   if (!/<br[ \t]*\/?>/i.test(text) || /^ *(?:\x60{3}|~{3})/m.test(text)) return text;

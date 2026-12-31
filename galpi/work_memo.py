@@ -65,3 +65,22 @@ def install(routes, store, auth):
         with store.db() as db:
             db.execute("BEGIN" if op.text is None else "BEGIN IMMEDIATE")
             return access(db, owner, op)
+
+
+def matching_notes(db, owner, spaces, question):
+    """Search only the account's admitted spaces, without a second copy of note text."""
+    from .recall import terms, _score
+    words = terms(question)
+    if not words:
+        return []
+    by_key = {key(owner, s): s for s in spaces if s}
+    if not by_key:
+        return []
+    matches = []
+    for name, value in db.execute("SELECT name,value FROM settings WHERE name IN (SELECT value FROM json_each(?))",
+                                  (dump(list(by_key)),)):
+        note = json.loads(value)
+        score = _score(words, note["text"])
+        if score:
+            matches.append((score, by_key[name], note))
+    return sorted(matches, key=lambda item: (-item[0], item[1]))[:3]

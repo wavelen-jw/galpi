@@ -1,3 +1,4 @@
+import {ConfirmAction} from "./ConfirmAction";
 import {IntakeClaim} from "./FormIntake";
 import {FormAgent,useAgentPins,type FormStart} from "./FormAgent";
 import {AlertCenter, useAlerts} from "./AlertCenter";
@@ -36,7 +37,7 @@ import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./do
 import {useChatTools} from "./useChatTools";
 import { useSkillShortcuts,marketSkill } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
-import { apiFor, hosted, modelUse, preferredModel, type Model } from "./site";
+import { apiFor, hosted, chatModelLabel, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
 import { DocumentDivider } from "./DocumentDivider";
@@ -49,6 +50,8 @@ import {reportExample} from "./quickStart";
 import {QuickStart,SearchRow,SearchScope,searchableChats} from "./ChatDiscovery";
 import "./searchScope.css";
 import "./workInteractions.css";
+import {HomeShortcut} from "./HomeShortcut";
+import "./home.css";
 import {fitComposerHeight,watchComposerHeight} from "./composerHeight";
 
 import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
@@ -158,7 +161,7 @@ function Progress({step,start,background=false}:{step:string;start:number;backgr
   },[start]);
   return <span className="progress"><span role="status">{step}</span>
     {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}
-    {background&&seconds>=10&&step.startsWith("기획보고서")&&<span style={{display:"block",marginTop:4}}>
+    {background&&seconds>=15&&step!=="답변 수신 중"&&<span style={{display:"block",marginTop:4}}>
       다른 대화로 이동해도 계속 작성합니다. 완료되면 상단 작업 알림에서 확인하세요.
     </span>}</span>;
 }
@@ -181,6 +184,13 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const info = (id?: Model | null) => catalog.find(m => m.id === id);
   const [storage, setStorage] = useState<Model>("");
   const [model, setModel] = useState<Model>("");
+  const [pricePause,setPricePause]=useState<{id:Model}>();
+  useEffect(()=>{
+    if(!pricePause)return;
+    const timer=setTimeout(()=>setPricePause(undefined),60000);
+    return ()=>clearTimeout(timer);
+  },[pricePause]);
+  const modelOption=(id:Model)=>chatModelLabel(info(id))+(pricePause?.id===id?" · 단가 확인 중":"");
   const offline=model===OFFLINE_MODEL;
   const internal=model.startsWith("internal_");
   const apiRoot = apiFor(storage);
@@ -294,7 +304,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const [navigating, NV] = useState(false);
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
-  const [coauthor,showCoauthor]=useState(false);
+  const [coauthor,showCoauthor]=useState<boolean|"new">(false);
   const collectionDraft=useMemo(()=>({file:collectionDrafts(demo?.workspace),mail:collectionDrafts()}),[demo?.workspace]);
   const [collections,showCollections]=useState<boolean|"weekly"|CollectionEntry|{resume:PlanEntry}>(false);
   const [planLibrary,fromPlan]=useState<PlanEntry["level"]>();
@@ -325,11 +335,8 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const [rewrite,setRewrite]=useState<{id:string;text:string;context:DraftContext}>();
   useEffect(()=>setRewrite(undefined),[chat?.id]);
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
-  const materialNotice=demo?.enabled?"공개 체험에서는 개인정보나 비공개 자료를 입력하지 마세요.":
-    offline?"문서 편집과 파일 첨부, 이전 대화 열람은 계속할 수 있습니다.":
-    demo?.institutionLogin&&demo.closedAttachmentsApproved?"행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다.":
-    internal?"기관의 내부 AI 이용 기준에 맞는 자료만 사용하세요.":
-    hosted?"질문과 자료가 외부 AI에 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요.":"기관의 AI 전송 기준에 맞는 자료만 사용하세요.";
+  const materialNotice=demo?.enabled?"공개 체험에서는 가상 자료만 사용하세요.":
+    `${SERVICE_NAME} 베타는 행정망 서비스입니다. 민감(S)·공개(O) 등급의 업무자료를 첨부할 수 있습니다.`;
   const [evidence, setEvidence] = useState("");
   const [connectorEvidence,setConnectorEvidence] = useState<ConnectorEvidence>();
   const [origin, setOrigin] = useState<string>();
@@ -1661,6 +1668,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       mark("응답 수신 완료");
       const proposal: WorkingEdit | undefined = done.documentProposal && {turn:done.turn,target:done.documentProposal};
       const formatFailure=(done.status==="incomplete" || done.status==="failed") && done.receipts?.some(r=>r.operation==="policy_format");
+      if(done.error==="provider_price_limit"&&!formatFailure)setPricePause({id:model});
       if (done.error && !formatFailure) E(/^(editor_|form_)/.test(done.error)
         ? explain(Error(done.error)) : responseNotice(done.error));
       // Reload independent snapshots together. A text-only account turn does not
@@ -2057,7 +2065,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       separate={demo?.accountLogin}/>;
   if (!demo || (!reader && !demo.enabled && session && !me))
     return <main className="loading" aria-busy={!error}><Brand size={38}/>
-      <p role={error ? "alert" : "status"}>{error || "온편집을 준비하고 있습니다…"}</p>
+      <p role={error ? "alert" : "status"}>{error || `${SERVICE_NAME}를 준비하고 있습니다…`}</p>
       {error && <button className="secondary" onClick={() => location.reload()}>다시 연결</button>}
     </main>;
   if (hosted && demo.accountLogin && !reader && (gate || !me))
@@ -2281,7 +2289,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const scopeActions=<SearchScope key={chat?.id??"new"} disabled={blocked}
     label={sourceLimit?"이 대화만":webFirst&&canOfferWeb?"웹 우선":searchLabel}
     writing={compactOptions?work.pickSkill:undefined} automatic={automaticSearch} count={selectedSources.length}
-    sources={canConsult?()=>showSources():undefined}
+    sourceLabel={tools.sourceLabel} sources={canConsult?()=>showSources():undefined}
     chatOnly={allowChatOnly?!!sourceLimit:undefined}
     toggleChat={()=>selectSearch(sourceLimit?undefined:"conversation")}
     webFirst={canOfferWeb?webFirst:undefined} toggleWeb={()=>selectSearch(webFirst?undefined:"web")}>
@@ -2314,7 +2322,12 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     filters.current={...filters.current,query:"",latest:false,space,view:undefined};
     reopenHub(n=>n+1);openSettings("library");
   }
+  const startWeekly=directory&&pins.includes("weekly-report")?()=>{
+    setMobileOpen(false);showSettings(null);showCollections("weekly");
+  }:undefined;
   return <div className={docked?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
+    {hosted && directChat && !demo.enabled && !studio && !work.visible && !settings && !(mobile&&sidebar) &&
+      <HomeShortcut ready={empty && !!me && !signingIn && !navigating}/>}
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar draftLabels={pendingLabels}
       market={canConsult?()=>{if(mobile)setMobileOpen(false);tools.openMarket();}:undefined}
@@ -2322,7 +2335,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
 
       forms={directory&&pins.includes("form-fill")?()=>openForm():undefined}
       collections={pins.includes("collection")?openCollections:undefined}
-      weekly={directory&&pins.includes("weekly-report")?()=>{setMobileOpen(false);showSettings(null);showCollections("weekly");}:undefined}
+      weekly={startWeekly}
       works={openWorks?()=>openWorks({feature:""},selected):undefined}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
       demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked||studio?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
@@ -2483,10 +2496,14 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
               onClick={()=>void openChat(resumeQuestion)}>
               작성 중인 질문 이어쓰기 · {otherDraftLabels.get(resumeQuestion.id)}
             </button>}
-            {work.recent && <button className="secondary resume-recent" disabled={blocked} onClick={()=>{
+            {work.recent && <button className="secondary resume-recent resume-document" disabled={blocked} onClick={()=>{
               const item=work.recent;
               if(item)void work.openWorkspace({id:item.source??item.slot,name:item.name,resume:item},item.chat);
-            }}>{work.recent.originalName?"개인 복구 · "+work.recent.originalName:work.recent.name} · 임시본 이어서 편집</button>}
+            }}>
+              <span className="draft-tag">임시본</span>
+              <b title={work.recent.originalName||work.recent.name}>{work.recent.originalName?"개인 복구 · "+work.recent.originalName:work.recent.name}</b>
+              <span>이어서 편집 <Icon name="right" size={16}/></span>
+            </button>}
           </div>}
           {!settings && notice}
           {tools.shortcuts}
@@ -2628,7 +2645,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
             {plugins.pending && <small role="status">플러그인을 여는 중입니다…</small>}
             {slash.menu}
             {offline && <div className="compose-help" role="status">{OFFLINE_NOTICE}</div>}
-            <textarea disabled={!me || navigating || signingIn || (busy ? !acceptedChat : work.blocked)} ref={connectComposer} aria-label="메시지" rows={1} {...slash.aria}
+            <textarea id="chat-message" disabled={!me || navigating || signingIn || (busy ? !acceptedChat : work.blocked)} ref={connectComposer} aria-label="메시지" rows={1} {...slash.aria}
               value={busy && !acceptedChat ? "" : input} onChange={e => {
                 bundleLink.edited(e.target.value);
                 setRecovered(undefined);
@@ -2680,7 +2697,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                   }}/>
                 <button ref={attachButton} className="icon-btn attach" title={web ? "공개 웹 검색 사용 중에는 첨부할 수 없습니다" : "첨부 및 자료"}
                   aria-label="첨부" aria-expanded={!!adding} disabled={blocked || web}
-                  onClick={e=>addMenu(adding?null:e.currentTarget)}><Icon name="plus" size={22}/></button>
+                  onClick={e=>addMenu(adding?null:e.currentTarget)}><Icon name="plus" size={19}/><span className="attach-label">자료 첨부</span></button>
                 {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료" variant="attach-menu">
                   <small className="attach-notice">{materialNotice}</small>
                   <button aria-label="파일 첨부" onClick={()=>filePicker.current?.click()}>
@@ -2703,10 +2720,10 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                   <Icon name="book" size={16}/><span>작성법</span>{!work.canSwitchToSkill&&<small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>}
                 </button>}
               {offline ? <span className="model" title={OFFLINE_NOTICE}>{currentModel}</span> : hosted ? <><label className="model work-model" title={chat?.head?"이 대화에서 쓰던 모델 · 변경하면 다음 답변부터 적용됩니다.":"다음 답변에 사용할 모델"}>
-                <span aria-hidden="true">{currentModel}</span>
+                <span aria-hidden="true">{modelOption(model)}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
-                  {catalog.map(m => <option key={m.id} value={m.id}>{m.name}{modelUse(m)?" · "+modelUse(m):""}</option>)}
+                  {catalog.map(m => <option key={m.id} value={m.id} disabled={m.id===pricePause?.id}>{modelOption(m.id)}</option>)}
                 </select><Icon name="down" size={14}/>
               </label>
                 {!demo.enabled && !internal && <a className="model-assessment" aria-label="모델 종합평가" title="모델 종합평가" target="_blank" rel="noreferrer" href="/model-assessment/">
@@ -2749,7 +2766,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                 I(reportExample);
                 requestComposerFocus(true);
               }} open={work.enabled?()=>work.choose("open"):undefined}
-              join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor(true);}:undefined}/>}
+              join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor("new");}:undefined}/>}
           {empty && demo.enabled && !demo.archive && <div className="example-cards">
             {demo.examples.map(item => <button key={item.id} onClick={() => showExample(item)}>
               <b>{item.title}</b><span>{item.subtitle}</span>
@@ -2758,7 +2775,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         </div>
       </div>}
       {!example && !studio && <footer className="bottom-note">
-        <div>{materialNotice}
+        <div>{hosted&&empty&&<Icon name="info" size={14}/>}{materialNotice}
           {hosted&&<> <a href="/about/#structure" target="_blank" rel="noreferrer">이용 안내</a></>}</div>
       </footer>}
     </main>
@@ -2847,7 +2864,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       composer={typeof collections==="object"&&!("resume" in collections)?collections:{text:input,files:attachedForms}}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
-    {coauthor && teams?.openPanel && <Coauthor liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
+    {coauthor && teams?.openPanel && <Coauthor blank={coauthor==="new"} liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFileUpdate().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
     {personalCopy&&settings==="library"&&<Modal title="공유 문서를 개인 편집으로 열기" variant="organize" close={()=>askPersonalCopy(undefined)}>
       <div className="panel-body">
@@ -2865,6 +2882,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       }} variant={"settings "+settings+(settings==="library"&&!picking?" hub-full":"")}>
       <div className="panel-body" ref={libraryBody} key={settings}>
         {notice}
+        {settings==="library"&&picking&&<small className="attach-notice">{materialNotice}</small>}
         {settings==="library"&&openingFile&&<div role="status">온편집에서 여는 중… {openingFile.name} · v{openingFile.version}</div>}
         {me.previousPrivate && <div className="data-row">
           <b>이전 모델별 자료</b>
@@ -3067,13 +3085,12 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                 await req("/memories/"+m.id,"PUT",{body:m.body,kind:m.kind,scope:m.scope,active:!m.active,confirmed:true});
                 await refresh();
               })}>{m.active?"사용 중지":"다시 사용"}</button>}
-              <button className="danger" disabled={blocked||!!editingMemory} onClick={()=>{
-                if(confirm("이 기억을 삭제할까요? 원래 대화는 유지됩니다."))void navigate(async()=>{
+              <ConfirmAction key={m.id} danger disabled={blocked||!!editingMemory} title="이 기억을 삭제할까요?"
+                description="원래 대화는 유지됩니다." action="삭제" run={()=>void navigate(async()=>{
                   await req("/memories/"+m.id,"DELETE");
                   if(viewingImports&&importedMemories.length===1)viewMemories(false);
                   await refresh();
-                });
-              }}>삭제</button>
+                })}>삭제</ConfirmAction>
             </div>
           </div>)}</React.Fragment>)}
           {!viewingImports&&me.workspaces&&<Decisions chat={studio?null:chat} account={!!common} items={mem.filter((m):m is Decision=>m.kind==="decision")}

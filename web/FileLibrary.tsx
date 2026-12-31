@@ -1,3 +1,4 @@
+import {ConfirmAction} from "./ConfirmAction";
 import {CardPreview} from "./CardPreview";
 import {createPortal} from "react-dom";
 import {fileScopeIssue} from "./composerDraft";
@@ -1187,7 +1188,7 @@ function Inspector(props:DetailProps & {recent?:RecentDocument;error:string;clos
           {doc.historyToken&&<button className="secondary" aria-expanded={compare} onClick={()=>toggle(!compare)}>{compare?"비교 닫기":"변경 내용 비교"}</button>}
           {compare&&<Comparison history={history} read={props.versions.read}/>}
         </>}
-        {ready&&d.historyToken&&d.workspace!==null&&<small>확정본 지정은 선택 사항입니다. AI 검색은 문서의 AI 사용 설정과 대화의 검색 범위에 따릅니다.</small>}
+        {ready&&d.historyToken&&d.workspace!==null&&<small className="version-help">확정본 지정은 선택 사항입니다. AI 검색은 문서의 AI 사용 설정과 대화의 검색 범위에 따릅니다.</small>}
         {ready&&(d.historyToken&&d.workspace!==null?<VersionTools key={d.id} doc={d} history={history} disabled={p.blocked} allowUpload={!p.web} {...props.versions}/>:<p>이 파일은 버전 관리가 지원되지 않습니다.</p>)}
       </>}
       {tab==="개요 · AI 설정"&&<FileInfo key={d.id} d={d} p={p}/>}
@@ -1272,9 +1273,11 @@ function ManageFile({doc:d,library:p,canMove,move,history,recent}:DetailProps & 
             {fileWorkspace(d)===null && <option value="__original_only__" disabled>원래 대화만</option>}
             <WorkspaceOptions spaces={p.spaces}/>
           </select></label>}
-          {d.sharedTeam?<small>이동·삭제하려면 공유 관리에서 먼저 공유를 종료하세요.</small>:<button aria-label={d.name+" v"+d.version+" 삭제"} className="danger" disabled={p.blocked} onClick={()=>{
-            if (window.confirm(p.paged?"‘"+d.name+"’ v"+d.version+"을 휴지통으로 옮길까요? 복구 전까지 AI 검색과 원본 열기가 중단됩니다.":"이 버전만 삭제할까요? 이전 대화에서도 원본을 열 수 없게 됩니다.")) p.remove(d.id);
-          }}>{multiple?"이 버전 삭제":"삭제"}</button>}
+          {d.sharedTeam?<small>이동·삭제하려면 공유 관리에서 먼저 공유를 종료하세요.</small>:<ConfirmAction key={d.id} danger label={d.name+" v"+d.version+" 삭제"}
+            title={p.paged?"v"+d.version+"을 휴지통으로 옮길까요?":"이 버전만 삭제할까요?"}
+            description={d.name+(p.paged?" · 복구 전까지 AI 검색과 원본 열기가 중단됩니다.":" · 이전 대화에서도 원본을 열 수 없게 됩니다.")}
+            action={p.paged?"휴지통으로 이동":"삭제"} disabled={p.blocked} run={()=>p.remove(d.id)}>
+            {multiple?"이 버전 삭제":"삭제"}</ConfirmAction>}
 
   </div>;
 }

@@ -622,17 +622,29 @@ def test_account_skill_modes(four, site):
 def test_agent_membership_is_personal_and_independent_of_skill_modes(four, monkeypatch, key, term, other):
     a, b, _, _ = four
     view = dict(type="agent", term=term, tab="내 도구")
+    initial = market(b, view=view)["items"]
+    if key == "weekly-report":
+        assert not initial
+        optional, = market(a, view=dict(view, tab="둘러보기"))["items"]
+        assert not optional["installed"] and not optional["pinned"]
+        market(a, "agentRegistration", optional, enabled=True)
     agent, = market(a, view=view)["items"]
+    assert agent["pinned"] == (key != "weekly-report")
     assert agent["id"] == key and agent["installed"] and agent["builtin"]
     sibling = find(a, other)
     combine = find(a, "weekly-compilation")
-    assert sibling["installed"] and combine["kind"] == "plugin" and combine["operation"] == "compile-hwpx"
+    assert sibling["installed"] == (other != "weekly-report")
+    assert combine["kind"] == "plugin" and combine["operation"] == "compile-hwpx"
     market(a, "agentRegistration", agent, status=400, enabled="false")
     market(a, "agentRegistration", publications(a)["보고서"], status=400, enabled=False)
     market(a, "pin", agent, pinned=True)
+    assert find(a, key)["pinned"]
+    if key == "weekly-report":
+        market(a, "pin", agent, pinned=False)
+        assert find(a,key)["installed"] and not find(a,key)["pinned"]
     market(a, "agentRegistration", agent, enabled=False)
     assert market(a, view=view)["total"] == 0
-    assert market(b, view=view)["items"] == [agent]
+    assert market(b, view=view)["items"] == initial
     removed, = market(a, view=dict(view, tab="둘러보기"))["items"]
     assert removed["removed"] and not removed["pinned"] and not removed["installed"]
     market(a, "agentRegistration", agent, enabled=True, status=409)

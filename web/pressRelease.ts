@@ -65,6 +65,12 @@ function splitContacts(d:Press) {
   }
   // Only an unambiguous final group of labelled lines belongs in the footer.
   const lines=d.body.split("\n");
+  const contact=simple(lines.at(-1)??"").match(/^문의(?:처)?\s*[:：]\s*([가-힣]+(?:과|팀|실|국|센터))\s+([가-힣]{2,5})\s+(0\d{1,2}-\d{3,4}-\d{4})$/);
+  if(contact && lines.length>1){
+    d.contacts=[[contact[1],"담당자","",contact[2],contact[3]]];
+    d.body=lines.slice(0,-1).join("\n").trimEnd();
+    return;
+  }
   const fields=new Map<string,string>();
   let i=lines.length;
   while(i>0){

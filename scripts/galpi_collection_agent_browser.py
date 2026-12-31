@@ -156,52 +156,22 @@ def _public_example(browser, host, out):
         requests = []
         page.on("request", lambda request: requests.append(request.method))
         page.goto(host + "/")
-        link = page.get_by_role("link", name="자료 취합 화면 보기")
-        expect(link).to_be_in_viewport()
+        expect(page.locator(".story-submitted")).to_have_text("47개 기관 모두 제출")
+        expect(page.locator("#collection-example, a[href='#collection-example']")).to_have_count(0)
         page.screenshot(path=out / f"intro-{width}.png")
         btn(page, "정정 메일 열기").click()
         expect(page.locator(".story-total del")).to_have_text("2,021")
         btn(page, "변경안 채택").click()
         expect(page.locator(".story-total")).to_contain_text("2,031")
         expect(page.locator(".story-paper mark")).to_have_text("대체 인력이 필요한 기관부터 우선 지원")
-        link.click()
-        example = page.locator("#collection-example")
-        expect(example).to_be_in_viewport()
         assert page.locator(".intro-page").evaluate("el => el.scrollWidth <= el.clientWidth")
-        for i, (label, count) in enumerate([
-            ("제출 현황", "30곳"), ("중간보고", "1,035명"), ("정정 반영", "2,031명")
-        ]):
-            btn(example, label).click()
-            expect(btn(example, label)).to_have_attribute("aria-pressed", "true")
-            expect(example.get_by_text(count, exact=False)).to_be_visible()
-            preview = btn(example, label + " 화면 크게 보기")
-            image = preview.locator("img")
-            image.evaluate("el => el.decode()")
-            assert image.evaluate("el => el.naturalWidth") >= 1000
-            page.screenshot(path=out / f"example-{width}-{i}.png")
-            preview.click()
-            dialog = page.get_by_role("dialog", name=label + " · 자료 취합 예시")
-            expect(dialog.locator("img")).to_have_attribute("src", image.get_attribute("src"))
-            if i == 1:
-                page.screenshot(path=out / f"expanded-{width}.png")
-            if width < 500:
-                panel = dialog.locator(".panel-body")
-                fits = "el => el.scrollWidth <= el.clientWidth"
-                assert panel.evaluate(fits)
-                btn(dialog, "화면 확대").click()
-                assert not panel.evaluate(fits)
-                btn(dialog, "너비에 맞추기").click()
-                assert panel.evaluate(fits)
-                btn(dialog, "닫기").click()
-            else:
-                page.keyboard.press("Escape")
-            expect(dialog).to_have_count(0)
+        expect(page.locator(".intro-foot a[href='/about/']")).to_be_visible()
         assert set(requests) == {"GET"}
-        page.get_by_role("link", name="로그인하고 시작하기", exact=True).click()
+        page.get_by_role("link", name="시작하기", exact=True).click()
         expect(page.locator("#account-email")).to_be_visible()
-        expect(example).to_have_count(0)
+        expect(page.locator(".intro-hero")).to_have_count(0)
         page.context.close()
-        print("PASS public collection screenshots, read-only preview and login", width, flush=True)
+        print("PASS public collection story, footer and login", width, flush=True)
 
 
 def verify_collection_agent(browser, host, code, site, out):

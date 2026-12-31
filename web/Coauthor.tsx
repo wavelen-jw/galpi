@@ -51,9 +51,9 @@ const invitations=new WeakMap<PanelTarget,Created>();
 const guestUrl=(result:{doc:string;token:string})=>location.origin+"/#join="+result.doc+"."+result.token;
 type Recent=Target & {name:string;number:number;space:string};
 
-export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;client:TeamClient;close:()=>void;refresh:()=>void}){
+export function Coauthor({client,close,refresh,liveOrigin,blank}:{blank?:boolean;liveOrigin?:string;client:TeamClient;close:()=>void;refresh:()=>void}){
   useEffect(()=>liveOrigin?prepareLiveFrame(liveOrigin,true):undefined,[liveOrigin]);
-  const [upload,choose]=useState(true);
+  const [upload,choose]=useState(!blank);
   const [file,setFile]=useState<File>();
   const [drag,highlight]=useState(false);
   const picker=useRef<HTMLInputElement>(null);

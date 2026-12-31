@@ -852,11 +852,12 @@ class Run(engine.Run):
                 or items[-1].get("type") != "function_call_output"
                 or self.receipts[-1]["first_delta_seconds"] is not None):
             return result
+        from .core.inkling import WRITING_ROUTES
         profile = getattr(self.provider, "profile", None)
         if (profile is None or getattr(profile, "model", None) != "thinkingmachines/inkling-2-small"
-                or profile.platform != "OpenRouter" or profile.route != "primeintellect/fp4"
+                or profile.platform != "OpenRouter" or profile.route not in WRITING_ROUTES
                 or result.get("model") not in {profile.model, profile.version}
-                or str(result.get("provider")).casefold() != "primeintellect"):
+                or str(result.get("provider")).casefold() != WRITING_ROUTES[profile.route].casefold()):
             return result
         usage = result.get("usage") or {}
         used, out = usage.get("input_tokens"), usage.get("output_tokens")
@@ -984,6 +985,13 @@ class Run(engine.Run):
                     raise PermissionError("editor_changed")
             except HTTPException:
                 raise PermissionError("editor_changed") from None
+        if getattr(self.store, "note_revisions", None):
+            from .work_memo import load
+            from .workspace import spaces
+            allowed = spaces(db, self.owner, "", True)
+            if any(s not in allowed or load(db, self.owner, s)["revision"] != revision
+                   for s, revision in self.store.note_revisions.items()):
+                raise PermissionError("permissions_changed")
         if hasattr(self.store, "correction_at_start"):
             from .decisions import correction
             if self.store.correction_at_start != correction(db, self.owner, self.store.search_spaces):
@@ -1029,7 +1037,7 @@ class Run(engine.Run):
                 or self.params.web or self.access.public_only or not self.store.auto_tools
                 or self.store.explicit_target):
             self.receipts[-1]["learningOff"] = True
-        if self.row["workspace"] and self.receipts:
+        if self.receipts and (self.row["workspace"] or getattr(self.store, "note_revisions", None)):
             self.receipts[-1]["workspaceNoteUsed"] = self.evidence.used_workspace_note
         if getattr(self, "context_refs", None) and self.receipts:
             self.receipts[-1]["contextReferences"] = self.context_refs

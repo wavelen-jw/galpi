@@ -275,9 +275,9 @@ def _agents(registry, db, uid):
         return []
 
     def agent(key, name, description, tags, example, condition):
-        removed = db.execute("SELECT 1 FROM settings WHERE name=?", (agent_setting(uid, key),)).fetchone() is not None
+        installed, pinned = store.agent_state(db, uid, key)
         return entry("agent", key, 1, name, description, store.PUBLISHER_NAME, builtin=True,
-                      installed=not removed, removed=removed, revision=int(removed),
+                      installed=installed, pinned=pinned, removed=not installed, revision=int(not installed),
                       field="업무 자동화", tags=tags, example=example, conditions=[condition])
 
     return [

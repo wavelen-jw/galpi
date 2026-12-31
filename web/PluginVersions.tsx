@@ -16,7 +16,7 @@ export function PermissionDiff({before,after,checked,change}:{
   const retained=before.filter(p=>after.includes(p));
   return <div className="pl-diff">
     <b><Icon name="shield" size={17}/>권한 변경</b>
-    {!added.length&&!removed.length?<small>변경 없음 · {labels(retained)||"온편집 연계 권한 없음"}</small>:<>
+    {!added.length&&!removed.length?<small>변경 없음 · {labels(retained)||"온AI 연계 권한 없음"}</small>:<>
       {!!retained.length&&<small>유지 · {labels(retained)}</small>}
       {!!removed.length&&<small>해제 · {labels(removed)}</small>}
       {!!added.length&&<>

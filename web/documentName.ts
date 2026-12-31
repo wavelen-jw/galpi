@@ -28,6 +28,9 @@ export function documentTitle(body:string,topic="",question="",genre="") {
   const explicit=named && safe(named[1]||named[2]);
   if(explicit)return explicit;
 
+  const subjectLine=body.slice(0,2048).replace(/\*\*/g,"").match(/^(?:#{1,3} )?제\s*목(?:[ \t]*[:：][ \t]*|[ \t]+)([^\r\n]{1,180})$/m);
+  if(subjectLine && safe(subjectLine[1]))return safe(subjectLine[1]);
+
   // A short introduction or a divider can precede the actual manuscript.
   const heading=body.slice(0,4096).match(/^#{1,2}[^\S\r\n]+([^\r\n]{1,180})$/m);
   if(heading){

@@ -154,3 +154,23 @@ def test_upload_decoder_scope_before_ocr(monkeypatch, fmt):
     else:
         assert result["status"] == "visual"
         assert len(calls) == 1 and calls[0].startswith(b"\x89PNG")
+
+
+@pytest.mark.parametrize("response,status,reason",[
+    (None,503,"ocr_unavailable"),([False,[],False],422,"ocr_empty"),
+    ([False,[["텍스트",None]],False],200,"ocr_text"),
+])
+def test_ocr_page_status_is_not_cell_count(monkeypatch,response,status,reason):
+    from galpi.backend import ocr
+    from galpi import ops_log
+    monkeypatch.setattr(ocr,"_infer",lambda *_:response)
+    events=[]
+    token=ops_log.current.set((None,"fixture"))
+    monkeypatch.setattr(ops_log,"emit",lambda event,**kw:events.append(kw))
+    try:
+        text=ocr.ScanBudget().read(image("PNG"),{"ocr_unavailable"})
+    finally:
+        ops_log.current.reset(token)
+    assert events[0]["status"]==status
+    assert events[0]["data"]==dict(pages=1,count=len(text),termination=reason)
+    assert ops_log.diagnostics("ocr.read",events[0]["data"])=={"termination":reason}

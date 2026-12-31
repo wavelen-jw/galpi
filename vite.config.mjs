@@ -46,6 +46,7 @@ const fitPage = prepare.some(x => x.properties?.reportMode?.const === "public-re
 export default {
   resolve: { alias: { "onedit-ai-host-sdk": sdk, "onedit-live-sdk": sdk } },
   define: {
+    __ONEDIT_CELL_BREAKS__: paired && version.localeCompare("2.2.19","en",{numeric:true})>=0,
     __ONEDIT_SHARED_CORE__: paired && liveKits[version].coreCache === "shared-sha256-v1",
     __ONEDIT_210__: paired, __ONEDIT_MEMOS__: paired || ["2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_HOST_OPEN__: paired || ["2.0.9","2.0.10","2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
   plugins: [{
@@ -59,10 +60,38 @@ export default {
       // Vite copies public/ verbatim. Stamp only the built, downloadable guide.
       const file = join(dir, "about/index.html");
       const guide = readFileSync(file, "utf8");
-      const marker = "<!--galpi-build-->";
+      const marker = "<!--product-versions-->";
       if (guide.split(marker).length !== 2 || !/^\d+\.\d+\.\d+$/.test(galpiVersion) ||
           !validKit(version)) throw Error("Invalid Galpi or Onedit guide version");
-      writeFileSync(file, guide.replace(marker, ` · 갈피 ${galpiVersion} · 온편집 ${version}`));
+      const escapeText = text => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+      const packages = JSON.parse(readFileSync("package-lock.json", "utf8")).packages;
+      const uses = {
+        react: "대화와 문서함 등 화면 구성",
+        "react-dom": "브라우저 화면 표시와 사용자 입력 처리",
+        "react-markdown": "AI 답변과 메모의 마크다운 표시",
+        "remark-gfm": "표·체크리스트·취소선 등 확장 문법 처리",
+        "remark-parse": "문서 변환과 보고용 복사를 위한 마크다운 분석",
+        unified: "문서 구조 분석과 변환 단계 연결",
+        "micromark-util-encode": "보고용 복사 시 HTML 특수문자 처리",
+        fflate: "HWPX 압축 파일에서 문서 내용 읽기",
+      };
+      const direct = [], indirect = [];
+      Object.entries(packages).filter(([path, meta]) => path && !meta.dev).sort().forEach(([path, meta]) => {
+        if (!path.startsWith("node_modules/") || path.includes("..")) throw Error("Invalid package path");
+        const license = readdirSync(path).find(name => /^license(\.(txt|md))?$/i.test(name));
+        if (!license) throw Error(`Missing license for ${path}`);
+        const name = path.split("node_modules/").at(-1);
+        const primary = Object.hasOwn(packages[""].dependencies, name) && path === "node_modules/" + name;
+        if (!meta.license || !meta.version) throw Error(`Incomplete notice for ${path}`);
+        const purpose = primary && Object.hasOwn(uses, name) ? `<small>${uses[name]}</small>` : "";
+        const label = escapeText(name + " " + meta.version);
+        (primary ? direct : indirect).push(`<details class="oss"><summary><span>${label}${purpose}</span><b>${escapeText(meta.license)}</b></summary><pre lang="en">${escapeText(readFileSync(join(path, license), "utf8"))}</pre></details>`);
+      });
+      const notices = direct.join("\n") +
+        `<details><summary>하위 의존 라이브러리 ${indirect.length}개</summary>${indirect.join("\n")}</details>`;
+      const product = guide.replace(marker, `<span>갈피 ${galpiVersion}</span><span>온편집 ${version}</span>`)
+        .replace("<!--web-licenses-->", () => notices);
+      writeFileSync(file, product);
     },
     config(config) {
       if (config.base !== "/work/") return;

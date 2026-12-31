@@ -168,7 +168,7 @@ def verified_editor(directory, sha, version):
     else:
         require(re.fullmatch(VERSION, editor), "온편집 버전 형식을 확인하세요.")
     guide = (app / "dist/about/index.html").read_text()
-    require(f"기술 문서 · 갈피 {version} · 온편집 {editor}<" in guide,
+    require(f"<span>갈피 {version}</span><span>온편집 {editor}</span>" in guide,
             "안내 페이지와 실제 빌드의 버전이 다릅니다.")
     return editor, sha256(stamp).hexdigest()
 

@@ -61,3 +61,21 @@ def test_editor_failure_restores_author_and_keeps_partial_text_private(status, a
     assert (run.status, run.answer, run.receipts[0]["result"]) == ("incomplete", "", "interrupted")
     assert run.receipts[0]["httpStatus"] == status
     assert (run.failed_provider_key, run.provider.key, run.overhead) == ("editor", "author", 99)
+
+
+@pytest.mark.parametrize("reason,output,attempts", [
+    (None, [], 2), ("provider_incomplete", [], 2), ("content_filter", [], 1),
+    ("max_output_tokens", [], 1), (None, [{"type":"message"}], 1),
+])
+def test_empty_format_transport_recovery(monkeypatch,reason,output,attempts):
+    from galpi.writing.editor import _format_with_recovery
+    run=draft()
+    run.answer=""
+    run._attempt.return_value=dict(status="incomplete",output=output,incomplete_details=dict(reason=reason))
+    sleep=AsyncMock()
+    monkeypatch.setattr(asyncio,"sleep",sleep)
+    info={}
+    asyncio.run(_format_with_recovery(run, [], 256, 100, 2048, info))
+    assert run._attempt.await_count==attempts
+    assert sleep.await_count==attempts-1
+    assert all(c.kwargs["omit_tools"] and c.kwargs["buffer"] for c in run._attempt.await_args_list)

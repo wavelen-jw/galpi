@@ -47,12 +47,12 @@ const tabs=["둘러보기","내 도구","공유받음"] as const;
 const orders=["인기순","관리자 추천","신규순"] as const;
 const kinds:Kind[]=["skill","connector","agent","plugin","bundle"];
 const purposes:Record<Kind,string>={skill:"문서 작성",connector:"자료 검색",agent:"취합·보고",plugin:"실행 앱",bundle:"도구 묶음"};
-const empty={agent:"여러 단계의 업무를 이어서 진행합니다.",bundle:"같은 업무에 필요한 도구를 한곳에서 확인합니다.",skill:"질문에 지침과 자료를 적용합니다.",plugin:"파일 합치기 같은 온편집 기능과 격리된 웹앱을 직접 실행합니다.",connector:"자료를 검색하고 원문과 출처를 확인합니다."};
+const empty={agent:"여러 단계의 업무를 이어서 진행합니다.",bundle:"같은 업무에 필요한 도구를 한곳에서 확인합니다.",skill:"질문에 지침과 자료를 적용합니다.",plugin:"파일 합치기 같은 온AI 기능과 격리된 웹앱을 직접 실행합니다.",connector:"자료를 검색하고 원문과 출처를 확인합니다."};
 const compact=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/\s/g,"");
 const mine=(it:MarketItem)=>it.installed||(!it.removed&&it.owned);
 const newer=(it:MarketItem)=>it.latest && it.latest!==it.version;
 const audience=(it:MarketItem)=>(it.live??it).scope==="org"?"기관 마켓":"전체 마켓";
-const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"온편집 전체";
+const scopeName=(it:{scope?:Scope;org?:string})=>it.scope==="org"?it.org:"온AI 전체";
 function matches(item:MarketItem,words:string[]){
   if(!words.length)return true;
   const text=[item.name,item.description,item.author,...item.tags,...(item.aliases??[]),item.short||"",item.example||"",...(item.exampleRows?.map(r=>r.task)??[]),item.field||"",labels[item.kind]]
@@ -224,7 +224,7 @@ function Publish({catalog,item,submit,busy}:FormProps){
         <select aria-label="게시 범위" value={scope} required onChange={e=>{setScope(e.target.value as Scope);check(false);}}>
           <option disabled value="">공개 대상 선택</option>
           {catalog.org&&<option value="org">우리 기관 · {catalog.org}</option>}
-          <option value="all">온편집 전체 이용자</option>
+          <option value="all">온AI 전체 이용자</option>
         </select>
       </label>
       <label className="tm-field">업무 분야

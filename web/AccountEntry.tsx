@@ -240,7 +240,7 @@ export function AccountEntry({idSignup,emailLogin,initialEmail,institution,previ
             {busy?"확인 중…":signup?"가입하고 비밀번호 받기":recovery?"복구하고 새 비밀번호 받기":"로그인"}
             <Icon name="arrow" size={18}/>
           </button>
-          {signup && !recovery && <small className="policy-note">행정망 서비스의 <a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a>과 <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a>을 확인하세요. 모델 개선 참여는 개인화에서 끌 수 있습니다.</small>}
+          {signup && !recovery && <small className="policy-note">소속 기관이 승인한 공무원만 가입할 수 있습니다. <a href="/about/#terms" target="_blank" rel="noreferrer">서비스 이용약관</a>과 <a href="/about/#privacy" target="_blank" rel="noreferrer">개인정보 처리방침</a>을 확인하세요. 기억 활용·자동 기억 생성·모델 개선 참여는 기본으로 켜지며 개인화에서 끌 수 있습니다.</small>}
         </form>
         <div className="account-row">{signup || recovery?"이미 계정이 있으신가요?":"처음 오셨나요?"}
           <button type="button" className="account-switch" onClick={()=>changeMode(!signup && !recovery)} disabled={busy}>

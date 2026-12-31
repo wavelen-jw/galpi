@@ -778,6 +778,14 @@ export class Editor {
       throw error;
     }
   }
+  checkRecoveryExpiry() {
+    const review=this.review;
+    if(review?.kind==="open" && review.plan.recovered && review.grant &&
+       Math.min(review.grant.expiresAt,review.plan.expiresAt)<=Date.now()) {
+      this.rejectStale(review.plan.recovered,Error("PREVIEW_EXPIRED"));
+      this.changed();
+    }
+  }
   private rejectStale(draft:Pick<DeskItem,"slot"|"source"|"version">,error:unknown){
     const code=(error as Error).message;
     const expired=code==="PREVIEW_EXPIRED" || code==="editor_preview_expired";
@@ -1102,7 +1110,9 @@ export class Editor {
       if(memo&&(selected!==snap.selectionRevision||memo.entry.quote!==read.text||!same(memo.binding,snap.binding)))
         throw Error("STALE_DOCUMENT");
       const entry=target && this.window?.entries.find(v=>v.supported && v.id===target);
-      const place=entry ? (entry.cell ? "표 "+(entry.cellLocation?entry.cellLocation.table+" · ":"")+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
+      const cells="cellBlock" in snap && Array.isArray(snap.cellBlock) ? snap.cellBlock : undefined;
+      if(cells && (mode!=="ask" || cells.length!==read.text.split("\n").length))throw Error("SOURCE_MISMATCH");
+      const place=cells ? "표 "+cells.length+"셀 · 질문 전용" : entry ? (entry.cell ? "표 "+(entry.cellLocation?entry.cellLocation.table+" · ":"")+entry.cell.row+"행 "+entry.cell.column+"열" : "본문 "+entry.ordinal+"번")
         : [read.context?.before.slice(-28),read.context?.after.slice(0,28)].filter(Boolean).join(" … ");
       this.forgetCancelled();
       this.pin = { read, snapshot: snap, memo:memo?.entry.text, memoBatch:memo?.batch, mode, place, selection };

@@ -180,7 +180,7 @@ def dashboard(result, params=None):
         summary = f"""<article class="empty"><h2>{month}에 조회된 모델 호출이 없습니다</h2>
         <p>다른 달을 선택하거나 조회 조건을 초기화해 보세요.</p></article>"""
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>모델 사용량과 예상 비용 · 온편집 베타</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>모델 사용량과 예상 비용 · 온AI 베타</title>
     <style>{STYLE}</style><body class="console usage">{sidebar("usage")}
     <main><nav><h1>모델 사용량과 예상 비용</h1><a href="/work/ops/usage/data?{download}" download="usage-{month}.json">JSON 다운로드</a></nav>
     <form action="/work/ops/usage" method="get">

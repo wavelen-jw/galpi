@@ -885,3 +885,16 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 @media(max-width:375px) {
   .service-beta { font-size:9px; padding:2px 6px; }
 }
+
+.panel.initial-draft.compare-draft {width:min(1240px,96vw)}
+.compare-draft .panel-body {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:20px}
+.compare-draft section {min-width:0;overflow-wrap:anywhere}
+.sum-check,.past-stop {padding:10px 14px;margin-block:8px;border:1px solid var(--line);border-radius:10px}
+.sum-check {background:#fff5dc;color:#703a00}
+.past-stop summary {cursor:pointer}
+.panel.organize .organize-actions button.primary:not(:disabled) {background:#174ca4;color:white}
+.panel.organize .organize-actions button.danger:not(:disabled) {background:#a7212d;color:white}
+.file-drawer .edition-list + button.secondary, .version-toggle[aria-expanded] {display:flex;position:static;float:none;clear:both;margin-block:12px}
+.file-drawer .version-metadata {display:block;clear:both;overflow-wrap:anywhere}
+.file-drawer .version-help {display:block;margin:12px 0;line-height:1.6;color:var(--sub)}
+.compare-draft .revision-text {white-space:pre-wrap}

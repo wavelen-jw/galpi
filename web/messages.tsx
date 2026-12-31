@@ -1,3 +1,4 @@
+import {RevisionText} from "./RevisionText";
 import {SpeechTime} from "./SpeechTime";
 import {CollectionCard,proposal,type CollectionCards} from "./CollectionCard";
 import {appendNote,NoteReview} from "./WorkspaceNote";
@@ -162,7 +163,9 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
       card:<CollectionCard cards={p.collectionCards} plan={plan} turn={t} files={p.files} disabled={p.blocked}/>
     };
   }
-  const item=(t:Turn,index:number)=><Message key={t.id} turn={t} latest={index===p.turns.length-1} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
+  const retried=new Set(p.turns.flatMap(t=>t.status==="completed"&&t.receipts?.[0]?.retryOf?[t.receipts[0].retryOf]:[]));
+  const item=(t:Turn,index:number)=>{
+    const message=<Message key={t.id} turn={t} latest={index===p.turns.length-1} noteReview={p.noteReview} noteClient={p.noteClient} index={index} files={p.files}
     openSource={p.source} combined={p.readOnly ? undefined : continuationParts(p.turns,index)}
     earlier={!p.readOnly && index < p.turns.length - 12 && typeof IntersectionObserver !== "undefined"}
     studio={p.studio} offline={p.offline} author={p.readOnly ? p.label : SERVICE_SHORT_NAME}
@@ -174,6 +177,9 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
       <DocumentActions restore={()=>p.repeat(t,false)} latest={index===p.turns.length-1} originals={t.attachments.flatMap(id=>p.files.get(id)??[])} turn={t} docs={p.documents} disabled={p.blocked || p.web}/>}
     restoreDraft={p.restoreDraft} download={p.download} source={i=>p.source(t,i)} showText={p.showText}
     save={p.save} copy={(answer,report)=>p.copy(t.id,answer,report)} repeat={regen=>p.repeat(t,regen)}/>;
+    return t.status==="cancelled"&&retried.has(t.id)&&index>=0?
+      <details key={t.id} className="past-stop"><summary>재생성 전 중지한 답변 보기</summary>{message}</details>:message;
+  };
   return <>{p.spotlight && item(p.spotlight,-1)}{p.gap}{p.turns.map(item)}</>;
 });
 
@@ -199,7 +205,7 @@ function Message(p: Props) {
     (r.writingSkill ?? r.requestedWriting)?.kind==="studio");
   const [selection,select]=useState("");
   const [draftOpen,openDraft]=useState(false);
-  const [sourcesOpen,openSources]=useState(false);
+
   const [noteStatus,notify]=useState("");
   function selectedText(){
     if(!p.noteClient||!t.workspace)return;
@@ -235,21 +241,35 @@ function Message(p: Props) {
   const response=full ? <Body text={display} source={p.readOnly?undefined:openSource} refs={t.refs}/> : <PlainBody text={display}/>;
   const congestion=t.receipts?.find(r=>r.operation==="provider_rate_limit");
   const stopped=t.receipts?.find(r=>r.operation==="cancelled" || r.operation==="cancel_reason" || r.operation==="provider_error")?.error;
-  const documents=new Set(t.refs.filter((r,i)=>r.source.startsWith("D")&&cited.has(i+1)).map(r=>r.source));
   const regulations=useMemo(()=>!p.readOnly && t.status==="completed" ? legalReferences(t.refs,cited) : [],[p.readOnly,t.status,t.refs,cited]);
   const referenceButton=(r:Turn["refs"][number],i:number)=>
     <button className="ref" key={i} title={r.title + " · " + sourceLocation(r.location)} onClick={()=>p.source(i)}>
       <strong>S{i+1}</strong><span> · {referenceLabel(r,p.files.get(r.source))}</span>
     </button>;
-  const references=t.refs.flatMap((r,i)=>cited.has(i+1) && (!p.readOnly || r.excerpt || r.location==="web") ? [referenceButton(r,i)] : []);
-  // Formatting can remove inline handles. Offer uncited file and turn
-  // locations separately, without attributing them to a specific statement.
-  const material=!p.readOnly && t.initialDraft ? t.refs.flatMap((r,i)=>
-    !cited.has(i+1) && !context.has(i+1) && r.location!=="unavailable" &&
-    (r.source.startsWith("D") || r.source.startsWith("T")) ? [i] : []) : [];
+  const groups=new Map<string,number[]>();
+  t.refs.forEach((r,i)=>{
+    const citedHere=cited.has(i+1);
+    if(p.readOnly ? !citedHere||(!r.excerpt&&r.location!=="web") :
+      !citedHere && (!t.initialDraft || context.has(i+1) || r.location==="unavailable" ||
+        !(r.source.startsWith("D")||r.source.startsWith("T")||r.legalKind||r.article)))return;
+    const key=r.source.startsWith("D")?r.source:"#"+i;
+    const entries=groups.get(key);
+    if(entries)entries.push(i);else groups.set(key,[i]);
+  });
+  const references=Array.from(groups,([key,indices])=>{
+    if(indices.length===1){
+      const i=indices[0];
+      return <div key={key}>{!cited.has(i+1)&&<small>작성 참고 · 인용 없음</small>}{referenceButton(t.refs[i],i)}</div>;
+    }
+    const file=p.files.get(key);
+    return <div key={key}><b>{file?file.name+" · v"+file.version:t.refs[indices[0]].title}</b>
+      {indices.map(i=><button key={i} className="ref" onClick={()=>p.source(i)}>
+        <strong>S{i+1}</strong> · {sourceLocation(t.refs[i].location)}{!cited.has(i+1)&&" · 작성 참고 (인용 없음)"}
+      </button>)}</div>;
+  });
   const previous=t.refs.flatMap((r,i)=>context.has(i+1)&&!cited.has(i+1)&&r.location!=="web"?[referenceButton(r,i)]:[]);
-  const webSources=t.refs.flatMap((r,i)=>r.location==="web" && !cited.has(i+1) ? [referenceButton(r,i)] : []);
-  const missingFiles=!p.readOnly && t.status==="completed" ? uncitedFiles(t.attachments,t.refs,cited) : [];
+  const webSources=t.refs.flatMap((r,i)=>r.location==="web" && !cited.has(i+1) && !groups.has("#"+i) ? [referenceButton(r,i)] : []);
+  const missingFiles=!p.readOnly && t.status==="completed" ? uncitedFiles(t.attachments,t.refs,cited).filter(i=>!groups.has(t.refs[i].source)) : [];
   const uncited=!p.readOnly && t.status==="completed" ? t.refs.flatMap((r,i)=>
     r.source.startsWith("C.") && r.source.split(".")[3]?.split("~")[0]===t.id && !cited.has(i+1)
       ? [referenceButton(r,i)] : []) : [];
@@ -291,6 +311,10 @@ function Message(p: Props) {
           r.editor==="google/gemma-4-31b-it") && <small> · Gemma 4 편집</small>}
       </div>
       <SpeechTime turn={t}/>
+      {!p.readOnly&&t.initialDraft&&t.status==="completed"&&t.initialDraft!==t.answer&&
+        <button className="ref" onClick={()=>openDraft(true)}>최초 원고와 비교 · 조문, 수치와 조건 확인</button>}
+      {!p.readOnly&&t.initialDraft&&formatFailure&&<button className="ref" disabled={p.blocked}
+        onClick={()=>p.restoreDraft(t.initialDraft!+"\n\n")}>최초 원고로 이어쓰기</button>}
       {!p.collection?.historical&&response}
       {p.collection?.card}
       {p.collection?.historical&&<details className="collection-original">
@@ -345,7 +369,8 @@ function Message(p: Props) {
           <summary>그 밖의 웹 검색 자료 {webSources.length}곳</summary>{webSources}</details>}</> :
           !!(references.length||previous.length||webSources.length)&&<details className="context-sources source-group">
             <summary>참고한 자료 ({references.length+previous.length+webSources.length})</summary>
-            {!!references.length&&<><b>근거 출처 · {documents.size>0&&<>파일 {documents.size}개 · </>}근거 {references.length}곳</b>{references}</>}
+            {!!cited.size&&<b>인용 근거 {cited.size}곳</b>}
+            {references}
             {!!previous.length&&<><b>자동으로 전달된 이전 자료 · 답변에 인용되지 않음</b>{previous}</>}
             {!!webSources.length&&<><b>그 밖의 웹 검색 자료 {webSources.length}곳</b>{webSources}</>}
           </details>}
@@ -356,11 +381,6 @@ function Message(p: Props) {
         {!!uncited.length && <details className="context-sources">
           <summary>답변에 인용되지 않은 선택 자료 · {uncited.length}건</summary>
           {uncited}
-        </details>}
-        {material.length>0 && <details className="context-sources" onToggle={e=>openSources(e.currentTarget.open)}>
-          <summary>작성 참고 자료 · {material.length}곳</summary>
-          <small>최종안에 인용 번호가 없는 자료입니다. 원문을 열어 내용을 대조해 주세요.</small>
-          {sourcesOpen && material.map(i=>referenceButton(t.refs[i],i))}
         </details>}
       </div>
       {full ? <div className="actions">
@@ -401,7 +421,7 @@ function Message(p: Props) {
         {p.documentActions}
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
       {combined && p.combined && <Combined parts={p.combined} open={p.openSource} show={setCombined}/>}
-      {draftOpen && !p.readOnly && t.initialDraft && <InitialDraft text={t.initialDraft} refs={t.refs}
+      {draftOpen && !p.readOnly && t.initialDraft && <InitialDraft final={t.status==="completed"?display:undefined} text={t.initialDraft} refs={t.refs}
         source={p.source} save={p.save} blocked={p.blocked} restoreDraft={p.restoreDraft} close={()=>openDraft(false)}/>}
     </article>
   );
@@ -409,22 +429,29 @@ function Message(p: Props) {
 
 // Only render the extra Markdown when opened. Keep final-answer actions and
 // the editor's approval hash bound to the saved answer, never to this preview.
-function InitialDraft({text,refs,close,source,save,blocked,restoreDraft}:
-  Pick<Props,"source"|"save"|"blocked"|"restoreDraft"> & {text:string;refs:Turn["refs"];close:()=>void}) {
+function InitialDraft({text,final,refs,close,source,save,blocked,restoreDraft}:
+  Pick<Props,"source"|"save"|"blocked"|"restoreDraft"> & {text:string;final?:string;refs:Turn["refs"];close:()=>void}) {
   const [status,setStatus]=useState("");
+  const [highlight,setHighlight]=useState(false);
   const {body,broken}=useMemo(()=>answerView(text,refs),[text,refs]);
   async function copy() {
     try { await navigator.clipboard.writeText(text); setStatus("복사됨"); }
     catch { setStatus("복사할 수 없습니다. MD 파일을 내려받아 주세요."); }
   }
-  return <Modal title="최초 원고" close={close} variant="initial-draft">
+  return <Modal title="최초 원고" close={close} variant={final?"initial-draft compare-draft":"initial-draft"}>
     <div className="panel-body">
-      <Body text={answerNotices(fencedMarkdown(body)??body)} source={source} refs={refs}/>
+      <section>{final&&<h3>최초 원고</h3>}
+        {final&&highlight?<RevisionText before={body} after={final} side="before"/>:
+          <Body text={answerNotices(fencedMarkdown(body)??body)} source={source} refs={refs}/>}
       {broken && <small>일부 출처 표시를 연결하지 못했습니다. 해당 내용의 근거를 확인하세요.</small>}
+      </section>
+      {final&&<section><h3>편집 결과</h3>{highlight?
+        <RevisionText before={body} after={final} side="after"/>:<Body text={final} source={source} refs={refs}/>}</section>}
     </div>
     <div className="draft-recovery">
       <small>복구하면 서식 적용 전 원고가 입력창에 들어갑니다. 대화와 문서는 그대로 유지됩니다.</small>
       <div className="data-actions">
+        {final&&<button type="button" aria-pressed={highlight} onClick={()=>setHighlight(!highlight)}>변경 문구 강조</button>}
         <button type="button" onClick={copy}>원문 복사</button>
         <button type="button" onClick={()=>save(text,"최초 원고.md")}>MD 다운로드</button>
         <button type="button" disabled={blocked} onClick={()=>{if(restoreDraft(text))close();}}>입력창으로 복구</button>

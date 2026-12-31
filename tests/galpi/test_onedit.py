@@ -580,3 +580,28 @@ def test_reading_copy_requires_spoken_turn_and_approved_bytes(api):
     b=dict(plan["destination"],documentInstanceId="current",mutationRevision=1)
     assert gate("getState",binding=b)
     assert post(api,"reading-open",sessionId=sid,operationId=op).status_code==409
+
+
+def test_question_cell_coordinates_are_scoped_to_ask(api):
+    c = api
+    sid, gate, binding = create(c)
+    word = "제목\n\n내용"
+    box = dict(row=1, column=1, rowSpan=2, columnSpan=1)
+    cells = [box, dict(box, column=2, rowSpan=1), dict(box, row=2, column=2, rowSpan=1)]
+    snap = dict(snapshotId="s1", targetId="t1", binding=binding, selectionRevision=2, start=0,
+                end=len(word), expiresAt=ms()+60000, sourceSha256=digest(word.encode()),
+                formatDigest=digest(b"format"), cellBlock=cells)
+    ref = dict(sessionId=sid, binding=binding, mode="ask", snapshot=snap, text=word, transfer=True)
+    head = c.get(c.chat).json()["head"]
+    assert gate("captureSelection", binding=binding) and gate("readSelection", binding=binding)
+    for mode, block in [("edit", cells), ("ask", cells[:2]), ("ask", cells[::-1]),
+                        ("ask", [box, cells[1], dict(cells[2], column=1)]),
+                        ("ask", [dict(box, row=True), *cells[1:]])]:
+        payload = dict(text="질문", onedit=dict(ref, mode=mode, snapshot=dict(snap, cellBlock=block)),
+                       approve=True, parent=head)
+        assert c.post(c.chat+"/send", json=payload).status_code == 422
+    send(c, c.chat, "질문", onedit=ref)
+    data = c.model.inputs[-1][-1]["content"][0]["text"]
+    assert "rowSpan" in data and "columnSpan" in data and "snapshotId" not in data
+    from galpi.onedit.review import question_cells
+    assert question_cells(cells, word) == [dict(item, text=value) for item, value in zip(cells, word.split("\n"))]

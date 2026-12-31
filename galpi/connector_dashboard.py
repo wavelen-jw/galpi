@@ -709,7 +709,7 @@ def dashboard(uid: str, data: dict) -> str:
         state["routes"] = [value for value in data.get("routes", []) if isinstance(value, str)]
     initial = escape(json.dumps(state, ensure_ascii=False, separators=(",", ":")))
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>API·MCP 커넥터 · 온편집 베타</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>API·MCP 커넥터 · 온AI 베타</title>
 <style>{_CSS}</style></head><body>
 <header><b>{WORDMARK}　/　관리자</b><a href="/work/ops">← 서비스 운영 현황</a></header>
 <h1 id="manager-heading">API·MCP 커넥터</h1>
@@ -737,7 +737,7 @@ def dashboard(uid: str, data: dict) -> str:
 <article id="detail" hidden>
 <div class="line split"><h2 id="title" tabindex="-1"></h2><span id="status"></span></div>
 <p id="descriptionText"></p>
-<p id="builtin" hidden>온편집 기본 제공 커넥터입니다. 회원이 조회하거나 관리자가 연결을 시험할 때만 조회 조건을 전송합니다.
+<p id="builtin" hidden>온AI 기본 제공 커넥터입니다. 회원이 조회하거나 관리자가 연결을 시험할 때만 조회 조건을 전송합니다.
 수정·삭제는 할 수 없으며 사용을 중지하거나 다시 활성화할 수 있습니다. 시험 오류가 있으면 다시 시험한 뒤 활성화하세요.</p>
 <p id="managed" hidden>서버 설정 파일에서 등록한 커넥터입니다. 수정과 삭제는 설정 파일에서 진행하세요.</p>
 <p id="blocked" class="error" hidden>현재 서버 설정에서 허용한 주소가 아닙니다. 연결 주소와 내부망 허용 목록을 확인하세요.</p>

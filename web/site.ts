@@ -5,11 +5,14 @@ export const hosted = import.meta.env.BASE_URL === "/work/";
 export type Model = string;
 export type ModelInfo = { id: Model; name: string; service: string; web: boolean; webFirst: boolean };
 
-// Only describe a model already present in this account’s server catalog.
-export function modelUse(model:ModelInfo) {
-  return model.id==="luna" ? "종합 분석과 작성" :
-    model.id==="solar" ? "간결한 작성" :
-    model.id==="inkling" ? "상세한 검토" : "";
+// Presentation only. Model identifiers and available choices come from the account catalog.
+export function chatModelLabel(model?:ModelInfo) {
+  switch(model?.id){
+    case "solar": return "간결하게";
+    case "inkling": return "자세하게";
+    case "luna": return "GPT-6 루나";
+    default: return model?.name??"";
+  }
 }
 
 export function preferredModel(catalog?: ModelInfo[]): Model {

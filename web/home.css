@@ -1,0 +1,80 @@
+.skip-chat {
+  position:fixed;top:12px;left:16px;z-index:100;
+  background:#142c4c;color:white;padding:10px 16px;border-radius:8px;
+  transform:translateY(-160%);
+}
+.skip-chat:focus {transform:none}
+#chat-sidebar .wordmark {min-height:32px;gap:8px}
+#chat-sidebar button {min-height:32px;min-width:32px}
+#chat-sidebar :is(.side-item,.chat-row) {min-height:36px}
+#chat-sidebar .section-title {gap:4px}
+#chat-sidebar .thread-item>.row-actions {
+  display:flex;align-items:center;gap:4px;position:absolute;top:50%;right:4px;
+  transform:translateY(-50%);border-radius:8px;
+}
+#chat-sidebar .row-actions .icon-btn {position:static;transform:none;opacity:1;width:32px;height:32px}
+@media (hover:hover) and (pointer:fine) {
+  #chat-sidebar .thread-item:has(>.row-actions)>.chat-row {padding-right:10px}
+  #chat-sidebar .thread-item>.row-actions {
+    opacity:0;pointer-events:none;transition:opacity .12s;
+    background:linear-gradient(to right,transparent,var(--hover) 20px);padding-left:20px;
+  }
+  #chat-sidebar .thread-item:is(:hover,:focus-within,:has(.row-more[aria-expanded=true]))>.row-actions {opacity:1}
+  #chat-sidebar .thread-item:is(:hover,:focus-within,:has(.row-more[aria-expanded=true]))>.row-actions button {pointer-events:auto}
+}
+@media (hover:none),(pointer:coarse) {
+  #chat-sidebar .thread-item:has(>.row-actions)>.chat-row {padding-right:84px;min-height:40px}
+  #chat-sidebar .row-actions .icon-btn {width:36px;height:36px}
+}
+.welcome .resume-document.secondary {
+  display:flex;align-items:center;gap:12px;width:100%;max-width:560px;
+  padding:10px 16px;border:1px solid #fde68a;border-radius:12px;background:#fffbeb;color:#142c4c;
+}
+.welcome .resume-document.secondary:hover {background:#fef3c7}
+.resume-document .draft-tag {background:#fef3c7;color:#92400e;padding:3px 7px;border-radius:6px;font-size:12px}
+.resume-document b {overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left;flex:1;min-width:0}
+.resume-document span:last-child {display:flex;align-items:center;color:#1d4ed8;gap:3px}
+.workspace.landing .composer:focus-within,.workspace .toolbar.direct .work-model:focus-within {
+  outline:2px solid #2563eb;outline-offset:2px
+}
+.attach-label {display:none}
+.workspace.landing .toolbar.direct :is(.attach,.work-model,.scope-trigger) {
+  height:36px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;color:#334155;
+  font-size:13px;font-weight:600;gap:4px;
+}
+.workspace.landing .toolbar.direct .work-model {padding-inline:8px}
+.workspace.landing .toolbar.direct :is(.attach,.work-model,.scope-trigger):hover {background:#f1f5f9}
+.workspace.landing .toolbar.direct .send.primary:enabled {background:#2563eb;color:white}
+.workspace.landing .toolbar.direct .send.primary:disabled {opacity:1;background:#e2e8f0;color:#64748b}
+@media (min-width:768px) {
+  .workspace.landing:not(.with-document *) .toolbar.direct .attach {width:auto;padding-inline:10px}
+  .workspace.landing:not(.with-document *) .attach-label {display:inline;white-space:nowrap}
+}
+[data-theme=dark] .workspace.landing .toolbar.direct :is(.attach,.work-model,.scope-trigger) {
+  color:var(--ink);background:var(--well);border-color:var(--border)
+}
+.workspace.landing .bottom-note {font-size:12.5px}
+.workspace.landing .bottom-note svg {display:inline-block;vertical-align:-2px;margin-right:5px}
+.workspace.landing .bottom-note a {color:var(--ink);text-decoration:underline;text-underline-offset:2px}
+@container (max-width:600px) {
+  .quick-start .quick-actions {display:flex;flex-wrap:wrap;gap:6px}
+  .quick-start .quick-actions button {padding:8px 10px;font-size:13px}
+}
+@container (max-width:385px) {
+  .quick-start .quick-actions button {font-size:12px;gap:4px;padding:7px 6px}
+}
+.workspace.landing .welcome {grid-template-columns:minmax(0,1fr)}
+.workspace.landing .composer:focus-within {border-color:transparent;outline-offset:0}
+@media (max-height:710px) and (max-width:760px) {
+  .landing .welcome-book {display:none}
+  .landing .welcome {margin-bottom:14px}
+  .landing .quick-start {margin-top:10px}
+  .landing .composer-area {padding-block:10px}
+}
+@media (max-width:420px) {
+  .welcome .resume-document.secondary {gap:6px;padding-inline:8px;font-size:13px}
+}
+@container composer (max-width:360px) {
+  .workspace.landing .toolbar.direct .work-model {padding-inline:0}
+  .toolbar.direct .work-model > span {padding-inline:4px 16px;font-size:12px}
+}

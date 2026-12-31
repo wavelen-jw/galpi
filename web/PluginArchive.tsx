@@ -9,7 +9,7 @@ export function downloadWork({draft,version}:Pick<PreviousDraft,"draft"|"version
   const text=JSON.stringify({version,updated,fields,state,excerpt},null,2);
   const link=document.createElement("a");
   link.href=URL.createObjectURL(new Blob([text],{type:"application/json;charset=utf-8"}));
-  link.download="온편집-임시작업-v"+version+"-"+updated+".json";
+  link.download="온AI-임시작업-v"+version+"-"+updated+".json";
   link.click();
   setTimeout(()=>URL.revokeObjectURL(link.href),30000);
 }

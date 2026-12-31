@@ -158,10 +158,12 @@ def four(sid):
     return [[call(sid,str(i))] for i in range(4)]
 
 
+@pytest.mark.parametrize("route,provider", [("primeintellect/fp4","PrimeIntellect"),("deepinfra/fp4","DeepInfra")])
 @pytest.mark.parametrize("second", ["최종 본문", ""])
-def test_bounded_no_tool_reexecution_after_clean_empty_final(store, second):
+def test_bounded_no_tool_reexecution_after_clean_empty_final(store, second, route, provider, monkeypatch):
+    monkeypatch.setattr(Ink.profile,"route",route)
     parent = prior(store, "T1")
-    w = Ink(four(parent) + [empty(),second or empty(),"잘못된 재시도"])
+    w = Ink(four(parent) + [empty(provider=provider),second or empty(provider=provider),"잘못된 재시도"])
     run, _ = make(store, parent, wire=w)
     out = emit_run(run)
     assert out["text"] == second

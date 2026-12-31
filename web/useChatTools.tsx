@@ -1,5 +1,5 @@
 import {useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type SetStateAction} from "react";
-import {AutoChatSettings, FirstUseNotice, useAutoSources, type SourceGroup} from "./AutoSources";
+import {AutoChatSettings, automaticSourceLabel, useAutoSources, type SourceGroup} from "./AutoSources";
 import {ChatBundle, useChatBundle} from "./ChatBundle";
 import {ConnectorPicks, ConnectorSources, type ConnectorPick} from "./ConnectorSources";
 import {usePlugins, usePluginTickets} from "./Plugins";
@@ -147,7 +147,9 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     use={tool=>performTool(tool.kind==="skill"?"apply":tool.kind==="plugin"?"run":"query",tool.kind,tool)}/>;
   const sources=<>
     {model!==OFFLINE_MODEL&&canConsult&&!blocked&&!skillSource&&!selectedSources.length&&!marketOpen&&!sourceDialog&&!plugins.dialog&&
-      <FirstUseNotice auto={automatic} open={()=>showSources()}/>}
+      automatic.saveFailed&&<div className="auto-sources auto-row" role="alert">
+        {automatic.error}<button type="button" className="secondary" onClick={()=>showSources()}>설정 확인</button>
+      </div>}
     {skillSource && canConsult && (!selectedSources.length || wrongSource) &&
       <div className="skill-source-callout" role="group" aria-label="스킬 연결 자료원">
         <span><b>{skillSource.required?"필수":"선택"} 자료원</b> · {skillSource.purpose}
@@ -184,5 +186,5 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   return {plugins,bundleLink,bindDocument,openMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
     shortcuts,sources,dialogs,autoSources:automatic.draft,resetAutoSources:automatic.reset,
     restoreAutoSources:(space:string,groups?:SourceGroup[])=>automatic.restoreDraft(account,space,groups),
-    autoSaving:automatic.saving,autoSaveFailed:automatic.saveFailed};
+    sourceLabel:automaticSourceLabel(automatic),autoSaving:automatic.saving,autoSaveFailed:automatic.saveFailed};
 }

@@ -1,5 +1,5 @@
 import {expectedSymbols} from "./previewSymbols";
-import { foldCellBreaks, tableBoundaries } from "./tableMarkdown";
+import { editorCellBreaks, foldCellBreaks, tableBoundaries } from "./tableMarkdown";
 import { reportParagraphs } from "./referenceMarkdown";
 import gfm from "remark-gfm";
 import parse from "remark-parse";
@@ -13,13 +13,27 @@ const shape = (tree:unknown) => JSON.stringify(tree, (key, value) => key === "po
 // Check actual GFM nodes, so escaped tags, inline code and table pipes
 // aren't mistaken for unsupported block syntax.
 export function documentStructure(text:string) {
-  return reportParagraphs(foldCellBreaks(tableBoundaries(text)));
+  const body=reportParagraphs(editorCellBreaks(tableBoundaries(text)));
+  if(!/\[[ xX]\]/.test(body))return body;
+  // Rewrite only parsed GFM task markers, never examples inside code.
+  const edits:{at:number;mark:string}[]=[];
+  function visit(node:import("mdast").Nodes){
+    if(node.type==="listItem" && typeof node.checked==="boolean" && node.position){
+      const start=node.position.start.offset!;
+      const prefix=body.slice(start,node.position.end.offset).match(/^(?:[-+*]|\d+[.)])[ \t]+(?=\[[ xX]\])/);
+      if(prefix)edits.push({at:start+prefix[0].length,mark:node.checked?"☑":"☐"});
+    }
+    if("children" in node)node.children.forEach(visit);
+  }
+  visit(reader.parse(body));
+  let cursor=0;
+  return edits.map(({at,mark})=>{const part=body.slice(cursor,at)+mark;cursor=at+3;return part;}).join("")+body.slice(cursor);
 }
 
 export function conversionIssue(text:string) {
   if (!/[<\x60~]|^(?: {4}|\t)/m.test(text)) return "";
   type Node = {type:string; children?:Node[]};
-  const nodes: Node[] = [...reader.parse(documentStructure(text)).children];
+  const nodes: Node[] = [...reader.parse(foldCellBreaks(documentStructure(text))).children];
   while(nodes.length) {
     const node=nodes.pop()!;
     if(node.type==="code") return "코드 블록은 한글 문서로 열 수 없습니다. 답변을 복사하거나 MD 파일로 내려받으세요.";

@@ -185,7 +185,7 @@ def test_plugin_update_review_keeps_current_scope_and_stop_visible():
         page.select_option("#market-filter", "public")
         summary = page.inner_text("#market-summary")
         assert "v1 · 지출 관리 · 가상 기관" in summary and "개인 저장소" in summary
-        assert "v2 · 승인 대기" in summary and "온편집 전체" in summary
+        assert "v2 · 승인 대기" in summary and "온AI 전체" in summary
         assert page.inner_text("#market-summary dt:text-is('추가 권한') + dd") == "대화 읽기"
         assert page.is_visible("#market-stop") and page.is_hidden("#market-recommend")
         page.click("#market-reports-tab")

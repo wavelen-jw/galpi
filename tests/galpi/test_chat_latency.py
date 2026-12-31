@@ -417,3 +417,11 @@ def test_skill_finalization_failure_keeps_provider_accounting(browsers,site,monk
     assert "PRIVATE" not in str(row)
     with c.web.db() as db:
         assert tuple(db.execute("SELECT calls,total_tokens,missing_usage FROM galpi_model_usage").fetchone())==(1,27,0)
+
+
+def test_classify_failed_requests():
+    from galpi.backend.chat_timing import outcome_status
+    for reason,code in (("provider_price_limit",503),("provider_incomplete",502),("upstream_timeout",504),
+                        ("generation_error",500),("permissions_changed",403)):
+        assert outcome_status(dict(status="failed",termination=reason)) == code
+        assert outcome_status(dict(status="cancelled",termination=reason)) == 499

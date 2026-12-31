@@ -58,7 +58,7 @@ def route_site(t, c, stops):
 
 
 def test_attachment_notice_matches_session(browsers, site, tmp_path, monkeypatch):
-    """Only an institution session with explicit network approval may use the permissive copy."""
+    """The administrative network product description is consistent across sign-in methods."""
     from playwright.sync_api import sync_playwright, expect
 
     shutil.copytree(Path(os.environ["GALPI_TEST_WEB_DIST"]), "dist", dirs_exist_ok=True)
@@ -76,15 +76,12 @@ def test_attachment_notice_matches_session(browsers, site, tmp_path, monkeypatch
     async def trusted(scope, receive, send):
         await app({**scope, "galpi.verified_identity": identity}, receive, send)
 
-    restricted = "질문과 자료가 외부 AI에 전달될 수 있습니다. 외부 전송이 허용된 자료만 사용하세요."
-    approved = "행정망에 맞춰 안전하게 설계했습니다. 업무자료를 첨부하셔도 됩니다."
+    expected = "온AI 베타는 행정망 서비스입니다. 민감(S)·공개(O) 등급의 업무자료를 첨부할 수 있습니다."
     with closing(TestClient(trusted, base_url=HOST, headers={"Origin": HOST})) as s, sync_playwright() as p:
         assert s.post("/work/account/institution", json={}).status_code == 200
         browser = p.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
         try:
-            for client, flag, expected in (
-                (s, "0", restricted), (s, "1", approved), (member, "1", restricted)
-            ):
+            for client, flag in ((s, "0"), (s, "1"), (member, "1")):
                 monkeypatch.setenv("GALPI_CLOSED_ATTACHMENTS_APPROVED", flag)
                 t = browser.new_page()
                 route_site(t, client, [])
@@ -93,8 +90,10 @@ def test_attachment_notice_matches_session(browsers, site, tmp_path, monkeypatch
                 t.get_by_label("메시지", exact=True).fill("검토 자료")
                 t.get_by_role("button", name="첨부", exact=True).click()
                 expect(t.locator(".attach-notice")).to_have_text(expected)
+                expect(t.locator(".bottom-note [title]")).to_have_count(0)
+                t.get_by_role("button",name="문서함에서 선택",exact=True).click()
+                expect(t.locator(".settings.library .attach-notice")).to_have_text(expected)
                 expect(t.locator(".bottom-note")).to_have_text(expected + " 이용 안내")
-                expect(t.get_by_text(approved if expected == restricted else restricted, exact=False)).to_have_count(0)
                 t.close()
         finally:
             browser.close()

@@ -8,6 +8,7 @@ export function useReadOnlyDocument(client:HostAccess,chat:(signal:AbortSignal)=
   const [error,fail]=useState("");
   useEffect(()=>{
     show(false);
+    fail("");
     const request=new AbortController();
     const {signal}=request;
     let editor:Editor|undefined,timer:number;
@@ -38,7 +39,7 @@ export function useReadOnlyDocument(client:HostAccess,chat:(signal:AbortSignal)=
       },signal);
       editor=e;
       if(signal.aborted){void e.close();return;}
-      window.clearTimeout(timer);
+      watch("온편집 연결");
       await e.connect(frame.current!);
       signal.throwIfAborted();
       watch("문서 열기");

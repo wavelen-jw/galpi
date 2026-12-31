@@ -6,8 +6,8 @@ import {quickStarts} from "./quickStart";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
 
-export function SearchScope({label,writing,automatic,disabled,count,sources,chatOnly,toggleChat,webFirst,toggleWeb,children}:{
-  label:string;writing?():void;automatic:boolean;disabled:boolean;count:number;sources?():void;children:ReactNode;
+export function SearchScope({label,writing,automatic,disabled,count,sources,sourceLabel,chatOnly,toggleChat,webFirst,toggleWeb,children}:{
+  label:string;writing?():void;automatic:boolean;disabled:boolean;count:number;sourceLabel:string;sources?():void;children:ReactNode;
   chatOnly?:boolean;toggleChat():void;webFirst?:boolean;toggleWeb():void;
 }) {
   const [anchor,setAnchor]=useState<HTMLButtonElement|null>(null);
@@ -24,7 +24,7 @@ export function SearchScope({label,writing,automatic,disabled,count,sources,chat
         {children}
       </div>
       {sources&&<button aria-label="외부 자료원 검색" onClick={sources}>
-        <Icon name="plug"/><span>연결된 자료원<small>자동 검색 범위 설정과 직접 조회</small></span><Icon name="right" size={16}/>
+        <Icon name="plug"/><span>외부 자료원<small>{chatOnly?"이번 질문에서 제외":sourceLabel} · 설정 및 직접 조회</small></span><Icon name="right" size={16}/>
       </button>}
       {(chatOnly!==undefined||webFirst!==undefined)&&<><hr/><div className="scope-caption">이번 질문에만 적용</div></>}
       {chatOnly!==undefined&&<button aria-label="이 대화만" aria-pressed={chatOnly} onClick={toggleChat}>
@@ -49,11 +49,11 @@ export function QuickStart({report,open,join,collections,disabled,draft,hasForm}
       <Icon name="report" size={16}/>기관 문서 취합<small>{hint}</small><Icon name="right" size={14}/>
     </button>;
   }
-  const actions={editor:open,report,coauthor:join,collection:collections};
+  const actions={editor:open,report,coauthor:join};
   return <nav className="quick-start" aria-label="빠른 시작">
     <div className="quick-actions">
       {quickStarts.map(({id,icon,label,description})=>actions[id]&&
-        <button key={label} disabled={disabled} aria-label={id==="coauthor"||id==="collection"?label+" 시작":undefined} onClick={actions[id]} aria-description={description}>
+        <button key={label} disabled={disabled} onClick={actions[id]} aria-description={description}>
           <Icon name={icon} size={17}/>{label}
         </button>)}
     </div>

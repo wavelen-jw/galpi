@@ -392,7 +392,7 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
         </button>
       </div>
       {saved&&reading===saved&&r.kind==="open"&&<SavedReader key={saved} auth={d.auth} chat={e.chat}
-        source={saved} name={r.plan.name} close={()=>setReading(undefined)}/>}
+        source={saved} name={r.plan.name} close={()=>{setReading(undefined);if(!staged)e.checkRecoveryExpiry();}}/>}
     </Modal>
   );
 }

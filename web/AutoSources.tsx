@@ -86,23 +86,20 @@ function ErrorNotice({auto}:{auto:AutoSources}){
   </div>:null;
 }
 
-function Consent({auto,composer}:{auto:AutoSources;composer?:()=>void}) {
+function Consent({auto}:{auto:AutoSources}) {
   const {settings,update,saving}=auto;
   if(!settings)return <ErrorNotice auto={auto}/>;
   const {groups,consent}=settings;
   const permitted=consent==="granted";
   if(!groups.length&&!permitted)return null;
-  const names=groups.filter(g=>g.enabled).map(g=>g.name).join("·");
-  if(composer&&(consent!=="pending"||!names))return null;
   return <div className="auto-consent">
     <span>{!permitted&&<b>AI 자동 검색{consent==="denied"?" 꺼짐":""} · </b>}
-      {!permitted&&"허용하면 "}AI가 필요할 때 {composer?"외부 자료원("+names+")":"선택한 외부 자료원"}에
+      {!permitted&&"허용하면 "}AI가 필요할 때 선택한 외부 자료원에
       검색어와 조회 조건을 보냅니다. 동의는 모든 대화에 적용됩니다.</span>
     {groups.some(g=>g.id==="law")&&<small>법령 검색을 허용하고 이 대화에서 선택하면 AI가 필요할 때 조회합니다. 실제 조회한 법령은 답변 아래 ‘관련 규정·예시 더 보기’에서 확인할 수 있습니다. 목록만 조회된 경우 조문은 표시되지 않습니다.</small>}
-    {!composer&&<small>{groups.map(g=>g.name+" ("+destinations[g.id]+")").join(" · ")}</small>}
-    {groups.some(g=>g.id==="kosis"&&(!composer||g.enabled))&&<KosisNotice host={destinations.kosis} compact={!!composer}/>}
+    <small>{groups.map(g=>g.name+" ("+destinations[g.id]+")").join(" · ")}</small>
+    {groups.some(g=>g.id==="kosis")&&<KosisNotice host={destinations.kosis}/>}
     <div className="auto-row">
-      {composer&&<button type="button" disabled={saving} onClick={composer}>세부 설정</button>}
       {consent!=="denied"&&<button type="button" className="secondary" disabled={saving}
         onClick={()=>void update({consent:"denied"})}>{permitted?"자동 검색 동의 철회":"사용 안 함"}</button>}
       {!permitted&&<button type="button" className="primary" disabled={saving}
@@ -111,12 +108,12 @@ function Consent({auto,composer}:{auto:AutoSources;composer?:()=>void}) {
   </div>;
 }
 
-export function FirstUseNotice({auto,open}:{auto:AutoSources;open:()=>void}) {
-  if(!auto.saveFailed&&(auto.settings?.consent!=="pending"||!(auto.selected??auto.enabled).length))return null;
-  return <details className="auto-sources auto-first" open={!!auto.saveFailed}>
-    <summary>AI 자동 검색 · {auto.saveFailed?"설정 오류 확인":"외부 자료원 꺼짐"}</summary>
-    <Consent auto={auto} composer={open}/>
-  </details>;
+export function automaticSourceLabel(auto:AutoSources) {
+  if(auto.error)return "설정 확인 필요";
+  if(!auto.settings?.groups.length)return "직접 조회";
+  const selected=auto.selected??auto.enabled;
+  const count=auto.enabled.filter(id=>selected.includes(id)).length;
+  return auto.settings.consent==="granted"&&count ? "자동 검색 "+count+"곳" : "자동 검색 꺼짐";
 }
 
 export function AutoChatSettings({auto}:{auto:AutoSources}) {

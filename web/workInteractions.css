@@ -33,17 +33,11 @@
 .doc-foot .stored-version,.live-version{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .panel .team-bar button[aria-pressed=true],.scope-trigger[aria-expanded=true]{background:var(--well);color:var(--strong);outline:1px solid var(--brand)}
 
-details.auto-first{display:block;min-width:0}
 
-/* Consent in narrow chat and editor views */
-.auto-first summary{cursor:pointer;overflow-wrap:anywhere;color:var(--ink);font-weight:600}
-.auto-first:not([open]) summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @container composer (max-width:326px){
   .toolbar .writing-trigger:not(:has(small)) span{display:inline}
   .toolbar .writing-trigger:not(:has(small)) svg{display:none}
-  .composer .auto-first summary{font-size:12px}
 }
-.auto-first[open] .auto-consent{margin-top:8px;max-height:25dvh;overflow:auto;overscroll-behavior:contain}
 
 /* Collection forms and result previews */
 .collection-stages{border-radius:10px;margin-bottom:8px}
@@ -100,8 +94,6 @@ details.auto-first{display:block;min-width:0}
 .kosis-notice a{color:var(--strong);text-decoration:underline;text-underline-offset:.2em}
 
 /* Selected state and contrast */
-:root[data-theme=dark] .auto-first{border:1px solid var(--border);color:var(--ink)}
-:root[data-theme=dark] .auto-first summary{color:var(--ink)}
 :root[data-theme=dark] :is(.tm-tabs,.market-tabs,.workspace-views,.writing-modes,.coauthor,.member-panel,.workspace-files)
   :is([aria-selected=true],[aria-pressed=true],.workspace-folder.selected):not(:disabled){
     color:var(--strong);background:var(--tint);box-shadow:inset 0 0 0 1px var(--brand);
@@ -118,7 +110,6 @@ details.auto-first{display:block;min-width:0}
 .actions button.copy-success,.actions button.copy-success:hover{background:var(--tint);color:var(--strong);font-weight:650}
 
 /* The select is the implicit anchor. Keep the trigger in place while open. */
-.composer:has(.work-model select:open) .auto-first:not([open]){visibility:hidden}
 @supports (appearance:base-select) and (position-area:top){
   .work-model select::picker(select){
     position-area:top span-right;position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;
