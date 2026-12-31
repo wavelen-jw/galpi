@@ -7,7 +7,7 @@ dialog.form-agent{border:0;padding:0;margin:auto;width:min(1600px,98vw);max-widt
 .exercise label,.intake-controls label,.intake-controls summary{display:block;margin:10px 0}
 .exercise input,.exercise textarea{display:block;padding:10px;background:var(--rail,#f4f6fa);border-radius:8px;width:100%}
 .exercise button,.intake-controls button{margin:4px;min-height:36px;padding:6px 12px}
-.intake-controls summary{cursor:pointer;font-weight:600}
+.intake-controls summary{display:list-item;cursor:pointer;font-weight:600}
 .intake-row{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.7fr) minmax(0,1.65fr) minmax(0,.8fr);align-items:center;gap:10px;padding:12px 10px;border-bottom:1px solid #dde5ef;font-size:14px;overflow-wrap:anywhere}
 .intake-head{background:#f2f6fd;color:#284669}
 .intake-row small,.intake-row details a{display:block;color:#52647a}
