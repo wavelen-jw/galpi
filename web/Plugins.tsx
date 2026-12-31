@@ -29,7 +29,7 @@ export function usePluginTickets(account:string,active?:string,review?:string) {
   },[account,active,review]);
 }
 
-export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>,openCompilation:(()=>void)|undefined,literal=false) {
+export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>,openCompilation:(()=>void)|undefined,literal=false,showInstalled=false) {
   const [library,open]=useState<boolean|LibraryEntry>(false);
   const [running,setRunning]=useState<Running>();
   const connection=usePluginLaunch(account,binding);
@@ -59,11 +59,11 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   useEffect(()=>{
     let current=true;
     setItems(undefined);
-    if(matching) pluginRequest<{items:PluginItem[];native?:NativePlugin[]}>(account,{action:"list"}).then(data=>{
-      if(current) setItems([...(data.native??[]).filter(compilation),...data.items.filter(p=>p.installed&&!p.blocked)]);
+    if(account&&(matching||showInstalled)) pluginRequest<{items:PluginItem[];native?:NativePlugin[]}>(account,{action:"list"}).then(data=>{
+      if(current) setItems([...(data.native??[]).filter(item=>item.installed&&compilation(item)),...data.items.filter(p=>p.installed&&!p.blocked)]);
     }).catch(()=>{if(current) setItems([]);});
     return ()=>{current=false;};
-  },[account,matching,epoch]);
+  },[account,matching,epoch,showInstalled]);
   useEffect(()=>{
     const changed=()=>refresh(v=>v+1);
     window.addEventListener("galpi-plugins-changed",changed);
@@ -81,7 +81,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   }
   // Native entries have no package ticket or frame. Recheck this account's
   // current registration and pin before opening the existing document dialog.
-  async function launchNative(item:{id:string;operation?:string|null;version:string}) {
+  async function launchNative(item:{id:string;operation?:string|null;version:string},consumeMention=true) {
     if(!account||pending)return;
     if(!openCompilation||!compilation(item)){fail("현재 대화에서는 파일 합치기를 실행할 수 없습니다.");return;}
     const current=++generation.current;
@@ -94,14 +94,14 @@ export function usePlugins(account:string, binding:string, text:string, setText:
         fail("플러그인 등록 상태나 버전이 변경됐습니다. 업무도구에서 다시 확인하세요.");
         return;
       }
-      if(matching&&latestText()===text)setText("");
+      if(consumeMention&&matching&&latestText()===text)setText("");
       openCompilation();
     } catch(e) {
       if(current===generation.current)fail(e instanceof Error?e.message:"플러그인 등록 상태를 확인하지 못했습니다. 다시 시도하세요.");
     } finally {if(current===generation.current)start(false);}
   }
-  async function launch(item:PluginItem|NativePlugin) {
-    if("operation" in item)return launchNative(item);
+  async function launch(item:PluginItem|NativePlugin,consumeMention=true) {
+    if("operation" in item)return launchNative(item,consumeMention);
     if(!account||pending)return;
     const current=++generation.current;
     open(false); start(true);
@@ -110,7 +110,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
       const result=await connection.launch({action:"run",id:item.id,version:item.version});
       if(!result)return;
       if(current!==generation.current){release(account,result.run);return;}
-      if(matching&&latestText()===text)setText("");
+      if(consumeMention&&matching&&latestText()===text)setText("");
       setRunning({...result,binding,item});
     } catch(e) {
       if(current===generation.current)fail(e instanceof Error?e.message:"앱을 열지 못했습니다.");
@@ -159,7 +159,14 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   function bindDocument(next:string) {
     setRunning(prev=>prev?.binding===binding?{...prev,binding:next}:prev);
   }
-  return {key,select,close,expired,market,launchNative,bindDocument,open:()=>open(true),active,pending,
+  return {key,select,close,expired,market,launchNative,bindDocument,active,pending,
+    installed:items?.map(item=>{
+      const summary=item.short?.trim();
+      return <button key={item.id} aria-label={item.name} title={summary||undefined}
+        disabled={pending||("operation" in item&&!openCompilation)} onClick={()=>launch(item,false)}>
+        <ToolMark name={item.name} kind="plugin"/><span>{item.name}{summary&&<small>{summary}</small>}</span>
+      </button>;
+    }),
     dialog:connection.dialog||(account && library && <PluginLibrary account={account} entry={library===true?undefined:library} close={()=>open(false)} launch={launch}
       changed={()=>refresh(v=>v+1)}/>),
     menu:matching && !library && <div ref={shortcuts} className="plugin-shortcuts" aria-label="플러그인 바로 실행">

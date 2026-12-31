@@ -580,7 +580,7 @@ export function useDocuments(o: Options) {
       const {file,report}=await weeklyBundle(o.auth,turn.workspace||"",parts.map(p=>({...p,name:o.docs.find(d=>d.id===p.id)?.name})),{id,version,turn:turn.id});
       await current();
       o.download(file,file.name);
-      e.message="전체 요약 1쪽과 제출본 "+parts.length+"개를 묶어 총 "+report.pages+"쪽의 다운로드를 시작했습니다.";
+      e.message="전체 요약 1쪽과 문서 "+parts.length+"개를 묶어 총 "+report.pages+"쪽의 다운로드를 시작했습니다.";
     });
   }
   async function download() {
@@ -1073,9 +1073,9 @@ export function SelectionCard({
       {limit&&<small role="status">{limit}</small>}
       {!limit&&pin?.mode==="edit"&&<small>서식이 섞여 있으면 같은 서식끼리 나눠 선택하세요.</small>}
       {pin?.memo&&<small>함께 전달할 메모 · {pin.memo}</small>}
-      {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
+      {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>문서 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
-        {d.missingFile ? (d.writing.weekly?"제출본 목록이 달라졌습니다. 파일 합치기에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
+        {d.missingFile ? (d.writing.weekly?"문서 목록이 달라졌습니다. 파일 합치기에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
       </p> : d.intent==="working" ? <small className="working-scope">글을 선택하고 질문하거나 수정할 내용을 입력하세요.</small> : d.intent==="form" ? <>
         <label className="form-range">작성 구역
           <input aria-label="작성 구역" value={d.range} onChange={ev=>d.setRange(ev.target.value)} disabled={disabled}/>
@@ -1506,7 +1506,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           {weekly && !selected && !e.pin && (
             <button className="use-selection" disabled={locked || state?.readonly || !!e.pendingSave}
               onClick={()=>void d.withSummary()} title="첫 장 요약을 저장하고 부서별 원본을 붙여 내려받습니다">
-              <Icon name="download" size={15}/>{!e.unsaved && e.source?"요약 포함 취합":"요약 저장·취합"}
+              <Icon name="download" size={15}/>{!e.unsaved && e.source?"요약 포함 합치기":"요약 저장 후 합치기"}
             </button>
           )}
           {d.memoTarget?.editor===e && <Modal title="메모 추가" close={()=>d.setMemoTarget(undefined)}>

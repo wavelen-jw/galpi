@@ -46,6 +46,8 @@ def _ready(db):
         raise HTTPException(503, "플러그인 저장소를 먼저 설치하세요.") from None
     if not db.execute("""SELECT 1 FROM pg_attribute WHERE to_regclass('galpi_plugin_work_title_key') IS NOT NULL
             AND attrelid='galpi_plugin_installs'::regclass
+            AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='galpi_plugin_versions'::regclass
+                        AND attname='short' AND atttypid='text'::regtype AND attnotnull AND NOT attisdropped)
             AND attname='work_key' AND atttypid='text'::regtype AND attnotnull AND NOT attisdropped""").fetchone():
         raise HTTPException(503, "플러그인 저장소 업그레이드가 필요합니다.")
 
@@ -135,7 +137,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
         SELECT *, CASE WHEN owner=:uid OR shared THEN latest ELSE publication END AS offered
         FROM audience WHERE owner=:uid OR shared OR publication IS NOT NULL)
         SELECT p.id,p.owner,p.recipients,p.organizations,p.offered AS latest,p.display_name,p.shared,p.publication,
-        v.version,v.name,v.description,v.kind,v.permissions,v.address,
+        v.version,v.name,v.description,v.short,v.kind,v.permissions,v.address,
         coalesce(b.active,false) AS blocked,coalesce(b.revision,0) AS block_revision,
         replace(i.grant_key,'market.','') AS grant_key,i.data_key,i.work_key,
         (i.version=v.version AND i.permissions=v.permissions) AS installed"""
@@ -143,7 +145,7 @@ def _visible(db, uid, orgs, key=None, *, content=False, history=True, edition=No
         # A direct grantee can also roll back releases they previously used.
         # A market grantee sees just the pinned and currently offered versions.
         sql += """,(SELECT json_agg(json_build_object(
-            'version',r.version,'name',r.name,'description',r.description,'kind',r.kind,
+            'version',r.version,'name',r.name,'description',r.description,'short',r.short,'kind',r.kind,
             'address',r.address,'permissions',r.permissions,'notes',r.notes,'created',r.created,
             'blocked',coalesce(hb.active,false))
             ORDER BY r.version DESC) FROM galpi_plugin_versions r
@@ -220,7 +222,7 @@ def preview(db, uid, orgs, key, version, revision=None, *, content=False):
 
 def _item(uid, row) -> dict:
     own = row["owner"] == uid
-    item = dict(id=row["id"], name=row["name"], description=row["description"], kind=row["kind"],
+    item = dict(id=row["id"], name=row["name"], description=row["description"], short=row["short"], kind=row["kind"],
                 version=row["version"], latest=row["latest"], permissions=row["permissions"], owned=own,
                 blocked=row["blocked"],
                 direct=bool(row["shared"] and not own), installed=bool(row["installed"]),
@@ -363,6 +365,7 @@ def _latest(row, data):
 def _release(db, uid, orgs, meta, content, previous=None):
     name = _text(meta.get("name"), 60)
     description = _text(meta.get("description", ""), 500, multiline=True)
+    short = _text(meta.get("short", previous["short"] if previous is not None else ""), 30)
     notes = _text(meta.get("notes", ""), 500, multiline=True)
     kind = meta.get("kind")
     requested = permissions(meta.get("permissions", []))
@@ -377,9 +380,9 @@ def _release(db, uid, orgs, meta, content, previous=None):
         version = db.execute("SELECT max(version)+1 FROM galpi_plugin_versions WHERE plugin=?", (key,)).fetchone()[0]
         db.execute("UPDATE galpi_plugins SET latest=? WHERE id=?", (version,key))
     db.execute("""INSERT INTO galpi_plugin_versions
-        (plugin,version,name,description,kind,permissions,address,content,created,notes)
-        VALUES(?,?,?,?,?,?,?,?,?,?)""",
-        (key,version,name,description,kind,requested,url_reference(content)[0] if kind == "url" else "",content,now(),notes))
+        (plugin,version,name,description,kind,permissions,address,content,created,notes,short)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+        (key,version,name,description,kind,requested,url_reference(content)[0] if kind == "url" else "",content,now(),notes,short))
     _install(db, uid, key, version, requested)
     return authorize(db, uid, orgs, key, version)
 

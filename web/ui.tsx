@@ -11,6 +11,10 @@ export function useAction<Args extends unknown[], Result>(fn: (...args: Args) =>
 
 // Shared line icons stay local, including on networks without a font or icon CDN.
 const paths = {
+  collaborate:"M9 19H3v-2a5 5 0 0 1 7-4.6M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0ZM12 20l1-4 7-7 3 3-7 7-4 1Z",
+  fillForm:"M5 3h14a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM8 8l1 1 2-2m3 1h2m-8 5h8m-8 4h5",
+  collectFiles:"M12 2v10m-4-4 4 4 4-4M6 7H4l-2 8v5a1 1 0 0 0 1 1h18a1 1 0 0 0 1-1v-5l-2-8h-2M2 15h6l1 2h6l1-2h6",
+  fileDrawer:"M3 7h18v14H3zM2 3h20v4H2zM9 11h6",
   upload:"M12 16V3m-6 6 6-6 6 6M4 15v5h16v-5",
   cabinet:"M3 5h18v14H3zM3 12h18M10 8h4m-4 7h4",
   bell:"M5 10a7 7 0 0 1 14 0c0 5 2 5 2 7H3c0-2 2-2 2-7Zm5 10a2.5 2.5 0 0 0 4 0",

@@ -101,14 +101,16 @@ def check_weekly_merge(page, bridge, sends, luna, others, out):
     assert original.count("tbl") == 2 and original.count("tc") == 8
     endpoint = "**/weekly-compile"
     with page.expect_response(endpoint) as event:
-        button(dialog, "서식·쪽 확인 및 취합").click()
+        button(dialog, "문서 합치기").click()
     report = event.value.json()
     assert report["pages"] == 2 and "cover" not in event.value.request.post_data_json
-    expect(dialog).to_contain_text("2쪽 · 원문과 쪽별 조판 일치")
+    expect(dialog).to_contain_text("합치기 완료 · 총 2쪽")
+    expect(dialog).not_to_contain_text("취합")
     page.screenshot(path=out / "merge.png")
     with page.expect_download() as download:
-        button(dialog, "취합본 받기").click()
+        button(dialog, "다운로드").click()
     file, combined = _downloaded(download.value, out, report)
+    assert file.name == "합친 문서.hwpx"
     assert combined == original
     button(dialog, "업무공간에 저장하고 열기").click()
     button(page, "승인하고 열기").click(timeout=60000)
@@ -136,13 +138,12 @@ def check_weekly_merge(page, bridge, sends, luna, others, out):
     expect(dialog).to_have_count(0)
     expect(composer).to_have_value("")
     button(page, "첨부").click()
-    button(page, "플러그인").click()
-    button(page.locator("dialog"), "파일 합치기").click()
+    button(page.locator(".attach-menu"), "파일 합치기").click()
     expect(dialog).to_be_visible()
     for source in reversed(parts):
         dialog.locator("select").select_option(label=source["name"]+" · v1")
     with page.expect_response(endpoint):
-        button(dialog, "서식·쪽 확인 및 취합").click()
+        button(dialog, "문서 합치기").click()
     button(dialog, "첫 쪽 요약 추가").click()
     expect(dialog).to_have_count(0)
     expect(page.locator(".uploads .remove-attachment")).to_have_count(2)
@@ -168,7 +169,7 @@ def check_weekly_merge(page, bridge, sends, luna, others, out):
     expect(button(menu, "내 도구에 등록")).to_be_visible()
     page.reload()
     card.click()
-    cover = button(status, "요약 저장·취합")
+    cover = button(status, "요약 저장 후 합치기")
     approve = button(page, "승인하고 새 문서 열기")
     expect(approve.or_(cover)).to_be_visible(timeout=60000)
     if approve.is_visible():
@@ -199,7 +200,7 @@ def check_weekly_merge(page, bridge, sends, luna, others, out):
     assert weekly._content(cover_bytes)[1] == covered[:-len(original)]
     assert "25명" in str(covered[:-len(original)])
     assert len(sends) == len(luna.inputs) == 1 and not any(m.inputs for m in others)
-    expect(button(status, "요약 포함 취합")).to_be_enabled()
+    expect(button(status, "요약 포함 합치기")).to_be_enabled()
     page.screenshot(path=out / "cover.png")
     print("PASS original file versions restored from the saved receipt, 1 explicit summary call", flush=True)
 
@@ -208,8 +209,8 @@ def check_weekly_merge(page, bridge, sends, luna, others, out):
     button(page, "문서 닫기").click()
     expect(status).to_have_count(0)
     button(page, "새 대화 시작").click()
-    button(page, "첨부").click()
-    button(page, "플러그인").click()
+    button(page, "업무도구").click()
+    button(page, "등록·관리").click()
     button(page, "플러그인 등록").click()
     page.get_by_label("플러그인 파일", exact=True).set_input_files({
         "name": "isolation-qa.html", "mimeType": "text/html",

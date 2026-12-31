@@ -48,16 +48,17 @@ article.search-landing {box-shadow:inset 3px 0 var(--brand);padding-inline-start
   border-radius:18px;scrollbar-width:thin;scroll-padding:6px;
 }
 .context-menu:is(.attach-menu,.scope-menu) button {padding:6px 11px;gap:13px;line-height:1.45;font-weight:560;letter-spacing:-.01em}
-.context-menu:is(.attach-menu,.scope-menu) button > span {flex:1;min-width:0}
+.context-menu:is(.attach-menu,.scope-menu) button > span:last-child {flex:1;min-width:0}
 .context-menu:is(.attach-menu,.scope-menu) button > svg {flex:none;color:var(--sub)}
-.context-menu:is(.attach-menu,.scope-menu) button small,.context-menu:is(.attach-menu,.scope-menu) .attach-notice {
+.context-menu:is(.attach-menu,.scope-menu) button small {
   display:block;color:var(--sub);font-size:12px;font-weight:400;line-height:1.5;word-break:keep-all;
 }
-.context-menu:is(.attach-menu,.scope-menu) button[aria-pressed=true] {background:var(--tint);color:var(--strong)}
-.context-menu:is(.attach-menu,.scope-menu) button[aria-pressed=true] svg {color:inherit}
-.context-menu:is(.attach-menu,.scope-menu) .attach-notice {margin:3px 4px 7px;padding:7px 10px;background:var(--well);border-radius:10px}
-.context-menu:is(.attach-menu,.scope-menu) .attachment-formats {margin:0 10px;border:0}
 .context-menu:is(.attach-menu,.scope-menu) summary {font-size:12px}
 .admin-section-label {border-top:1px solid var(--line);color:var(--sub);padding:10px 12px 4px;font-size:12px;font-weight:600;margin-top:6px}
 .memory-help {color:var(--sub);font-size:13px;margin:8px 0;line-height:1.65}
 .source-group>b {display:block;font-size:13px;padding:10px 0 4px}
+.context-menu.attach-menu {width:min(430px,calc(100vw - 16px))}
+.context-menu.attach-menu button {min-height:44px;padding:9px 12px}
+.context-menu.attach-menu button > span:last-child {display:flex;align-items:baseline;justify-content:space-between;gap:3px 10px;flex-wrap:wrap;overflow-wrap:anywhere;white-space:normal}
+.context-menu.attach-menu button small {margin:0;max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.context-menu.attach-menu button .tool-mark {flex:none;width:21px;height:21px}

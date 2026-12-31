@@ -13,9 +13,6 @@ def button(page, name):
 
 
 def open_writing_skills(page):
-    options = page.locator(".scope-trigger").filter(has_text="작성·검색 옵션")
-    if options.is_visible():
-        options.click()
     button(page, "작성 스킬").click()
 
 

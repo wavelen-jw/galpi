@@ -13,7 +13,7 @@ import {Compatibility,EditionCompatibility} from "./PluginCompatibility";
 import "./pluginLibrary.css";
 
 type Edition = {
-  name:string; description:string; kind:"html"|"zip"|"url"; url?:string; version:number; permissions:string[];blocked?:boolean;
+  name:string; short?:string; description:string; kind:"html"|"zip"|"url"; url?:string; version:number; permissions:string[];blocked?:boolean;
 };
 export type Version = Edition & {notes:string;created:number};
 export type PluginItem = Edition & {
@@ -99,6 +99,7 @@ function Register({account,item,services=[],run,created}:{
   account:string;item?:PluginItem;services?:ServiceChoice[];run:Run;created:(item:PluginItem)=>void
 }) {
   const [name,setName]=useState(item?.name??"");
+  const [short,setShort]=useState(item?.short??"");
   const [description,describe]=useState(item?.description??"");
   const [notes,setNotes]=useState("");
   const [approved,approve]=useState(false);
@@ -139,6 +140,7 @@ function Register({account,item,services=[],run,created}:{
         if(extra&&approved)body.set("confirm","true");
       }else body.set("action",action);
       body.set("name",name.trim());
+      body.set("short",short.trim());
       body.set("description",description.trim());
       body.set("kind",kind);
       body.set("permissions",JSON.stringify([...permissions].sort()));
@@ -192,6 +194,11 @@ function Register({account,item,services=[],run,created}:{
       </label>}
       <label className="pl-field">플러그인 이름
         <input aria-label="플러그인 이름" maxLength={60} placeholder="예) 행사 좌석 배치" value={name} onChange={e=>setName(e.target.value)}/>
+      </label>
+      <label className="pl-field">짧은 설명
+        <input aria-label="짧은 설명" maxLength={30} value={short} onChange={e=>setShort(e.target.value)}
+          placeholder="예) 참석자 명단으로 좌석 배치표 만들기"/>
+        <small>채팅창 ＋ 메뉴와 마켓 목록에 표시됩니다. 선택 사항 · {short.length}/30자</small>
       </label>
       <label className="pl-field">설명
         <textarea aria-label="설명" maxLength={500} rows={3} value={description} onChange={e=>describe(e.target.value)}
@@ -362,13 +369,13 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
   const native=mine?catalog?.native?.filter(compilation)??[]:[];
   const included=(label:string)=>label==="전체"||label==="추가한 앱";
   const builtins=included(filter)?native.filter(it=>{
-    const text=normalize([it.name,it.description,it.author,"온AI","갈피",...it.tags].join(" "));
+    const text=normalize([it.name,it.short,it.description,it.author,"온AI","갈피",...it.tags].join(" "));
     return words.every(word=>text.includes(word));
   }):[];
   const items=tabItems.filter(it=>{
     if(filter==="이어서 작업"?!stamp(it):!filters[filter](it))return false;
     const latest=it.versions.find(v=>v.version===it.latest);
-    const text=normalize([it.name,it.description,it.author,kinds[it.kind],latest?.name,latest?.description].join(" "));
+    const text=normalize([it.name,it.short,it.description,it.author,kinds[it.kind],latest?.name,latest?.short,latest?.description].join(" "));
     return words.every(word=>text.includes(word));
   });
   if(filter==="이어서 작업")items.sort((a,b)=>stamp(b)-stamp(a));
@@ -452,6 +459,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
             <ToolMark kind="plugin" name={item.name}/>
             <div><h3>{item.name}</h3><small>{item.owned?"내가 등록":item.author} · {kinds[item.kind]} · v{item.version}</small></div>
           </div>
+          {item.short&&<p className="pl-full-description">{item.short}</p>}
           {item.description&&<p className="pl-full-description">{item.description}</p>}
           {item.marketVersion&&<small>업무도구 마켓 게시 중 · v{item.marketVersion}</small>}
           {item.blocked?<div role="status" className="pl-danger"><p>{blockedNotice}</p>

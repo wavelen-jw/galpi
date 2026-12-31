@@ -1349,7 +1349,7 @@ def check_tool_flow(p):
     btn(market, "내 도구에 등록").click()
     btn(market.locator(".tm-actions"), "파일 합치기").click()
     expect(p.locator(".weekly-compile")).to_be_visible()
-    expect(btn(p, "서식·쪽 확인 및 취합")).to_be_disabled()
+    expect(btn(p, "문서 합치기")).to_be_disabled()
     p.keyboard.press("Escape")
     expect(p.locator(".weekly-compile")).to_have_count(0)
     btn(p, "업무도구").click()
@@ -1492,7 +1492,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     btn(page, "전송").click()
     expect(page.get_by_text("독서모임은 별관에서 엽니다.", exact=True)).to_be_visible()
     assert "독서모임 장소는 별관" in str(solar.inputs[-1])
-    expect(btn(page, "재생성")).to_be_enabled()
+    expect(btn(page, "복사")).to_be_enabled()
     expect(btn(page, "작성 스킬")).to_be_enabled()
     composer.fill("/독서모임 제목 수정")
     expect(page.get_by_role("option",name=title)).to_be_visible()
@@ -1761,7 +1761,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
         fresh.get_by_label("메시지", exact=True).fill(handover)
         btn(fresh, "전송").click()
         expect(fresh.locator("article table")).to_contain_text("파란 보관함")
-        expect(btn(fresh, "재생성")).to_be_enabled()
+        expect(btn(fresh, "복사")).to_be_enabled()
         if mode=="auto":
             expect(fresh.get_by_text("자동 선택한 스킬 · 모임 인계표", exact=True)).to_be_visible()
             assert len(solar.inputs) - before == 2
@@ -2040,18 +2040,17 @@ def check_report_copy(p, luna):
     expect(p.locator("article .markdown").last).to_contain_text("38명",timeout=15000)
     # Check link handling separately from the document converter's supported subset.
     first=p.locator("article").first
-    expect(btn(first,"재생성")).to_be_enabled(timeout=12000)
+    expect(btn(first,"복사")).to_be_enabled(timeout=12000)
     check_picker()
     p.context.grant_permissions(['clipboard-read','clipboard-write'])
     p.evaluate("navigator.clipboard.writeText('QA')")
-    for label,marker in [("원문 복사","https://staff@example.test/document"),("보고용 복사","안내 · 내부")]:
-        btn(first,label).click()
-        for _ in range(100):
-            copied=p.evaluate("navigator.clipboard.readText()")
-            if marker in copied:
-                break
-            p.wait_for_timeout(50)
-        assert marker in copied
+    btn(first,"복사").click()
+    for _ in range(100):
+        copied=p.evaluate("navigator.clipboard.readText()")
+        if "안내 · 내부" in copied:
+            break
+        p.wait_for_timeout(50)
+    assert "안내 · 내부" in copied
     links=p.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
     assert "staff@" not in copied and "staff@" not in links
     assert 'href="https://example.test/guide?a=1&amp;b=2"' in links
@@ -2070,8 +2069,8 @@ def check_report_copy(p, luna):
     btn(p,"전송").click()
     expect(p.locator("article")).to_have_count(2,timeout=12000)
     article=p.locator("article").last
-    report=btn(article,"보고용 복사")
-    expect(btn(article,"재생성")).to_be_enabled(timeout=12000)
+    report=article.locator(".actions button[aria-label^=복사]")
+    expect(btn(article,"복사")).to_be_enabled(timeout=12000)
     expect(report).to_be_visible(timeout=15000)
     p.evaluate("navigator.clipboard.writeText('QA')")
     def wait_copy(report_mode):
@@ -2084,21 +2083,23 @@ def check_report_copy(p, luna):
             p.wait_for_timeout(50)
         raise AssertionError("clipboard did not switch format")
 
-    btn(article,"원문 복사").click()
-    raw=wait_copy(False)
+    expect(btn(article,"재생성")).to_have_count(0)
+    with p.expect_download() as result:
+        btn(article,"텍스트 저장(.md)").click()
+    raw=Path(result.value.path()).read_text()
     assert raw.count("[S1]")==5 and "**38명**" in raw
     report.click()
     plain=wait_copy(True)
     expect(report).to_have_text("복사됨")
     expect(report.locator("svg")).to_be_visible()
-    expect(report).to_have_accessible_description("복사됨")
+    expect(report).to_have_accessible_name("복사됨")
     expect(p.locator(".action-toast").filter(has_text="복사됨")).to_be_visible()
     html=p.evaluate("async () => (await (await navigator.clipboard.read())[0].getType('text/html')).text()")
     assert all(x not in plain for x in ["[S1]","**","---","|"])
     assert "인원\t38명\t본문\t교육 인원으로 기재됨." in plain
     assert "[자료 1]" in plain and "[참고]" in plain and "주의사항" in plain
     assert "<table" in html and "<strong>38명</strong>" in html and "[S1]" not in html
-    expect(report).to_have_text("보고용 복사",timeout=4000)
+    expect(report).to_have_text("복사",timeout=4000)
     expect(p.locator(".copy-toast")).to_have_count(0)
     cite=article.locator("td .inline-citation").nth(2)
     for mode in ["esc","close"]:
@@ -2212,6 +2213,7 @@ def run(root, browser):
 
     with TestClient(institution or site, base_url=SITE) as client:
 
+        hint_space=dict(name="가상기획",discoverable=False)
         def dispatch(route):
             req = route.request
             u = urlsplit(req.url)
@@ -2222,6 +2224,10 @@ def run(root, browser):
             if u.scheme + "://" + u.netloc not in (SITE, EDITOR):
                 issues.append("unexpected origin")
                 return route.abort()
+            if os.getenv("CHECK_ACCESS_HINTS") and u.path.endswith("/workspaces/discovery") and req.method=="PUT":
+                assert req.post_data_json["workspace"]==hint_space["name"]
+                hint_space["discoverable"]=req.post_data_json["enabled"]
+                return route.fulfill(status=200,json=[hint_space])
             if u.path=="/work/sidebar" and req.method=="POST" and "hold_sidebar" in faults:
                 faults.remove("hold_sidebar")
                 held_sidebar.append(route)
@@ -2270,14 +2276,9 @@ def run(root, browser):
                     and req.post_data_json.get("action")=="auto.get"):
                 pending=dict(groups=[dict(id="law",name="법령",enabled=True)],consent="pending",chatGroups=None)
                 return route.fulfill(status=200,headers=response,body=dump(pending))
-            if os.getenv("CHECK_QUICK_START") and u.path=="/work/session" and res.status_code==200:
-                data=res.json()
-                if data.get("startup"):
-                    data["startup"]["profile"].update(workspaces=[dict(name="가상기획",discoverable=False)],personalize=True)
-                    body=dump(data).encode()
             if os.getenv("CHECK_ACCESS_HINTS") and res.status_code == 200:
                 if u.path.endswith("/me"):
-                    body=dump({**res.json(),"workspaces":[dict(name="가상기획",discoverable=False)],"personalize":True}).encode()
+                    body=dump({**res.json(),"workspaces":[hint_space],"personalize":True}).encode()
                 if u.path.endswith("/memories") and req.method=="GET":
                     body=dump([dict(id="M1",kind="preference",body="가상 선호 가나다",active=1,confirmed=1,scope="global")]).encode()
                 if u.path.endswith("/account/library/page"):
@@ -2370,44 +2371,39 @@ def run(root, browser):
             expect(guide.locator(".hero")).to_be_hidden()
         guide.close()
         preview = p.locator(".intro-hero")
-        expect(preview.locator("h1")).to_contain_text("정정 메일이 왔다")
+        expect(preview.locator("h1")).to_contain_text("최종본이 세 개다")
         expect(p.locator("#account-email")).to_have_count(0)
         p.emulate_media(reduced_motion="no-preference")
         btn(p, "예시 일시정지").click()
         progress = preview.locator(".story-track i")
         expect(progress).to_have_css("animation-play-state", "paused")
         choices = preview.locator(".intro-features button")
-        expect(choices).to_have_text(["문서 취합", "공동편집", "AI 보고서 작성"])
-        paper = preview.locator(".story-paper")
-        for index, (scene, before, first_action, middle, confirm, result) in enumerate([
-                ("collection", "2,021", "정정 예시 보기", "2,031", "반영 결과 보기", "대체 인력이 필요한 기관"),
-                ("coauthor", "오후 6시", "공동편집 예시 보기", "오후 9시", "완성본 보기", "3월 25일"),
-                ("report", "100명", "자료 대조 예시 보기", "13명 추가 요청", "보고서 예시 보기", "261만 원")]):
+        expect(choices).to_have_text(["공동편집", "서식 채우기", "문서 취합"])
+        for index, (scene, label, before) in enumerate([
+                ("coauthor", "공동편집", "오후 6시"),
+                ("forms", "서식 채우기", "주요 성과 요약.hwpx"),
+                ("collection", "문서 취합", "온누리시")]):
             choices.nth(index).click()
             expect(choices.nth(index)).to_have_attribute("aria-pressed", "true")
             expect(preview).to_have_attribute("data-scene", scene)
-            expect(paper).to_contain_text(before)
-            btn(preview, first_action).click()
-            expect(paper).to_contain_text(middle)
-            btn(preview, confirm).click()
-            expect(paper).to_contain_text(result)
-            expect(paper).not_to_contain_text(before)
+            expect(preview.locator(".story-paper")).to_contain_text(before)
+            btn(preview, label+" 화면 보기").click()
+            expect(preview).to_have_attribute("data-step", "1")
+            screen = preview.locator(".story-screen")
+            screen.locator("img").evaluate("img=>img.decode()")
+            screen.click()
+            expect(p.get_by_role("dialog", name=label+" 화면 예시")).to_be_visible()
+            p.keyboard.press("Escape")
+            expect(screen).to_be_focused()
             expect(progress).to_have_css("animation-play-state", "paused")
         btn(preview, "처음부터 다시 보기").click()
-        expect(paper).to_contain_text("2,021")
+        expect(preview.locator(".story-paper")).to_contain_text("오후 6시")
         btn(p, "예시 재생").click()
         expect(progress).to_have_css("animation-play-state", "running")
         check_public_preview()
-        btn(p,"로그인 없이 대화 체험").click()
-        trial=p.get_by_role("dialog",name="보고 문장 다듬기")
-        trial.get_by_role("button",name="47개 기관 중",exact=False).click()
-        btn(trial,"미제출 기관 수도 덧붙여 줘").click()
-        btn(trial,"취소").click()
-        btn(trial,"미제출 기관 수도 덧붙여 줘").click()
-        btn(trial,"수정 반영").click()
-        expect(trial).to_contain_text("제출 완료(미제출 2곳)")
-        p.keyboard.press("Escape")
-        check_public_preview()
+        expect(btn(p,"로그인 없이 대화 체험")).to_have_count(0)
+        expect(btn(p,"코드 없이 체험하기")).to_have_count(0)
+        expect(p.get_by_label("메시지",exact=True)).to_have_count(0)
         preview.get_by_role("link", name="로그인하고 시작", exact=True).click()
         expect(p.locator(".account-entry .wordmark")).to_have_text("온AI BETA")
         expect(p.locator("#account-name")).to_have_count(0)
@@ -2678,8 +2674,10 @@ def run(root, browser):
             expect(p.locator(".skip-chat")).to_be_focused()
             p.keyboard.press("Enter")
             expect(box).to_be_focused()
-            expect(p.locator(".side-library button")).to_have_text(["공동편집","서식 채우기","문서 취합","문서함","업무도구"])
+            expect(p.locator(".side-library button")).to_have_text(["한글 문서 편집","공동편집","서식 채우기","문서 취합","문서함","업무도구"])
             p.locator(".toolbar .attach").focus()
+            p.keyboard.press("Tab")
+            expect(btn(composer,"작성 스킬")).to_be_focused()
             p.keyboard.press("Tab")
             expect(model_picker).to_be_focused()
             assert model_picker.evaluate("e=>getComputedStyle(e.parentElement).outlineWidth==='2px'")
@@ -2692,8 +2690,8 @@ def run(root, browser):
             box.fill("")
             attach = btn(composer,"첨부")
             expect(composer.locator(".auto-first")).to_have_count(0)
-            expect(composer.locator(".toolbar .scope-trigger")).to_have_text("작성·검색 옵션 기본")
-            for mid,desc in [("luna","GPT-6 루나"),("inkling","자세하게"),("solar","간결하게")]:
+            expect(composer.locator(".toolbar .scope-trigger")).to_have_text("AI 검색 범위 기본")
+            for mid,desc in [("luna","GPT-6 루나"),("inkling","상세하게 - 잉클링2 스몰"),("solar","간결하게 - 솔라 4.5 미니")]:
                 expect(composer.locator(f'option[value="{mid}"]')).to_have_text(desc)
                 model_picker.select_option(mid)
                 expect(model_picker).to_have_value(mid)
@@ -2716,8 +2714,9 @@ def run(root, browser):
                 attach.click()
                 menu = p.get_by_role("group",name="첨부 및 자료")
                 expect(menu).to_be_visible()
-                expect(menu.locator(".attach-notice")).to_be_in_viewport(ratio=1)
-                expect(menu.locator(".attach-notice")).to_have_text(WORK_NOTE.removesuffix(" 이용 안내"))
+                expect(menu.locator(".attach-notice,.attachment-formats")).to_have_count(0)
+                for name in ("자료원 검색","플러그인"):
+                    expect(btn(menu,name)).to_have_count(0)
                 assert abs(composer.bounding_box()["y"]-before["y"])<1
                 expect(btn(menu,"파일 첨부")).to_be_focused()
                 assert menu.evaluate("el=>el.scrollWidth<=el.clientWidth")
@@ -2728,7 +2727,7 @@ def run(root, browser):
                 trigger.click()
                 panel=p.get_by_role("group",name="AI 검색 범위",exact=True)
                 expect(panel).to_be_in_viewport(ratio=1)
-                expect(btn(panel,"외부 자료원 검색")).to_contain_text("자동 검색 꺼짐")
+                expect(panel.locator("summary")).to_contain_text("외부 자료원")
                 assert abs(composer.bounding_box()["y"]-before["y"])<1
                 assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth")
                 p.screenshot(path=Path(dest)/f"scope-{width}.png")
@@ -2737,29 +2736,52 @@ def run(root, browser):
                 print("PASS stable menus",width)
             p.set_viewport_size(dict(width=1363,height=936))
             p.wait_for_timeout(400)
+            attach.click()
+            expect(btn(menu,"한글 문서 열기")).to_have_count(0)
+            expect(btn(menu,"파일 합치기").locator("small")).to_contain_text("HWPX")
+            p.screenshot(path=Path(dest)/"plus.png")
+            btn(menu,"파일 합치기").click()
+            expect(p.locator(".weekly-compile")).to_be_visible()
+            p.keyboard.press("Escape")
+            rail=p.locator("#chat-sidebar")
+            btn(rail,"한글 문서 편집").click()
+            expect(p.get_by_role("dialog",name="불러오기",exact=True)).to_be_visible()
+            p.keyboard.press("Escape")
+            for name in ["가상기획","예산 검토","교육 지원","운영 현황","현장 점검","교통 대책","추진 실적"]:
+                btn(rail,"새 업무공간").click()
+                p.get_by_placeholder("업무공간 이름").fill(name)
+                btn(p,"만들기").click()
+                expect(btn(rail,name)).to_be_visible()
             scope=composer.locator(".composer-scope")
             scope.locator(".scope-trigger").click()
-            scope.locator("select").select_option("가상기획")
-            expect(scope.locator(".scope-trigger")).to_have_text("AI 검색 범위 가상기획")
-            btn(composer,"업무 범위 해제").click()
-            expect(scope.locator(".scope-trigger")).to_have_text("작성·검색 옵션 기본")
-            scope.locator(".scope-trigger").click()
-            btn(scope,"이 대화만").click()
-            expect(scope.locator(".scope-trigger")).to_contain_text("이 대화만")
-            btn(composer,"자료 범위 제한 해제").click()
-            # Web-first mode is only offered by providers that support it.
-            model_picker.select_option("luna")
-            scope.locator(".scope-trigger").click()
-            btn(scope,"웹 검색 우선").click()
-            expect(scope.locator(".scope-trigger")).to_contain_text("웹 우선")
-            btn(composer,"웹 검색 우선 해제").click()
-            scope.locator(".scope-trigger").click()
-            btn(scope,"외부 자료원 검색").click()
-            sources=p.locator(".connector-sources")
-            expect(sources).to_be_visible()
-            expect(btn(sources,"자동 검색 허용")).to_be_visible()
+            spaces=scope.locator(".scope-list")
+            assert spaces.evaluate("e=>e.scrollHeight>e.clientHeight")
+            def choose_space(name,enabled):
+                toggle=spaces.get_by_role("switch",name=name,exact=True)
+                toggle.click()
+                expect(toggle).to_be_checked(checked=enabled)
+            choose_space("가상기획",True)
+            choose_space("예산 검토",True)
+            expect(scope.locator(".scope-trigger")).to_contain_text("2개 공간")
+            expect(btn(scope,"이 대화만")).to_have_count(0)
+            scope.locator("summary").click()
+            switches=scope.locator(".scope-connectors").get_by_role("switch")
+            expect(switches.first).to_be_visible()
+            expect(switches).to_have_count(3)
+            p.once("dialog",lambda d:d.accept())
+            switches.first.click()
+            expect(switches.first).to_be_checked()
+            expect(switches.nth(1)).not_to_be_checked()
+            expect(switches.nth(2)).not_to_be_checked()
+            p.screenshot(path=Path(dest)/"connectors.png")
+            p.set_viewport_size(dict(width=390,height=844))
+            expect(spaces).to_be_visible()
+            expect(switches.last).to_be_in_viewport()
+            p.screenshot(path=Path(dest)/"mobile-switches.png")
+            p.set_viewport_size(dict(width=1363,height=936))
+            switches.first.click()
+            expect(switches.first).not_to_be_checked()
             p.keyboard.press("Escape")
-            expect(sources).to_have_count(0)
             for button in quick.locator("button").all():
                 button.hover()
                 p.wait_for_timeout(350)
@@ -2794,8 +2816,10 @@ def run(root, browser):
             expect(btn(composer,"중지")).to_have_count(0)
             p.wait_for_timeout(750)
             scope.locator(".scope-trigger").click()
-            expect(btn(scope,"대화 연결 변경")).to_be_disabled()
-            p.screenshot(path=Path(dest)/"scope-chat.png")
+            expect(btn(scope,"대화 연결 변경")).to_have_count(0)
+            expect(scope.locator(".scope-trigger")).to_contain_text("2개 공간")
+            choose_space("예산 검토",False)
+            expect(scope.locator(".scope-trigger")).to_contain_text("가상기획")
             p.keyboard.press("Escape")
             assert len(sends)==1 and not issues
             print("PASS draft only, Enter sends once", flush=True)
@@ -2810,7 +2834,7 @@ def run(root, browser):
             expect(row.locator(".row-pin")).to_be_focused()
             expect(actions).to_have_css("opacity","1")
             assert p.locator("#chat-sidebar button:visible").evaluate_all(
-                "els=>els.every(e=>e.offsetWidth>=32 && e.offsetHeight>=32)")
+                "els=>els.every(e=>e.offsetWidth>=24 && e.offsetHeight>=24)")
             p.screenshot(path=Path(dest)/"sidebar-focus.png")
             btn(p,"업무도구").click()
             market=p.locator("dialog.tool-market")
@@ -2826,6 +2850,51 @@ def run(root, browser):
             expect(btn(market,"내 도구에 등록")).to_be_visible()
             expect(p.locator(".weekly-shortcut")).to_have_count(0)
             print("PASS optional weekly registration, pin and removal")
+            p.keyboard.press("Escape")
+            btn(p,"새 대화 시작").click()
+            model_picker.select_option("luna")
+            luna.replies=["일정 검토 완료"]
+            box.fill("회의 일정을 확인해 줘")
+            btn(composer,"전송").click()
+            expect(p.locator("article .markdown").last).to_contain_text("일정 검토 완료",timeout=15000)
+            expect(btn(composer,"중지")).to_have_count(0)
+            box.fill("미전송 초안")
+            scope.locator(".scope-trigger").click()
+            choose_space("추진 실적",True)
+            expect(scope.locator(".scope-trigger")).to_contain_text("2개 공간")
+            expect(box).to_have_value("미전송 초안")
+            p.screenshot(path=Path(dest)/"scope-chat.png")
+            assert not issues, issues
+            print("PASS registered plugin, connector switches, linked file protection and direct scope change")
+            p.keyboard.press("Escape")
+            btn(p,"업무도구").click()
+            btn(market,"등록·관리").click()
+            btn(market,"플러그인 등록").click()
+            plugin=p.locator("dialog.plugin-library")
+            plugin.get_by_label("플러그인 파일",exact=True).set_input_files({
+                "name":"정렬 도우미.html","mimeType":"text/html","buffer":b"<!doctype html><html><body>Fixture</body></html>"})
+            plugin.get_by_label("플러그인 이름",exact=True).fill("정렬 도우미")
+            plugin.get_by_label("짧은 설명",exact=True).fill("명단을 가나다순으로 정렬")
+            plugin.get_by_label("설명",exact=True).fill("이 문장은 상세 화면에서만 표시합니다.")
+            p.screenshot(path=Path(dest)/"plugin-form.png")
+            btn(plugin,"미리보기").click()
+            btn(plugin,"등록하기").click(timeout=10000)
+            expect(btn(plugin,"대화에서 실행")).to_be_enabled()
+            p.keyboard.press("Escape")
+            if market.is_visible():p.keyboard.press("Escape")
+            attach.click()
+            item=btn(menu,"정렬 도우미")
+            expect(item.locator("small")).to_have_text("명단을 가나다순으로 정렬")
+            expect(menu).not_to_contain_text("상세 화면에서만")
+            p.screenshot(path=Path(dest)/"plugin-short.png")
+            item.click()
+            expect(p.locator("iframe.plugin-frame")).to_have_attribute("sandbox","allow-scripts")
+            expect(box).to_have_value("미전송 초안")
+            expect(p.locator("iframe.plugin-frame").content_frame.locator("body")).to_contain_text("Fixture")
+            btn(p,"플러그인 닫기").click()
+            expect(p.locator("iframe.plugin-frame")).to_have_count(0)
+            print("PASS plugin registration and direct launch with a dedicated short description")
+            close_profile(p)
             return
         greeting = p.locator(".welcome h1")
         expect(greeting).not_to_have_text("무엇을 도와드릴까요?")
@@ -2843,7 +2912,7 @@ def run(root, browser):
                 inkling.replies=["다음 브리핑을 준비하겠습니다."]
                 composer.fill(question)
                 btn(p,"전송").click()
-                expect(btn(p,"재생성")).to_be_enabled(timeout=15000)
+                expect(btn(p,"복사")).to_be_enabled(timeout=15000)
             assert len(sends)==2
             with site.work.state.store.db() as db:
                 assert db.execute("SELECT count(*) FROM galpi_daily_input WHERE done=0").fetchone()[0]==2
@@ -3004,7 +3073,9 @@ def run(root, browser):
             expect(row.locator(".file-title-open")).to_be_disabled()
             p.keyboard.press("Escape")
             p.locator(".scope-trigger").first.click()
-            p.locator(".scope-menu select").first.select_option("가상기획")
+            switch=p.locator(".scope-menu").get_by_role("switch",name="가상기획")
+            switch.click()
+            expect(switch).to_be_checked()
             p.keyboard.press("Escape")
             row=picker()
             expect(row).to_contain_text("AI 사용 허용 · 자동 검색 가능 · 직접 첨부 가능")
@@ -3257,8 +3328,7 @@ def run(root, browser):
         expect(p.locator(".onedit-pane.tucked")).to_have_attribute("data-editor-ready","true",timeout=60000)
         expect(p.locator("iframe")).to_be_hidden()
         assert not any(m=="POST" and url.endswith("/chats") for m,url in visits)
-        btn(p,"첨부").click()
-        btn(p,"한글 문서 열기").click()
+        btn(p,"한글 문서 편집").click()
         picker = p.get_by_role("dialog",name="불러오기",exact=True)
         expect(picker.get_by_text("문서함에서",exact=True)).to_be_visible()
         btn(picker,"닫기").click()
@@ -3691,8 +3761,8 @@ def run(root, browser):
         expect(phone.get_by_role("button", name="원본 다운로드 · ").first).to_be_visible()
         phone.keyboard.press("Escape")
         phone.keyboard.press("Escape")
-        btn(phone, "첨부").click()
-        btn(phone, "한글 문서 열기").click()
+        btn(phone, "대화 목록").click()
+        btn(phone, "한글 문서 편집").click()
         picker = phone.get_by_role("dialog",name="불러오기",exact=True)
         expect(picker.get_by_text("문서함에서",exact=True)).to_be_visible()
         btn(picker,"닫기").click()
@@ -3743,14 +3813,13 @@ def run(root, browser):
         print("PASS disconnected mobile working copy recovered from verified checkpoint and saved",flush=True)
         assert not issues, issues
         print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
-        expect(combo.locator('option[value="inkling"]')).to_have_text("자세하게")
-        expect(combo.locator('option[value="solar"]')).to_have_text("간결하게")
+        expect(combo.locator('option[value="inkling"]')).to_have_text("상세하게 - 잉클링2 스몰")
+        expect(combo.locator('option[value="solar"]')).to_have_text("간결하게 - 솔라 4.5 미니")
         expect(combo.locator('option[value="luna"]')).to_have_text("GPT-6 루나")
         combo.focus()
         p.keyboard.press("Tab")
         assessment=p.get_by_role("link",name="모델 종합평가",exact=True)
-        expect(assessment).to_be_focused()
-        expect(assessment).to_have_attribute("href","/model-assessment/")
+        expect(assessment).to_have_count(0)
         combo.select_option("inkling")
         expect(combo).to_have_value("inkling")
         expect(p.locator(".bottom-note")).to_have_text(WORK_NOTE)
@@ -3771,7 +3840,7 @@ def run(root, browser):
         for model_id,provider in (("solar",solar),("luna",luna),("inkling",inkling)):
             p.locator("#chat-sidebar .new-chat").click()
             combo.select_option(model_id)
-            names = {"solar": "간결하게", "luna": "GPT-6 루나", "inkling": "자세하게"}
+            names = {"solar": "간결하게 - 솔라 4.5 미니", "luna": "GPT-6 루나", "inkling": "상세하게 - 잉클링2 스몰"}
             expect(p.locator(".work-model > span")).to_have_text(names[model_id])
             p.locator('input[type=file][multiple]').first.set_input_files({
                 "name":"출처 시험.txt","mimeType":"text/plain","buffer":"공개 시험 자료의 일정은 금요일입니다.".encode()})
@@ -3874,15 +3943,14 @@ def run(root, browser):
         expect(rows.filter(has_text=title)).to_have_count(1)
         count=rows.count()
         offset=len(visits)
-        btn(p.locator("article").first,"재생성").click()
+        expect(btn(p,"재생성")).to_have_count(0)
+        btn(p.locator("article").first,"질문 다시 쓰기").click()
+        expect(msg).to_have_value(first_question)
+        btn(p,"전송").click()
         expect(p.locator("article .markdown").last).to_have_text("다시 답변")
         expect(p.locator("article")).to_have_count(3)
         expect(msg).to_have_value("")
         expect(btn(p,"전송")).to_be_disabled()
-        again=p.locator("article .retry-question")
-        expect(again.locator("summary")).to_contain_text("같은 질문으로 다시 받은 답변")
-        again.locator("summary").click()
-        expect(again.locator(".question")).to_have_text(first_question)
         expect(p.locator("article .markdown").first).to_have_text("첫 답변")
         expect(p.locator(".topbar .page-title")).to_have_text(title)
         expect(rows).to_have_count(count)

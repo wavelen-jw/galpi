@@ -8,8 +8,8 @@ export type ModelInfo = { id: Model; name: string; service: string; web: boolean
 // Presentation only. Model identifiers and available choices come from the account catalog.
 export function chatModelLabel(model?:ModelInfo) {
   switch(model?.id){
-    case "solar": return "간결하게";
-    case "inkling": return "자세하게";
+    case "solar": return "간결하게 - 솔라 4.5 미니";
+    case "inkling": return "상세하게 - 잉클링2 스몰";
     case "luna": return "GPT-6 루나";
     default: return model?.name??"";
   }

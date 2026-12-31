@@ -28,6 +28,13 @@ def edit(db, uid, action, item, **values):
     return apps.change(db, uid, ORGS, dict(action=action, id=item["id"], version=item["version"], **values))
 
 
+@pytest.mark.parametrize("short", ["긴"*31, "두\n줄", 12])
+def test_short_plugin_label_is_a_single_line(db, short):
+    with pytest.raises(HTTPException) as exc:
+        apps.create(db, OWNER, ORGS, dict(META, short=short), APP)
+    assert exc.value.status_code == 400
+
+
 def test_private_shares_uninstall_revocation_and_no_recipient_list(db):
     own = apps.create(db, OWNER, ORGS, {**META, "source": "unpublished", "secret": "private"}, APP)
     assert own["owned"] and own["installed"] and own["users"] == own["orgs"] == []
@@ -151,7 +158,7 @@ def test_plugin_upgrade_and_missing_schema(pg_session, tmp_path):
     assert err.value.status_code == 503
     pg.execute("DROP TABLE galpi_plugin_history")
     pg.execute("ALTER TABLE galpi_plugin_installs DROP COLUMN grant_key, DROP COLUMN data_key, DROP COLUMN work_key")
-    pg.execute("ALTER TABLE galpi_plugin_versions DROP COLUMN notes")
+    pg.execute("ALTER TABLE galpi_plugin_versions DROP COLUMN notes, DROP COLUMN short")
     assert upgrade(pg_session.namespace).returncode == 0
     restored, package = apps.resolve(pg_session, OWNER, ORGS, app["id"], 1)
     assert package == APP and restored["versions"] == app["versions"]
@@ -338,7 +345,7 @@ def test_releases_are_pinned_until_chosen_and_old_packages_are_not_redistributed
     edit(db, MEMBER, "add", initial, permissions=["storage"])
     apps.data(db, MEMBER, ORGS, key, 1, "storage.set", dict(key="k", value="member-only"))
     first, _ = apps.resolve(db, MEMBER, ORGS, key, 1)
-    release = dict(initial, name="새 재고 확인", permissions=["storage", "files.read"], notes="원문 읽기")
+    release = dict(initial, name="새 재고 확인", short="품목별 수량 확인", permissions=["storage", "files.read"], notes="원문 읽기")
     for user, params in [(MEMBER, dict(release, confirm=True)), (OWNER, release), (OWNER, dict(release,confirm=1)),
                          (OWNER, dict(release, latest=2, confirm=True)), (OWNER, dict(release, confirm=True, version=9))]:
         with pytest.raises(HTTPException):
@@ -346,6 +353,8 @@ def test_releases_are_pinned_until_chosen_and_old_packages_are_not_redistributed
     second = apps.publish(db, OWNER, ORGS, dict(release, confirm=True), b"version-two")
     assert second["version"] == second["latest"] == 2
     assert [v["version"] for v in second["versions"]] == [2, 1]
+    assert second["short"] == second["versions"][0]["short"] == "품목별 수량 확인"
+    assert current(db, MEMBER)["short"] == ""
     assert second["versions"][0]["notes"] == "원문 읽기"
     assert second["versions"][0]["permissions"] == ["files.read", "storage"]
     assert "member-only" not in str(second)
@@ -383,6 +392,7 @@ def test_releases_are_pinned_until_chosen_and_old_packages_are_not_redistributed
     edit(db, OWNER, "restore", third, target=1, latest=3, permissions=["storage"], confirm=True)
     restored = current(db, OWNER)
     assert restored["latest"] == restored["version"] == 4
+    assert restored["short"] == ""
     assert restored["name"] == initial["name"] and restored["permissions"] == ["storage"]
     assert apps.resolve(db, OWNER, ORGS, key, 4)[1] == APP
     assert [r[0] for r in db.execute("SELECT content FROM galpi_plugin_versions ORDER BY version")] == [

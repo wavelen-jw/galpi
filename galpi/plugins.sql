@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS galpi_plugin_versions (
     address text NOT NULL,
     content bytea NOT NULL,
     created bigint NOT NULL,
+    short text NOT NULL DEFAULT '',
     PRIMARY KEY(plugin, version)
 );
 CREATE TABLE IF NOT EXISTS galpi_plugin_installs (

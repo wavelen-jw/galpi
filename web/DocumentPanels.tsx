@@ -253,10 +253,10 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
             {!report && onePageRequested(source?.receipts) && r.prepared.layout.pageCount>1 &&
               <p className="doc-warning" role="status">한 쪽을 요청했지만 미리보기는 {r.prepared.layout.pageCount}쪽입니다. 이 서식은 자동으로 줄 간격을 맞출 수 없습니다.</p>}
             {r.defaultAlignment && <p className="doc-warning" role="status">온편집이 지정한 열 정렬을 적용하지 못해 표를 기본 정렬로 준비했습니다. 셀 내용과 정렬을 확인한 뒤 승인하세요.</p>}
-            {excerpts?.length ? <p className="doc-warning">제출 순서 {excerpts.join(", ")}번은 첫 모델 입력에 원문 전체가 들어가지 않았습니다. 요약에 필요한 일정이 빠지지 않았는지 확인하세요. 취합본에는 원본이 전부 들어갑니다.</p> : null}
+            {excerpts?.length ? <p className="doc-warning">문서 순서 {excerpts.join(", ")}번은 첫 모델 입력에 원문 전체가 들어가지 않았습니다. 요약에 필요한 일정이 빠지지 않았는지 확인하세요. 합친 문서에는 원본이 전부 들어갑니다.</p> : null}
             {weekly && <p className={tooLong ? "doc-warning" : "doc-notes"}>{tooLong ?
-              "첫 장 요약은 한 쪽이어야 합니다. ‘본문 수정’에서 요약만 고친 뒤 다시 미리 보세요. 제출본은 그대로 둡니다." :
-              "요약을 검토한 뒤 문서를 열어 ‘요약 저장·취합’을 누르세요. 원본 "+weekly.length+"개는 두 번째 쪽부터 그대로 붙습니다."}</p>}
+              "첫 장 요약은 한 쪽이어야 합니다. ‘본문 수정’에서 요약만 고친 뒤 다시 미리 보세요. 원문은 그대로 둡니다." :
+              "요약을 검토한 뒤 문서를 열어 ‘요약 저장 후 합치기’를 누르세요. 원본 "+weekly.length+"개는 두 번째 쪽부터 그대로 붙습니다."}</p>}
             {press && <p className={blocked ? "doc-warning" : "doc-notes"}>{blocked ? "조판 범위를 확인할 수 없습니다. 수정한 뒤 다시 미리 보세요." :
               (press.simpleTables?"세로 병합 없이 일반 표로 작성합니다. ":"")+"보도자료의 표 배치를 사용합니다. 글꼴과 셀 너비는 온편집 기본값이며 기관 로고는 복사하지 않습니다."}</p>}
             {report && fit && <>

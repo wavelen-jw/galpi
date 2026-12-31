@@ -1,5 +1,5 @@
 import {useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type SetStateAction} from "react";
-import {AutoChatSettings, automaticSourceLabel, useAutoSources, type SourceGroup} from "./AutoSources";
+import {AutoChatSettings, useAutoSources, type SourceGroup} from "./AutoSources";
 import {ChatBundle, useChatBundle} from "./ChatBundle";
 import {ConnectorPicks, ConnectorSources, type ConnectorPick} from "./ConnectorSources";
 import {usePlugins, usePluginTickets} from "./Plugins";
@@ -17,6 +17,7 @@ type Options = {
   workspace: string;
   chat?: string;
   model: string;
+  showInstalled:boolean;
   canConsult: boolean;
   canPickSkill: boolean;
   blocked: boolean;
@@ -35,7 +36,7 @@ type Options = {
 
 // A plugin can follow a new conversation when opening a document. Connector
 // selections are short-lived grants and must never follow it or enter drafts.
-export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,blocked,store,bundleChat,
+export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled,canPickSkill,blocked,store,bundleChat,
   input,setInput,fail,work,start,upload,removedSkill,openLibrary,openCollections}:Options) {
   const account=demo?.workspace??"";
   const bindingFor=(id?:string)=>JSON.stringify([demo?.workspace,id,workspace,model,canConsult]);
@@ -43,7 +44,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   const automatic=useAutoSources(canConsult?account:"",workspace,model,chat);
   const bundleLink=useChatBundle(store,bundleChat);
   const plugins=usePlugins(canConsult?account:"",binding,input,setInput,fail,
-    canPickSkill&&!blocked?()=>work.choose("weekly"):undefined,bundleLink.literal);
+    canPickSkill&&!blocked?()=>work.choose("weekly"):undefined,bundleLink.literal,showInstalled);
   usePluginTickets(account,plugins.active?.run,work.editor?.review?.grant?.plugin);
   function bindDocument(id:string) {
     plugins.bindDocument(bindingFor(id));
@@ -186,5 +187,5 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
   return {plugins,bundleLink,bindDocument,openMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
     shortcuts,sources,dialogs,autoSources:automatic.draft,resetAutoSources:automatic.reset,
     restoreAutoSources:(space:string,groups?:SourceGroup[])=>automatic.restoreDraft(account,space,groups),
-    sourceLabel:automaticSourceLabel(automatic),autoSaving:automatic.saving,autoSaveFailed:automatic.saveFailed};
+    automatic,autoSaving:automatic.saving,autoSaveFailed:automatic.saveFailed};
 }

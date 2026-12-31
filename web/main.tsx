@@ -38,7 +38,7 @@ import {useChatTools} from "./useChatTools";
 import { useSkillShortcuts,marketSkill } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
 import { apiFor, hosted, chatModelLabel, preferredModel, type Model } from "./site";
-import { ChatScope, Decisions, WorkspaceOptions, workspaceTitle, type Space, type Decision } from "./workspace";
+import { ChatScope, Decisions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
 import { DocumentDivider } from "./DocumentDivider";
 import { MemoryTransfer, MemoryUse } from "./MemoryTransfer";
@@ -56,7 +56,7 @@ import {fitComposerHeight,watchComposerHeight} from "./composerHeight";
 
 import { mergeDocs, notifyLibraryChanged } from "./libraryPages";
 import { exclusionNotice, sameDocument } from "./attachmentNotice";
-import { FileLibrary, fileStatus, AttachmentFormats, sameFiles } from "./FileLibrary";
+import { FileLibrary, fileStatus, sameFiles } from "./FileLibrary";
 import {Coauthor,GuestPage,invitationPanel,type JoinedDocument} from "./Coauthor";
 import {useLiveStandby} from "./LiveEditorFrame";
 import {proposal,lastCollectionTurn,useCollectionCards,type CollectionEntry} from "./CollectionCard";
@@ -151,7 +151,7 @@ function saveBlob(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-const weeklyRequest="첨부한 부서별 제출본 전체를 바탕으로 주간업무보고 첫 쪽에 들어갈 요약을 한 쪽으로 작성해 줘.";
+const weeklyRequest="첨부한 문서 전체를 바탕으로 합친 문서의 첫 쪽에 넣을 요약을 한 쪽으로 작성해 줘.";
 
 function Progress({step,start,background=false}:{step:string;start:number;background?:boolean}) {
   const [seconds, tick] = useState(()=>Math.floor((performance.now()-start)/1000));
@@ -690,7 +690,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         const r=await fetch("/api/demo/archive",{cache:"no-store",signal});
         if(r.ok){items=await r.json();setArchiveItems(items);}
         else {
-          setGate(location.hash.startsWith("#example=")||sessionStorage.getItem("galpi-text-only")!=="1");
+          setGate(true);
           if(r.status!==401)setArchiveError("보관함에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
         }
       }
@@ -726,12 +726,6 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     return ()=>window.removeEventListener("popstate",back);
   },[archiveItems]);
 
-  function enterGuest() {
-    sessionStorage.setItem("galpi-text-only", "1");
-    setArchiveError("");
-    setGate(false);
-    showExample(null);
-  }
   async function unlockArchive(code: string) {
     setArchiveError("");
     setArchiveBusy(true);
@@ -963,11 +957,11 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       studio:common && demo?.workspace ? {account:demo.workspace,model,models:catalog.filter(m=>m.id!==OFFLINE_MODEL && me?.commonModels?.includes(m.id))} : undefined,
       prepareSummary:(ids,tableOnly)=>{
         if (selected.some(id=>!ids.includes(id)) &&
-          !confirm("취합 목록에 없는 첨부는 이번 요청에서 제외할까요? 업무공간의 원본은 유지됩니다.")) return false;
+          !confirm("합칠 문서 목록에 없는 첨부는 이번 요청에서 제외할까요? 업무공간의 원본은 유지됩니다.")) return false;
         select([...ids]);
         if (tableOnly) {
           weekly.summaryIds=undefined;
-          const prompt="첨부한 제출본의 내용만 원본별로 구분해 표로 정리해 줘. 원본 서식은 합치지 마.";
+          const prompt="첨부한 문서의 내용만 원본별로 구분해 표로 정리해 줘. 원본 서식은 합치지 마.";
           I(previous=>!previous.trim() || previous.trim()===weeklyRequest ? prompt :
             previous.includes(prompt) ? previous : previous+"\n"+prompt);
           return true;
@@ -1059,7 +1053,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     else setForm({account:demo.workspace,manage:route==="manage"||route==="cases",cases:route==="cases"});
   },[directory,demo?.workspace]);
   const tools=useChatTools({
-    demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,canPickSkill,blocked,store:draftStore,bundleChat,
+    demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,showInstalled:!!adding,canPickSkill,blocked,store:draftStore,bundleChat,
     input,setInput:I,fail:E,work,openCollections:directory?agent=>{
       if(agent==="form-fill"){openForm();return;}
       setMobileOpen(false);showSettings(null);showCollections(agent==="weekly-report"?"weekly":true);
@@ -2077,7 +2071,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   if (gate || (!reader && !demo.enabled && !me))
     return <Entry archive={!!demo.archive} readerOnly={reader && demo.accountLogin} pending={archiveBusy || signingIn}
       error={gate ? archiveError : error.replace(/^Error: /,"")}
-      submit={gate || hosted ? unlockArchive : code => { E(""); key(code); }} guest={enterGuest}/>;
+      submit={gate || hosted ? unlockArchive : code => { E(""); key(code); }}/>;
 
   function changeModel(next: string) {
     if (blocked || uploading || !info(next) || next === model) return;
@@ -2245,7 +2239,10 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const results=matches?.filter(row=>searchFilter===null||(row.scope??"")===searchFilter);
   const recentSearch=searchOpen&&!query?searchableChats(list,pendingLabels).sort((a,b)=>(b.updated??0)-(a.updated??0)):[];
   const searchSpace=chat?.head ? chatScope ?? "" : workspace.trim();
-  const searchLabel=searchSpace ? workspaceTitle(me?.workspaces,searchSpace) : "기본";
+  const activeSpaces=me?.workspaces?.filter(space=>space.discoverable)??[];
+  const searchLabel=searchSpace ? workspaceTitle(me?.workspaces,searchSpace) :
+    !me?.personalize||threadOnly||sourceLimit||!activeSpaces.length ? "기본" :
+    activeSpaces.length===1 ? workspaceTitle(activeSpaces,activeSpaces[0].name) : activeSpaces.length+"개 공간";
   const editorPlace=work.editor && work.editor.chat===chat?.id && work.editor.name
     ? work.editor.draftLocation?.place : undefined;
   const restrictTo=homeProject?.space || editorPlace;
@@ -2270,35 +2267,19 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     !automaticSearch ? "업무공간 자동 검색이 꺼져 있습니다. 필요한 파일은 ＋에서 첨부하세요." :
     searchSpace ? "선택한 업무공간에서 AI 사용이 허용된 자료를 검색합니다." :
     "미분류와 기본 대화에서 검색을 허용한 업무공간을 살펴봅니다.";
-  const workspaceControl=<>
-    {me?.workspaces && (chat?.head ? <ChatScope key={searchSpace} chat={chat} spaces={me.workspaces}
-      disabled={blocked||!!work.editor} save={saveLink}/> :
-      !!me.workspaces.length && <select aria-label="AI 검색 범위" disabled={blocked} value={workspace}
-        onChange={e=>setWorkspace(e.currentTarget.value)}>
-        <WorkspaceOptions spaces={me.workspaces} defaultLabel="기본"/>
-      </select>)}
-    <small>{scopeHelp}</small>
-    {chat?.head && work.editor && <small>문서를 닫은 후 대화 연결을 변경할 수 있습니다.</small>}
-  </>;
+  const workspaceControl=<ChatScope spaces={me?.workspaces??[]} current={searchSpace}
+    disabled={blocked} automatic={automaticSearch&&!sourceLimit}
+    locked={!!(chat?.head&&work.editor)} help={scopeHelp}
+    clear={()=>chat?.head?saveLink("/chats/"+chat.id+"/workspace","PUT",{workspace:"",previous:searchSpace,head:chat.head}):setWorkspace("")}
+    toggle={(name,enabled)=>void act(()=>manageWorkspace("/workspaces/discovery","PUT",{workspace:name,enabled}))}/>;
   const scopeControl=me?.workspaces && !web && !studio && <details className="file-options scope-options" key={(chat?.id??"new")+":"+searchSpace}>
     <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 업무공간 자동 검색 꺼짐"}</summary>
     <div className="scope-workspace">{workspaceControl}</div>
   </details>;
-  const compactOptions=empty&&!input&&!web&&!selected.length&&!searchSpace&&!sourceLimit&&!webFirst&&
-    directChat&&showScope&&skillAvailable&&work.canPick&&!work.writing&&!work.off&&!work.editor?.name;
   const scopeActions=<SearchScope key={chat?.id??"new"} disabled={blocked}
-    label={sourceLimit?"이 대화만":webFirst&&canOfferWeb?"웹 우선":searchLabel}
-    writing={compactOptions?work.pickSkill:undefined} automatic={automaticSearch} count={selectedSources.length}
-    sourceLabel={tools.sourceLabel} sources={canConsult?()=>showSources():undefined}
-    chatOnly={allowChatOnly?!!sourceLimit:undefined}
-    toggleChat={()=>selectSearch(sourceLimit?undefined:"conversation")}
-    webFirst={canOfferWeb?webFirst:undefined} toggleWeb={()=>selectSearch(webFirst?undefined:"web")}>
+    label={searchLabel} automatic={automaticSearch} count={selectedSources.length}
+    sources={canConsult&&!sourceLimit?tools.automatic:undefined}>
     {workspaceControl}
-    {!chat?.head && (searchSpace||restrictTo) && <button className="search-range" disabled={blocked}
-      aria-label={searchSpace ? "업무 범위 해제" : "이 공간으로 제한"}
-      onClick={()=>setWorkspace(searchSpace ? "" : restrictTo ?? "")}>
-      {searchSpace ? "기본 범위로 돌아가기" : "이 공간으로 제한"}
-    </button>}
   </SearchScope>;
   const showHistory = history && !threadOnly && !directChat;
   const bottomScope=directChat && showScope;
@@ -2337,6 +2318,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       collections={pins.includes("collection")?openCollections:undefined}
       weekly={startWeekly}
       works={openWorks?()=>openWorks({feature:""},selected):undefined}
+      editDocument={work.enabled&&!work.blocked&&!web?()=>{setMobileOpen(false);showSettings(null);work.choose("open");}:undefined}
       coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
       demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked||studio?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
       archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
@@ -2639,7 +2621,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
               {correction && <button disabled={blocked} aria-label="정정 모드 끄기" onClick={() => C(false)}>정정·맥락 재구성<Icon name="cross" size={14}/></button>}
               {showScope && !bottomScope && scopeActions}
             </div>}
-            {summaryMissing && <small role="alert">빠진 제출본을 다시 첨부하거나 취합 목록에서 요약을 다시 요청하세요.</small>}
+            {summaryMissing && <small role="alert">빠진 문서를 다시 첨부하거나 파일 합치기에서 요약을 다시 요청하세요.</small>}
             {recovered===(activeChat??"") && input && <small className="sheet-notice" role="status">보내지 않은 글을 복구했습니다.</small>}
             {plugins.menu}
             {plugins.pending && <small role="status">플러그인을 여는 중입니다…</small>}
@@ -2699,22 +2681,14 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                   aria-label="첨부" aria-expanded={!!adding} disabled={blocked || web}
                   onClick={e=>addMenu(adding?null:e.currentTarget)}><Icon name="plus" size={19}/><span className="attach-label">자료 첨부</span></button>
                 {adding&&<Popover anchor={adding} close={()=>addMenu(null)} label="첨부 및 자료" variant="attach-menu">
-                  <small className="attach-notice">{materialNotice}</small>
                   <button aria-label="파일 첨부" onClick={()=>filePicker.current?.click()}>
                     <Icon name="clip"/><span>파일 첨부<small>내 기기의 문서나 이미지를 질문에 추가</small></span></button>
                   <button aria-label="문서함에서 선택" onClick={()=>openSettings("library",false,true)}>
                     <Icon name="folder"/><span>문서함에서 선택<small>저장한 파일에서 필요한 버전을 첨부</small></span></button>
-                  {work.enabled && <button aria-label="한글 문서 열기" disabled={work.blocked} onClick={()=>work.choose("open")}>
-                    <Icon name="editor"/><span>한글 문서 열기<small>HWP·HWPX 파일을 온편집에서 바로 편집</small></span></button>}
-                  {canConsult && <hr/>}
-                  {canConsult && <button aria-label="자료원 검색" onClick={()=>showSources()}>
-                    <Icon name="search"/><span>자료원 검색<small>자동 검색 범위 설정과 직접 조회</small></span></button>}
-                  {canConsult && <button aria-label="플러그인" onClick={plugins.open}>
-                    <Icon name="panel"/><span>플러그인<small>등록한 업무 도구를 선택해 실행</small></span></button>}
-                  <AttachmentFormats/>
+                  {canConsult && !!plugins.installed?.length && <><hr/>{plugins.installed}</>}
                 </Popover>}
               </>}
-              {!offline && !compactOptions && skillAvailable && (work.canPick || work.canSwitchToSkill) &&
+              {!offline && skillAvailable && (work.canPick || work.canSwitchToSkill) &&
                 <button className="writing-trigger" aria-label="작성 스킬" aria-haspopup="dialog"
                   disabled={blocked} title={work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성 스킬 선택":"이번 요청의 작성법 선택"} onClick={work.pickSkill}>
                   <Icon name="book" size={16}/><span>작성법</span>{!work.canSwitchToSkill&&<small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>}
@@ -2726,9 +2700,6 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                   {catalog.map(m => <option key={m.id} value={m.id} disabled={m.id===pricePause?.id}>{modelOption(m.id)}</option>)}
                 </select><Icon name="down" size={14}/>
               </label>
-                {!demo.enabled && !internal && <a className="model-assessment" aria-label="모델 종합평가" title="모델 종합평가" target="_blank" rel="noreferrer" href="/model-assessment/">
-                  <span>모델 종합평가</span><Icon name="external" size={15}/>
-                </a>}
               </> : <span className="model" title={currentModel}>
                 <Brand size={18}/>{directChat ? <span>{currentModel}</span> : currentModel}
               </span>}

@@ -43,9 +43,9 @@ def test_builtin_writing_conventions():
     assert "필요한 경우 하위 불릿" in methods["policy-report"]["principles"]
     assert "실행 제약" in methods["policy-report"]["method"]
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
-    assert weekly["title"] == "주간업무보고 취합" and weekly["key"] not in methods
+    assert weekly["title"] == "파일 합치기" and weekly["key"] not in methods
     assert "원문과 표를 보존" in weekly["method"]
-    assert weekly["version"] == 6 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
+    assert weekly["version"] == 7 and writing._weekly_guide(weekly).count(writing.REPORT_SHAPE) == 1
     assert not any(x["key"]=="weekly-report" for x in writing.catalog())
     press = methods["press-release"]
     assert "## 제목 아래에 필요한 부제" in press["principles"]
@@ -55,6 +55,7 @@ def test_builtin_writing_conventions():
     spoken = methods["speaking-notes"]["principles"]
     assert "높임말" in spoken and "호흡과 화제" in spoken
     assert "표 없이 한 쪽" in writing._weekly_guide(weekly)
+    assert "주간업무보고" not in writing._weekly_guide(weekly)
     assert "350자" not in writing._weekly_guide(weekly)
 
 

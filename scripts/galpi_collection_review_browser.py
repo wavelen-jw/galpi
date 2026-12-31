@@ -487,8 +487,7 @@ def verify_collection_review(browser, host, code, site, out):
 
     # Reopen the file chosen from disk in a regular editor, independently of the aggregate viewer.
     page.goto(host + "/", wait_until="domcontentloaded")
-    btn(page, "첨부").click()
-    btn(page, "한글 문서 열기").click()
+    btn(page, "한글 문서 편집").click()
     local = page.get_by_role("dialog", name="불러오기", exact=True)
     with page.expect_file_chooser() as selected:
         local.get_by_text("이 기기에서", exact=True).click()

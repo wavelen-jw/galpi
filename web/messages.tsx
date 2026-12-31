@@ -385,8 +385,11 @@ function Message(p: Props) {
       </div>
       {full ? <div className="actions">
         {answer && <>
-          <button title="서식 기호와 출처까지 그대로 복사" aria-label={p.copied==="original" ? "복사됨" : "원문 복사"}
-            onClick={() => p.copy(original)}><Icon name={p.copied==="original" ? "check" : "copy"} size={17}/> {p.copied==="original"?"복사됨":"원문 복사"}</button>
+          <button aria-label={p.copied?"복사됨":"복사"} className={p.copied?"copy-success":undefined}
+            onClick={()=>clean.trim()?p.copy(clean,true):p.copy(original)}
+            title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다.">
+            <Icon name={p.copied?"check":"copy"} size={17}/>{p.copied?"복사됨":"복사"}
+          </button>
           {t.status==="completed"&&p.noteReview?.turn===t.id&&t.workspace&&p.noteClient&&
             <NoteReview client={p.noteClient} space={t.workspace} revision={p.noteReview.revision} text={clean}/>}
           {selection&&t.workspace&&p.noteClient&&<button onMouseUp={e=>e.stopPropagation()} onClick={async()=>{
@@ -399,8 +402,6 @@ function Message(p: Props) {
             }catch(e){notify(e instanceof Error?e.message:"메모를 확인해 주세요.");}
           }}>업무 메모에 추가</button>}
           {noteStatus&&<small role="status">{noteStatus}</small>}
-          {clean.trim() && <button aria-label="보고용 복사" aria-description={p.copied==="report"?"복사됨":undefined} className={p.copied==="report"?"copy-success":undefined}
-            onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다."><Icon name={p.copied==="report"?"check":"copy"} size={15}/>{p.copied==="report"?"복사됨":"보고용 복사"}</button>}
           {editorCopy!==original && editorCopy.trim() && <>
             <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 텍스트(.md)</button>
           </>}
@@ -411,7 +412,7 @@ function Message(p: Props) {
         {p.combined && <button onClick={()=>setCombined(true)}>이어 쓴 답변 전체 보기</button>}
         {canRepeat && !p.offline && p.latest && t.status==="interrupted" && t.answer && t.receipts?.some(r=>r.operation==="partial_answer") &&
           <button disabled={p.blocked} title="저장된 부분 다음부터 새 요청으로 작성" onClick={()=>p.repeat("continue")}>이어서 작성</button>}
-        {canRepeat && !p.offline && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
+        {canRepeat && !p.offline && t.status!=="completed" && <button title="이 대화에서 다시 답변 받기" aria-label="재생성" disabled={p.blocked} onClick={() => p.repeat(true)}>
           <Icon name="refresh" size={17}/>
         </button>}
         {preview && <button onClick={() => p.showText(preview)}>마크다운 보기</button>}

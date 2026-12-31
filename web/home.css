@@ -8,6 +8,15 @@
 #chat-sidebar button {min-height:32px;min-width:32px}
 #chat-sidebar :is(.side-item,.chat-row) {min-height:36px}
 #chat-sidebar .section-title {gap:4px}
+#chat-sidebar .side-library {padding-bottom:6px}
+#chat-sidebar .side-actions {padding-bottom:5px}
+#chat-sidebar .section-title:not(.thread-item) {margin:8px 0 1px}
+#chat-sidebar .project>.section-title {margin-block:0}
+@media (hover:hover) and (pointer:fine) {
+  #chat-sidebar .side-library .side-item {min-height:30px;gap:9px}
+  #chat-sidebar .project .chat-row {min-height:32px}
+  #chat-sidebar .thread-hint {padding-block:4px}
+}
 #chat-sidebar .thread-item>.row-actions {
   display:flex;align-items:center;gap:4px;position:absolute;top:50%;right:4px;
   transform:translateY(-50%);border-radius:8px;
@@ -78,3 +87,39 @@
   .workspace.landing .toolbar.direct .work-model {padding-inline:0}
   .toolbar.direct .work-model > span {padding-inline:4px 16px;font-size:12px}
 }
+
+#chat-sidebar .side-tools {
+  position:relative;
+  z-index:4;
+  background:var(--rail);
+  overflow-anchor:none;
+}
+#chat-sidebar .side-tools.can-stick {
+  position:sticky;
+  top:calc(-1 * var(--tools-travel));
+}
+#chat-sidebar .side-tools.can-stick.open {top:0}
+#chat-sidebar .side-tools.compact .side-library {visibility:hidden}
+#chat-sidebar .tools-expand {
+  position:absolute;
+  inset:auto 0 0;
+  height:36px;
+  width:100%;
+  gap:9px;
+  justify-content:flex-start;
+  font-weight:600;
+  border-bottom:1px solid var(--line);
+}
+#chat-sidebar .tools-expand svg:last-child {margin-left:auto}
+@media (prefers-reduced-motion:no-preference) {
+  #chat-sidebar .side-tools.can-stick:not(.start) {transition:top .16s ease-out}
+}
+#chat-sidebar nav > :not(.side-tools) button {scroll-margin-top:var(--tools-inset,0px)}
+@media (prefers-reduced-motion:no-preference) {
+  #chat-sidebar .side-tools.compact .side-library {transition:visibility 0s .16s}
+  #chat-sidebar .side-tools.compact .tools-expand {
+    background-color:var(--rail);
+    animation:show-tools-label .16s ease-out;
+  }
+}
+@keyframes show-tools-label {from {opacity:0} to {opacity:1}}

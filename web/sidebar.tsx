@@ -92,7 +92,7 @@ type Props = {
   archive: Example[] | null; logout: () => void; unlock: () => void; lock: () => void;
   show: (e: Example) => void; load: (chat: Chat) => void; start: (project?:Project) => void;
 
-  works?:()=>void; forms?:()=>void; coauthor?:()=>void; collections?:()=>void; weekly?:()=>void;
+  works?:()=>void; forms?:()=>void; editDocument?:()=>void; coauthor?:()=>void; collections?:()=>void; weekly?:()=>void;
   market?:()=>void;
   more:()=>void; trash?:()=>void;
   spaceDrop:React.RefObject<import("./FileLibrary").SpaceDrop|null>;
@@ -212,9 +212,10 @@ function useReorder(commit:Props["change"],enabled:boolean) {
 }
 
 export function Sidebar(p: Props) {
+  const openEditor=useAction(()=>p.editDocument?.());
   const start=useAction(()=>p.coauthor?.());
   const tools=useAction(()=>p.market?.());
-  return <SidebarView {...p} market={p.market?tools:undefined} visit={useAction(p.visit)} coauthor={p.coauthor?start:undefined}
+  return <SidebarView {...p} editDocument={p.editDocument?openEditor:undefined} market={p.market?tools:undefined} visit={useAction(p.visit)} coauthor={p.coauthor?start:undefined}
     logout={useAction(p.logout)} unlock={useAction(p.unlock)} lock={useAction(p.lock)}
     show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
     settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
@@ -230,6 +231,64 @@ function useListGroups(mode:string) {
     setGroups(old=>({...old,[mode]:change(old[mode]??new Set<string>())}));
   }
   return [groups[mode]??new Set<string>(),update] as const;
+}
+
+// Keep the full height in the scroll flow. Only the sticky offset changes,
+// so toggling shortcuts cannot move the rows or change the scroll range.
+function QuickTools({children}:{children:React.ReactNode}) {
+  const panel=useRef<HTMLDivElement>(null);
+  const [mode,setMode]=useState<"start"|"compact"|"open">("start");
+  const focusTools=useRef(false);
+  useEffect(()=>{
+    const box=panel.current!, nav=box.parentElement!;
+    let pivot=0, travel=0;
+    const update=()=>{
+      const y=Math.max(0,Math.min(nav.scrollTop,nav.scrollHeight-nav.clientHeight));
+      if(!travel || y===0){
+        pivot=y;
+        setMode("start");
+      }else if(mode==="compact"){
+        pivot=Math.max(pivot,y);
+        if(pivot-y>=20 || y<travel-20)setMode("open");
+      }else{
+        pivot=Math.min(pivot,y);
+        if(y>=travel && y-pivot>=28)setMode("compact");
+      }
+    };
+    const measure=()=>{
+      const height=box.offsetHeight;
+      travel=height+72<=nav.clientHeight ? Math.max(0,height-36) : 0;
+      box.style.setProperty("--tools-travel",travel+"px");
+      box.classList.toggle("can-stick",travel>0);
+      nav.style.setProperty("--tools-inset",travel ? height+"px" : "0px");
+      pivot=mode==="start"?0:nav.scrollTop;
+      update();
+    };
+    measure();
+    if(focusTools.current){
+      focusTools.current=false;
+      box.querySelector<HTMLButtonElement>(".side-library button:enabled")?.focus({preventScroll:true});
+    }
+    const observer=new ResizeObserver(measure);
+    observer.observe(box);
+    observer.observe(nav);
+    nav.addEventListener("scroll",update);
+    return ()=>{
+      observer.disconnect();
+      nav.removeEventListener("scroll",update);
+      nav.style.removeProperty("--tools-inset");
+    };
+  },[mode]);
+  return <div ref={panel} className={"side-tools "+mode}>
+    <div id="sidebar-shortcuts" className="side-library" inert={mode==="compact"}
+      onFocusCapture={()=>{if(panel.current?.parentElement?.scrollTop)setMode("open");}}>
+      {children}
+    </div>
+    {mode==="compact" && <button className="side-item tools-expand" aria-controls="sidebar-shortcuts"
+      aria-expanded={false} onClick={()=>{focusTools.current=true;setMode("open");}}>
+      <Icon name="tiles" size={17}/>빠른도구<Icon name="down" size={15}/>
+    </button>}
+  </div>;
 }
 
 const SidebarView = memo(function SidebarView(p: Props) {
@@ -422,7 +481,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     if(e.key==="Escape"&&p.mobile&&!menu)p.close();
     if(e.key!=="Tab"||!p.mobile||!aside.current)return;
     const nodes=Array.from(aside.current.querySelectorAll<HTMLElement>("button:enabled,input,summary,a[href]"))
-      .filter(el=>el.getClientRects().length);
+      .filter(el=>el.getClientRects().length && !el.closest("[inert]"));
     if(e.shiftKey&&document.activeElement===nodes[0]){e.preventDefault();nodes.at(-1)?.focus();}
     else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0]?.focus();}
   }}>
@@ -439,20 +498,6 @@ const SidebarView = memo(function SidebarView(p: Props) {
     </div>
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
-    {!p.demo.enabled && <div className="side-library">
-      {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
-        <Icon name="people" size={18}/>공동편집</button>}
-      {p.forms&&<button className="side-item" disabled={p.blocked} onClick={p.forms}><Icon name="file" size={18}/>서식 채우기</button>}
-      {p.works&&<button className="side-item" disabled={p.blocked} onClick={p.works}>
-        <Icon name="mail" size={18}/>네이버웍스</button>}
-      {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
-        <Icon name="report" size={18}/>문서 취합</button>}
-      <button className="side-item library-trigger" aria-current={p.libraryActive?"page":undefined} onClick={()=>p.settings("library")}><Icon name="cabinet" size={18}/>문서함</button>
-      {p.market&&<button className="side-item" disabled={p.blocked} onClick={p.market}>
-        <Icon name="panel" size={18}/>업무도구</button>}
-      {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}
-        title="이번 주 할 일"><Icon name="clock" size={18}/>주간업무보고</button>}
-    </div>}
     <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container} onScroll={e=>{
       const nav=e.currentTarget;
       if(!p.navigation.more?.length || p.listError)return;
@@ -462,6 +507,22 @@ const SidebarView = memo(function SidebarView(p: Props) {
         if(box.top<bounds.bottom+100 && box.bottom>bounds.top){p.more();break;}
       }
     }}>
+    {!p.demo.enabled && <QuickTools>
+      {p.editDocument&&<button className="side-item" disabled={p.blocked} onClick={p.editDocument}>
+        <Icon name="editor" size={18}/>한글 문서 편집</button>}
+      {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
+        <Icon name="collaborate" size={18}/>공동편집</button>}
+      {p.forms&&<button className="side-item" disabled={p.blocked} onClick={p.forms}><Icon name="fillForm" size={18}/>서식 채우기</button>}
+      {p.works&&<button className="side-item" disabled={p.blocked} onClick={p.works}>
+        <Icon name="mail" size={18}/>네이버웍스</button>}
+      {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
+        <Icon name="collectFiles" size={18}/>문서 취합</button>}
+      <button className="side-item library-trigger" aria-current={p.libraryActive?"page":undefined} onClick={()=>p.settings("library")}><Icon name="fileDrawer" size={18}/>문서함</button>
+      {p.market&&<button className="side-item" disabled={p.blocked} onClick={p.market}>
+        <Icon name="tiles" size={18}/>업무도구</button>}
+      {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}
+        title="이번 주 할 일"><Icon name="clock" size={18}/>주간업무보고</button>}
+    </QuickTools>}
       {p.listError && <p role="alert" className="thread-hint">{p.listError}</p>}
       {!hosted && !!examples.length && <><h2>예시 대화</h2>{examples.map(c=>
         <button className="chat-row" key={c.id} onClick={()=>p.show(c)}><span>{exampleTitle(c)}</span></button>)}</>}

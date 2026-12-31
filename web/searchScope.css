@@ -15,18 +15,28 @@
 .composer-scope + .send {margin-left:4px}
 .scope-workspace {padding:8px 11px}
 .scope-workspace b {display:flex;align-items:center;gap:8px;font-weight:600;font-size:14px}
-.scope-workspace select {
-  background:var(--well);color:var(--body);border:1px solid var(--line);border-radius:10px;
-  font:inherit;font-size:14px;margin:8px 0 2px;width:100%;padding:8px;
-}
 .scope-workspace small,.scope-caption {
   display:block;margin-top:5px;font-size:12px;color:var(--sub);line-height:1.5;word-break:keep-all;white-space:normal;
 }
-.scope-caption {padding:3px 11px}
-.scope-workspace .current-workspace {margin:5px 0}
-.context-menu.scope-menu .search-range {font-size:13px;color:var(--strong);min-height:30px;padding:4px 0}
 @container composer (max-width:555px) {
-  .toolbar.direct .composer-scope {order:1;flex-basis:100%;max-width:100%;margin:0}
-  .composer-scope + .send {margin-left:auto}
-  .scope-workspace select {font-size:16px}
+  .toolbar.direct .composer-scope {order:1;flex-basis:calc(100% - 56px);max-width:calc(100% - 56px);margin:0}
+  .composer-scope + .send {order:2;margin-left:auto}
 }
+.scope-menu .scope-heading {display:block;font-size:16px;padding:10px 11px;color:var(--ink)}
+.scope-spaces {min-width:0}
+.scope-list {max-height:min(160px,24dvh);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;margin-top:6px}
+.scope-spaces label span {overflow-wrap:anywhere;white-space:normal;min-width:0}
+.scope-spaces label:hover {background:var(--well);border-radius:8px}
+.scope-connectors {margin:6px 11px;border-top:1px solid var(--line);padding-top:6px}
+.context-menu.scope-menu .scope-connectors summary,:is(.scope-connectors,.scope-spaces) label {display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer;min-height:40px}
+.scope-connectors summary {font-weight:600}
+.scope-connectors summary::-webkit-details-marker {display:none}
+.scope-connectors summary span {margin-left:auto;font-size:13px;color:var(--strong)}
+.scope-connectors[open] summary svg:last-child {transform:rotate(180deg)}
+:is(.scope-connectors,.scope-spaces) label {padding:4px 6px 4px 24px;font-weight:400}
+:is(.scope-connectors,.scope-spaces) input[role=switch] {appearance:none;margin:0 0 0 auto;width:36px;height:21px;flex:none;border-radius:20px;background:var(--sub);cursor:pointer;padding:3px;border:none}
+:is(.scope-connectors,.scope-spaces) input[role=switch]::before {content:"";display:block;width:15px;height:15px;border-radius:50%;background:white;transition:transform .15s}
+:is(.scope-connectors,.scope-spaces) input[role=switch]:checked {background:var(--brand)}
+:is(.scope-connectors,.scope-spaces) input[role=switch]:checked::before {transform:translateX(15px)}
+:is(.scope-connectors,.scope-spaces) input:disabled {opacity:.45;cursor:default}
+@media(forced-colors:active){:is(.scope-connectors,.scope-spaces) input[role=switch]{appearance:auto}:is(.scope-connectors,.scope-spaces) input[role=switch]::before{display:none}}

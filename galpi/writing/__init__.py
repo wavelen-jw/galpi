@@ -51,7 +51,7 @@ def catalog(*, operations_only=False):
                 # Compilation is local. Only the explicitly requested cover is
                 # authored, within the normal attachment and model boundary.
                 guide = _weekly_guide(item)
-                item.update(operation="compile-hwpx", version=6, methodSha256=expected,
+                item.update(operation="compile-hwpx", version=7, methodSha256=expected,
                             sha256=digest((expected + "\0" + guide).encode()))
             elif key in PROFILES:
                 from .definition import PACKAGES

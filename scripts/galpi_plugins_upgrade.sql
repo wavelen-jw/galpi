@@ -27,6 +27,7 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(target,0));
 END $scope$;
 ALTER TABLE IF EXISTS galpi_plugin_versions ADD COLUMN IF NOT EXISTS notes text NOT NULL DEFAULT '';
+ALTER TABLE IF EXISTS galpi_plugin_versions ADD COLUMN IF NOT EXISTS short text NOT NULL DEFAULT '';
 ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS grant_key text NOT NULL DEFAULT gen_random_uuid()::text;
 ALTER TABLE IF EXISTS galpi_plugin_installs ADD COLUMN IF NOT EXISTS data_key text NOT NULL DEFAULT gen_random_uuid()::text;
 -- Also installs the account-owned work table. Tab-only drafts are private to

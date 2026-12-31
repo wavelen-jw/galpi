@@ -7,12 +7,11 @@ type EntryProps = {
   pending: boolean;
   error: string;
   submit: (code: string) => void;
-  guest: () => void;
   readerOnly?: boolean;
 };
 
 // Only the original code is submitted. Credentials stay out of browser storage.
-export function Entry({ archive, pending, error, submit, guest, readerOnly }: EntryProps) {
+export function Entry({ archive, pending, error, submit, readerOnly }: EntryProps) {
   function connect(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const input = event.currentTarget.elements.namedItem("access") as HTMLInputElement;
@@ -49,13 +48,6 @@ export function Entry({ archive, pending, error, submit, guest, readerOnly }: En
           {readerOnly ? <a className="intro-link" href="/">대화로 돌아가기</a> : hosted && <a className="intro-link" href="/about/" target="_blank" rel="noopener noreferrer">
             서비스 소개<Icon name="external" size={15}/>
           </a>}
-          {archiveOnly && <>
-            <div className="split">또는</div>
-            <button className="secondary full" disabled={pending} onClick={guest}>
-              <Icon name="chat" size={18}/>코드 없이 체험하기
-            </button>
-            <small>공개 체험에서는 텍스트로만 대화할 수 있습니다.</small>
-          </>}
         </div>
       </div>
     </main>

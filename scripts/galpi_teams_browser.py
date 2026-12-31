@@ -1033,11 +1033,8 @@ def run(kit, host, code, site, browser):
             scope=a.locator(".composer-scope")
             expect(scope.locator(".scope-trigger")).to_contain_text("행정AX 추진")
             scope.locator(".scope-trigger").click()
-            a.get_by_label("업무 범위 해제").click()
-            expect(scope.locator(".scope-trigger")).to_contain_text("기본")
-            scope.locator(".scope-trigger").click()
-            scope.locator("select").select_option(label="행정AX 추진")
-            expect(scope.locator(".scope-trigger")).to_contain_text("행정AX 추진")
+            expect(scope.get_by_role("switch",name="행정AX 추진 전용")).to_be_checked()
+            a.keyboard.press("Escape")
             a.get_by_label("메시지",exact=True).fill("행정AX 시범과제의 검토 순서를 정리해 줘. "+decision+". 기억해 줘.")
             a.get_by_label("메시지",exact=True).press("Enter")
             expect(a.locator("article").last).to_contain_text("함께 점검",timeout=20000)
@@ -2078,8 +2075,7 @@ def run(kit, host, code, site, browser):
             if "--picker" in sys.argv:
                 draft=b.locator("textarea:visible").first
                 draft.fill("작성 중인 질문")
-                btn(b,"첨부").click()
-                btn(b,"한글 문서 열기").click()
+                btn(b,"한글 문서 편집").click()
                 picker=b.get_by_role("dialog",name="불러오기",exact=True)
                 for label in ("이 기기에서","문서함에서"):
                     expect(picker.get_by_text(label,exact=True)).to_be_visible()

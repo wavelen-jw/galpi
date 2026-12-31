@@ -47,6 +47,7 @@ export function useAutoSources(account:string,workspace:string,model:string,chat
       }
       if(change&&"chatGroups" in change)setDraft(undefined);
       load({scope,settings:result});
+      return true;
     }catch {
       if(!controller.signal.aborted)load({scope,saveFailed:!!change||current?.saveFailed,
         error:change?"설정 저장을 확인하지 못해 이 대화의 자동 검색을 끕니다.":"자동 검색 설정을 불러오지 못했습니다."});
@@ -65,7 +66,8 @@ export function useAutoSources(account:string,workspace:string,model:string,chat
   const selected=explicit??settings?.chatGroups??null;
   function choose(groups:SourceGroup[]|null){
     if(!chat)setDraft(groups?{binding,groups}:undefined);
-    else void update({chatGroups:groups});
+    else return update({chatGroups:groups});
+    return true;
   }
   function bindDocument(id:string){
     if(override)setDraft({binding:sourceBinding(account,workspace,id),groups:override});
@@ -108,12 +110,25 @@ function Consent({auto}:{auto:AutoSources}) {
   </div>;
 }
 
-export function automaticSourceLabel(auto:AutoSources) {
-  if(auto.error)return "설정 확인 필요";
-  if(!auto.settings?.groups.length)return "직접 조회";
-  const selected=auto.selected??auto.enabled;
-  const count=auto.enabled.filter(id=>selected.includes(id)).length;
-  return auto.settings.consent==="granted"&&count ? "자동 검색 "+count+"곳" : "자동 검색 꺼짐";
+export function SourceSwitches({auto}:{auto:AutoSources}) {
+  const {settings,enabled,selected,saving,choose,update}=auto;
+  if(auto.error)return <ErrorNotice auto={auto}/>;
+  if(!settings?.groups.length)return <small>사용 가능한 자료원이 없습니다.</small>;
+  const permitted=settings.consent==="granted";
+  const ids=permitted?(selected??enabled):[];
+  async function toggle(id:SourceGroup,on:boolean){
+    const next=on?[...ids,id]:ids.filter(other=>other!==id);
+    if(!permitted){
+      const names=settings?.groups.filter(g=>g.enabled).map(g=>g.name+" ("+destinations[g.id]+")").join(", ");
+      if(!window.confirm("AI 자동 검색을 허용할까요? 이 대화에서는 선택한 자료원만 사용합니다. 다른 대화에도 동의가 적용되며 개인 설정에 따라 검색어와 조회 조건을 보낼 수 있습니다.\n"+names))return;
+      if(await choose(next))await update({consent:"granted"});
+    }else await choose(next);
+  }
+  return settings.groups.map(({id,name,enabled})=><label key={id}>{name}
+    {!enabled&&<small>업무도구에서 활성화</small>}
+    <input type="checkbox" role="switch" aria-label={name} disabled={!enabled||saving}
+      checked={enabled&&ids.includes(id)} onChange={e=>void toggle(id,e.currentTarget.checked)}/>
+  </label>);
 }
 
 export function AutoChatSettings({auto}:{auto:AutoSources}) {

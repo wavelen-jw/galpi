@@ -9,9 +9,9 @@ export function workspaceTitle(spaces:Space[]|undefined,name:string|null|undefin
   if (name===null) return "원래 대화만";
   return name ? spaces?.find(s=>s.name===name)?.title || name : "미분류";
 }
-export function WorkspaceOptions({spaces,defaultLabel="미분류"}:{spaces:Space[];defaultLabel?:string}) {
+function spacePath(spaces:Space[]) {
   const index=new Map(spaces.map(s=>[s.name,s]));
-  function path(space:Space){
+  return (space:Space)=>{
     const seen=new Set<string>(),titles:string[]=[];
     let item:Space|undefined=space;
     while(item&&!seen.has(item.name)){
@@ -19,7 +19,10 @@ export function WorkspaceOptions({spaces,defaultLabel="미분류"}:{spaces:Space
       item=item.parent?index.get(item.parent):undefined;
     }
     return titles.join(" › ");
-  }
+  };
+}
+export function WorkspaceOptions({spaces,defaultLabel="미분류"}:{spaces:Space[];defaultLabel?:string}) {
+  const path=spacePath(spaces);
   return <><option value="">{defaultLabel}</option>{spaces.map(s=><option key={s.name} value={s.name}>{path(s)}</option>)}</>;
 }
 export type Decision = {
@@ -29,18 +32,28 @@ export type Decision = {
   previous?:string; active:number; withdrawn?:number; ended?:number; reusable?:number;
 };
 
-export function ChatScope({chat,spaces,save,disabled}:{chat:Chat;spaces:Space[];save:Save;disabled:boolean}) {
-  const old=chat.turns.at(-1)?.workspace??"";
-  const [name,setName]=useState(old);
-  function update() {
-    if(window.confirm("이 대화의 AI 검색 범위를 변경할까요? 기존 문답과 대화 목록의 위치는 유지됩니다."))
-      save("/chats/"+chat.id+"/workspace","PUT",{workspace:name,previous:old,head:chat.head});
-  }
-  return <div className="work-controls current-workspace">
-    <label>AI 검색 범위<select disabled={disabled} value={name} onChange={e=>setName(e.target.value)}>
-      <WorkspaceOptions spaces={spaces} defaultLabel="기본"/>
-    </select></label>
-    <button className="secondary" disabled={disabled||name===old} onClick={update}>대화 연결 변경</button>
+export function ChatScope({spaces,current,disabled,automatic,locked,help,clear,toggle}:{
+  spaces:Space[];current:string;disabled:boolean;automatic:boolean;locked:boolean;help:string;
+  clear():void;toggle(name:string,enabled:boolean):void;
+}) {
+  const path=spacePath(spaces);
+  if(current)return <div className="scope-spaces">
+    <label><span>{workspaceTitle(spaces,current)} 전용</span>
+      <input type="checkbox" role="switch" checked disabled={disabled||locked} onChange={clear}/>
+    </label>
+    <small>{locked?"문서를 닫은 후 범위를 변경할 수 있습니다.":"전용 설정을 끄면 일반 대화의 검색 범위로 돌아갑니다."}</small>
+  </div>;
+  if(!automatic)return <small>{help}</small>;
+  if(!spaces.length)return <small>내 업무공간에서 공간을 만들면 여기에 표시됩니다.</small>;
+  return <div className="scope-spaces">
+    <small>일반 대화 전체에 적용됩니다. {spaces.length}개 공간 중 여러 곳을 선택할 수 있습니다.</small>
+    <div className="scope-list" role="group" aria-label="업무공간 선택">
+      {spaces.map(space=><label key={space.name}>
+        <span>{path(space)}</span>
+        <input type="checkbox" role="switch" checked={space.discoverable} disabled={disabled}
+          onChange={e=>toggle(space.name,e.currentTarget.checked)}/>
+      </label>)}
+    </div>
   </div>;
 }
 

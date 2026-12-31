@@ -189,7 +189,7 @@ def _plugins(registry, db, uid):
         service = directory.apps.get(app.get("url"))
         offer_time = next((v["created"] for v in app["versions"] if v["version"] == latest),0)
         yield entry("plugin", app["id"], app["version"], app["name"], app["description"], app["author"],
-                     requiresLogin=bool(service and service.login),
+                     short=app["short"], requiresLogin=bool(service and service.login),
                      blocked=app.get("blocked", False), available=not app.get("blocked") and directory.allowed(uid, app.get("url")),
                      installed=app["installed"], owned=app["owned"],
                      direct=app["direct"], permissions=app["permissions"], materials=[included[mode]],
@@ -257,6 +257,7 @@ def visible_tools(registry, db, uid, model, rows, detail=None):
             removed = not app["installed"]
             items.append(entry("plugin", app["id"], app["version"], app["name"], app["description"],
                                app["author"], builtin=True, installed=not removed, removed=removed, revision=int(removed),
+                               aliases=["주간업무보고 취합"] if app["id"] == "weekly-compilation" else [],
                                **{k: app[k] for k in ("operation", "field", "tags", "short", "example",
                                                       "permissions", "conditions")}))
     for item in (*_skills(db, owner, uid, rows, allowed, detail), *_plugins(registry, db, uid)):

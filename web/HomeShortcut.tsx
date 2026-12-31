@@ -7,7 +7,7 @@ export function HomeShortcut({ready}:{ready:boolean}) {
     const field=document.getElementById("chat-message") as HTMLTextAreaElement|null;
     if(!field)return;
     const covered=()=>field.disabled || field.closest("[inert]") ||
-      document.querySelector('[role="dialog"],dialog[open],[role="menu"],[aria-modal="true"]');
+      document.querySelector('[role="dialog"],dialog[open],[role="menu"],.context-menu,[aria-modal="true"]');
     let initial=false;
     const frame=requestAnimationFrame(()=>{
       if(matchMedia("(min-width:768px)").matches && document.activeElement===document.body && !covered()){

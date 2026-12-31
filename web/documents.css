@@ -297,13 +297,9 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 
 .weekly-list { margin:0 0 16px; padding:0; list-style:none; }
 .weekly-list li { display:flex; align-items:center; gap:10px; justify-content:space-between; padding:12px 0; border-bottom:1px solid var(--line); }
-.weekly-list li>div:first-child,.weekly-compile [role=alert] { min-width:0; overflow-wrap:anywhere; white-space:pre-wrap; }
+.weekly-list .merge-name,.weekly-compile [role=alert] { min-width:0; overflow-wrap:anywhere; white-space:pre-wrap; }
 .weekly-list b { font-size:14px; }
 .weekly-list small { display:block; color:var(--sub); margin-top:3px; line-height:1.5; }
-.weekly-list .weekly-note { color:var(--bad); }
-.weekly-list .weekly-before { color:var(--strong); }
-.weekly-before>span { display:flex; flex-wrap:wrap; column-gap:12px; color:var(--sub); font-variant-numeric:tabular-nums; }
-.weekly-before>span>span { min-width:94px; white-space:nowrap; }
 .weekly-order { display:flex; gap:1px; flex:none; }
 .weekly-order button { display:grid; place-items:center; min-width:32px; height:36px; border-radius:9px; }
 .weekly-order button:enabled:hover { background:var(--well); }
@@ -561,4 +557,30 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 @container editor (max-width:570px) {
   .editor-status .editor-info>.editor-document-label {display:block;line-height:1.35}
   .editor-document-label>strong,.editor-status .editor-info .editor-document-label>:is(.status-brief,.save-summary) {display:block;max-width:100%}
+}
+
+.weekly-compile .merge-lead {margin:0 0 16px;font-weight:600}
+.merge-sources {display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.merge-sources :is(select,button) {
+  width:100%;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:10px;
+  color:var(--strong);font:inherit;font-size:14px;font-weight:600;background:var(--rail);
+  padding:0 12px;text-overflow:ellipsis;
+}
+.merge-sources :enabled:hover {border-color:var(--brand);background:var(--tint)}
+.merge-hint,.merge-summary small,.merge-help {color:var(--sub);font-size:13px;line-height:1.55}
+.merge-hint {display:block;margin:9px 0 18px}
+.weekly-compile h4 {font-size:13px;margin:20px 0 0;color:var(--sub)}
+.merge-number {display:grid;place-items:center;flex:none;width:26px;height:26px;border-radius:8px;color:var(--brand);background:var(--tint);font-weight:600}
+.merge-name {flex:1}
+.merge-help summary {cursor:pointer;width:fit-content;padding:6px 0}
+.merge-submit {width:100%;margin-top:16px;min-height:44px}
+.merge-success {display:flex;align-items:center;gap:8px;background:var(--tint);color:var(--brand);font-weight:600;border-radius:10px;padding:12px}
+.weekly-actions button {flex:auto;min-height:42px}
+.merge-summary {display:flex;align-items:center;gap:12px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.merge-summary button {flex:none}
+@media(max-width:520px) {
+  .merge-sources {grid-template-columns:1fr}
+  .weekly-list li {gap:6px}
+  .weekly-actions button {width:100%}
+  .merge-summary {flex-wrap:wrap;gap:6px}
 }

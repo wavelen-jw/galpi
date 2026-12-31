@@ -6,33 +6,28 @@ import {quickStarts} from "./quickStart";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
 
-export function SearchScope({label,writing,automatic,disabled,count,sources,sourceLabel,chatOnly,toggleChat,webFirst,toggleWeb,children}:{
-  label:string;writing?():void;automatic:boolean;disabled:boolean;count:number;sourceLabel:string;sources?():void;children:ReactNode;
-  chatOnly?:boolean;toggleChat():void;webFirst?:boolean;toggleWeb():void;
+import {SourceSwitches,type AutoSources} from "./AutoSources";
+
+export function SearchScope({label,automatic,disabled,count,sources,children}:{
+  label:string;automatic:boolean;disabled:boolean;count:number;sources?:AutoSources;children:ReactNode;
 }) {
   const [anchor,setAnchor]=useState<HTMLButtonElement|null>(null);
-  const value=label+(!automatic&&!chatOnly?" · 업무공간 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
+  const value=label+(!automatic?" · 업무공간 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
   return <div className="composer-scope">
-    <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} title={(writing?"작성법 자동 · ":"")+"AI 검색 범위 · "+value}
+    <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} title={"AI 검색 범위 · "+value}
       onClick={e=>setAnchor(anchor?null:e.currentTarget)}>
-      <Icon name="search" size={16}/>{writing?"작성·검색 옵션":"AI 검색 범위"} <strong>{value}</strong><Icon name="down" size={14}/>
+      <Icon name="search" size={16}/>AI 검색 범위 <strong>{value}</strong><Icon name="down" size={14}/>
     </button>
     {anchor&&<Popover anchor={anchor} close={()=>setAnchor(null)} label="AI 검색 범위" variant="scope-menu" align="end">
-      {writing&&<><button aria-label="작성 스킬" onClick={writing}><Icon name="book" size={17}/><span>작성법 · 자동<small>보고서, 보도자료 등 작성 스킬 선택</small></span><Icon name="right" size={16}/></button><hr/></>}
+      <strong className="scope-heading">AI 검색 범위</strong>
       <div className="scope-workspace">
         <b><Icon name="folder" size={17}/>업무공간</b>
         {children}
       </div>
-      {sources&&<button aria-label="외부 자료원 검색" onClick={sources}>
-        <Icon name="plug"/><span>외부 자료원<small>{chatOnly?"이번 질문에서 제외":sourceLabel} · 설정 및 직접 조회</small></span><Icon name="right" size={16}/>
-      </button>}
-      {(chatOnly!==undefined||webFirst!==undefined)&&<><hr/><div className="scope-caption">이번 질문에만 적용</div></>}
-      {chatOnly!==undefined&&<button aria-label="이 대화만" aria-pressed={chatOnly} onClick={toggleChat}>
-        <Icon name="chat"/><span>이 대화만<small>다른 대화와 업무공간, 외부 자료원 자동 검색 제외</small></span>
-        {chatOnly&&<Icon name="check" size={16}/>}</button>}
-      {webFirst!==undefined&&<button aria-label="웹 검색 우선" aria-pressed={webFirst} onClick={toggleWeb}>
-        <Icon name="globe"/><span>웹 검색 우선<small>공개 웹 자료를 먼저 검색</small></span>
-        {webFirst&&<Icon name="check" size={16}/>}</button>}
+      {sources&&<details className="scope-connectors">
+        <summary><Icon name="plug" size={17}/>외부 자료원<span>설정</span><Icon name="down" size={14}/></summary>
+        <SourceSwitches auto={sources}/>
+      </details>}
     </Popover>}
   </div>;
 }
