@@ -90,6 +90,8 @@ class Settings:
 
 
 def settings(host=None):
+    if "GALPI_WORKS_GOV_FILE" in os.environ:
+        raise Interrupted(LOGIN)
     try:
         with Path(os.environ["GALPI_COLLECTION_WORKS_FILE"]).open("r", encoding="utf-8") as stream:
             mode = os.fstat(stream.fileno()).st_mode
@@ -150,19 +152,21 @@ def _retry_seconds(value: str) -> int:
     return 86400 if len(digits) > 5 else min(86400, max(1, int(digits)))
 
 
-def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None) -> dict | bytes:
+def request(config, url, *, params=None, form=None, token=None, binary=False, mail=None, payload=None, statuses=(200,),
+            method=None, location=False, expect_json=False) -> dict | bytes:
     """Never forward Authorization, form secrets or file capabilities through a redirect or proxy."""
     parsed = urlsplit(url)
     path = parsed.path + ("?" + urlencode(params) if params else "")
     headers = {}
     if token:
         headers["Authorization"] = "Bearer " + token
-    if mail is not None:
+    if mail is not None or payload is not None:
         headers["Content-Type"] = "application/json"
     if form:
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     try:
-        conn = HTTPSConnection(
+        from . import works_government as gov
+        conn = gov.connection(config, parsed) if isinstance(config, gov.Government) else HTTPSConnection(
             parsed.hostname,
             parsed.port,
             timeout=15,
@@ -170,9 +174,10 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
         )
         try:
             conn.request(
-                "POST" if form or mail is not None else "GET",
+                method or ("POST" if form or mail is not None or payload is not None else "GET"),
                 path,
-                json.dumps(mail).encode() if mail is not None else urlencode(form) if form else None,
+                json.dumps(mail if mail is not None else payload).encode()
+                if mail is not None or payload is not None else urlencode(form) if form else None,
                 headers,
             )
             response = conn.getresponse()
@@ -180,6 +185,8 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
             if status == 429:
                 delay = response.getheader("Retry-After") or response.getheader("RateLimit-Reset") or "60"
                 raise Limited(_retry_seconds(delay))
+            if (status == 403 and token and isinstance(config, gov.Government)):
+                raise Interrupted(LOGIN)
             if (status == 401 and token) or (form and status in (400, 401, 403)):
                 raise Rejected(LOGIN)
             if mail is not None:
@@ -188,9 +195,17 @@ def request(config, url, *, params=None, form=None, token=None, binary=False, ma
                 if 400 <= status < 500 and status != 408:
                     raise WorksError("발송 거절")
                 raise Interrupted(UNAVAILABLE)
-            if status == 204 and not form and not binary:
+            if location:
+                if status!=302 or not response.getheader("Location"):
+                    raise Interrupted(UNAVAILABLE)
+                return dict(location=response.getheader("Location"))
+            if method and status in statuses:
+                return {"accepted":True}
+            if payload is not None and status in statuses and status != 200 and not expect_json:
+                return {"accepted": True}
+            if status == 204 and not method and not form and not binary and payload is None:
                 return {"mails": []}
-            if status != 200:
+            if status not in statuses:
                 if status >= 500 or form:
                     raise Interrupted(UNAVAILABLE)
                 raise WorksError("메일이나 첨부를 불러오지 못했습니다.")
@@ -219,6 +234,9 @@ def scopes(value):
 
 
 def exchange(config, expected="mail.read", **grant):
+    from . import works_government as gov
+    if isinstance(config, gov.Government):
+        return gov.exchange(config, expected)
     answer = request(
         config,
         config.token_url,
@@ -245,6 +263,9 @@ def exchange(config, expected="mail.read", **grant):
 
 
 def revoke(config, workspace, sealed):
+    from .works_government import Government
+    if isinstance(config, Government):
+        return True  # Local grant destroyed. JWT tokens have no refresh grant.
     if not sealed:
         return True
     try:
@@ -293,8 +314,9 @@ def login_step(db, workspace, environment, login):
 
 
 def status(store, workspace, host, login=""):
+    from . import works_government as gov
     try:
-        config = settings(host)
+        config = gov.resolve(store, workspace, host)
     except Interrupted:
         return dict(available=False, connected=False, generation="", reauth=False)
     with store.db() as db:
@@ -312,6 +334,9 @@ def status(store, workspace, host, login=""):
             pass
     return dict(
         available=True,
+        **(dict(delegated=True, features=list(config.features), sync=config.sync_allowed,
+                dispatch=config.dispatch_allowed, allowSend="mail" in config.allowed,
+                allowContacts="contact.read" in config.allowed) if isinstance(config, gov.Government) else {}),
         connected=connected, canSend=can_send, canReadContacts=contacts, canReadDirectory=directory,
         generation=row["generation"] if row else "",
         reauth=bool(row and not connected),
@@ -320,7 +345,8 @@ def status(store, workspace, host, login=""):
 
 
 def disconnect(store, workspace, host):
-    config = settings(host)
+    from .works_government import resolve
+    config = resolve(store, workspace, host)
     key = workspace, config.namespace
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -343,8 +369,13 @@ SCOPES = {
 }
 
 
-def begin(store, workspace, login, host, send=False, contacts=False, directory=False):
-    config = settings(host)
+def begin(store, workspace, login, host, send=False, contacts=False, directory=False, consent=False):
+    from . import works_government as gov
+    config = gov.resolve(store, workspace, host)
+    if isinstance(config, gov.Government):
+        if directory or not consent:
+            raise Interrupted(LOGIN)
+        return gov.connect(store, workspace, login, config, send, contacts)
     if send or contacts or directory:
         current = status(store, workspace, host)
         directory = directory or current.get("canReadDirectory", False)
@@ -524,7 +555,8 @@ class Session:
     """One authorization generation per operation, including every page and attachment."""
 
     def __init__(self, store, workspace):
-        self.config = settings()
+        from .works_government import resolve
+        self.config = resolve(store, workspace)
         self.store = store
         self.key = workspace, self.config.namespace
         with store.db() as db:
@@ -534,6 +566,10 @@ class Session:
         self.generation = row["generation"]
 
     def check(self, db):
+        from . import works_government as gov
+        if (isinstance(self.config, gov.Government) or gov.enabled()) and gov.resolve(
+                self.store, self.key[0], db=db) != self.config:
+            raise Interrupted(LOGIN)
         row = grant_row(db, self.key)
         if not row or not row["sealed"] or row["generation"] != self.generation:
             raise Interrupted(LOGIN)
@@ -583,7 +619,7 @@ class Session:
             time.sleep(0.1)
         sealed = row["sealed"]
         try:
-            value = exchange(self.config, expected=value.get("scope", "mail.read"), grant_type="refresh_token", refresh_token=value["refresh"])
+            value = exchange(self.config, expected=value.get("scope", "mail.read"), grant_type="refresh_token", refresh_token=value.get("refresh", ""))
             sealed = self.config.seal(self.key[0], value)
         except Rejected:
             sealed = None
@@ -601,6 +637,8 @@ class Session:
                 ).rowcount
         if not saved:
             raise Interrupted(LOGIN)
+        with self.store.db() as db:
+            self.check(db)
         return value["access"]
 
     def get(self, path, params=None, *, directory=False):
@@ -634,6 +672,8 @@ class Session:
         raise Interrupted(UNAVAILABLE)
 
     def bigfile(self, fid):
+        if not self.config.bigfile_url:
+            raise Interrupted("대용량 링크 첨부는 지원하지 않습니다. 원본 파일을 직접 등록하세요.")
         self.access()
         try:
             data = request(self.config, self.config.bigfile_url, params={"fid": fid}, binary=True)

@@ -188,14 +188,17 @@ def _attachments(db, store, state, owner, request: Send, parent, policy: TurnPol
     return workspace, resume_blocked
 
 
-def offers_collection(state, policy: TurnPolicy, request: Send) -> bool:
-    """Offer a handoff to the installed collection form independently of market shortcuts."""
+def offers_handoff(policy: TurnPolicy, request: Send) -> bool:
+    """Only offer member actions on ordinary automatic chat turns."""
     return bool(
         policy.destinations and getattr(request, "auto_tools", False)
         and not (getattr(request, "resume_of", None) or policy.studio or policy.plugin or request.target or policy.writing_spec)
         and (not request.onedit or request.onedit.get("mode") == "file")
-        and getattr(getattr(state, "team_link", None), "panel", None)
     )
+
+
+def offers_collection(state, policy: TurnPolicy, request: Send) -> bool:
+    return offers_handoff(policy, request) and bool(getattr(getattr(state, "team_link", None), "panel", None))
 
 
 def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPolicy, *, one, invalidate, direct_chat, checked=None, verified=None):
@@ -217,6 +220,19 @@ def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPo
             raise HTTPException(403, "model_unavailable")
         turn_store = policy.models.view(store, db, owner, request, epoch, key, workspace, policy.thread_only)
         turn_store.collection_enabled = offers_collection(state, policy, request)
+        if offers_handoff(policy, request) and owner.startswith("@account-"):
+            from .. import works_auth, works_government
+            if works_government.enabled():
+                try:
+                    profile = works_government.resolve(store, owner.removeprefix("@account-"), db=db)
+                    features: set[str] = set(getattr(profile, "features", ()))
+                    if not turn_store.collection_enabled:
+                        features.discard("remind")
+                    elif "dispatch" in features:
+                        features.add("remind")
+                    turn_store.works_offers = sorted(features - {"reply","forward","event_update","event_delete","post_upload","post_download","big_download","post_files","mapping","body","download","sync","dispatch"})
+                except works_auth.Interrupted:
+                    pass
         if resume_of:
             from ..partial import resume
             if resume_blocked is None:

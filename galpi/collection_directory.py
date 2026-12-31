@@ -10,6 +10,7 @@ from .backend.store import digest, dump, uid
 from .collection_messages import clean
 from .collection_roster import EMAIL
 from .collection_works import WorksError
+from .works_government import resolve
 from .team_access import require
 
 
@@ -124,7 +125,7 @@ def install(app, routes, user_auth):
         try:
             session = works_auth.Session(store, user)
             require(session.generation == op.generation and
-                    session.config == works_auth.settings(app.state.onedit.config.host), 409)
+                    session.config == resolve(store, user, app.state.onedit.config.host), 409)
             with store.db() as db:
                 value = session.config.unseal(user, session.check(db)["sealed"])
             require("contact.read" in works_auth.scopes(value.get("scope", "")), 403)

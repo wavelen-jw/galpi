@@ -101,6 +101,9 @@ class Access(tools.Access):
         self.private_input = False
         self.local_lookup = False
         self.collection_choices = None
+        self.works_plan = None
+        self.pending_works = None
+        self.works_enabled = False
         self.collection_enabled = False
         self.pending_plan = None
         self.plan = None
@@ -111,6 +114,11 @@ class Access(tools.Access):
         result = json.loads(item["output"])
         if self.public_lookup:
             self.public_lookup.accept(self, result)
+        if self.pending_works is not None:
+            draft, expected_result = self.pending_works
+            if result == expected_result:
+                self.works_plan = draft
+            self.pending_works = None
         if self.pending_plan is not None:
             plan, expected = self.pending_plan
             if result == expected:
@@ -228,6 +236,15 @@ class Access(tools.Access):
             return result
         if self.public_only:
             raise PermissionError
+        if name == "prepare_works":
+            if (not self.works_enabled or self.works_plan or self.pending_works or time.monotonic() >= self.until
+                    or args.get("feature") not in getattr(self.evidence.store, "works_offers", ())
+                    or set(args) - {"feature","title","body","target","day","start","end"}
+                    or any(not isinstance(v,str) or len(v)> (50000 if k=="body" else 500) for k,v in args.items())):
+                raise PermissionError
+            reply = {"status":"confirmation_required", "message":"네이버웍스 확인 화면을 준비했습니다. 조회·실행 전입니다."}
+            self.pending_works = dict(args), reply
+            return reply
         if name == "prepare_collection":
             if not self.collection_enabled or self.collection_choices is None or self.plan or time.monotonic() >= self.until:
                 raise PermissionError
@@ -504,6 +521,7 @@ class Run(engine.Run):
     def _configure_access(self):
         self.access.writing = self.writing
         self.access.collection_choices = self.collection_choices
+        self.access.works_enabled = any(t.get("name") == "prepare_works" for t in self.tools)
         self.access.collection_enabled = any(t.get("name") == "prepare_collection" for t in self.tools)
         self.access.gateway = search_web.TOOL in self.tools
         if self.light_menu:
@@ -527,16 +545,17 @@ class Run(engine.Run):
             self.overhead += menu_reserve(self.config)
 
     def drop_optional_tools(self):
-        if (not self.access.collection_enabled and not (self.writing and self.writing.methods)
+        if (not self.access.works_enabled and not self.access.collection_enabled and not (self.writing and self.writing.methods)
                 and not any(t.get("name") in PUBLIC_TOOLS for t in self.tools)):
             return False
+        self.access.works_enabled = False
         self.access.collection_enabled = False
         self.menu_saving = 0
         if self.writing:
             self.writing.failed = True
             self.writing.methods.clear()
         self.tool_reserve = 0
-        self.tools = [t for t in self.tools if t.get("name") not in PUBLIC_TOOLS | {"writing_method", "prepare_collection"}]
+        self.tools = [t for t in self.tools if t.get("name") not in PUBLIC_TOOLS | {"writing_method", "prepare_collection", "prepare_works"}]
         return True
 
     def manual_plan(self, context):
@@ -676,6 +695,8 @@ class Run(engine.Run):
                 return [t for t in self.tools if t.get("name") in PUBLIC_TOOLS]
             return [search_web.TOOL] if self.access.gateway else []
         menu = self.tools
+        if self.access.works_plan:
+            menu = [t for t in menu if t.get("name") != "prepare_works"]
         if self.access.plan:
             menu = [t for t in menu if t.get("name") != "prepare_collection"]
         from .reference_scope import recall_requested, self_contained
@@ -1033,6 +1054,8 @@ class Run(engine.Run):
         if getattr(self.store, "common",False) and self.store.auto_memory:
             from .daily import enqueue
             enqueue(db, self)
+        if self.status == "completed" and self.receipts and self.access.works_plan and not self.access.public_only:
+            self.receipts[-1]["worksPlan"] = self.access.works_plan
         if self.receipts and self.access.plan and not self.access.public_only:
             self.receipts[-1]["collectionPlan"] = self.access.plan
         # Only a successfully committed private trial may display its excerpts.

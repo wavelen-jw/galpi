@@ -11,6 +11,7 @@ from . import collection, collection_messages, works_auth as auth
 from .backend.store import digest, dump, now
 from .collection_messages import reference, unmarked
 from .collection_works import WorksError
+from .works_government import resolve
 from .team_access import original, require
 
 ADDRESS = re.compile(r"[\w.+%-]+@[\w.-]+", re.UNICODE)
@@ -18,7 +19,7 @@ ADDRESS = re.compile(r"[\w.+%-]+@[\w.-]+", re.UNICODE)
 
 class Batch(BaseModel):
     generation: str
-    mode: Literal["request", "remind"]
+    mode: Literal["request", "remind", "bot"]
     keys: list[str]
     note: str = ""
 
@@ -89,6 +90,13 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
         deadline = collection.collection_weekly.due_label(db, job, item["deadline"])
         rows = db.execute(collection.TARGETS, (user, job)).fetchall()
         book = addresses(db, job, {r["id"]: r["name"] for r in rows})
+        if mode=="bot":
+            from . import works_features as api
+            try:
+                profile=resolve(store,user,host,db)
+                require("remind" in getattr(profile,"features",()),403)
+            except WorksError:
+                raise HTTPException(403) from None
         submitted = {r[0] for r in db.execute(
             """SELECT DISTINCT t.id FROM hwpx_targets t JOIN hwpx_submissions h ON t.id=h.target
                WHERE t.collection=?""", (job,))}
@@ -109,7 +117,7 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
             reason = ""
             if target in submitted or row["applied"]:
                 reason = "제출 이력 있음"
-            elif mode == "remind" and (row["dirty"] or row["head"] != row["series"]):
+            elif mode in ("remind","bot") and (row["dirty"] or row["head"] != row["series"]):
                 reason = "작성 중"
             elif not token:
                 reason = "링크 확인 필요"
@@ -119,6 +127,8 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
                 reason = "주소 확인 필요"
             elif len(owners[email]) > 1:
                 reason = "여러 기관에 같은 주소"
+            elif mode=="bot" and not api.permitted_email(profile,email):
+                reason = "봇 허용 도메인 아님"
             elif status in ("pending", "unknown"):
                 reason = "접수 여부 확인 필요"
             elif status == "accepted" and mode == "request":
@@ -128,7 +138,7 @@ def preview(store, user, job, host, mode) -> DispatchPlan:
                                status=status, time=last["stamp"] if last else None,
                                key=key, destination=destination,
                                link=host+"/#join="+row["doc"]+"."+token if token else ""))
-    label = "제출 재안내" if mode == "remind" else "자료 제출 요청"
+    label = "제출 재안내" if mode in ("remind","bot") else "자료 제출 요청"
     return DispatchPlan(subject=f"[{label}] {unmarked(item['title'])} [{reference(job)}]", deadline=deadline, rows=result)
 
 
@@ -148,7 +158,7 @@ def claim(db, user, job, row, mode, session, *, retry, room):
     token = collection.active_token(current)
     if not token or identifier(job, row["target"], row["email"], token) != row["destination"]:
         return False
-    if mode == "remind" and (current["dirty"] or current["head"] != current["series"] or current["room"] != room):
+    if mode in ("remind","bot") and (current["dirty"] or current["head"] != current["series"] or current["room"] != room):
         return False
     last = db.execute("SELECT * FROM collection_dispatch WHERE destination=? AND kind=?",
                       (row["destination"], mode)).fetchone()
@@ -173,9 +183,15 @@ async def deliver(session, user, job, row, mode, message, template_shape, panel)
         try:
             # A token rotation can wait on another worker. Recheck the room and
             # the submission after every rotation, before sending any mail.
-            token = await asyncio.to_thread(session.access, rejected=token)
+            if mode=="bot":
+                from . import works_features as api, works_actions
+                token=await asyncio.to_thread(api.token,session.config,"remind")
+                url,payload=works_actions.bot(session.config,dict(type="link",contentText=message["body"],
+                    linkText="제출 화면 열기",link=row["link"]),row["email"])
+            else:
+                token = await asyncio.to_thread(session.access, rejected=token)
             room = None
-            if mode == "remind":
+            if mode in ("remind","bot"):
                 with session.store.db() as db:
                     current = db.execute(collection.TARGET_QUERY + " AND t.id=?",
                                          (user, job, row["target"])).fetchone()
@@ -197,11 +213,15 @@ async def deliver(session, user, job, row, mode, message, template_shape, panel)
             state = "skipped"
             break
         try:
-            await asyncio.to_thread(auth.request, session.config, session.config.mail_url,
-                                    token=token, mail=message)
+            if mode=="bot":
+                await asyncio.to_thread(auth.request, session.config, url, token=token,
+                                        payload=payload,statuses=(200,201,202,204))
+            else:
+                await asyncio.to_thread(auth.request, session.config, session.config.mail_url,
+                                        token=token, mail=message)
             state = "accepted"
         except auth.Rejected:
-            if not retry:
+            if not retry and mode!="bot":
                 continue
             state = "paused"
         except auth.Limited as exc:
@@ -216,7 +236,7 @@ async def deliver(session, user, job, row, mode, message, template_shape, panel)
     if claimed:
         with session.store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            if state == "accepted":
+            if state == "accepted" and mode!="bot":
                 track(db,job,session,row,template_shape)
             db.execute("UPDATE collection_dispatch SET state=?,stamp=? WHERE attempt=? AND state='pending'",
                        (state,now(),row["key"]))
@@ -227,7 +247,7 @@ def install(app, routes, user_auth):
     store = app.state.store
 
     @routes.get("/teams/collections/{job}/dispatch")
-    def plan(job: str, mode: Literal["request", "remind"], user: Annotated[str, user_auth]):
+    def plan(job: str, mode: Literal["request", "remind", "bot"], user: Annotated[str, user_auth]):
         return preview(store, user, job, app.state.onedit.config.host, mode)
 
     @routes.post("/teams/collections/{job}/dispatch")
@@ -237,16 +257,20 @@ def install(app, routes, user_auth):
         require(change.keys and "#join=" not in change.note and "\0" not in change.note, 422)
         try:
             session = auth.Session(store, user)
-            require(session.generation == change.generation and session.config == auth.settings(host), 409)
+            require(session.generation == change.generation and session.config == resolve(store, user, host), 409)
             with store.db() as db:
                 grant = session.check(db)
-            require("mail" in auth.scopes(session.config.unseal(user, grant["sealed"]).get("scope", "mail.read")), 403)
+            if change.mode=="bot":
+                require("remind" in getattr(session.config,"features",()) and len(change.note)<=800,403)
+            else:
+                require(getattr(session.config,"dispatch_allowed",True),403)
+                require("mail" in auth.scopes(session.config.unseal(user, grant["sealed"]).get("scope", "mail.read")), 403)
         except WorksError:
             raise HTTPException(403) from None
         with store.db() as db:
             template = collection.template(db,user,job)
             linked = db.execute("SELECT spec FROM collection_mail WHERE job=?", (job,)).fetchone()
-        if linked:
+        if linked and change.mode!="bot":
             spec = json.loads(linked[0])
             if spec.get("provider") == "works":
                 from . import works_sync
@@ -255,8 +279,10 @@ def install(app, routes, user_auth):
                     await asyncio.to_thread(works_sync.verify_request,session,spec,Works(session.get,session.bigfile))
                 except WorksError:
                     raise HTTPException(409, "mail_account") from None
-        data = await asyncio.to_thread(original, store, template)
-        shape = await asyncio.to_thread(collection_messages.shape, data)
+        shape = None
+        if change.mode!="bot":
+            data = await asyncio.to_thread(original, store, template)
+            shape = await asyncio.to_thread(collection_messages.shape, data)
         results = dict.fromkeys(change.keys, "skipped")
         for row in plan["rows"]:
             key = row["key"]
@@ -264,6 +290,8 @@ def install(app, routes, user_auth):
                 continue
             body = (row["name"]+" 담당자님께\n\n"+change.note.strip()+"\n\n제출 기한 "+plan["deadline"]+
                     "\n기관 전용 작성 링크\n"+row["link"]+"\n\n작성 후 ‘제출하기’를 눌러 주세요. 링크는 해당 기관 안에서만 공유해 주세요.")
+            if change.mode=="bot":
+                body=plan["subject"]+"\n"+row["name"]+" 담당자님께\n"+change.note.strip()+"\n제출 기한 "+plan["deadline"]
             message = dict(to=row["email"],subject=plan["subject"],body=body,contentType="text",isSaveSentMail=True)
             results[key] = await asyncio.shield(deliver(
                 session, user, job, row, change.mode, message, shape, getattr(app.state, "team_link", None)))

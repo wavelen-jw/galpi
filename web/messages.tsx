@@ -108,6 +108,7 @@ type TranscriptProps = Pick<Props,"studio"|"offline"|"noteReview"|"noteClient"|"
   spotlight?: Turn;
   gap?: React.ReactNode;
   label: string;
+  works?:(draft:import("./WorksDesk").WorksDraft,ids:string[])=>void;
   collectionCards?:CollectionCards;
   documents?: ReturnType<typeof useDocumentActions>;
   copied: {id:string;report:boolean} | null;
@@ -150,6 +151,9 @@ const SavedMessages = memo(function SavedMessages(p: TranscriptProps) {
     if(plan)latest.set(plan.requestId,turn);
   }
   function card(t:Turn){
+    const draft=t.receipts?.at(-1)?.worksPlan;
+    if(draft&&p.works&&!p.readOnly)return {historical:false,card:<button className="secondary" disabled={p.blocked}
+      onClick={()=>p.works?.(draft,t.attachments)}>네이버웍스에서 확인</button>};
     const plan=proposal(t);
     if(!p.collectionCards||!plan)return;
     if(latest.get(plan.requestId)!==t)return {historical:true};

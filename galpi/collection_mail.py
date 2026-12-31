@@ -279,6 +279,8 @@ class Worker:
 
 
 def install(app, routes, user_auth):
+    from . import works_actions
+    works_actions.install(app, routes, user_auth)
     from .collection import managed, dashboard
     from .collection_draft import continue_writing
 
@@ -301,13 +303,13 @@ def install(app, routes, user_auth):
         return status(user, request.scope["galpi.session"])
 
     @routes.post("/teams/collections/mail/works/connect")
-    def authorize(user: Annotated[str, user_auth], request: Request, send: bool = False, contacts: bool = False, directory: bool = False):
+    def authorize(user: Annotated[str, user_auth], request: Request, send: bool = False, contacts: bool = False, directory: bool = False, consent: bool = False):
         try:
             return works_auth.begin(
                 store,
                 user,
                 request.scope["galpi.session"],
-                app.state.onedit.config.host, send=send, contacts=contacts, directory=directory,
+                app.state.onedit.config.host, send=send, contacts=contacts, directory=directory, consent=consent,
             )
         except works_auth.Interrupted:
             raise HTTPException(503, "mail_unavailable") from None

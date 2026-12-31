@@ -45,7 +45,7 @@ def fetch(registry, item, scope, action, value, check):
         raise ValueError("secret_missing")
     params = {"userId": user}
     query = cursor = ""
-    if action == "read":
+    if action in ("read","attendees"):
         params["noteId"] = notes.identifier(value)
         op = "read"
     elif action == "search":
@@ -56,7 +56,7 @@ def fetch(registry, item, scope, action, value, check):
     address = item["_paths"][op]
     transport = connector_ca.transport(registry, item, address)
     url = operation_url(address, params, transport)
-    if action != "read":
+    if op != "read":
         url = url.copy_set_param("count", str(MAX_RESULTS))
         if query:
             url = url.copy_set_param("query", query)
@@ -67,6 +67,8 @@ def fetch(registry, item, scope, action, value, check):
     raw = request_bytes(url, {"Authorization": "Bearer " + grant["access"]}, transport)
     data = json.loads(raw, object_pairs_hook=_unique)
     workspace = item["_clovanote"]
+    if action == "attendees":
+        return [notes.parse_attendees(data,user,workspace,value)]
     if action == "read":
         rows = [notes.parse_note(data, user, workspace, value)]
     else:

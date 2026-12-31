@@ -51,7 +51,8 @@ def inspect_installation(origin):
     institution = Institution.configured()
     settings = Settings(institution)
     config = Configuration()
-    if config.network.allow_public or config.internet_defaults or not config.admin_profiles:
+    from . import works_government as gov
+    if config.network.allow_public or config.internet_defaults or not (config.admin_profiles or gov.enabled()):
         raise ValueError
     site = SimpleNamespace(institution=institution, config=SimpleNamespace(host=origin))
     provider = institution_oidc.configured(site, config.network)
@@ -60,6 +61,8 @@ def inspect_installation(origin):
     members = institution.links.values() if institution else settings.orgs.keys()
     mapped = {settings.orgs.get(uid) for uid in members}
     report["unmappedProfiles"] = sum(p.public["org"] not in mapped for p in config.admin_profiles.values())
+    if gov.enabled():
+        report.update(gov.inspect_profiles(origin, settings.orgs, mapped))
     return report
 
 
