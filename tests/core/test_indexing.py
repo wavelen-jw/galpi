@@ -254,3 +254,49 @@ def test_file_ready_before_vectors_and_recheck_before_commit(store, dense, monke
             with store.db() as db:
                 assert reindex.index_status(db, "self", source)["ready_blocks"] == 1
         assert not index.errors
+
+
+def test_record_cache_bounded_queries_and_unique_writes(store, dense, monkeypatch):
+    row = dict(id="same", title="title", body="body")
+    rows = [dict(row, id=str(i)) for i in range(129)]
+    with store.db() as db:
+        execute = db.execute
+        reads = []
+
+        def count(sql, params=()):
+            if "from record_vectors" in sql.lower():
+                reads.append(sql)
+            return execute(sql, params)
+
+        monkeypatch.setattr(db, "execute", count)
+        written = []
+        materials.record_vectors(db, "self", 1, [row] * 30 + rows, written=written)
+        assert written == ["same", *(str(i) for i in range(23))]
+        assert len(reads) == 2
+        reads.clear()
+        hits = materials.record_vectors(db, "self", 1, iter(rows), cached_only=True)
+        assert set(hits) == set(written[1:]) and len(reads) == 2
+        for changed in (dict(row, body="new"), dict(row, turn="T")):
+            assert not materials.record_vectors(db, "self", 1, [changed], cached_only=True)
+        assert not materials.record_vectors(db, "other", 1, [row], cached_only=True)
+
+
+def test_reuse_batch_separates_file_names_and_approval(store, dense):
+    from galpi.core.block_index import _reuse_batch
+
+    c = materials.contract()
+    full = b"a" * (4 * c.dim) + b"b" * (4 * c.dim)
+    with store.db() as db:
+        for key, name, owner, approved in [
+            ("a", "old", "self", 1), ("b", "new", "self", 1),
+            ("c", "new", "other", 1), ("d", "new", "self", 0),
+        ]:
+            db.execute("INSERT INTO sources(id,owner,name,approved) VALUES(?,?,?,?)",
+                       (key, owner, name, approved))
+            db.execute("INSERT INTO blocks(source,n,vec_digest,vec_contract,vec) VALUES(?,1,?,?,?)",
+                       (key, key, c.key, full))
+        db.execute("INSERT INTO blocks(source,n,vec_digest,vec_contract,vec) VALUES('a',2,'b',?,?)",
+                   (c.key, bytes(len(full))))
+        assert _reuse_batch(db, "self", "new", ["a", "b", "c", "d", "e"], c) == {
+            "a": full[4*c.dim:], "b": full, "c": None, "d": None, "e": None,
+        }

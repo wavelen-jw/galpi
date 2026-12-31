@@ -6,6 +6,7 @@ import os
 import re
 import zipfile
 from bisect import bisect_right
+from itertools import batched
 from pathlib import Path
 from PIL import Image
 from .ocr import UPLOAD_FORMATS, ScanBudget
@@ -656,37 +657,30 @@ def record_vectors(db, owner, epoch, rows, *, check=None, cached_only=False, wri
     import numpy as np
 
     vectors = {}
-    missing = []
+    missing = {}
     c = contract()
-    if cached_only:
-        # Bounded pages from account recall. Use the same fingerprints as the
-        # background index without issuing a SQL query for every passage.
-        cached = {(key,signature):vec for key,signature,vec in db.execute(
+    # Bound result pages even for long indexing jobs. The cache is local to
+    # this authorized batch and never shared between accounts or calls.
+    for page in batched(rows, 128):
+        cached = {(key, signature): vec for key, signature, vec in db.execute(
             """SELECT record,fingerprint,vec FROM record_vectors WHERE owner=? AND contract=?
                AND length(vec)=? AND record IN (SELECT value FROM json_each(?))""",
-            (owner,c.key,4*c.dim,dump([r["id"] for r in rows])))}
-    for r in rows:
-        key, text = r["id"], r["title"] + " " + r["body"]
-        passage = text[:3500] if c.model == E5 else text
-        signature = digest(
-            (("turn-unicode-range/v1\0" if "turn" in r else "") + passage).encode()
-        )
-        if cached_only:
-            blob = cached.get((key,signature))
-            if blob:
+            (owner, c.key, 4 * c.dim, dump(list(dict.fromkeys(r["id"] for r in page)))))}
+        for r in page:
+            key, text = r["id"], r["title"] + " " + r["body"]
+            passage = text[:3500] if c.model == E5 else text
+            signature = digest(
+                (("turn-unicode-range/v1\0" if "turn" in r else "") + passage).encode()
+            )
+            blob = cached.get((key, signature))
+            if blob is not None:
                 vectors[key] = np.frombuffer(blob, np.float32)
-            continue
-        hit = db.execute(
-            "select vec from record_vectors where owner=? and record=? and fingerprint=? and contract=? and length(vec)=?",
-            (owner, key, signature, c.key, 4 * c.dim),
-        ).fetchone()
-        if hit:
-            vectors[key] = np.frombuffer(hit[0], np.float32)
-        elif len(missing) < 24:
-            missing.append((key, signature, passage))
+            elif not cached_only and (key in missing or len(missing) < 24):
+                # The primary key is (owner, record). Write each pending row once.
+                missing[key] = (signature, passage)
     if missing:
         # Only deduplicate text from this already-authorized batch.
-        unique = list(dict.fromkeys(passage for _, _, passage in missing))
+        unique = list(dict.fromkeys(passage for _, passage in missing.values()))
         encoded = {}
         size = batch_size()
         for i in range(0, len(unique), size):
@@ -696,7 +690,7 @@ def record_vectors(db, owner, epoch, rows, *, check=None, cached_only=False, wri
             encoded.update(zip(group, embed(group, "passage"), strict=True))
         if check:
             check()
-        for key, signature, passage in missing:
+        for key, (signature, passage) in missing.items():
             v = encoded[passage]
             vectors[key] = v
             result = db.execute(

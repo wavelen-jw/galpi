@@ -4,26 +4,29 @@ import hashlib
 import time
 
 from galpi.backend import materials
-from galpi.backend.store import digest
+from galpi.backend.store import digest, dump
 from .index_resources import file_quantum
 
 
-def _reuse(db, owner, name, fingerprint, c):
-    # One indexed point lookup, not a comparison against every older edition.
-    # Prefer an identical full representation. Another filename can supply
-    # only the independent second (plain) half.
-    for same in (True, False):
-        row = db.execute(
-            """SELECT s.name,b.vec FROM blocks b
-             CROSS JOIN sources s ON s.id=b.source
-             WHERE b.vec_digest<>'' AND b.vec IS NOT NULL AND b.vec_digest=?
-               AND b.vec_contract=? AND length(b.vec)=? AND s.owner=? AND s.approved=1
-               AND (?=0 OR s.name=?) LIMIT 1""",
-            (fingerprint, c.key, c.dim * 8, owner, same, name),
-        ).fetchone()
-        if row:
-            return row["vec"] if same else row["vec"][c.dim * 4 :]
-    return None
+def _reuse_batch(db, owner, name, fingerprints, c):
+    # Keep indexed point probes, but send the whole quantum in one round trip.
+    # Only the plain half can cross filenames. Never read outside the scoped view.
+    keys = [key for key in fingerprints if key]
+    if not keys:
+        return {}
+    return dict(db.execute(
+        """SELECT k.value,coalesce(
+           (SELECT b.vec FROM blocks b JOIN sources s ON s.id=b.source
+            WHERE b.vec_digest<>'' AND b.vec IS NOT NULL AND b.vec_digest=k.value
+              AND b.vec_contract=? AND length(b.vec)=? AND s.owner=? AND s.approved=1
+              AND s.name=? LIMIT 1),
+           (SELECT substr(b.vec,?) FROM blocks b JOIN sources s ON s.id=b.source
+            WHERE b.vec_digest<>'' AND b.vec IS NOT NULL AND b.vec_digest=k.value
+              AND b.vec_contract=? AND length(b.vec)=? AND s.owner=? AND s.approved=1
+              LIMIT 1))
+           FROM json_each(?) k""",
+        (c.key, c.dim * 8, owner, name, c.dim * 4 + 1, c.key, c.dim * 8, owner, dump(keys)),
+    ))
 
 
 def step(index, owner, source, cursor):
@@ -77,7 +80,7 @@ def step(index, owner, source, cursor):
                 except (OSError, ValueError):
                     # An unavailable/obsolete edition cannot supply vectors.
                     pass
-        cached = {k: _reuse(db, owner, name, k, c) for k in texts if k}
+        cached = _reuse_batch(db, owner, name, texts, c)
     if "" in texts:
         # Pre-migration stores lack the exact encoder input. Let the existing
         # checked parser populate fingerprints once, then resume this cursor.
