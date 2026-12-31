@@ -245,7 +245,7 @@ def test_chat_navigation_and_copy(browsers, site):
 
             attach = t.get_by_role("button", name="첨부", exact=True)
             attach.click()
-            t.get_by_role("button", name="업무공간에서 선택", exact=True).click()
+            t.get_by_role("button", name="문서함에서 선택", exact=True).click()
             expect(t.locator("#library")).to_be_visible()
             t.keyboard.press("Escape")
             expect(attach).to_be_focused()

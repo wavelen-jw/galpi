@@ -43,7 +43,8 @@ type Page=Origin|"addSelected"|"create"|"edit"|"share"|"remove"|"detail"|"publis
 const headings={notifications:"업무도구 알림",addSelected:"도구 선택 및 권한 확인",create:"묶음 만들기",edit:"묶음 편집",share:"직접 공유",remove:"묶음 삭제",list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지",report:"도구 신고"};
 const tabs=["둘러보기","내 도구","공유받음"] as const;
 const orders=["인기순","관리자 추천","신규순"] as const;
-const kinds:Kind[]=["skill","agent","plugin","connector","bundle"];
+const kinds:Kind[]=["skill","connector","agent","plugin","bundle"];
+const purposes:Record<Kind,string>={skill:"문서 작성",connector:"자료 검색",agent:"취합·보고",plugin:"실행 앱",bundle:"도구 묶음"};
 const empty={agent:"여러 단계의 업무를 이어서 진행합니다.",bundle:"같은 업무에 필요한 도구를 한곳에서 확인합니다.",skill:"질문에 지침과 자료를 적용합니다.",plugin:"파일 합치기 같은 모두의 행정AI 기능과 격리된 웹앱을 직접 실행합니다.",connector:"자료를 검색하고 원문과 출처를 확인합니다."};
 const compact=(s:string)=>s.normalize("NFKC").toLowerCase().replace(/\s/g,"");
 const mine=(it:MarketItem)=>it.installed||(!it.removed&&it.owned);
@@ -72,6 +73,15 @@ function queryName(name:string) {
 }
 function Tags({item,automatic,continued,detail=false}:{item:MarketItem;automatic?:AutoSources;continued:boolean;detail?:boolean}){
   const enabled=automatic?.settings?.groups.find(group=>group.id===item.sourceGroup)?.enabled??item.automatic;
+  if(!detail){
+    const state=item.blocked?"이용 차단":!item.available?"이용 조건 확인":continued?"이어서 작업":
+      item.updatedEdition||newer(item)?"새 버전 확인":item.sourceGroup?
+        enabled&&automatic?.settings?.consent==="granted"?"자동 검색":"직접 조회":
+      item.removed||!item.installed&&!item.owned?"등록하기":
+      item.kind==="skill"?(item.automatic?"대화에서 자동 선택":"직접 선택"):
+      item.kind==="bundle"?"구성 보기":"직접 실행";
+    return <span className="tm-tags"><span>{state}</span></span>;
+  }
   const reviewShown=detail&&item.owned&&item.kind!=="bundle"&&(item.draftChanged||item.feedback||
     item.status==="pending"||item.status==="rejected");
   return <span className="tm-tags">
@@ -515,12 +525,14 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
             onClick={()=>{changeTab(label);if(label==="공유받음")onlyMine(false);}}>{label}</button>)}
         </div>
         {tab==="내 도구"&&<small>등록하거나 고정한 도구와 직접 만든 도구입니다.</small>}
-        <div className="tm-bar">
-          <div className="tm-types" role="group" aria-label="도구 유형">
+        <div className="tm-types" role="group" aria-label="업무 목적">
             <button aria-pressed={!type} onClick={()=>filter("")}>전체</button>
             {kinds.filter(kind=>kind!=="bundle"||catalog.toolBundles).map(kind=>
-              <button key={kind} aria-pressed={type===kind} onClick={()=>filter(kind)}>{labels[kind]}</button>)}
-          </div>
+              <button key={kind} aria-pressed={type===kind} onClick={()=>filter(kind)}>{purposes[kind]}</button>)}
+        </div>
+        <details className="tm-extra">
+          <summary>필터 및 정렬{(field||pinned||owned||order!=="인기순")?" · 적용 중":""}</summary>
+          <div className="tm-bar">
           <select aria-label="업무 분야" value={field} onChange={e=>setField(e.target.value)}>
             <option value="">모든 업무 분야</option>
             {catalog.fields.map(f=><option key={f}>{f}</option>)}
@@ -532,19 +544,19 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
           <div className="tm-order" role="group" aria-label="도구 정렬">
             {orders.map(label=><button key={label} aria-pressed={order===label} onClick={()=>sort(label)}>{label}</button>)}
           </div>
-          <span className={busy||stale&&!error?"tm-checking":undefined} role="status">{busy||stale&&!error?"권한 확인 중…":(catalog.total??items.length)+"개 도구 · 현재 탭과 권한 기준"}</span>
+        </div>
+        </details>
+        <div className="tm-results">
+          <span role="status">{busy||stale&&!error?"권한 확인 중…":(catalog.total??items.length)+"개 도구"}</span>
           {filtered&&<button onClick={reset}>초기화</button>}
         </div>
-        {tab==="둘러보기"&&catalog.marketDuty&&<small className="tm-help">
-          둘러보기에는 이용할 수 있는 에이전트도 표시하며, 같은 공공 자료원의 검색·조회 기능은 하나로 셉니다.
-        </small>}
         <div className="tm-grid" aria-busy={busy||stale&&!error}>
           {items.map(it=><button className="tm-card" aria-label={it.name} aria-description={labels[it.kind]+" · "+it.author+" · "+it.description} key={identity(it)} data-key={identity(it)}
             disabled={busy} onClick={()=>{backTo.current=identity(it);void send(undefined,identity(it));}}>
             <Badge kind={it.kind}/>
             <span className="tm-summary">
               <b>{it.name}</b>
-              <small>{labels[it.kind]} · {it.author}{it.users>0?" · "+it.users.toLocaleString("ko-KR")+"명 사용":""}</small>
+              <small>{it.author}{it.users>0?" · "+it.users.toLocaleString("ko-KR")+"명 사용":""}</small>
               <span className="tm-description">{(it.sourceGroup&&it.short)||it.description||empty[it.kind]}</span>
               <Tags item={it} automatic={automatic} continued={continued(it)}/>
             </span>
@@ -560,7 +572,7 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
           <b>{filtered?"조건에 맞는 도구가 없습니다.":tab==="공유받음"?"직접 공유받은 도구가 없습니다.":"표시할 도구가 없습니다."}</b>
           {tab==="내 도구"&&<button className="primary" onClick={()=>{
             onlyPinned(false);onlyMine(false);sort("인기순");changeTab("둘러보기");
-          }}>{type?labels[type]+" 둘러보기":"마켓 둘러보기"}</button>}
+          }}>{type?purposes[type]+" 둘러보기":"마켓 둘러보기"}</button>}
           {filtered?<button className="secondary" onClick={reset}>검색과 필터 지우기</button>:
             tab!=="내 도구"&&tab!=="공유받음"&&<button className="secondary" onClick={()=>{go("manage");if(size)void send(undefined,undefined,undefined,0,true);}}>도구 등록하기</button>}
         </div>}

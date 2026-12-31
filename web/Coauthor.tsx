@@ -28,7 +28,7 @@ export async function invitationPanel(client:TeamClient,target:Target,origin?:st
   const current=await request(client,"/"+team+"?focus="+docId);
   const doc=current.docs.find((d:PanelTarget["doc"])=>d.id===docId);
   if(!doc||!current.live||!current.panel||(creating&&!["owner","edit"].includes(current.role)))
-    throw Error("공동작성 권한과 문서 상태를 확인해 주세요.");
+    throw Error("공동편집 권한과 문서 상태를 확인해 주세요.");
   const panel:PanelTarget={...current.panel,team,doc,allowPrint:true,owner:current.role==="owner"};
   return panel;
 }
@@ -43,7 +43,7 @@ function GuestInvitation({name,url,protectedLink}:{name:string;url:string;protec
   return <>
     <strong>{name}</strong>
     <LinkScope protectedLink={protectedLink}/>
-    <InviteCopy key={url} label="함께 쓰기 초대 링크" url={url}/>
+    <InviteCopy key={url} label="공동편집 초대 링크" url={url}/>
   </>;
 }
 // Keep the invitation in memory only, separate from editor requests and drafts.
@@ -112,7 +112,7 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
     }catch(e){fail((e as Error).message);}
     finally{lock(false);}
   }
-  return <Modal title="함께 쓰기" variant="organize coauthor" close={()=>{if(!busy)close();}}>
+  return <Modal title="공동편집" variant="organize coauthor" close={()=>{if(!busy)close();}}>
     <div className="panel-body">
       {created?<div className="invite-ready">
         <h3>초대 링크를 만들었습니다</h3>
@@ -156,7 +156,7 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
             onDrop={e=>{e.preventDefault();e.stopPropagation();selectFiles(e.dataTransfer.files);}}>
             <Icon name={file?"file":"folder"} size={23}/>
             <strong>{file?.name??"파일을 끌어 놓거나 클릭해 선택"}</strong>
-            <small>{file?"파일 변경 · 원본은 그대로 유지":"공동편집은 HWPX 형식만 지원합니다. 한 개 · 최대 64MB"}</small>
+            <small>{file?"파일 변경 · 원본은 그대로 유지":"HWPX 한 개 · 최대 64MB"}</small>
           </button>
         </>}
         {(!upload||file)&&<label>문서 제목<input name="title" value={title} onChange={e=>rename(e.target.value)} required maxLength={195} pattern=".*\S.*" placeholder="예시  1월 업무계획"/></label>}
@@ -164,8 +164,9 @@ export function Coauthor({client,close,refresh,liveOrigin}:{liveOrigin?:string;c
         {protectedLink&&<label>입장 암호<input type="password" name="password" value={secret} onChange={e=>setSecret(e.target.value)} aria-describedby="guest-rule" required minLength={6} maxLength={64} autoComplete="new-password" placeholder="6자 이상 · 링크와 별도로 전달하세요"/></label>}
         {protectedLink&&<small id="guest-rule">앞뒤 공백 없이 6~64자를 입력하세요.</small>}
         </fieldset>
+        {upload&&<small>HWP 파일은 한글에서 ‘다른 이름으로 저장’을 눌러 HWPX로 저장한 뒤 올려 주세요.</small>}
         <LinkScope protectedLink={protectedLink}/>
-        <div className="organize-actions"><button className="primary" disabled={busy||!title.trim()||(upload&&!file)||(protectedLink&&(secret.length<6||secret.trim()!==secret))}>{busy?"준비 중…":"게스트 참여 링크 만들기"}</button></div>
+        <div className="organize-actions"><button className="primary" disabled={busy||!title.trim()||(upload&&!file)||(protectedLink&&(secret.length<6||secret.trim()!==secret))}>{busy?"준비 중…":"공동편집 링크 만들기"}</button></div>
       </form>}
       {error&&<p role="alert">{error}</p>}
       {linked.error&&<p role="alert">{linked.error}</p>}
@@ -225,11 +226,11 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
     finally{lock(false);linkChanged();}
   }
   return <>
-    <button className="icon-btn" aria-label="함께 쓰기 링크" title="함께 쓰기 링크" onClick={()=>show(true)}><Icon name="people" size={17}/></button>
-    {shown&&createPortal(<Modal title="함께 쓰기 링크" variant="organize coauthor" close={()=>{if(!busy){show(false);say("");cancelReplacement();}}}>
+    <button className="icon-btn" aria-label="공동편집 링크" title="공동편집 링크" onClick={()=>show(true)}><Icon name="people" size={17}/></button>
+    {shown&&createPortal(<Modal title="공동편집 링크" variant="organize coauthor" close={()=>{if(!busy){show(false);say("");cancelReplacement();}}}>
       <div className="panel-body">
         {url&&!replacing?<><GuestInvitation name={target.doc.name} url={url} protectedLink={password}/>
-          <button className="secondary" disabled={busy||!status?.active} onClick={()=>replace(true)}>게스트 링크 재발급</button>
+          <button className="secondary" disabled={busy||!status?.active} onClick={()=>replace(true)}>공동편집 링크 재발급</button>
         </>:<>
           <b className="guest-file">{target.doc.name}</b>
           <p className="guest-link-state" role="status">{status===undefined?"링크 상태를 확인하는 중…":
@@ -302,13 +303,13 @@ export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=
   }
   if(entry)return <GuestEditor entry={entry} retry={()=>admit(undefined)}/>;
   return <main className="guest-page"><div className="organize coauthor">
-    <strong>모두의 행정AI</strong><h2>{collection?"자료 취합":"함께 쓰기"}</h2>
+    <strong>모두의 행정AI</strong><h2>{collection?"자료 취합":"공동편집"}</h2>
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();void join(new FormData(e.currentTarget));}}>
       {!account&&<label>이름<input name="name" autoFocus required maxLength={10} placeholder="참여자에게 표시할 이름"/></label>}
       {needsPassword&&<label>입장 암호<input autoFocus={!!account} name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
       <p>{collection?(account?"로그인한 계정으로 함께 작성하고 제출할 수 있습니다.":
         "로그인 없이 함께 작성하고 제출할 수 있습니다. 이름과 편집 내용은 다른 참여자에게 보입니다."):
-        account?"로그인한 계정으로 참여합니다. 공동편집이 끝날 때까지 함께 쓰기에서 이 문서를 다시 열 수 있습니다.":
+        account?"로그인한 계정으로 참여합니다. 작업이 끝날 때까지 ‘공동편집’에서 이 문서를 다시 열 수 있습니다.":
         "로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다."}</p>
       <button className="primary" disabled={busy}>{busy?"입장 중…":"참여하기"}</button>
     </form>}
@@ -382,7 +383,7 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
               bind(ended?undefined:session);
               setSynced(!issue);
             }
-            say(status==="online"?issue||"동기화됨":ended?"공동작성이 종료되었습니다.":"연결 확인 중…");
+            say(status==="online"?issue||"동기화됨":ended?"공동편집이 종료되었습니다.":"연결 확인 중…");
           };
           client.subscribe(e=>{if(e.state)update(e.state);});
           update(await client.request("getState",{}));
@@ -395,10 +396,10 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
     return ()=>{active=false;stop();client?.close();};
   },[entry,attempt,failed]);
   if(failed)return <main className="guest-page"><div className="organize coauthor">
-    <h2>{entry.collection?"자료 취합":"함께 쓰기"}</h2><p role="status">{note}</p>
+    <h2>{entry.collection?"자료 취합":"공동편집"}</h2><p role="status">{note}</p>
     <button className="primary" onClick={retry}>다시 참여</button>
   </div></main>;
-  return <main className="guest-editor"><header className="editor-status">게스트 · 공동작성 <span role="status">{note==="동기화됨"&&hint?hint:note}</span></header>
+  return <main className="guest-editor"><header className="editor-status">게스트 · 공동편집 <span role="status">{note==="동기화됨"&&hint?hint:note}</span></header>
     {submission&&<SubmissionBar session={submission} disabled={!synced}/>}
     <LiveEditorFrame key={attempt} frame={frame} retry={!!attempt} origin={entry.origin} sandbox={editorSandbox(false,true)}/>
   </main>;

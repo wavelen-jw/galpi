@@ -1,3 +1,4 @@
+import exampleForm from "./collection-example.hwpx?url";
 import {useEffect,useRef,useState} from "react";
 import {Icon,Modal} from "./ui";
 import {request} from "./Teams";
@@ -292,7 +293,11 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
             <h3>{weeklyToday?"매주 사용할 주간업무보고 서식을 골라 주세요":"기관에 보낼 한글 서식을 골라 주세요"}</h3>
             <p>{weeklyToday?"한글(HWPX) 원본은 그대로 두고 담당자나 부서마다 전용 작성 링크를 만듭니다.":"HWPX 원본은 그대로 두고 기관마다 작성할 사본을 만듭니다."}</p>
           </div>:<strong className="source-heading">원본 HWPX</strong>}
-          {!weeklyToday&&<details open><summary>서식 작성 시 유의사항</summary><small>실적이 없으면 0, 조사 대상이 아니면 ‘해당 없음’을 입력하세요. 서식의 숫자도 그대로 제출하면 집계됩니다. 예시는 행 첫 칸에 ‘예시’ 또는 숫자 앞에 ‘예:’를 표시하세요.</small></details>}
+          {!weeklyToday&&<details open><summary>서식 작성 시 유의사항</summary><ul>
+            <li>실적이 없으면 <b>0</b>을 입력하세요.</li>
+            <li>조사 대상이 아니면 <b>해당 없음</b>을 입력하세요.</li>
+            <li>서식의 숫자도 집계됩니다. 예시는 행 첫 칸에 <b>예시</b> 또는 숫자 앞에 <b>예:</b>를 표시하세요.</li>
+          </ul><a href={exampleForm} download="교육 신청 현황 예시.hwpx">예시 서식 내려받기 (HWPX)</a></details>}
           <input ref={picker} hidden type="file" aria-label="원본 HWPX 선택" accept=".hwpx" onChange={e=>{
             const file=e.target.files?.[0];e.target.value="";if(file)choose(file);
           }}/>
@@ -309,7 +314,7 @@ export function Create({weeklyToday,client,spaces,read,home,done,busy,lock,mailb
             {plan&&choice.startsWith("chat:")&&mail?.files.some(f=>!f.expired)&&
               <small>대화에 첨부한 서식을 선택했습니다. 메일 첨부 서식으로 바꿀 수 있습니다.</small>}
             <button type="button" className="secondary" onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>기기에서 선택</button>
-            <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>업무공간에서 선택</button>
+            <button type="button" className="secondary" onClick={()=>select(true)}><Icon name="folder" size={16}/>문서함에서 선택</button>
           </div>
           {source&&!(source instanceof File)&&<ReuseNotice key={source.id} file={source} read={read}/>}
           {!first&&<>

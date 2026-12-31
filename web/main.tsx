@@ -73,7 +73,7 @@ function Collections(props:CollectionProps) {
   },[]);
   const Screen=screen;
   if(Screen)return <Screen {...props}/>;
-  return <Modal title="자료 취합" close={props.close}>
+  return <Modal title={props.weekly?"주간업무보고":"자료 취합"} close={props.close}>
     {screen===null?<p role="alert">자료 취합 화면을 불러오지 못했습니다. 닫은 뒤 다시 열어 주세요.</p>
       :<p role="status">불러오는 중…</p>}
   </Modal>;
@@ -1124,7 +1124,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     entered.current=true;
     void invitationPanel(directory,invitationDoc,demo?.liveOrigin)
       .then(panel=>directory.openPanel?.(panel,invitationDoc.clickedAt))
-      .catch(()=>E("참여 문서를 열 수 없습니다. 함께 쓰기에서 권한을 확인해 주세요."))
+      .catch(()=>E("참여 문서를 열 수 없습니다. 공동편집에서 권한을 확인해 주세요."))
       .finally(()=>setOpeningInvite(false));
   },[invitationDoc,directory,busy,demo?.workspace,demo?.liveOrigin]);
   const liveDoc=work.shared?.live?.status==="online"?work.shared.target.doc.id:undefined;
@@ -2245,9 +2245,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
     <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 업무공간 자동 검색 꺼짐"}</summary>
     <div className="scope-workspace">{workspaceControl}</div>
   </details>;
+  const compactOptions=empty&&!input&&!web&&!selected.length&&!searchSpace&&!sourceLimit&&!webFirst&&
+    directChat&&showScope&&skillAvailable&&work.canPick&&!work.writing&&!work.off&&!work.editor?.name;
   const scopeActions=<SearchScope key={chat?.id??"new"} disabled={blocked}
     label={sourceLimit?"이 대화만":webFirst&&canOfferWeb?"웹 우선":searchLabel}
-    automatic={automaticSearch} count={selectedSources.length}
+    writing={compactOptions?work.pickSkill:undefined} automatic={automaticSearch} count={selectedSources.length}
     sources={canConsult?()=>showSources():undefined}
     chatOnly={allowChatOnly?!!sourceLimit:undefined}
     toggleChat={()=>selectSearch(sourceLimit?undefined:"conversation")}
@@ -2333,7 +2335,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
             aria-expanded={false} onClick={work.toggle} aria-label="온편집 열기" data-hint="온편집(웹 한글 편집기) 열기">
             {work.starting ? <span className="action-toast document-opening" role="status">온편집에서 문서를 여는 중…</span> :
               <Icon name="editor" size={22}/>}
-            {!work.starting && !work.editor?.name && !list.length && empty && directChat && !demo.enabled &&
+            {!work.starting &&
               <span className="first-editor-label">온편집 열기</span>}
             {work.editor?.unsaved&&!work.editor.unchanged&&<i/>}
           </button>}
@@ -2618,7 +2620,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               /\.(?:hwpx?|pdf|docx?|xlsx?|pptx?|csv|txt|md)(?![a-z0-9_])/i.test(input) &&
               !(hint && hint.text===input && hint.chat===chat?.id) &&
               <div className="compose-help" role="status">이 대화에서는 업무공간 파일을 자동 검색하지 않습니다.
-                <button disabled={blocked} onClick={()=>openSettings("library",false,true)}>업무공간에서 선택</button>
+                <button disabled={blocked} onClick={()=>openSettings("library",false,true)}>문서함에서 선택</button>
               </div>}
             {hint && hint.text===input && hint.chat===chat?.id && !busy &&
               !(hint.kind==="missing" && outgoing.length) && <div className="compose-help" role="status">
@@ -2629,7 +2631,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               : hint.kind==="original" ? "대화에 첨부된 파일의 ‘원본 다운로드’를 누르세요."
               : <>{hint.kind==="missing" ? "첨부된 파일이 없습니다." : "입력창 왼쪽의 ＋에서 ‘파일 첨부’를 선택하세요."}
                 <button disabled={blocked||web} onClick={()=>filePicker.current?.click()}>파일 첨부</button>
-                <button disabled={blocked||web} onClick={()=>openSettings("library",false,true)}>업무공간에서 선택</button>
+                <button disabled={blocked||web} onClick={()=>openSettings("library",false,true)}>문서함에서 선택</button>
               </>}
               <button className="icon-btn" aria-label="안내 닫기" onClick={()=>setHint(undefined)}><Icon name="cross"/></button>
             </div>}
@@ -2648,8 +2650,8 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <small className="attach-notice">{materialNotice}</small>
                   <button aria-label="파일 첨부" onClick={()=>filePicker.current?.click()}>
                     <Icon name="clip"/><span>파일 첨부<small>내 기기의 문서나 이미지를 질문에 추가</small></span></button>
-                  <button aria-label="업무공간에서 선택" onClick={()=>openSettings("library",false,true)}>
-                    <Icon name="folder"/><span>업무공간에서 선택<small>저장한 파일에서 필요한 버전을 첨부</small></span></button>
+                  <button aria-label="문서함에서 선택" onClick={()=>openSettings("library",false,true)}>
+                    <Icon name="folder"/><span>문서함에서 선택<small>저장한 파일에서 필요한 버전을 첨부</small></span></button>
                   {work.enabled && <button aria-label="한글 문서 열기" disabled={work.blocked} onClick={()=>work.choose("open")}>
                     <Icon name="editor"/><span>한글 문서 열기<small>HWP·HWPX 파일을 온편집에서 바로 편집</small></span></button>}
                   {canConsult && <hr/>}
@@ -2660,12 +2662,12 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                   <AttachmentFormats/>
                 </Popover>}
               </>}
-              {skillAvailable && (work.canPick || work.canSwitchToSkill) &&
+              {!compactOptions && skillAvailable && (work.canPick || work.canSwitchToSkill) &&
                 <button className="writing-trigger" aria-label="작성 스킬" aria-haspopup="dialog"
                   disabled={blocked} title={work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성 스킬 선택":"이번 요청의 작성법 선택"} onClick={work.pickSkill}>
-                  <Icon name="book" size={16}/><span>스킬</span>{!work.canSwitchToSkill&&<small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>}
+                  <Icon name="book" size={16}/><span>작성법</span>{!work.canSwitchToSkill&&<small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>}
                 </button>}
-              {hosted ? <><label className="model work-model" title="다음 답변에 사용할 모델">
+              {hosted ? <><label className="model work-model" title={chat?.head?"이 대화에서 쓰던 모델 · 변경하면 다음 답변부터 적용됩니다.":"다음 답변에 사용할 모델"}>
                 <span aria-hidden="true">{currentModel}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
@@ -2866,13 +2868,11 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
               onChange={e => {C(e.target.checked); }}/>정정·맥락 재구성</label>
           </div>}
           <label className="personal-switch">
-            <span><b>{hosted?"저장된 기억 활용 및 이전 대화 검색":"기억 활용"}</b>
-              {hosted?<><small>저장된 기억 활용 · 답변에 관련 선호와 업무 정보를 반영합니다.</small>
-                <small>이전 대화 검색 · 현재 업무 범위에서 관련 대화를 찾습니다.</small>
-                <small>끄면 두 기능과 파일 자동 검색{common?"이 멈추고 새 기억도 자동 저장되지 않습니다.":"이 멈춥니다."} 저장된 내용은 남고 대화 목록에서 직접 검색할 수 있습니다.</small>
+            <span><b>{hosted?"이전 대화·기억·파일 자동 활용":"기억 활용"}</b>
+              {hosted?<><small>현재 업무 범위에서 관련 대화와 파일을 찾고 저장된 기억을 답변에 반영합니다.</small>
               </>:<small>답변할 때 저장한 기억을 참고합니다. 과거 대화 검색은 위에서 따로 설정할 수 있습니다.</small>}
             </span>
-            <input type="checkbox" role="switch" aria-label={hosted?"저장된 기억 활용 및 이전 대화 검색":"기억 활용"} checked={!!me.personalize} disabled={blocked}
+            <input type="checkbox" role="switch" aria-label={hosted?"이전 대화·기억·파일 자동 활용":"기억 활용"} checked={!!me.personalize} disabled={blocked}
               onChange={e => navigate(async () => {
                 const enabled = e.target.checked;
                 await req("/personalize","PUT",{enabled});
@@ -2882,8 +2882,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
           </label>
           {common && <label className="personal-switch">
             <span><b>자동 기억 생성</b>
-              <small>{me.personalize?"이 설정만 끄면 새 기억 자동 저장과 매일 정리만 멈춥니다. 기존 기억 활용과 이전 대화 검색은 계속됩니다.":"위 설정을 켜면 자동 기억 생성을 선택할 수 있습니다."}</small>
-              <small>담당 업무와 결정, 반복한 작성 방식을 저장합니다. 매일 오전 3시(한국 시간)에 새 대화를 정리하며 ‘이번만’ 요청은 제외합니다.</small>
+              <small>{me.personalize?"대화에서 담당 업무와 자주 쓰는 작성 방식을 기억합니다.":"위 설정을 켜면 자동 기억 생성을 선택할 수 있습니다."}</small>
 
               {daily && me.personalize && me.autoMemory && <small className="memory-status" role="status">{dailyStatus(daily)}</small>}
             </span>
@@ -2896,6 +2895,10 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 });
               }}/>
           </label>}
+          {hosted&&<details className="memory-help"><summary>자동 활용과 기억 저장 자세히</summary>
+            <p>자동 활용을 끄면 이전 대화와 파일 자동 검색, 기억 활용{common?"과 새 기억 자동 저장":""}이 멈춥니다. 저장된 내용은 남으며 대화 목록에서 직접 검색할 수 있습니다.</p>
+            {common&&<p>매일 오전 3시(한국 시간)에 새 대화를 정리합니다. ‘이번만’ 요청은 제외합니다. 자동 기억 생성만 끄면 기존 기억과 자료 검색은 계속 사용할 수 있습니다.</p>}
+          </details>}
           {common && me.personalize && me.autoMemory && daily?.confirmation &&
             <button type="button" className="secondary memory-reconnect" disabled={blocked} onClick={()=>{
               if (!confirm((info(daily.model)?.name ?? daily.model)+"의 현재 연결로 자동 기억 정리를 재개할까요? 대기 중인 대화 중 지금도 사용이 허용된 내용이 다음 정리 때 이 모델로 전송됩니다.")) return;
@@ -2903,7 +2906,7 @@ function App({joined:invitationDoc}:{joined?:JoinedDocument}) {
                 await req("/account/auto-memory/reconnect","PUT",{confirmation:daily.confirmation},daily.model);
                 await refresh();
               });
-            }}>{info(daily.model)?.name ?? daily.model} 새 연결 사용 확인</button>}
+            }}>기억 정리 재개 전 연결 확인</button>}
           {threadOnly&&<p>지금 선택한 모델에는 이 계정의 기억이 전달되지 않습니다.</p>}
           {!hosted&&!me.personalize&&<p>꺼 두어도 저장된 기억은 남습니다.</p>}
           {hosted && demo?.accountLogin && <>

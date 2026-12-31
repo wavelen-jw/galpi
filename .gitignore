@@ -33,6 +33,7 @@ dist/
 *.log
 *.hwp
 *.hwpx
+!web/collection-example.hwpx
 *.zip
 
 # Verified empty export for first-party shared documents only

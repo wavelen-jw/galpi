@@ -181,8 +181,8 @@ async def begin(p, host, file, password, during):
                 break
             await asyncio.sleep(0.05)
         assert p.counts["engine"] == 1
-    await button(p, "함께 쓰기").click()
-    d = p.get_by_role("dialog", name="함께 쓰기", exact=True)
+    await button(p, "공동편집").click()
+    d = p.get_by_role("dialog", name="공동편집", exact=True)
     if file:
         await d.locator("input[type=file]").set_input_files(
             {"name": "가상공동.hwpx", "mimeType": "application/hwp+zip", "buffer": file.read_bytes()}
@@ -193,8 +193,8 @@ async def begin(p, host, file, password, during):
     if password:
         await d.get_by_label("입장 암호 설정").check()
         await d.get_by_label("입장 암호", exact=True).fill(password)
-    await button(d, "게스트 참여 링크 만들기").click()
-    link = await d.get_by_label("함께 쓰기 초대 링크").input_value()
+    await button(d, "공동편집 링크 만들기").click()
+    link = await d.get_by_label("공동편집 초대 링크").input_value()
     assert link.startswith(host + "/#join=")
     assert p.counts["redeem"] == 0
     return link, button(d, "문서 열기")
@@ -412,7 +412,7 @@ async def save_reopen(a, b, host, args, tokens, run):
     await b.goto("about:blank")
     b.counts.update(dict.fromkeys(b.counts, 0))
     await b.goto(host + "/")
-    await button(b, "함께 쓰기").click()
+    await button(b, "공동편집").click()
     report([await enter(b, button(b, name + " 다시 열기"), "memberReturn")], run)
     for t in tokens:
         await verify(b.frame_locator(LIVE), t)
@@ -439,7 +439,7 @@ async def vacant_reentry(site, browser, host, states, args, run, link, tokens):
     await asyncio.to_thread(site.restart)
     b = await page(browser, states[1])
     await b.goto(host + "/")
-    await button(b, "함께 쓰기").click()
+    await button(b, "공동편집").click()
     report([await enter(b, button(b, "가상공동.hwpx 다시 열기"), "memberReturn")], run)
     for token in tokens:
         await verify(b.frame_locator(LIVE), token)
@@ -447,7 +447,7 @@ async def vacant_reentry(site, browser, host, states, args, run, link, tokens):
     report([await enter(g, await visit(g, link, "재참여", ""), "revisit", "Rsm", b, glyph=args.glyph)], run)
     a = await page(browser, states[0])
     await a.goto(host + "/")
-    await button(a, "함께 쓰기").click()
+    await button(a, "공동편집").click()
     owner_doc = a.locator(".coauthor .move-to").filter(has_text="가상공동.hwpx")
     report([await enter(a, owner_doc, "owner")], run)
     await verify(a.frame_locator(LIVE), "Rsm")

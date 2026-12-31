@@ -431,7 +431,7 @@ export function useDocuments(o: Options) {
     if(!source)return;
     try {
       const newest=await savedHead(o.read,source);
-      if(!newest||newest.id!==file.id)throw Error("저장본이 다시 변경됐습니다. 업무공간에서 최신 버전을 확인하세요.");
+      if(!newest||newest.id!==file.id)throw Error("저장본이 다시 변경됐습니다. 문서함에서 최신 버전을 확인하세요.");
       if(e.closed||e.working||e.review||e.operation||e.pendingSave||e.unsaved||opening.current||
          (e.staleDraft?.source??e.source)!==source)return;
       o.remember([newest]);
@@ -749,7 +749,7 @@ export function useDocuments(o: Options) {
       });
     }
     const context = await e.run(async () => {
-      if (e.copyNeedsOpen) throw Error("사본의 연결을 확인하지 못했습니다. 변경 내용을 보관하고 업무공간에서 사본을 다시 열어 주세요.");
+      if (e.copyNeedsOpen) throw Error("사본의 연결을 확인하지 못했습니다. 변경 내용을 보관하고 문서함에서 사본을 다시 열어 주세요.");
       if (pin) return e.context(pin);
       if (intent === "working") return e.workingContext(normalizedRange,instance.current);
       if (intent === "form") return e.formContext(parseScope(range),instance.current);
@@ -1011,7 +1011,7 @@ export function SelectionCard({
   }
   if (!d.attached) return d.editor?.canLink && d.editor.name && !d.shared && !d.editor.state?.readonly ?
     <div className="doc-selection"><div><strong>편집 중 · {d.editor.displayLabel}</strong>
-      <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>현재 문서에 연결</button>
+      <button className="secondary" disabled={disabled||d.blocked} onClick={()=>d.linkScope("working")}>이 문서와 대화 연결</button>
     </div></div> : null;
   const multiple=(d.shared?.pin??pin)?.memoBatch;
   const gate=(d.shared??d.editor)?.selection;
@@ -1061,7 +1061,7 @@ export function SelectionCard({
           </small>
         </> : <>
           <Icon name="file" size={16} />
-          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? <>편집 중 · {d.current ?
+          <strong>{d.writing ? d.writing.title : d.intent === "report" ? "공공보고서 작성" : d.intent === "working" ? <>대화 연결됨 · {d.current ?
               <>{d.current.name} · <b>v{d.current.version}{d.editor?.unsaved?" 기준":""}</b></> : d.editor?.displayLabel}</> :
             d.intent === "form" ? "서식 채우기 · "+d.editor?.displayLabel : d.intent === "file" ? "현재 저장본 참조" : "한글 문서 작성"}</strong>
         </>}
@@ -1075,7 +1075,7 @@ export function SelectionCard({
       {d.writing?.weekly && d.missingFile && <button type="button" className="secondary" onClick={()=>d.choose("weekly")}>제출본 다시 확인</button>}
       {d.writing ? <p role={d.missingFile ? "alert" : undefined}>
         {d.missingFile ? (d.writing.weekly?"제출본 목록이 달라졌습니다. 파일 합치기에서 파일과 순서를 다시 확인하세요.":"선택한 첨부가 빠졌습니다. 작성 스킬을 다시 선택하거나 연결을 해제하세요.") : d.writing.hint}
-      </p> : d.intent==="working" ? <small className="working-scope">본문을 드래그한 뒤 ‘AI로 수정’을 선택하세요.</small> : d.intent==="form" ? <>
+      </p> : d.intent==="working" ? <small className="working-scope">글을 선택하고 질문하거나 수정할 내용을 입력하세요.</small> : d.intent==="form" ? <>
         <label className="form-range">작성 구역
           <input aria-label="작성 구역" value={d.range} onChange={ev=>d.setRange(ev.target.value)} disabled={disabled}/>
           <small>여러 구역 1,2 · 일부 블록 1:3-8</small>
@@ -1119,7 +1119,7 @@ function OpenDocument({d}:{d:Control}){
     }catch(err){setError(err instanceof Error?err.message:"파일을 열 수 없습니다.");}
     finally{setUploading(false);}
   }
-  return <Modal title={library?"업무공간에서 열기":"불러오기"} variant="doc-library" close={()=>{if(!uploading)d.choose(false);}}>
+  return <Modal title={library?"문서함에서 열기":"불러오기"} variant="doc-library" close={()=>{if(!uploading)d.choose(false);}}>
     <div className="panel-body" onDragOver={ev=>{
       if(ev.dataTransfer.types.includes("Files")){ev.preventDefault();ev.dataTransfer.dropEffect=uploading?"none":"copy";}
     }} onDrop={ev=>{
@@ -1148,7 +1148,7 @@ function OpenDocument({d}:{d:Control}){
         </>}
         {!d.editor&&<button className="doc-line" disabled={uploading} onClick={()=>{d.choose(false);void d.open("blank");}}><Icon name="plus"/>새 빈 문서로 시작하기</button>}
         <button className="doc-line workspace-open" disabled={uploading} onClick={()=>setLibrary(true)}>
-          <Icon name="folder"/><span><b>업무공간에서</b><small>저장한 한글 문서를 찾아 엽니다.</small></span><Icon name="right" size={16}/>
+          <Icon name="folder"/><span><b>문서함에서</b><small>저장한 한글 문서를 찾아 엽니다.</small></span><Icon name="right" size={16}/>
         </button>
         {uploading&&<p role="status">파일을 확인하고 있습니다.</p>}
         {error&&<p role="alert">{error}</p>}
@@ -1533,7 +1533,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             onClick={()=>void d.work(()=>e.recheck())}>다시 확인</button>}
           {e.working&&e.closingDraft ? <span className="editor-alert" role="status">닫기 전 임시 저장 확인 중…</span> :
           switching&&!warning&&!e.draftIssue ? <span className="editor-alert" role="status">문서 여는 중…</span> :
-          <EditorStatus details={[versionLabel,e.draftLabel,notice].filter(Boolean).join(" · ")} summary={saveSummary}
+          <EditorStatus filename={e.displayName} details={[versionLabel,e.draftLabel,notice].filter(Boolean).join(" · ")} summary={saveSummary&&d.current?saveSummary+" · "+destination:saveSummary}
             alert={!e.saving&&!!(warning||e.draftIssue)} urgent={!!(e.saving||newer||e.operation||e.pendingSave)}>
             {newer&&<strong className="new-edition">새 저장본 v{latest.version} · </strong>}
             {e.saving?<span title={e.saving}>저장 중</span>:warning ? <>{warning} {e.invalid&&
@@ -1677,7 +1677,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               try{
                 const rows=await d.read("/files/"+original+"/versions","GET",undefined) as Doc[];
                 if(rows[0]&&!e.closed&&!e.unsaved)await d.afterCopy(rows[0].id,rows[0].name,selectedLine);
-              }catch{await d.work(async()=>{e.message="사본을 저장했습니다. 최신본은 업무공간에서 다시 열어 주세요.";});}
+              }catch{await d.work(async()=>{e.message="사본을 저장했습니다. 최신본은 문서함에서 다시 열어 주세요.";});}
             }else if(sharingAfterSave)await inviteSaved();
           }
         }}>

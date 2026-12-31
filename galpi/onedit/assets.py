@@ -123,6 +123,10 @@ class Config:
                 '<script defer src="/galpi-frame.js"></script>')
         if version in ('1.8.1', '2.0.0', '2.0.1', '2.0.2', '2.0.4', '2.0.5', '2.0.7', '2.0.9', '2.0.10', '2.0.17', '2.0.18', '2.0.19', '2.0.21', '2.0.26', '2.0.27', '2.0.29', '2.0.30','2.0.31','2.0.32',*LIVE_KITS):
             tags += '<meta name="onedit-host-save" content="request-v1">'
+            # The personal runtime checks the authenticated edit/save grants.
+            # Team frames have a separate entry point and keep their own controls.
+            if version in LIVE_KITS and tuple(map(int, version.split("-")[0].split("."))) >= (2, 2, 9):
+                tags += '<meta name="onedit-host-document-bar" content="external-v1">'
         if version in ("2.0.9", "2.0.10", "2.0.17", "2.0.18", "2.0.19", "2.0.21", "2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32",*LIVE_KITS):
             tags += '<meta name="onedit-host-open" content="request-v1">'
         files['/ai/editor/'] = files.pop('/ai/editor/index.html').replace(b'</head>', tags.encode()+b'</head>', 1)

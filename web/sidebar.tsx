@@ -383,9 +383,10 @@ const SidebarView = memo(function SidebarView(p: Props) {
       </>}
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
       {hosted&&p.demo.emailLogin&&p.demo.verified&&<button onClick={()=>{popup(null);manager("devices");}}><Icon name="lock"/>로그인 기기</button>}
+      {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>서비스 소개</a>}
+      {hosted&&(p.demo.manageAccounts||p.demo.operations)&&<div className="admin-section-label">관리자</div>}
       {hosted&&p.demo.manageAccounts&&<button onClick={()=>{popup(null);manager("members");}}><Icon name="user"/>회원 관리</button>}
       {hosted&&p.demo.operations&&<a href="/work/ops" target="_blank" rel="noreferrer"><Icon name="report"/>운영 현황</a>}
-      {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>서비스 소개</a>}
       {!p.demo.enabled&&<><hr/><button disabled={p.blocked} onClick={p.logout}><Icon name="logout"/>로그아웃</button></>}
     </>;
     if(m.type==="project"){
@@ -441,7 +442,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       {p.market&&<button className="side-item" disabled={p.blocked} onClick={p.market}>
         <Icon name="panel" size={18}/>업무도구</button>}
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
-        <Icon name="people" size={18}/>함께 쓰기</button>}
+        <Icon name="people" size={18}/>공동편집</button>}
       {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
         <Icon name="report" size={18}/>자료 취합</button>}
       {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}

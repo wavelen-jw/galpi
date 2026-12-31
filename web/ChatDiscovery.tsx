@@ -6,18 +6,19 @@ import {quickStarts} from "./quickStart";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
 
-export function SearchScope({label,automatic,disabled,count,sources,chatOnly,toggleChat,webFirst,toggleWeb,children}:{
-  label:string;automatic:boolean;disabled:boolean;count:number;sources?():void;children:ReactNode;
+export function SearchScope({label,writing,automatic,disabled,count,sources,chatOnly,toggleChat,webFirst,toggleWeb,children}:{
+  label:string;writing?():void;automatic:boolean;disabled:boolean;count:number;sources?():void;children:ReactNode;
   chatOnly?:boolean;toggleChat():void;webFirst?:boolean;toggleWeb():void;
 }) {
   const [anchor,setAnchor]=useState<HTMLButtonElement|null>(null);
   const value=label+(!automatic&&!chatOnly?" · 업무공간 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
   return <div className="composer-scope">
-    <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} title={"AI 검색 범위 · "+value}
+    <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} title={(writing?"작성법 자동 · ":"")+"AI 검색 범위 · "+value}
       onClick={e=>setAnchor(anchor?null:e.currentTarget)}>
-      <Icon name="search" size={16}/>AI 검색 범위 <strong>{value}</strong><Icon name="down" size={14}/>
+      <Icon name="search" size={16}/>{writing?"작성·검색 옵션":"AI 검색 범위"} <strong>{value}</strong><Icon name="down" size={14}/>
     </button>
     {anchor&&<Popover anchor={anchor} close={()=>setAnchor(null)} label="AI 검색 범위" variant="scope-menu" align="end">
+      {writing&&<><button aria-label="작성 스킬" onClick={writing}><Icon name="book" size={17}/><span>작성법 · 자동<small>보고서, 보도자료 등 작성 스킬 선택</small></span><Icon name="right" size={16}/></button><hr/></>}
       <div className="scope-workspace">
         <b><Icon name="folder" size={17}/>업무공간</b>
         {children}
@@ -52,7 +53,7 @@ export function QuickStart({report,open,join,collections,disabled,draft,hasForm}
   return <nav className="quick-start" aria-label="빠른 시작">
     <div className="quick-actions">
       {quickStarts.map(({id,icon,label,description})=>actions[id]&&
-        <button key={label} disabled={disabled} onClick={actions[id]} aria-description={description}>
+        <button key={label} disabled={disabled} aria-label={id==="coauthor"||id==="collection"?label+" 시작":undefined} onClick={actions[id]} aria-description={description}>
           <Icon name={icon} size={17}/>{label}
         </button>)}
     </div>

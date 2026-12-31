@@ -681,7 +681,7 @@ def verify_collection_report(browser, host, code, site, out):
         summary.click()
 
     deliver(0, 15)
-    start = btn(page, "자료취합")
+    start = btn(page, "자료 취합 시작")
     expect(start).to_be_in_viewport(ratio=1)
     shot("start-login")
     page.set_viewport_size({"width": 390, "height": 844})

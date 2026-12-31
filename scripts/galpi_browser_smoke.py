@@ -15,6 +15,7 @@ from PIL import Image
 from defusedxml import ElementTree as ET
 from playwright.sync_api import sync_playwright, expect
 from galpi.standalone import initialize
+from scripts.galpi_chat_browser import open_writing_skills
 from galpi.website import create_site
 from galpi.writing.directory import published_key
 from galpi.writing.profiles import POLICY_SHAPE
@@ -965,7 +966,7 @@ def check_original(page, model, directory):
             btn(page,"불러오기").click()
         else:
             page.frame_locator("iframe:visible").locator("#host-open-button").click()
-        page.get_by_role("dialog",name="불러오기").get_by_text("업무공간에서",exact=True).click()
+        page.get_by_role("dialog",name="불러오기").get_by_text("문서함에서",exact=True).click()
 
     def receive(name):
         with page.expect_download() as download:
@@ -993,7 +994,7 @@ def check_original(page, model, directory):
     q = "지금 첨부한 파일에서 모집 정원 36명만 40명으로 바꿔서 한글 파일로 줘. 다른 건 그대로 둬."
     msg.fill(q)
     btn(page,"전송").click()
-    btn(page.locator(".compose-help"),"업무공간에서 선택").click()
+    btn(page.locator(".compose-help"),"문서함에서 선택").click()
     picked=page.locator("#library .file-entry").filter(has_text="독서회").first
     expect(picked.locator(".file-attach")).to_be_visible()
     page.keyboard.press("Escape")
@@ -1010,7 +1011,7 @@ def check_original(page, model, directory):
     expect(msg).to_have_value(q)
     page.locator(".uploads .remove-attachment").first.click()
     btn(page,"전송").click()
-    btn(page.locator(".compose-help"),"업무공간에서 선택").click()
+    btn(page.locator(".compose-help"),"문서함에서 선택").click()
     picked.locator(".file-attach").click()
     expect(msg).to_have_value(q)
     print("PASS no substitute file, preserved question, attach and detach v1",flush=True)
@@ -1018,7 +1019,7 @@ def check_original(page, model, directory):
     change=page.get_by_role("button", name="수정본 만들기 · 36명 → 40명")
     expect(change).to_be_visible()
     expect(btn(page,"한글 문서로 열기")).to_have_count(0)
-    citation=page.locator("article").last.locator('details.context-sources:has(> summary:text("근거 출처"))').first
+    citation=page.locator("article").last.locator('details.context-sources:has(> summary:text("참고한 자료"))').first
     citation.locator("summary").click()
     print("evidence candidates",citation.locator("button").all_text_contents(),flush=True)
     citation.locator("button").filter(has_text="2번째 문단").first.click()
@@ -1053,7 +1054,7 @@ def check_original(page, model, directory):
     print("PASS named paragraph only, cancelled proposal re-opened, undo and redo",flush=True)
     expect(status).to_contain_text("편집 중 · 마지막 저장본 v1")
     open_library()
-    picker=page.get_by_role("dialog",name="업무공간에서 열기")
+    picker=page.get_by_role("dialog",name="문서함에서 열기")
     expect(picker.locator(".doc-line")).to_have_count(1)
     expect(btn(picker,"저장본 v1 다시 열기")).to_be_visible()
     picker.get_by_text("편집 중 · 돌아가기").click()
@@ -1176,7 +1177,7 @@ def close_profile(page):
 def check_tool_flow(p):
     composer = p.get_by_label("메시지", exact=True)
     composer.fill("가상 연수계획 검토")
-    btn(p, "작성 스킬").click()
+    open_writing_skills(p)
     picker = p.locator("dialog.writing-panel")
     search = picker.get_by_role("searchbox", name="스킬 검색")
     expect(btn(picker, "보고서")).to_be_visible()
@@ -1193,7 +1194,7 @@ def check_tool_flow(p):
     browse.click()
     market = p.locator("dialog.tool-market")
     expect(market.get_by_role("searchbox", name="업무도구 검색")).to_have_value("현황 정리·분석·기획")
-    expect(btn(market, "스킬")).to_have_attribute("aria-pressed", "true")
+    expect(btn(market, "문서 작성")).to_have_attribute("aria-pressed", "true")
     expect(btn(market, "보고서")).to_be_enabled()
     expect(btn(market, "자료 취합 열기")).to_have_count(0)
     p.keyboard.press("Escape")
@@ -1228,7 +1229,7 @@ def check_tool_flow(p):
     expect(btn(p, "작성 스킬 해제")).to_have_count(0)
     expect(btn(p, "전송")).to_be_disabled()
     btn(p, "자동으로 전환").click()
-    btn(p, "작성 스킬").click()
+    open_writing_skills(p)
     search.fill("행사계획")
     # Speaking notes also mention event plans. Removing the report should
     # hide only that skill, not an independent match in another description.
@@ -1246,10 +1247,10 @@ def check_tool_flow(p):
     if market.is_visible():
         p.keyboard.press("Escape")
     btn(p, "업무도구").click()
-    btn(market, "스킬").click()
+    btn(market, "문서 작성").click()
     expect(btn(market.locator(".tm-grid"), "보고서")).to_be_visible()
     expect(btn(market.locator(".tm-grid"), "파일 합치기")).to_have_count(0)
-    btn(market, "플러그인").click()
+    btn(market, "실행 앱").click()
     btn(market.locator(".tm-grid"), "파일 합치기").click()
     btn(market, "즐겨찾기 고정").click()
     expect(btn(market, "고정 해제")).to_be_visible()
@@ -1263,7 +1264,7 @@ def check_tool_flow(p):
     p.keyboard.press("Escape")
     expect(p.locator(".weekly-compile")).to_have_count(0)
     btn(p, "업무도구").click()
-    btn(market, "에이전트").click()
+    btn(market, "취합·보고").click()
     btn(market, "내 도구").click()
     card = btn(market.locator(".tm-grid"), "자료 취합")
     card.click()
@@ -1282,8 +1283,8 @@ def check_tool_flow(p):
     expect(btn(market, "주간업무보고 열기")).to_have_count(0)
     btn(market, "뒤로").click()
     expect(market.locator(".tm-empty")).to_be_visible()
-    btn(market, "에이전트 둘러보기").click()
-    expect(btn(market, "에이전트")).to_have_attribute("aria-pressed", "true")
+    btn(market, "취합·보고 둘러보기").click()
+    expect(btn(market, "취합·보고")).to_have_attribute("aria-pressed", "true")
     weekly.click()
     btn(market, "내 도구에 등록").click()
     expect(btn(market, "주간업무보고 열기")).to_be_enabled()
@@ -1327,7 +1328,7 @@ def check_composer_return(p, luna, solar, editor):
     expect(p.locator("article .markdown").last).to_contain_text("luna 답변")
     m.select_option("inkling")
     msg.fill("가상 연수 운영안")
-    btn(p,"작성 스킬").click()
+    open_writing_skills(p)
     search=p.get_by_role("searchbox",name="스킬 검색")
     create=btn(p,"스킬 만들기")
     search.fill("기획보고서")
@@ -1390,7 +1391,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     dest = os.getenv("SKILL_CAPTURES")
     studio = page.locator(".skill-studio")
     rule = studio.get_by_label("지침 1", exact=True)
-    btn(page, "작성 스킬").click()
+    open_writing_skills(page)
     btn(page, "스킬 만들기").click()
     studio.get_by_label("스킬 이름").fill(title)
     studio.get_by_label("사용 시점").fill("독서모임 회원에게 알릴 때")
@@ -1429,7 +1430,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(page.get_by_role("dialog")).to_have_count(0)
     print("PASS personal skill upload, direct use, slash and ordinary chat", flush=True)
 
-    btn(page, "작성 스킬").click()
+    open_writing_skills(page)
     search = page.get_by_role("searchbox", name="스킬 검색")
     search.fill("회원에게 알릴")
     expect(btn(page, title)).to_be_visible()
@@ -1601,7 +1602,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     # autosave without invoking Escape, then resume in the original page.
     other = page.context.new_page()
     other.goto(SITE)
-    btn(other, "작성 스킬").click()
+    open_writing_skills(other)
     btn(other, "스킬 만들기").click()
     other_studio = other.locator(".skill-studio")
     expect(other_studio.get_by_label("지침 1", exact=True)).to_have_value(final)
@@ -1624,7 +1625,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(composer).to_be_enabled()
     expect(page.locator("#chat-sidebar")).not_to_contain_text("스킬 시험 ·")
     expect(page.locator("#chat-sidebar")).not_to_contain_text("스킬 초안 ·")
-    btn(page, "작성 스킬").click()
+    open_writing_skills(page)
     btn(page, "스킬 만들기").click()
     expect(rule).to_have_value(final)
     expect(applied).to_contain_text("기한 및 연락처 재시험 결과")
@@ -1665,7 +1666,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
         fresh.goto(SITE)
         fresh.get_by_role("combobox", name="대화 모델").select_option("solar")
         if mode=="direct":
-            btn(fresh, "작성 스킬").click()
+            open_writing_skills(fresh)
             btn(fresh, "모임 인계표").click()
             btn(fresh, "이번 요청에 사용").click()
         before = len(solar.inputs)
@@ -1722,7 +1723,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     assert retained["emails"] == [recipient] and retained["audience"] == "people"
     assert len(retained["attachments"]) == 1 and retained["attachments"][0]["share"]
     expect(page.locator(".skill-text")).to_contain_text(updated)
-    btn(phone, "작성 스킬").click()
+    open_writing_skills(phone)
     btn(phone, "스킬 만들기").click()
     mobile = phone.locator(".skill-studio")
     expect(mobile.get_by_label("스킬 이름")).to_have_value("")
@@ -1782,7 +1783,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(btn(page, "이번 요청에 사용")).to_be_visible()
     colleague = phone.context.new_page()
     colleague.goto(SITE)
-    btn(colleague, "작성 스킬").click()
+    open_writing_skills(colleague)
     btn(colleague, "모임 인계표").click()
     expect(colleague.locator(".skill-text")).to_contain_text(final)
     expect(colleague.get_by_role("dialog")).to_contain_text("manual.txt")
@@ -2055,7 +2056,7 @@ def check_report_copy(p, luna):
         notice=p.locator(".auto-first > summary")
         if notice.count():
             assert notice.evaluate("el=>el.offsetHeight<=parseFloat(getComputedStyle(el).fontSize)*2")
-        btn(p,"작성 스킬").click()
+        open_writing_skills(p)
         btn(p,"취소").click()
         expect(p.locator(".doc-selection")).to_contain_text("본문과 검토 메모")
         assert p.locator(".doc-selection, .doc-selection strong").evaluate_all(
@@ -2494,13 +2495,13 @@ def run(root, browser):
             expect(model_picker).to_have_value("solar")
             box = p.get_by_label("메시지",exact=True)
             attach = btn(composer,"첨부")
-            expect(composer.locator(".toolbar .scope-trigger")).to_have_text("AI 검색 범위 기본")
-            for mid,desc in [("luna","폐쇄망에서 제외 예정"),("solar","간결한 작성"),("inkling","상세한 검토")]:
+            expect(composer.locator(".toolbar .scope-trigger")).to_have_text("작성·검색 옵션 기본")
+            for mid,desc in [("luna","종합 분석과 작성"),("solar","간결한 작성"),("inkling","상세한 검토")]:
                 expect(composer.locator(f'option[value="{mid}"]')).to_contain_text(desc)
             expect(composer).not_to_contain_text("문서 편집 · Gemma 4")
             for width,height in ((1363,936),(390,844),(320,660)):
                 p.set_viewport_size(dict(width=width,height=height))
-                expect(quick.locator("button")).to_have_text(["한글 문서 편집","보고서 작성","공동편집","자료취합"])
+                expect(quick.locator("button")).to_have_text(["한글 문서 편집","보고서 작성","공동편집","자료 취합"])
                 p.mouse.move(1,1)
                 p.wait_for_timeout(400)
                 assert quick.evaluate("e=>getComputedStyle(e).overflowY==='visible' && e.scrollHeight<=e.clientHeight+1")
@@ -2535,7 +2536,7 @@ def run(root, browser):
             scope.locator("select").select_option("가상기획")
             expect(scope.locator(".scope-trigger")).to_have_text("AI 검색 범위 가상기획")
             btn(composer,"업무 범위 해제").click()
-            expect(scope.locator(".scope-trigger")).to_have_text("AI 검색 범위 기본")
+            expect(scope.locator(".scope-trigger")).to_have_text("작성·검색 옵션 기본")
             scope.locator(".scope-trigger").click()
             btn(scope,"이 대화만").click()
             expect(scope.locator(".scope-trigger")).to_contain_text("이 대화만")
@@ -2556,7 +2557,7 @@ def run(root, browser):
                 button.hover()
                 p.wait_for_timeout(350)
                 assert button.evaluate("b=>getComputedStyle(b,'::after').visibility==='visible'")
-            for label,title in [("한글 문서 편집","불러오기"),("공동편집","함께 쓰기"),("자료취합","자료 취합")]:
+            for label,title in [("한글 문서 편집","불러오기"),("공동편집 시작","공동편집"),("자료 취합 시작","자료 취합")]:
                 btn(quick,label).click()
                 dialog=p.get_by_role("dialog",name=title,exact=True)
                 expect(dialog).to_be_visible()
@@ -2727,7 +2728,7 @@ def run(root, browser):
         if os.getenv("CHECK_ACCESS_HINTS"):
             def picker():
                 btn(p,"첨부").click()
-                btn(p,"업무공간에서 선택").click()
+                btn(p,"문서함에서 선택").click()
                 row=p.locator(".file-entry").filter(has_text="보관예시.txt")
                 expect(row).to_be_visible()
                 return row
@@ -2737,7 +2738,7 @@ def run(root, browser):
             query=p.get_by_role("searchbox",name="기억 검색")
             category=p.get_by_label("기억 분류",exact=True)
             expect(p.get_by_text("가상 선호 가나다",exact=True)).to_be_visible()
-            expect(p.get_by_role("switch",name="저장된 기억 활용 및 이전 대화 검색")).to_be_checked()
+            expect(p.get_by_role("switch",name="이전 대화·기억·파일 자동 활용")).to_be_checked()
             expect(p.get_by_text("이 설정만 끄면",exact=False)).to_be_visible()
             query.fill("없는검색어")
             expect(p.get_by_text("검색 조건에 맞는 기억이 없습니다.")).to_be_visible()
@@ -2797,7 +2798,7 @@ def run(root, browser):
             docs=[dict(id=k,name=k+".hwpx",version=3,collectionRoles=[k],approved=k!="submission") for k in roles]
             p.route("**/account/library/page",lambda route:route.fulfill(json={"docs":docs}))
             p.route("**/account/library/lookup",lambda route:route.fulfill(json=docs))
-            btn(p,"업무공간에서 선택").click()
+            btn(p,"문서함에서 선택").click()
             for role,label in roles.items():
                 expect(p.locator(".collection-picker .collection-job").filter(has_text=role+".hwpx")).to_contain_text(label)
             picker=p.locator(".collection-picker .collection-job")
@@ -2865,7 +2866,7 @@ def run(root, browser):
                     expect(btn(p,f"가상자료장문파일명{i}.txt v1 제외")).to_be_enabled()
                 print("PASS visible search and new draft return", "Enter" if keyboard else "click")
             if os.getenv("CHECK_EDITOR_RETURN"):
-                btn(p,"작성 스킬").click()
+                open_writing_skills(p)
                 p.get_by_role("searchbox",name="스킬 검색").fill("기획보고서")
                 p.locator(".skill-row").first.click()
                 btn(p,"이번 요청에 사용").click()
@@ -2909,7 +2910,7 @@ def run(root, browser):
             for i in range(5):
                 p.locator(".uploads .remove-attachment").first.click()
             btn(p,"첨부").click()
-            btn(p,"업무공간에서 선택").click()
+            btn(p,"문서함에서 선택").click()
             lib=p.locator("#library")
             lib.locator(".hub-filter").click(timeout=4000)
             lib.get_by_label("파일 정렬").select_option("oldest",timeout=5000)
@@ -2919,7 +2920,7 @@ def run(root, browser):
             btn(lib,"선택한 2개 첨부").click()
             expect(labels).to_have_count(2)
             btn(p,"첨부").click()
-            btn(p,"업무공간에서 선택").click()
+            btn(p,"문서함에서 선택").click()
             lib.locator(".hub-filter").click(timeout=4000)
             expect(lib.get_by_label("파일 정렬")).to_have_value("oldest")
             p.keyboard.press("Escape")
@@ -2967,7 +2968,7 @@ def run(root, browser):
             composer.press("Enter")
             help_box=p.locator(".compose-help")
             expect(help_box).to_contain_text(notice)
-            expect(btn(help_box,"업무공간에서 선택")).to_be_visible()
+            expect(btn(help_box,"문서함에서 선택")).to_be_visible()
             expect(composer).to_have_value(query)
         composer.fill("")
         if os.getenv("CHECK_PERSONAL_SKILLS"):
@@ -3012,7 +3013,7 @@ def run(root, browser):
         btn(p,"첨부").click()
         btn(p,"한글 문서 열기").click()
         picker = p.get_by_role("dialog",name="불러오기",exact=True)
-        expect(picker.get_by_text("업무공간에서",exact=True)).to_be_visible()
+        expect(picker.get_by_text("문서함에서",exact=True)).to_be_visible()
         btn(picker,"닫기").click()
         btn(p,"온편집 열기").click()
         expect(p.locator("iframe")).to_be_visible()
@@ -3067,7 +3068,7 @@ def run(root, browser):
         luna.replies = [DOC]
         msg = p.get_by_label("메시지", exact=True)
         btn(p,"첨부").click()
-        expect(btn(p,"업무공간에서 선택")).to_be_visible()
+        expect(btn(p,"문서함에서 선택")).to_be_visible()
         expect(btn(p,"이번 질문·첨부만 사용")).to_have_count(0)
         p.keyboard.press("Escape")
         msg.fill("이번 메시지에 적은 사실만 사용해. 독서 모임 한글 문서 만들어줘")
@@ -3445,7 +3446,7 @@ def run(root, browser):
         btn(phone, "첨부").click()
         btn(phone, "한글 문서 열기").click()
         picker = phone.get_by_role("dialog",name="불러오기",exact=True)
-        expect(picker.get_by_text("업무공간에서",exact=True)).to_be_visible()
+        expect(picker.get_by_text("문서함에서",exact=True)).to_be_visible()
         btn(picker,"닫기").click()
         btn(phone,"온편집 열기").click()
         expect(phone.locator("iframe")).to_be_visible()
@@ -3496,7 +3497,7 @@ def run(root, browser):
         print("PASS actual writing skill receipt, noun-ending guidance and direct public report opening", flush=True)
         expect(combo.locator('option[value="inkling"]')).to_contain_text("상세한 검토")
         expect(combo.locator('option[value="solar"]')).to_contain_text("간결한 작성")
-        expect(combo.locator('option[value="luna"]')).to_contain_text("폐쇄망에서 제외 예정")
+        expect(combo.locator('option[value="luna"]')).to_contain_text("종합 분석과 작성")
         combo.focus()
         p.keyboard.press("Tab")
         assessment=p.get_by_role("link",name="모델 종합평가",exact=True)
@@ -3531,7 +3532,7 @@ def run(root, browser):
             msg.fill("첨부자료의 일정을 알려줘")
             btn(p,"전송").click()
             answer=p.locator("article").last
-            citation=answer.locator('details.context-sources:has(> summary:text("근거 출처"))')
+            citation=answer.locator('details.context-sources:has(> summary:text("참고한 자료"))')
             expect(citation).to_be_visible()
             expect(citation.locator("button").first).to_be_hidden()
             citation.locator("summary").click()

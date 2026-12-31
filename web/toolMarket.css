@@ -201,3 +201,6 @@
   .tm-member-state {font-size:12px;max-width:32%}
   .tm-questions select {max-width:100%;width:100%}
 }
+.tm-extra {margin-top:10px;color:var(--sub);font-size:13px}
+.tm-extra summary,.memory-help summary {cursor:pointer;width:fit-content}
+.tm-extra[open] {border-bottom:1px solid var(--line);padding-bottom:6px}

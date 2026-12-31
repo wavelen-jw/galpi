@@ -118,7 +118,7 @@ def _begin(page, host, n, step, week, out):
     if n:
         page.bring_to_front()
         btn(page.locator("#chat-sidebar"), "주간업무보고").click()
-        panel = page.get_by_role("dialog", name="자료 취합", exact=True)
+        panel = page.locator("dialog.collection")
     else:
         panel = _weekly(page)
     tasks = panel.locator(".weekly-tasks")

@@ -37,9 +37,12 @@ function FormatsBody(){
       <p><strong>표와 데이터</strong> XLSX · CSV · TSV · JSON</p>
       <p><strong>텍스트</strong> TXT · MD · MARKDOWN</p>
       <p><strong>이미지</strong> PNG · JPG · JPEG · WEBP</p>
-      <p><strong>ZIP</strong> 위 파일을 폴더째 묶어 첨부할 수 있습니다. 암호 파일과 ZIP 안의 ZIP은 제외됩니다.</p>
-      <p>파일당 64 MiB까지, ZIP은 압축 해제 후 24 MiB와 폴더 포함 120개까지 지원합니다.</p>
-      <p>이미지 파일과 글자가 없거나 큰 스캔 이미지가 포함된 PDF 쪽은 한글·영어 문자 인식(OCR)을 사용합니다. 스캔 PDF는 첫 인식 후 남은 쪽을 순차 처리합니다. ZIP 안에서는 최대 20쪽 또는 이미지 20장까지 합산합니다. 숫자와 표는 원본을 확인하세요.</p>
+      <p>파일당 최대 64MB · ZIP은 압축 해제 후 24MB, 폴더 포함 120개까지</p>
+      <p>스캔 PDF와 이미지는 자동으로 글자를 읽습니다. 표와 숫자는 원본을 확인하세요.</p>
+      <details><summary>압축 파일과 글자 인식 기준 자세히</summary>
+        <p>암호 파일과 ZIP 안의 ZIP은 제외합니다. 용량은 1MB를 1,048,576바이트로 계산합니다.</p>
+        <p>이미지와 글자가 없거나 큰 스캔 이미지가 있는 PDF 쪽에서 한글과 영어를 인식합니다. 스캔 PDF의 남은 쪽은 차례로 처리합니다. ZIP 안에서는 PDF 쪽과 이미지를 합해 최대 20장까지 인식합니다.</p>
+      </details>
     </div>;
 }
 
@@ -329,15 +332,15 @@ export function FileLibrary(p: Props) {
     next=spaces?.find(w=>w.name===parentName);
   }
   function discovery(space:Space){
-    return <label className="discovery-toggle">
-      일반 대화에서도 자동 참조
+    return <div className="discovery-toggle">
+      일반 대화에서 메모와 파일 자동 참조
       <input type="checkbox" role="switch" checked={space.discoverable} disabled={blocked}
         aria-label={(space.title||space.name)+" 일반 대화에서도 자동 참조"}
         onChange={()=>void perform(async()=>{
           await p.manage("/workspaces/discovery","PUT",{workspace:space.name,enabled:!space.discoverable});
           setNotice(space.discoverable?"일반 대화에서 자동 참조를 껐습니다.":"일반 대화에서도 이 공간의 자료를 참조합니다.");
         })}/>
-    </label>;
+    </div>;
   }
   const [drafts,setDrafts]=useState<WorkspaceDraft[]>([]);
   const recovery=!!p.resumeDraft&&!p.picking;
@@ -656,6 +659,7 @@ export function FileLibrary(p: Props) {
         {path.slice(0,-1).map(w=><span key={w.name}> › <button onClick={()=>p.navigate(w.name)}>{w.title||w.name}</button></span>)} ›
       </nav>}
       <h3><Icon name={inSpace||overviewMode?"folder":"cabinet"}/>{overviewMode?"내 업무공간":inSpace?workspaceTitle(spaces,selectedSpace):"문서함"}</h3>
+      {inSpace&&home&&active&&discovery(active)}
       {!inSpace&&<small>{overviewMode?"공간별로 대화와 문서를 모아 보고 자동 참조 범위를 설정하세요.":"모든 업무공간과 미분류 문서를 한곳에서 관리하세요."}</small>}</div>
       <div className="desk-buttons">
       {overviewMode?<button className="primary" disabled={blocked} onClick={()=>editWorkspace("create")}><Icon name="plus"/>새 업무공간</button>:<>
@@ -709,7 +713,7 @@ export function FileLibrary(p: Props) {
     {!overviewMode&&(team&&p.teams?<Teams backToSearch={origin?()=>p.switchLibrary(false):undefined} key={JSON.stringify([view,p.link?.team,p.link?.doc,p.link?.source])} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
     draftBox&&recovery?<div className="workspace-files">
       <div className="file-toolbar">
-        <h3>임시 문서함</h3>
+        <h3>임시 문서함 <small>저장 전 작업본</small></h3>
         <div className="file-finder"><Icon name="search" size={18}/>
           <input type="search" aria-label="임시본 파일명 검색" placeholder="임시본 파일명 검색" autoFocus maxLength={256}
             value={draftQuery} onChange={e=>setDraftQuery(e.currentTarget.value)}
@@ -788,7 +792,7 @@ export function FileLibrary(p: Props) {
       {feedback.toast}
       {!!error && <p className="workspace-feedback" role="alert">{error}</p>}
       {!!notice && <p className="workspace-feedback" role="status">{notice}</p>}
-      {home&&active&&<div className="space-memo"><div><h4>업무 메모</h4>{discovery(active)}</div>
+      {home&&active&&<div className="space-memo"><div><h4>업무 메모</h4></div>
       {p.teams&&<WorkspaceNote key={home} client={p.teams} target={{space:home}} ask={p.discover&&!blocked?task=>p.ask(home,task):undefined}/>}</div>}
       {home&&!!children.get(home)?.length&&<section className="hub-children"><h4>하위 업무공간</h4>
         <div>{children.get(home)?.map(child=>folder(child.name,child.title||child.name,total(child.name)))}</div>
@@ -1052,7 +1056,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, history, children}:
   const {attached,restricted,canAttach,summary,reason,scopeIssue}=fileAccess(p,d);
   const disabled=p.blocked || attached || !canAttach;
   const attach=()=>{if(p.batch?.items.length){p.batch.toggle(d);return;}p.remember([d]);p.attach(d.id);};
-  const label = attached ? "첨부됨" : d.newest && d.newest!==d.id ? "대화에 첨부 (이전 버전 v"+d.version+")" : "대화에 첨부";
+  const label = restricted ? "AI 사용 차단됨" : attached ? "첨부됨" : d.newest && d.newest!==d.id ? "대화에 첨부 (이전 버전 v"+d.version+")" : "대화에 첨부";
   const {label:status, detail} = fileStatus(d);
   const subtitle=p.paged||d.status!=="extracted"?status:d.pending?"첨부 시 사용":d.approved?"AI 검색가능":status;
   return <div className={"data-row file-entry"+(p.picking?" attachment-choice":"")}>
@@ -1066,7 +1070,7 @@ const FileRow = memo(function FileRow({doc:d, library:p, history, children}:
         <div className="file-caption-meta">
           {children}
           {!!d.archived&&<span className="hub-state">보관</span>}
-          {!d.final&&d.id===d.newest&&((!d.archived&&(d.saved||/\.hwpx?$/i.test(d.name)))||!!d.reviewing)&&<span className="hub-state">{d.reviewing?"검토 중":"작성 중"}</span>}
+          {!d.final&&d.id===d.newest&&d.reviewing&&<span className="hub-state">검토 중</span>}
           {d.final && <span className="version-final">확정본</span>}
           {multiple && <small>{d.newest===d.id?"최신본":"이전 버전"} · {d.created && fileTime(d.created*1000)}</small>}
           <small>{p.spaces && !p.inFolder && workspaceTitle(p.spaces,fileWorkspace(d))+" · "}v{d.version} · {subtitle}</small>
@@ -1151,8 +1155,8 @@ function DocumentCard(props:DetailProps & {hit?:LibraryHit;error:string;inspecti
         aria-label={"온편집에서 열기 · "+d.name+" v"+d.version}>온편집</button>:
         <button aria-label={"원본 다운로드 · "+d.name+" v"+d.version} onClick={()=>p.download(d)}>다운로드</button>}
       <button className="file-attach" title={reason||(restricted?"AI 사용 차단을 해제한 뒤 첨부할 수 있습니다.":"대화에 첨부")}
-        aria-label={"대화에 첨부 · "+d.name+" v"+d.version} disabled={p.blocked||!canAttach||attached}
-        onClick={()=>{p.remember([d]);p.attach(d.id);}}>{attached?"첨부됨":"첨부"}</button>
+        aria-label={(restricted?"AI 사용 차단됨 · ":"대화에 첨부 · ")+d.name+" v"+d.version} disabled={p.blocked||!canAttach||attached}
+        onClick={()=>{p.remember([d]);p.attach(d.id);}}>{restricted?"첨부 차단":attached?"첨부됨":"첨부"}</button>
     </div>
     {props.inspecting&&<Inspector {...props} recent={prior} error={error} history={history}/>}
   </article>;
@@ -1165,7 +1169,7 @@ function Inspector(props:DetailProps & {recent?:RecentDocument;error:string;clos
   const [compare,toggle]=useState(false);
   const d=history.find(h=>h.id===chosen)??doc;
   const multiple=(doc.editions??history.length)>1;
-  const {attached,canAttach,reason}=fileAccess(p,d);
+  const {attached,canAttach,reason,restricted}=fileAccess(p,d);
   const ready=!error&&history.length===(doc.editions??history.length);
   return <Modal title="문서 상세" variant="file-drawer" close={close}>
     <div className="panel-body">
@@ -1183,6 +1187,7 @@ function Inspector(props:DetailProps & {recent?:RecentDocument;error:string;clos
           {doc.historyToken&&<button className="secondary" aria-expanded={compare} onClick={()=>toggle(!compare)}>{compare?"비교 닫기":"변경 내용 비교"}</button>}
           {compare&&<Comparison history={history} read={props.versions.read}/>}
         </>}
+        {ready&&d.historyToken&&d.workspace!==null&&<small>확정본 지정은 선택 사항입니다. AI 검색은 문서의 AI 사용 설정과 대화의 검색 범위에 따릅니다.</small>}
         {ready&&(d.historyToken&&d.workspace!==null?<VersionTools key={d.id} doc={d} history={history} disabled={p.blocked} allowUpload={!p.web} {...props.versions}/>:<p>이 파일은 버전 관리가 지원되지 않습니다.</p>)}
       </>}
       {tab==="개요 · AI 설정"&&<FileInfo key={d.id} d={d} p={p}/>}
@@ -1190,7 +1195,7 @@ function Inspector(props:DetailProps & {recent?:RecentDocument;error:string;clos
       <div className="drawer-quick">
         {quickActions(p,d)}
         <button className="secondary" disabled={p.blocked||!canAttach||attached} title={reason||undefined}
-          onClick={()=>{p.remember([d]);p.attach(d.id);}}>{attached?"첨부됨":"대화에 첨부"} · v{d.version}</button>
+          onClick={()=>{p.remember([d]);p.attach(d.id);}}>{restricted?"AI 사용 차단됨 · 해제 후 첨부":attached?"첨부됨":"대화에 첨부"} · v{d.version}</button>
       </div>
     </div>
   </Modal>;

@@ -90,7 +90,8 @@
 .space-open span,.space-open small {grid-column:1/-1;font-size:13px;color:var(--sub)}
 .space-grid .discovery-toggle {margin-top:auto;padding-top:12px;border-top:1px solid var(--line);justify-content:space-between}
 .space-grid .desk-buttons button {flex:1}
-.discovery-toggle {font-size:12px;cursor:pointer;color:var(--sub);gap:8px}
+.desk-heading .discovery-toggle {margin-top:8px}
+.discovery-toggle {font-size:12px;color:var(--sub);gap:8px}
 .discovery-toggle input[type=checkbox] {appearance:none;margin:0;flex:none;width:34px;height:20px;border:0;border-radius:20px;background:#9caec6;padding:3px;cursor:pointer}
 .discovery-toggle input:before {content:"";display:block;width:14px;height:14px;background:white;border-radius:50%;box-shadow:0 1px 3px #0002}
 .discovery-toggle input:checked {background:#059669}

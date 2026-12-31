@@ -7,7 +7,7 @@ export type ModelInfo = { id: Model; name: string; service: string; web: boolean
 
 // Only describe a model already present in this account’s server catalog.
 export function modelUse(model:ModelInfo) {
-  return model.id==="luna" ? "폐쇄망에서 제외 예정" :
+  return model.id==="luna" ? "종합 분석과 작성" :
     model.id==="solar" ? "간결한 작성" :
     model.id==="inkling" ? "상세한 검토" : "";
 }

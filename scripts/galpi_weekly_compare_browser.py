@@ -80,7 +80,7 @@ def verify_weekly_compare(browser, host, code, site, out):
         _worker(worker, worker.task.get_loop())
         page = _member(browser, host, code, *MANAGER, login_form=out / "00-login.png")
         page.set_viewport_size({"width": 1366, "height": 1080})
-        panel = page.get_by_role("dialog", name="자료 취합", exact=True)
+        panel = page.locator("dialog.collection")
         board = page.locator(".collection-board")
         tally = board.locator(".collection-total")
         compare = page.locator("dialog.weekly-comparison")

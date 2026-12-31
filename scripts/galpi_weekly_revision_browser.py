@@ -96,7 +96,7 @@ def _tasks(page, host):
     page.goto(host + "/")
     page.bring_to_front()
     btn(page.locator("#chat-sidebar"), "주간업무보고").click()
-    return page.get_by_role("dialog", name="자료 취합", exact=True)
+    return page.locator("dialog.collection")
 
 
 def _review(page, host, step, out, model, previous, current, *, conflict=False):

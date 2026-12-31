@@ -189,7 +189,7 @@ export function WeeklyReports({initialPlan,client,jobs,busy,lock,home,visit,crea
   const schedules=overview?.series??[];
   return <div className="panel-body weekly-reports weekly-home">
     <div className="weekly-line">
-      <h3>주간업무보고</h3>
+      <h3>이번 주 업무</h3>
       <button type="button" className="collection-more" disabled={busy} onClick={home}>자료 취합 목록</button>
     </div>
     <WeeklyTasks client={client} busy={busy} lock={lock} visit={visit} write={planActions?write:undefined} activity={hasWork}/>
@@ -204,7 +204,7 @@ export function WeeklyReports({initialPlan,client,jobs,busy,lock,home,visit,crea
         <summary>일정·지난 보고 <span>{s.title} · {s.paused?"반복 중지 중":"다음 제출 "+s.deadline}</span></summary>
         <ScheduleCard key={s.version} item={s} jobs={jobs} today={overview.today} visit={visit} save={save}/>
       </details>)}
-      {!!eligible?.length&&<button className="collection-more" onClick={()=>connect(!connecting)} aria-expanded={connecting}>이미 시작한 취합을 첫 회차로 연결</button>}
+      {!!eligible?.length&&<button className="collection-more" onClick={()=>connect(!connecting)} aria-expanded={connecting}>기존 자료 취합을 주간보고로 이어 쓰기</button>}
       {connecting&&<div className="weekly-adjust">
         <label>기존 취합<select aria-label="기존 취합" value={job} onChange={e=>pick(e.target.value)}><option value="">이번 주 이후의 진행 중인 취합 선택</option>
           {eligible?.map(j=><option key={j.id} value={j.id}>{j.title} · {j.deadline} · {j.total}곳</option>)}</select></label>

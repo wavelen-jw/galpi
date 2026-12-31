@@ -34,7 +34,7 @@
 .work-model svg {display:block;position:absolute;right:4px;pointer-events:none}
 @container composer (max-width:326px) {
   .toolbar .writing-trigger {padding:0 4px}
-  .writing-trigger span {display:none}
+  .writing-trigger svg {display:none}
   .toolbar .work-model select {padding-left:4px;font-size:12px}
 }
 @container composer (max-width:267px) {
@@ -548,3 +548,17 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .revision-text.revision-after mark {background:#d7f7df;color:#0a5b33;text-decoration:underline}
 [data-theme=dark] .revision-before mark {background:#6d2c34;color:#ffe5e2}
 [data-theme=dark] .revision-after mark {background:#154835;color:#d1fbe1}
+
+.panel.saved-reader {width:min(1120px,96vw)}
+.saved-reader .panel-inner {height:90dvh}
+.saved-reader :is(p,[role=status],[role=alert]) {margin:0;padding:10px 18px;color:var(--sub);font-size:14px}
+.saved-reader iframe {width:100%;min-height:0;flex:1;border:0}
+.saved-reader iframe[data-ready=false] {visibility:hidden}
+
+.editor-status .editor-info>.editor-document-label {display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%}
+.editor-document-label>strong {font-size:13px;font-weight:600;color:var(--ink);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.editor-status .editor-info .editor-document-label>:is(.save-summary,.status-brief) {flex:none;max-width:52%;font-size:12px;overflow:hidden;text-overflow:ellipsis}
+@container editor (max-width:570px) {
+  .editor-status .editor-info>.editor-document-label {display:block;line-height:1.35}
+  .editor-document-label>strong,.editor-status .editor-info .editor-document-label>:is(.status-brief,.save-summary) {display:block;max-width:100%}
+}

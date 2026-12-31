@@ -12,6 +12,13 @@ def button(page, name):
     return page.get_by_role("button", name=name, exact=True)
 
 
+def open_writing_skills(page):
+    options = page.locator(".scope-trigger").filter(has_text="작성·검색 옵션")
+    if options.is_visible():
+        options.click()
+    button(page, "작성 스킬").click()
+
+
 def check_stream_cancellation(page, first, second, output):
     """Needs a real streaming HTTP server. The in-process client buffers SSE."""
     draft = "## 내일 오전 청사 냉난방기 점검\n\n청사는 내일 오전 9시부터 낮 12시까지 냉난방기 사용을 중단한다."
@@ -29,7 +36,7 @@ def check_stream_cancellation(page, first, second, output):
     first.stream = delayed
     model = page.get_by_role("combobox", name="대화 모델")
     model.select_option("luna")
-    button(page, "작성 스킬").click()
+    open_writing_skills(page)
     button(page.locator(".writing-panel"), "보도자료").click()
     button(page, "이번 요청에 사용").click()
     msg = page.get_by_label("메시지", exact=True)
@@ -88,7 +95,7 @@ def check_stream_cancellation(page, first, second, output):
     # A rejected stop must remain actionable. Only a new user click may retry.
     ended.clear()
     model.select_option("luna")
-    button(page, "작성 스킬").click()
+    open_writing_skills(page)
     button(page.locator(".writing-panel"), "보도자료").click()
     button(page, "이번 요청에 사용").click()
     msg.fill("같은 시간과 내용으로 보도자료를 다시 작성해줘")

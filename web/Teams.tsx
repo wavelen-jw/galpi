@@ -394,7 +394,7 @@ export function useLinkedDocuments(client:TeamClient,enabled:boolean,revision?:n
       request(client,"/link-documents").then(({items})=>{
         if(seq===current)set({client,items});
       }).catch(()=>{
-        if(seq===current)set({client,items:[],error:"함께 쓰기로 참여한 문서를 불러오지 못했습니다."});
+        if(seq===current)set({client,items:[],error:"공동편집에 참여한 문서를 불러오지 못했습니다."});
       });
     };
     refresh();
@@ -413,7 +413,7 @@ export function useLinkedDocuments(client:TeamClient,enabled:boolean,revision?:n
 export function LinkedDocuments({items,open,busy}:{items:LinkedDocument[];open:(target:PanelTarget)=>void;busy:boolean}){
   if(!items.length)return null;
   return <section className="linked-documents">
-    <b>함께 쓰기로 참여한 문서</b>
+    <b>공동편집에 참여한 문서</b>
     {items.map(t=><button type="button" className="team-bar team-open team-list-row"
       key={t.doc.id} disabled={busy} aria-label={t.doc.name+" 다시 열기"} onClick={()=>open(t)}>
       <Icon name="editor" size={17}/><span>{t.doc.name}{t.inviter&&<small>{t.inviter}님의 초대</small>}</span><small>다시 열기</small>
@@ -764,7 +764,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
       </div>
     </Modal>,document.body)}
     {ending&&<Modal title="모두의 편집을 종료할까요?" close={()=>endDialog(undefined)}>
-      <div className="panel-body"><p>{ending.name} · 함께 쓰기 링크와 링크로 받은 참여 권한도 종료됩니다. 참여자 모두 입력을 마쳤는지 확인하세요.</p>
+      <div className="panel-body"><p>{ending.name} · 공동편집 링크와 링크로 받은 참여 권한도 종료됩니다. 참여자 모두 입력을 마쳤는지 확인하세요.</p>
       <button onClick={()=>endDialog(undefined)}>취소</button> <button className="danger" onClick={()=>{endDialog(undefined);live(ending,"end",false,true);}}>저장 후 편집 종료</button></div></Modal>}
     {team.kind==="workspace"&&<p>업무 메모와 이 공간에 직접 올린 파일을 공유합니다. 하위 업무공간은 별도로 초대하세요.</p>}
     <div className="team-bar"><h3>{team.kind==="file"?"공동 문서":team.title}</h3>

@@ -120,7 +120,7 @@ def verify_weekly_plan(browser, host, code, site, out):
     def shot(label):
         page.screenshot(path=out/(label + ".png"))
 
-    panel = page.get_by_role("dialog", name="자료 취합", exact=True)
+    panel = page.locator("dialog.collection")
     shortcut = page.locator("#chat-sidebar .weekly-shortcut")
 
     with patch.object(collection_weekly, "today", lambda: date.fromisoformat(PERIOD["today"])):

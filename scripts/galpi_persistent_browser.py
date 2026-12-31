@@ -193,18 +193,18 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
 
     def create(name, password=""):
         a.bring_to_front()
-        btn(a, "함께 쓰기").click()
-        d = a.get_by_role("dialog", name="함께 쓰기", exact=True)
+        btn(a, "공동편집").click()
+        d = a.get_by_role("dialog", name="공동편집", exact=True)
         btn(d, "새 문서").click()
         d.get_by_label("문서 제목").fill(name)
         if password:
             d.get_by_label("입장 암호 설정").check()
             d.get_by_label("입장 암호", exact=True).fill(password)
-        btn(d, "게스트 참여 링크 만들기").click()
-        url = d.get_by_label("함께 쓰기 초대 링크").input_value()
+        btn(d, "공동편집 링크 만들기").click()
+        url = d.get_by_label("공동편집 초대 링크").input_value()
         assert url.startswith(host + "/#join=")
         expect(d).to_contain_text("종료")
-        d.screenshot(path=out / (name + "-invite.png"), mask=[d.get_by_label("함께 쓰기 초대 링크")])
+        d.screenshot(path=out / (name + "-invite.png"), mask=[d.get_by_label("공동편집 초대 링크")])
         btn(d, "문서 열기").click()
         return url, editor(a)
 
@@ -231,7 +231,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         if guest:
             expect(p.locator(".guest-editor")).to_be_visible()
             expect(btn(p, "업무공간")).to_have_count(0)
-        expect(btn(p, "함께 쓰기 링크")).to_have_count(0)
+        expect(btn(p, "공동편집 링크")).to_have_count(0)
         return frame
 
     def inbox(p, side):
@@ -278,7 +278,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         with p.expect_response(
             lambda r: urlsplit(r.url).path.endswith("/teams/link-documents") and r.request.method == "GET"
         ) as recent:
-            btn(p, "함께 쓰기").click()
+            btn(p, "공동편집").click()
         assert recent.value.ok and all(item["doc"]["name"] != name for item in recent.value.json()["items"])
         expect(btn(p, name + " 다시 열기")).to_have_count(0)
         p.keyboard.press("Escape")
@@ -445,7 +445,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         tokens.extend(edit_across_expiry(site, [(a, fa), (b, fb), (g, fg)]))
 
     a.bring_to_front()
-    btn(a, "함께 쓰기 링크").click()
+    btn(a, "공동편집 링크").click()
     btn(a, "링크 해제").click()
     expect(a.get_by_role("dialog")).to_contain_text("해제했습니다")
     expect(a.get_by_role("dialog")).to_contain_text("현재 사용 중인 초대 링크가 없습니다")
@@ -485,21 +485,21 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     print("PASS link revoked, guest blocked, member returns via inbox in a fresh login")
 
     a.bring_to_front()
-    btn(a, "함께 쓰기 링크").click()
+    btn(a, "공동편집 링크").click()
     a.get_by_label("입장 방식").select_option("open")
     btn(a, "링크 만들기").click()
-    second_url = a.get_by_label("함께 쓰기 초대 링크").input_value()
+    second_url = a.get_by_label("공동편집 초대 링크").input_value()
     assert second_url.startswith(host + "/#join=") and second_url != url
-    invitation = a.get_by_role("dialog", name="함께 쓰기 링크")
-    btn(invitation, "게스트 링크 재발급").click()
+    invitation = a.get_by_role("dialog", name="공동편집 링크")
+    btn(invitation, "공동편집 링크 재발급").click()
     invitation.get_by_label("입장 방식").select_option("protected")
     btn(invitation, "취소").click()
-    assert invitation.get_by_label("함께 쓰기 초대 링크").input_value() == second_url
-    btn(invitation, "게스트 링크 재발급").click()
+    assert invitation.get_by_label("공동편집 초대 링크").input_value() == second_url
+    btn(invitation, "공동편집 링크 재발급").click()
     expect(invitation.get_by_label("입장 방식")).to_have_value("open")
     btn(invitation, "링크 새로 만들기").click()
     previous = second_url
-    second_url = invitation.get_by_label("함께 쓰기 초대 링크").input_value()
+    second_url = invitation.get_by_label("공동편집 초대 링크").input_value()
     assert second_url != previous
     a.keyboard.press("Escape")
     denied(g, previous)
@@ -642,7 +642,7 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
         p.goto("about:blank")
     site.restart()
     b.goto(host + "/")
-    btn(b, "함께 쓰기").click()
+    btn(b, "공동편집").click()
     btn(b, last + " 다시 열기").click()
     fb = editor(b)
     find(b, fb, "RetainedDraft")
@@ -650,13 +650,13 @@ def verify_persistent_link(browser, host, code, site, out, watch, renew):
     find(g, fg, "RetainedDraft")
     a.goto(host + "/")
     a.bring_to_front()
-    btn(a, "함께 쓰기").click()
+    btn(a, "공동편집").click()
     a.locator(".coauthor .move-to").filter(has_text=last).click()
     fa = editor(a)
     find(a, fa, "RetainedDraft")
     print("PASS all tabs closed, Onedit restarted, draft and original guest link retained")
 
-    btn(a, "함께 쓰기 링크").click()
+    btn(a, "공동편집 링크").click()
     btn(a, "이강민님 참여 해제").click()
     expect(a.get_by_role("dialog")).to_contain_text("참여를 해제했습니다")
     a.keyboard.press("Escape")

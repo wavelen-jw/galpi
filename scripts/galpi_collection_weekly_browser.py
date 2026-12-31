@@ -62,7 +62,7 @@ def verify_weekly(browser, host, code, site, out):
         _worker(worker, worker.task.get_loop())
         page = _member(browser, host, code, *MANAGER, login_form=out / "00-login.png")
         page.set_viewport_size({"width": 1366, "height": 960})
-        panel = page.get_by_role("dialog", name="자료 취합", exact=True)
+        panel = page.locator("dialog.collection")
         board = panel.locator(".collection-board")
         total = board.locator(".collection-total")
         series = panel.locator(".weekly-series")
@@ -348,7 +348,7 @@ def verify_weekly(browser, host, code, site, out):
         assert old_doc
         btn(board, "취합 목록").click()
         btn(panel, "주간업무보고").click()
-        btn(panel, "이미 시작한 취합을 첫 회차로 연결").click()
+        btn(panel, "기존 자료 취합을 주간보고로 이어 쓰기").click()
         panel.get_by_label("기존 취합", exact=True).select_option(existing)
         panel.get_by_label("제출 시각", exact=True).fill("14:30")
         btn(panel, "정기 보고로 연결").click()

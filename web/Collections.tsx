@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {Icon,Modal,useAction} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
-import {Editor,explain} from "./onedit";
+import {useReadOnlyDocument} from "./ReadOnlyDocument";
 import type {PlanActions} from "./WeeklyPlan";
 import {DepartmentPlan,DepartmentStart,type PlanLevel} from "./DepartmentPlan";
 import {WeeklyReports} from "./WeeklyReports";
@@ -133,7 +133,7 @@ export function Collections(props:Props){
   const discardDialog=discarding&&<Modal title="작성 중인 취합 요청을 지울까요?" close={()=>confirmDiscard(undefined)}>
     <div className="panel-body"><p>원본 파일과 기존 취합은 유지됩니다.</p>
     <button onClick={()=>confirmDiscard(undefined)}>취소</button> <button className="danger" onClick={clearDraft}>작성 내용 지우기</button></div></Modal>;
-  return <Modal title="자료 취합" variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
+  return <Modal title={weekly&&!screen?"주간업무보고":"자료 취합"} variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {discardDialog}
     {fromChat?<p role="status">취합 내용을 불러오는 중…</p>:screen?<Dashboard {...props} mailbox={mailbox} initial={screen.board} entry={screen.entry} home={home}/>:
       creating?<Create weeklyToday={weekly?period:undefined} key={generation} discard={discard} draft={draft} {...props} composer={entry&&chatStep!=="form"?undefined:props.composer} reuse={creating==="previous"} initialProvider={creating==="hwpx"||creating==="previous"?undefined:creating} mailbox={mailbox}
@@ -654,54 +654,8 @@ function Reader({client,chat,item,save,close,children,label,review}:Pick<Props,"
     observer.observe(box);
     return ()=>observer.disconnect();
   },[large,attempt]);
-  const [ready,show]=useState(false);
-  const [error,fail]=useState("");
   const [issue,report]=useState("");
-  useEffect(()=>{
-    const request=new AbortController();
-    const {signal}=request;
-    let editor:Editor|undefined,timer:number;
-    function stop(){
-      window.clearTimeout(timer);
-      request.abort();
-      void editor?.close();
-    }
-    function reject(reason:string){
-      if(signal.aborted)return;
-      stop();
-      show(false);
-      fail(reason);
-    }
-    // Editor.connect bounds the handshake only. Also bound the work before
-    // and after it. Never replay an authorization or an open automatically.
-    function watch(stage:string){
-      window.clearTimeout(timer);
-      timer=window.setTimeout(()=>reject(stage+" 응답이 지연되고 있습니다."),45000);
-    }
-    async function load(){
-      watch("열람 준비");
-      const key=await chat(signal);
-      signal.throwIfAborted();
-      watch("온편집 세션");
-      const e=await Editor.start(client,key,()=>{
-        if(editor?.invalid&&!editor.connected)reject(editor.invalid);
-      },signal);
-      editor=e;
-      if(signal.aborted){void e.close();return;}
-      window.clearTimeout(timer);
-      await e.connect(frame.current!);
-      signal.throwIfAborted();
-      watch("문서 열기");
-      await e.prepare({id:source,name,readonly:true,openDirect:true});
-      signal.throwIfAborted();
-      if(e.source!==source||!e.state?.readonly)throw Error("선택한 버전을 확인할 수 없습니다.");
-      window.clearTimeout(timer);
-      frame.current?.contentWindow?.postMessage({type:"galpi-reader-ready"},e.session.editorOrigin);
-      show(true);
-    }
-    void load().catch(e=>reject(explain(e)));
-    return stop;
-  },[chat,client,source,name,attempt]);
+  const {ready,error,fail}=useReadOnlyDocument(client,chat,source,name,attempt,frame);
   async function download(){
     report("");
     try{await save(item);}

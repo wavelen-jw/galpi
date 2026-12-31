@@ -302,7 +302,7 @@ def verify_collection_agent(browser, host, code, site, out):
             assert not model.replies
 
     expect(page.locator("#collection-example")).to_have_count(0)
-    expect(btn(page, "자료취합")).to_be_visible()
+    expect(btn(page, "자료 취합 시작")).to_be_visible()
     shot("home-restored")
     if live and "--agent-document" in sys.argv:
         from galpi_collection_mixed_browser import document_check

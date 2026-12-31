@@ -58,3 +58,6 @@ article.search-landing {box-shadow:inset 3px 0 var(--brand);padding-inline-start
 .context-menu:is(.attach-menu,.scope-menu) .attach-notice {margin:3px 4px 7px;padding:7px 10px;background:var(--well);border-radius:10px}
 .context-menu:is(.attach-menu,.scope-menu) .attachment-formats {margin:0 10px;border:0}
 .context-menu:is(.attach-menu,.scope-menu) summary {font-size:12px}
+.admin-section-label {border-top:1px solid var(--line);color:var(--sub);padding:10px 12px 4px;font-size:12px;font-weight:600;margin-top:6px}
+.memory-help {color:var(--sub);font-size:13px;margin:8px 0;line-height:1.65}
+.source-group>b {display:block;font-size:13px;padding:10px 0 4px}

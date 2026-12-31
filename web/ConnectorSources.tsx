@@ -503,7 +503,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
       </>}
       {!inspecting && !reading && !detail && issue}
       {openLibrary && !onlyId && !inspecting && <p className="connector-description">업무공간 파일은 별도로 검색합니다. 파일을 직접 지정하려면
-        {" "}<button type="button" className="secondary" onClick={openLibrary}>업무공간에서 선택</button></p>}
+        {" "}<button type="button" className="secondary" onClick={openLibrary}>문서함에서 선택</button></p>}
       {!sources.length && (busy ? <p role="status">이용할 수 있는 자료원을 확인하고 있습니다.</p> :
         <div className="connector-empty">
           {!error && !offline && <p role="status">현재 모델에 연결된 외부 자료원이 없습니다.</p>}

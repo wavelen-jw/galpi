@@ -242,6 +242,7 @@ function Message(p: Props) {
   const material=!p.readOnly && t.initialDraft ? t.refs.flatMap((r,i)=>
     !cited.has(i+1) && !context.has(i+1) && r.location!=="unavailable" &&
     (r.source.startsWith("D") || r.source.startsWith("T")) ? [i] : []) : [];
+  const previous=t.refs.flatMap((r,i)=>context.has(i+1)&&!cited.has(i+1)&&r.location!=="web"?[referenceButton(r,i)]:[]);
   const webSources=t.refs.flatMap((r,i)=>r.location==="web" && !cited.has(i+1) ? [referenceButton(r,i)] : []);
   const missingFiles=!p.readOnly && t.status==="completed" ? uncitedFiles(t.attachments,t.refs,cited) : [];
   const uncited=!p.readOnly && t.status==="completed" ? t.refs.flatMap((r,i)=>
@@ -334,18 +335,15 @@ function Message(p: Props) {
           </button>)}
           <button className="ref" onClick={()=>p.memories?.(true)}>가져온 기억 관리</button>
         </details>}
-        {!p.readOnly && !!context.size && <details className="context-sources">
-          <summary>이전 자료 {new Set(t.refs.filter((_,i)=>context.has(i+1)).map(r=>r.source)).size}개 전달됨</summary>
-          <small>자동으로 찾은 참고 자료입니다. 답변에서 인용한 내용은 근거 출처에 따로 표시합니다.</small>
-          {t.refs.map((r,i)=>context.has(i+1) && <button className="ref" key={i} onClick={()=>p.source(i)}>
-            <strong>S{i+1}</strong> · {referenceLabel(r,p.files.get(r.source))}
-          </button>)}
-        </details>}
         {broken && <small>일부 출처 표시를 연결하지 못했습니다. 해당 내용의 근거를 확인하세요.</small>}
-        {references.length>0 && (p.readOnly ? references : <details className="context-sources">
-          <summary>근거 출처 · {documents.size>0 && <>파일 {documents.size}개 · </>}근거 {references.length}곳</summary>
-          {references}
-        </details>)}
+        {p.readOnly ? <>{references}{!!webSources.length&&<details className="context-sources">
+          <summary>그 밖의 웹 검색 자료 {webSources.length}곳</summary>{webSources}</details>}</> :
+          !!(references.length||previous.length||webSources.length)&&<details className="context-sources source-group">
+            <summary>참고한 자료 ({references.length+previous.length+webSources.length})</summary>
+            {!!references.length&&<><b>근거 출처 · {documents.size>0&&<>파일 {documents.size}개 · </>}근거 {references.length}곳</b>{references}</>}
+            {!!previous.length&&<><b>자동으로 전달된 이전 자료 · 답변에 인용되지 않음</b>{previous}</>}
+            {!!webSources.length&&<><b>그 밖의 웹 검색 자료</b>{webSources}</>}
+          </details>}
         {!!missingFiles.length && <div className="context-sources attachment-originals">
           <small>답변에 출처 번호가 없는 첨부 파일 · 원문 확인</small>
           {missingFiles.map(i=>referenceButton(t.refs[i],i))}
@@ -359,15 +357,11 @@ function Message(p: Props) {
           <small>최종안에 인용 번호가 없는 자료입니다. 원문을 열어 내용을 대조해 주세요.</small>
           {sourcesOpen && material.map(i=>referenceButton(t.refs[i],i))}
         </details>}
-        {webSources.length>0 && <details className="context-sources">
-          <summary>그 밖의 웹 검색 자료 {webSources.length}곳</summary>
-          {webSources}
-        </details>}
       </div>
       {full ? <div className="actions">
         {answer && <>
-          <button title="원문 복사" aria-label={p.copied==="original" ? "복사됨" : "원문 복사"}
-            onClick={() => p.copy(original)}><Icon name={p.copied==="original" ? "check" : "copy"} size={17}/></button>
+          <button title="서식 기호와 출처까지 그대로 복사" aria-label={p.copied==="original" ? "복사됨" : "원문 복사"}
+            onClick={() => p.copy(original)}><Icon name={p.copied==="original" ? "check" : "copy"} size={17}/> {p.copied==="original"?"복사됨":"원문 복사"}</button>
           {t.status==="completed"&&p.noteReview?.turn===t.id&&t.workspace&&p.noteClient&&
             <NoteReview client={p.noteClient} space={t.workspace} revision={p.noteReview.revision} text={clean}/>}
           {selection&&t.workspace&&p.noteClient&&<button onMouseUp={e=>e.stopPropagation()} onClick={async()=>{
@@ -383,10 +377,10 @@ function Message(p: Props) {
           {clean.trim() && <button aria-label="보고용 복사" aria-description={p.copied==="report"?"복사됨":undefined} className={p.copied==="report"?"copy-success":undefined}
             onClick={()=>p.copy(clean,true)} title="출처 번호를 제외하고 표와 강조를 유지합니다. 일반 텍스트에서는 표를 탭으로 구분합니다."><Icon name={p.copied==="report"?"check":"copy"} size={15}/>{p.copied==="report"?"복사됨":"보고용 복사"}</button>}
           {editorCopy!==original && editorCopy.trim() && <>
-            <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 MD</button>
+            <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 텍스트(.md)</button>
           </>}
-          <button title="MD 다운로드" aria-label="MD 다운로드" onClick={() => p.save(original)}>
-            <Icon name="download" size={18}/> MD 저장
+          <button title="마크다운 원문 다운로드" aria-label="텍스트 저장(.md)" onClick={() => p.save(original)}>
+            <Icon name="download" size={18}/> 텍스트 저장(.md)
           </button>
         </>}
         {p.combined && <button onClick={()=>setCombined(true)}>이어 쓴 답변 전체 보기</button>}

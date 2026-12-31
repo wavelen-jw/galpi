@@ -1,3 +1,4 @@
+import {SavedReader} from "./ReadOnlyDocument";
 import {RevisionText} from "./RevisionText";
 import {localTime} from "./versionLabel";
 import {answerView,documentBody} from "./citations";
@@ -168,6 +169,9 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
   const recovery=r.kind==="open" ? r.plan.recovered : undefined;
   const edition=r.kind==="open" && !recovery ?
     r.plan.sourceEdition ?? d.docs.find(f=>f.id===r.plan.destination.hostVersion)?.version : undefined;
+  const [reading,setReading]=useState<string>();
+  const saved=recovery&&!recovery.originalName&&r.kind==="open"&&r.plan.versionBase?recovery.source:null;
+  const baseVersion=saved&&d.docs.find(doc=>doc.id===saved)?.version;
   const staged=!!recovery && d.standby===e;
   const [chosen,select]=useState<{place?:string;scope?:string}>({});
   const place=recovery?.location.place??chosen.place, scope=recovery?.location.scope??chosen.scope;
@@ -382,10 +386,13 @@ export function Review({ d, e }: { d: Control; e: Editor }) {
         <button className="secondary" disabled={e.working} onClick={cancel}>
           취소
         </button>
+        {saved&&<button className="secondary" disabled={e.working} onClick={()=>setReading(saved)}>저장본{baseVersion?"(v"+baseVersion+")":""} 열기</button>}
         <button className="primary" disabled={e.working || blocked} onClick={() => staged?d.decideRecovery(e,location):void d.approve(location)}>
           {edit ? "문서에 반영" : r.kind === "open" ? (r.plan.recovered?"임시본 복원":"승인하고 열기") : "승인하고 새 문서 열기"}
         </button>
       </div>
+      {saved&&reading===saved&&r.kind==="open"&&<SavedReader key={saved} auth={d.auth} chat={e.chat}
+        source={saved} name={r.plan.name} close={()=>setReading(undefined)}/>}
     </Modal>
   );
 }
