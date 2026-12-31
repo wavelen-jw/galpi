@@ -2,6 +2,11 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.8.3
+
+- `cb73567e6761` `Deduplicate embedding payloads within owners with reversible PostgreSQL migration`
+- `93a753948044` `perf(db): batch scoped vector lookups and coalesce repeated cache writes`
+
 ## 2.8.2
 
 - `c8ce6d9dd6b7` `Merge ROBUST security hardening with report skill v24 and forms recovery`
