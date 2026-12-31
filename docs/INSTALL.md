@@ -60,7 +60,7 @@ make forms-runtime-install FORMS_RUNTIME_DIR=/media/offline/pyodide-0.28.3
 make forms-runtime-check
 ```
 
-웹 빌드 중에는 서식 실행 파일을 외부에서 내려받지 않습니다. [파일 구성과 지문 확인](../scripts/form_lab/README.md)을 참고하세요.
+웹 빌드 중에는 서식 실행 파일을 외부에서 내려받지 않습니다. 기존 서버를 전환할 때는 [서식 DB 전환 및 복구](../scripts/form_lab/README.md#기존-서버-전환과-복구)를 먼저 확인하세요. [파일 구성과 지문 확인](../scripts/form_lab/README.md)을 참고하세요.
 
 **공동편집을 포함할 때**는 [온편집 2.1.14 키트 준비](../galpi/SHARING.md#공동편집-키트-준비)에 따라 SDK·임베드 런타임·공동 서버를 한 세트로 갖추고 웹을 빌드합니다. Node.js 22.23.1을 사용합니다. 개인 편집도 같은 키트를 사용하므로 아래 개인 전용 빌드는 건너뜁니다.
 

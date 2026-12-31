@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from scripts.form_lab.bundle import check_distribution
 from scripts.stage_onedit import LIVE_KITS, check_pair
 
 
@@ -19,6 +20,11 @@ def verify(directory, revision, version):
     if stamp != (kit / "release.json").read_bytes():
         raise ValueError("빌드와 온편집 런타임 불일치")
     editor = check_pair(kit)
+    check_distribution(dist / "forms", kit=kit)
+    for artifact in ("galpi_forms_upgrade.sql", "check_form_schema.py"):
+        expected = Path("scripts") / artifact
+        if (app / expected).read_bytes() != expected.read_bytes():
+            raise ValueError("서식 DB 전환 도구 불일치")
     if kit.resolve() != (app / ".onedit/releases" / editor).resolve():
         raise ValueError("온편집 경로 불일치")
     if f"갈피 {version} · 온편집 {editor}<" not in (dist / "about/index.html").read_text():
@@ -51,7 +57,7 @@ def preflight(directory):
                CHECK_SAVED_SELECTION="1", PYTHONDONTWRITEBYTECODE="1", HF_HUB_OFFLINE="1",
                TRANSFORMERS_OFFLINE="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
     subprocess.run(["bash", "scripts/isolated_postgres.sh", "bash", "-ec",
-                    'cd "$1" && exec "$2" -m scripts.galpi_browser_smoke', "check", str(app), sys.executable],
+                    'cd "$1" && "$2" -m scripts.check_form_schema --rehearse && exec "$2" -m scripts.galpi_browser_smoke', "check", str(app), sys.executable],
                    env=env, check=True)
     if verify(directory, revision, version) != editor:
         raise ValueError("검증 중 온편집 변경")

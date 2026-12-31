@@ -1,5 +1,5 @@
 import {useEffect,useState} from "react";
-import {api,host,type Link} from "./member";
+import {draftAccessIssue,host,type Link} from "./member";
 import {decide} from "./decide";
 import {currentRevision,writeTab,prefix,draftScope,draftKey,drafts,persist,remove,ttl,valid,type Choice,type Draft,type Revision} from "./draftVault";
 import type {Inputs} from "./entry";
@@ -11,8 +11,6 @@ type Writer={
 const writers=new WeakMap<Link,Writer>();
 const saveError="이 PC에 최신 입력을 저장하지 못했습니다. 이전 저장값만 남을 수 있으니 사본을 내려받으세요.";
 const tabError="이 탭에 임시 저장할 수 없습니다. 사본을 내려받으세요.";
-const offline="작성 권한을 다시 확인하지 못했습니다. 연결을 확인하고 다시 시도하세요. 판본이나 제출 상태가 바뀌었다면 작성 링크를 다시 여세요.";
-
 async function scope(link:Link) {
   return draftScope(link,host.account||"",!!host.trial);
 }
@@ -24,10 +22,6 @@ function read(key:string):Draft|undefined{
     if(valid(r))return r;
   }catch{/* Incomplete writes are not drafts. */}
   sessionStorage.removeItem(key);
-}
-async function authorized(link:Link){
-  try{return (await api("/status",link)).version===link.version;}
-  catch{return false;}
 }
 // Only remove the revision this editor submitted. A concurrent tab may already
 // have saved a newer draft, or the user may be uploading a different PC file.
@@ -58,7 +52,8 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
   const [message,note]=useState("");
   const [warning,warn]=useState("");
   const [checking,check]=useState(!!link);
-  const [blocked,block]=useState(false);
+  const [accessIssue,block]=useState("");
+  const blocked=!!accessIssue;
   const [busy,wait]=useState(false);
   const [revision,reload]=useState(0);
   const [changed,refresh]=useState(false);
@@ -68,7 +63,10 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
     if(!link)return;
     let active=true;
     async function load(link:Link){
-      check(true);block(false);offer([]);select(undefined);warn("");setWriter(undefined);
+      check(true);block("");offer([]);select(undefined);warn("");setWriter(undefined);
+      const denial=await draftAccessIssue(link);
+      if(!active)return;
+      if(denial){block(denial);check(false);return;}
       const k=await scope(link);
       const w:Writer={scope:k,queue:Promise.resolve()};
       const saved:Choice[]=[];
@@ -84,12 +82,6 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
         saved.push(...vault.choices);
         if(vault.unreadable)issue="이 PC의 일부 암호화 초안을 열 수 없습니다. 작성 링크와 암호를 확인하세요.";
       }catch{issue="이 브라우저에서 암호화 초안을 확인하지 못했습니다. 사이트 데이터 저장 권한을 확인하세요.";}
-      if(saved.length&&!await authorized(link)){
-        if(active){
-          block(true);check(false);
-        }
-        return;
-      }
       if(!active)return;
       writers.set(link,w);setWriter(w);warn(issue);
       offer(saved.filter(c=>valid(c)));check(false);
@@ -98,11 +90,11 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
     return ()=>{active=false;};
   },[link,revision]);
   useEffect(()=>{
-    if(!blocked)return;
+    if((!blocked&&!previous)||busy)return;
     const online=()=>reload(n=>n+1);
     window.addEventListener("online",online);
     return ()=>window.removeEventListener("online",online);
-  },[blocked]);
+  },[blocked,previous,busy]);
 
   useEffect(()=>{
     if(!writer||!choices.length)return;
@@ -204,7 +196,8 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
         warn(kept?"다른 탭에서 수정한 초안은 유지했습니다.":"");enable(false);
       }else if(await decide("탭을 닫아도 이어쓸까요?",
         "공용 PC에서는 켜지 마세요. 비회원은 같은 브라우저에서 같은 작성 링크와 입장 암호를 가진 다른 사람도 초안을 열 수 있습니다. 입력한 항목만 이 브라우저에 암호화해 마지막 입력부터 2시간 보관합니다. 원본 파일과 온편집 수정은 포함되지 않습니다. 제출하거나 저장을 끄면 해당 초안을 삭제합니다.","암호화 저장 켜기")){
-        if(!await authorized(link)){warn(offline);return;}
+        const denial=await draftAccessIssue(link);
+        if(denial){warn(denial);return;}
         warn("");enable(true);
       }
     }catch{warn("저장 설정을 변경하지 못했습니다. 이 브라우저의 사이트 데이터 저장 권한을 확인하세요.");}
@@ -214,7 +207,8 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
     if(!writer||!link||!previous||busy)return;
     wait(true);
     try{
-      if(!await authorized(link)){offer([]);block(true);return;}
+      const denial=await draftAccessIssue(link);
+      if(denial){offer([]);block(denial);return;}
       const latest=previous.slot?writer.key&&await currentRevision(previous.slot,writer.key):
         JSON.stringify(read(writer.scope))===JSON.stringify(previous);
       if(!latest||!valid(previous)){offer([]);check(true);refresh(true);reload(n=>n+1);return;}
@@ -238,7 +232,7 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
     }catch{warn("초안을 삭제하지 못했습니다. 다시 시도하세요.");}
     finally{wait(false);}
   }
-  return {previous,message,warning:warning||(changed?"다른 탭에서 바뀌었거나 보관이 끝난 초안입니다. 목록을 새로 확인했습니다.":""),canLeave,busy,checking,blocked,offline,persistent,ready:!!writer,choices,
+  return {previous,message,warning:warning||(changed?"다른 탭에서 바뀌었거나 보관이 끝난 초안입니다. 목록을 새로 확인했습니다.":""),canLeave,busy,checking,blocked,offline:accessIssue,persistent,ready:!!writer,choices,
     toggle,discard,resume,retry:()=>reload(n=>n+1),
     select:(c:Choice)=>select(c.slot?.id??"tab")};
 }

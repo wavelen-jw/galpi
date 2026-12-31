@@ -62,10 +62,10 @@ def submission_failure(store, doc, status):
 
 def observe_exchange(fn):
     @wraps(fn)
-    def exchange(store, user, link, raw=None):
+    def exchange(store, user, link, raw=None, *, login=""):
         event = "submit" if raw is not None else "check" if type(link).__name__ == "Probe" else "open"
         try:
-            result = fn(store, user, link, raw)
+            result = fn(store, user, link, raw, login=login)
         except Exception as exc:
             _attempt(store, link.doc, event, exc.status_code if isinstance(exc, HTTPException) else 500)
             raise
@@ -76,36 +76,29 @@ def observe_exchange(fn):
     return exchange
 
 
-def observe_member_ai(store):
-    """Bind only invited jobs. Never send a link or password to the model."""
-    def decorator(fn):
-        @wraps(fn)
-        async def write(user, model, data, request):
-            from . import form_agent, weekly_handoff
-            details = data.get("invitation")
-            if not details:
-                return await fn(user, model, data, request)
-            try:
-                link = form_agent.Link.model_validate(details)
-            except ValueError:
-                raise HTTPException(422) from None
-            key = digest(link.token.encode())
+async def member_ai(store, user, data, login):
+    """Keep invitation data local and recheck authority between writing stages."""
+    from . import form_agent, form_links, weekly_handoff
+    details = data.get("invitation")
+    if not details:
+        def current_member():
+            with store.db() as db:
+                form_links.check_member(db, store, user, login)
+        return data, current_member
+    try:
+        link = form_agent.Link.model_validate(details)
+    except ValueError:
+        raise HTTPException(422) from None
+    key = digest(link.token.encode())
 
-            def verify():
-                with store.db() as db:
-                    row, version = form_agent.target(db, user, link, key, store)
-                    if row["uploadOnly"] or version != link.version:
-                        raise HTTPException(409)
+    def verify():
+        with store.db() as db:
+            row, version = form_agent.target(db, user, link, key, store, login=login)
+            if row["uploadOnly"] or version != link.version:
+                raise HTTPException(409)
 
-            await asyncio.to_thread(weekly_handoff.authorize, store, link, key)
-            await asyncio.to_thread(verify)
-            packet = {k: v for k, v in data.items() if k != "invitation"}
-            result = await fn(user, model, packet, request)
-            await asyncio.to_thread(verify)
-            await asyncio.to_thread(_attempt, store, link.doc, "member_ai", 200)
-            return result
-        return write
-    return decorator
+    await asyncio.to_thread(weekly_handoff.authorize, store, link, key)
+    return {k: v for k, v in data.items() if k != "invitation"}, verify
 
 
 def _size(db, store, job):

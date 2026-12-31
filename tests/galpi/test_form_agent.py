@@ -70,31 +70,21 @@ def test_form_handoff_rechecks_link_and_version(manager,browsers):
     assert send(fresh).status_code == 410 and receive().status_code == 410
 
 
-def test_upgrade_retains_forms_and_grants():
-    from uuid import uuid4
+def test_upgrade_retains_forms_and_grants(pg_session):
     from galpi.pg_primary import SCHEMA_FILE
-    from galpi.pg_transfer import postgres, statement
 
-    sql=(Path(__file__).resolve().parents[2]/"scripts/galpi_forms_upgrade.sql").read_text()
-    assert sql.split("BEGIN;\n")[1].split("\nCOMMIT;")[0] in SCHEMA_FILE.read_text()
-    schema="forms_"+uuid4().hex
-    with postgres() as pg:
-        pg.autocommit=True
-        pg.execute(statement("CREATE SCHEMA {}",schema))
-        try:
-            pg.execute(statement("SET search_path TO {},pg_temp",schema))
-            pg.execute(sql)
-            pg.execute("""INSERT INTO galpi_forms (id,owner,kind,name,version,content,created)
-                          VALUES ('F1','author','form','서식',1,'saved',0)""")
-            pg.execute("INSERT INTO galpi_form_grants(form,recipient) VALUES ('F1','member')")
-            pg.execute(sql)
-            assert pg.execute("""SELECT content FROM galpi_forms f JOIN galpi_form_grants g
-                              ON f.id=g.form WHERE g.recipient='member'""").fetchone()[0]=="saved"
-            pg.execute("DELETE FROM galpi_forms WHERE id='F1'")
-            assert not pg.execute("SELECT 1 FROM galpi_form_grants").fetchone()
-        finally:
-            pg.execute("ROLLBACK")
-            pg.execute(statement("DROP SCHEMA {} CASCADE",schema))
+    sql = (Path(__file__).resolve().parents[2]/"scripts/galpi_forms_upgrade.sql").read_text()
+    assert sql.split("END $scope$;", 1)[1].split("\nCOMMIT;")[0] in SCHEMA_FILE.read_text()
+    pg = pg_session.pg
+    pg.execute(sql)
+    pg.execute("""INSERT INTO galpi_forms (id,owner,kind,name,version,content,created)
+                  VALUES ('F1','author','form','서식',1,'saved',0)""")
+    pg.execute("INSERT INTO galpi_form_grants(form,recipient) VALUES ('F1','member')")
+    pg.execute(sql)
+    assert pg.execute("""SELECT content FROM galpi_forms f JOIN galpi_form_grants g
+                      ON f.id=g.form WHERE g.recipient='member'""").fetchone()[0] == "saved"
+    pg.execute("DELETE FROM galpi_forms WHERE id='F1'")
+    assert not pg.execute("SELECT 1 FROM galpi_form_grants").fetchone()
 
 
 def test_plain_heading_after_grid_must_be_entirely_structural():

@@ -1,4 +1,29 @@
 BEGIN;
+-- Run as the owner of the approved member schema, with psql -X -v ON_ERROR_STOP=1.
+-- Keep the web role's existing schema grants. New tables require SELECT, INSERT
+-- and DELETE, plus UPDATE on galpi_form_packets. Verify as that role afterwards.
+SET LOCAL lock_timeout = '5s';
+DO $scope$
+DECLARE
+    target text := current_schema();
+BEGIN
+    IF target IS NULL OR target !~ '^galpi_[a-z0-9_]{1,48}$' THEN
+        RAISE EXCEPTION 'galpi_schema_required';
+    END IF;
+    PERFORM set_config('search_path', format('%I,pg_temp', target), true);
+    IF to_regclass(format('%I._galpi_primary', target)) IS NULL
+       OR to_regclass(format('%I.galpi_accounts', target)) IS NULL
+       OR to_regclass(format('%I.hwpx_collections', target)) IS NULL
+       OR to_regclass(format('%I.hwpx_targets', target)) IS NULL
+       OR to_regclass(format('%I.hwpx_submissions', target)) IS NULL THEN
+        RAISE EXCEPTION 'galpi_primary_required';
+    END IF;
+    IF (SELECT count(*) FROM _galpi_primary) <> 1
+       OR NOT EXISTS (SELECT 1 FROM _galpi_primary WHERE version=1) THEN
+        RAISE EXCEPTION 'galpi_primary_required';
+    END IF;
+    PERFORM pg_advisory_xact_lock(hashtextextended(target,0));
+END $scope$;
 CREATE TABLE IF NOT EXISTS galpi_forms(
  id TEXT PRIMARY KEY, owner TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL,
  version bigint NOT NULL, content TEXT NOT NULL, created bigint NOT NULL,

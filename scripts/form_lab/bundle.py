@@ -160,13 +160,65 @@ def prepare(source=None):
             path.replace(VENDOR/name)
 
 
-def check_distribution(folder):
+def _kit():
+    version = os.getenv("GALPI_ONEDIT_DEV_KIT")
+    return ROOT/".onedit/releases"/version if version else ROOT/".onedit/current"
+
+
+def _engine(kit):
+    paths = {}
+    for asset, suffix in (("js", "rhwp.js"), ("wasm", "rhwp_bg.wasm")):
+        path, = (kit/"runtime/assets").glob("*-"+suffix)
+        if path.name != sha256(path.read_bytes()).hexdigest()+"-"+suffix:
+            raise ValueError("Onedit kit asset mismatch")
+        paths[asset] = path
+    return paths
+
+
+def _stamp(code, engine):
+    return sha256(code + json.dumps([engine, PINNED], sort_keys=True).encode()).hexdigest()
+
+
+def check_entry(folder, stamp, engine):
+    # The worker is lazy-loaded. An intact static runtime alone doesn't
+    # guarantee that the browser can reach it or uses the same editor.
+    def asset(parent, pattern, references):
+        files = list(parent.glob(pattern))
+        if len(files) != 1 or not files[0].is_file() or files[0].is_symlink():
+            raise SystemExit(f"Missing or ambiguous form asset: {pattern}")
+        path = files[0]
+        if path.name not in references or not path.stat().st_size:
+            raise SystemExit(f"Unlinked or empty form asset: {path.name}")
+        return path.read_text()
+
+    index = (folder / "index.html").read_text()
+    assets = folder / "assets"
+    main = asset(assets, "index-*.js", index)
+    asset(assets, "index-*.css", index)
+    asset(assets, "submissionEditor-*.js", main)
+    worker = asset(assets, "worker-*.js", main)
+    if not all(value in worker for value in (stamp, *engine.values())):
+        raise SystemExit("Form worker runtime mismatch")
+
+
+def check_distribution(folder, *, kit=None):
     versions = list((folder / "local").glob("*"))
     if len(versions) != 1 or not (folder / "index.html").is_file():
         raise SystemExit("Expected one built form runtime and index.html")
     stage = versions[0]
     paths = runtime(folder=stage)
-    verified("forms.zip", sha256(archive()).hexdigest(), folder=stage)
+    code = archive()
+    verified("forms.zip", sha256(code).hexdigest(), folder=stage)
+    if kit is not None:
+        engine = {}
+        for key, source_file in _engine(kit).items():
+            name = source_file.name
+            engine[key] = name
+            paths[name] = verified(name, name.split("-")[0], folder=stage)
+        stamp = _stamp(code, engine)
+        if stage.name != stamp:
+            raise SystemExit("Form runtime directory mismatch")
+        check_entry(folder, stamp, engine)
     for name, path in paths.items():
         if name.endswith(COMPRESSED):
             compressed = stage / (name + ".gz")
@@ -180,16 +232,11 @@ def check_distribution(folder):
 def build(fetch=False):
     paths = runtime(fetch)
     engine = {}
-    version = os.getenv("GALPI_ONEDIT_DEV_KIT")
-    kit = ROOT/".onedit/releases"/version if version else ROOT/".onedit/current"
-    for asset, suffix in (("js","rhwp.js"),("wasm","rhwp_bg.wasm")):
-        path, = (kit/"runtime/assets").glob("*-"+suffix)
-        if path.name != sha256(path.read_bytes()).hexdigest()+"-"+suffix:
-            raise ValueError("Onedit kit asset mismatch")
-        engine[asset] = path.name
+    for key, path in _engine(_kit()).items():
+        engine[key] = path.name
         paths[path.name] = path
     code = archive()
-    stamp = sha256(code + json.dumps([engine,PINNED], sort_keys=True).encode()).hexdigest()
+    stamp = _stamp(code, engine)
     dest = STAGING/stamp/"local"/stamp
     dest.mkdir(parents=True, exist_ok=True)
     for name, path in paths.items():
@@ -212,7 +259,7 @@ if __name__ == "__main__":
     action.add_argument("--fetch", action="store_true", help="Prepare the runtime online and build the worker")
     options = args.parse_args()
     if options.check_dist:
-        check_distribution(options.check_dist)
+        check_distribution(options.check_dist, kit=_kit())
     elif options.install or options.prepare or options.check:
         if not options.check:
             prepare(options.install)

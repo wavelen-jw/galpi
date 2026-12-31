@@ -109,5 +109,30 @@ class InstallationTest(TestCase):
     def test_fresh_and_upgrade_schema_match(self):
         ddl = (bundle.ROOT / "scripts/galpi_forms_upgrade.sql").read_text().strip()
         self.assertTrue(ddl.startswith("BEGIN;") and ddl.endswith("COMMIT;"))
-        self.assertIn(ddl.removeprefix("BEGIN;").removesuffix("COMMIT;").strip(),
+        self.assertIn(ddl.split("END $scope$;", 1)[1].removesuffix("COMMIT;").strip(),
                       (bundle.ROOT / "galpi/postgres.sql").read_text())
+
+    def test_candidate_requires_reachable_correct_editor_and_worker(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        assets = root / "assets"
+        assets.mkdir(parents=True)
+        engine = {"js": "engine-rhwp.js", "wasm": "engine-rhwp_bg.wasm"}
+        entry = assets / "index-v1.js"
+        worker = assets / "worker-v1.js"
+        (root / "index.html").write_text("assets/index-v1.js assets/index-v1.css")
+        (assets / "index-v1.css").write_text("html{}")
+        (assets / "submissionEditor-v1.js").write_text("editor")
+        entry.write_text("submissionEditor-v1.js worker-v1.js")
+        with self.assertRaisesRegex(SystemExit, "Missing"):
+            bundle.check_entry(root, "stamp", engine)
+        worker.write_text("stamp engine-rhwp.js engine-rhwp_bg.wasm")
+        bundle.check_entry(root, "stamp", engine)
+        for missing in ("stamp", *engine.values()):
+            data = worker.read_text()
+            worker.write_text(data.replace(missing, "old"))
+            with self.assertRaisesRegex(SystemExit, "mismatch"):
+                bundle.check_entry(root, "stamp", engine)
+            worker.write_text(data)
+        entry.write_text("submissionEditor-v1.js")
+        with self.assertRaisesRegex(SystemExit, "Unlinked"):
+            bundle.check_entry(root, "stamp", engine)

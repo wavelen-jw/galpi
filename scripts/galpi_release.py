@@ -202,6 +202,11 @@ def release(args):
             # Don't reuse a version that already went live but failed its public check.
             require(python_version(git("show", f"{live}:{BACKEND}")) != version,
                     "같은 버전의 운영본에 태그가 없습니다. 배포 커밋에서 finish를 실행하세요.")
+    if args.action == "deploy" and live != head and Path("scripts/galpi_forms_upgrade.sql").is_file():
+        require(args.candidate, "서식 및 DB 사전 검사를 위해 --candidate 경로를 지정하세요.")
+        work = os.environ.get("GALPI_WORK_DATA")
+        require(work and Path(work).is_absolute(), "회원 DB 확인에 필요한 GALPI_WORK_DATA 절대 경로를 지정하세요.")
+        subprocess.run([".venv/bin/python", "-m", "scripts.check_form_schema", work], check=True)
     if args.action != "finish":
         version = prepare(version, base, args.bump)
     sha = clean_main()

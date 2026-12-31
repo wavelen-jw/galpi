@@ -41,8 +41,7 @@ def sharing_allowed(store, db, user):
     def allowed(peer):
         if not market_access.permits(config,orgs,user,orgs.get(peer,""),"form"):
             return False
-        return not db.execute("SELECT 1 FROM settings WHERE name=? AND value='1'",
-                              ("work.suspended."+peer,)).fetchone()
+        return form_links.active_member(db, store, peer)
     return allowed
 
 
@@ -63,7 +62,7 @@ class Probe(Delivery):
     """Lightweight authenticated status read. Never return the template bytes."""
 
 
-def target(db, user, link, key, store=None):
+def target(db, user, link, key, store=None, *, login=""):
     access, record = guest_edit.read(db,link.doc,key)
     require(weekly_routes.writable(db,user,access),403)
     row=db.execute("""SELECT t.id,t.name,t.applied,c.id AS job,c.title,c.manager,c.template
@@ -72,10 +71,12 @@ def target(db, user, link, key, store=None):
         AND NOT EXISTS (SELECT 1 FROM weekly_rounds WHERE job=c.id)""",
         (link.doc,access["team"],access["account"])).fetchone()
     require(row,403)
-    opts=form_links.gate(db,link.doc,user,store)
+    opts=form_links.gate(db,link.doc,user,store,login=login)
     if opts is None:
         raise HTTPException(403)
     row=dict(row,**opts)
+    if user and (org := form_links.organization(store, user)):
+        row["participantOrg"] = org
     last=db.execute("SELECT id FROM hwpx_submissions WHERE target=? ORDER BY rowid DESC LIMIT 1",(row["id"],)).fetchone()
     version=digest(dump([user,dict(row),key,record["verifier"],last and last[0]]).encode())
     return row,version
@@ -93,12 +94,12 @@ def packet(store, db, job, owner):
 
 
 @form_ops.observe_exchange
-def exchange(store,user,link,raw=None):
+def exchange(store,user,link,raw=None,*,login=""):
     key=digest(link.token.encode())
     weekly_handoff.authorize(store,link,key)
     with store.db() as db:
         db.execute("BEGIN")
-        row,version=target(db,user,link,key,store)
+        row,version=target(db,user,link,key,store,login=login)
         last=db.execute("""SELECT s.hash,h.number,h.id FROM hwpx_submissions h JOIN sources s ON s.id=h.source
             WHERE h.target=? ORDER BY h.rowid DESC LIMIT 1""",(row["id"],)).fetchone()
         latest=form_receipts.state(
@@ -117,6 +118,12 @@ def exchange(store,user,link,raw=None):
         if raw is None:
             content=(dict(file=base64.b64encode(revised[0]).decode(),portable=False) if revised else
                      packet(store,db,row["job"],row["manager"]))
+    if raw is None:
+        # A large file can take time to read and encode. Do not return a stale
+        # template or receipt if the manager revoked access during that work.
+        with store.db() as db:
+            _, stamp = target(db, user, link, key, store, login=login)
+            require(stamp == version, 409)
             return dict(content,version=version,uploadOnly=row["uploadOnly"],replaced=bool(revised),
                         latest=dict(latest) if latest else None,model=form_links.rules(db,row["org"])["model"],
                         title=row["title"],name=row["name"],previous=bool(latest))
@@ -126,7 +133,7 @@ def exchange(store,user,link,raw=None):
     result={}
     def reserve(db,sid,status):
         require(status in ("extracted","partial"),422)
-        current,stamp=target(db,user,link,key,store)
+        current,stamp=target(db,user,link,key,store,login=login)
         require(stamp==version,409)
         db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,sid,""))
         number=db.execute("SELECT coalesce(max(number),0)+1 FROM hwpx_submissions WHERE target=?",(row["id"],)).fetchone()[0]
@@ -170,6 +177,7 @@ def install(app,routes,user_auth):
     @routes.get(path)
     def library(user: Annotated[str,user_auth]):
         with store.db() as db:
+            form_links.check_member(db, store, user)
             rows=db.execute("""SELECT f.owner,f.id,f.name,f.kind,f.version,f.created,f.owner=? AS mine,
                 EXISTS(SELECT 1 FROM galpi_form_grants g WHERE g.form=f.id) AS shared
                 FROM galpi_forms f WHERE owner=? OR (kind='form' AND EXISTS(
@@ -199,6 +207,7 @@ def install(app,routes,user_auth):
     @routes.get(path+"/item/{key}")
     def read(user: Annotated[str,user_auth],key:str):
         with store.db() as db:
+            form_links.check_member(db, store, user)
             row=db.execute("""SELECT content,owner FROM galpi_forms WHERE id=? AND (owner=? OR
                 (kind='form' AND EXISTS(SELECT 1 FROM galpi_form_grants WHERE form=? AND recipient=?)))""",
                 (key,user,key,user)).fetchone()
@@ -206,7 +215,7 @@ def install(app,routes,user_auth):
             return dict(file=row[0])
 
     @routes.post(path+"/save")
-    def save(user: Annotated[str,user_auth],data:dict):
+    def save(user: Annotated[str,user_auth],data:dict,request:Request):
         kind,name,content=data.get("kind"),data.get("name"),data.get("file")
         if not isinstance(name,str) or not isinstance(content,str):
             raise HTTPException(422)
@@ -222,6 +231,7 @@ def install(app,routes,user_auth):
                 cleaning.release()
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            form_links.check_member(db, store, user, request.scope["galpi.session"])
             used=db.execute("SELECT coalesce(sum(octet_length(content)),0) FROM galpi_forms WHERE owner=?",(user,)).fetchone()[0]
             require(used+len(content.encode())<=256*1024**2,413)
             version=db.execute("SELECT coalesce(max(version),0)+1 FROM galpi_forms WHERE owner=? AND name=? AND kind=?",
@@ -235,6 +245,7 @@ def install(app,routes,user_auth):
     def manage(user: Annotated[str,user_auth],key:str,data:dict):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            form_links.check_member(db, store, user)
             item=db.execute("SELECT kind FROM galpi_forms WHERE owner=? AND id=?",(user,key)).fetchone()
             require(item)
             action=data.get("action")
@@ -252,20 +263,20 @@ def install(app,routes,user_auth):
             return dict(ok=True)
 
     @routes.post(path+"/receive")
-    def receive(user: Annotated[str,user_auth],data:dict):
+    def receive(user: Annotated[str,user_auth],data:dict,request:Request):
         try:
             link=Link.model_validate(data)
         except ValueError:
             raise HTTPException(422, "form_link") from None
-        return exchange(store,user,link)
+        return exchange(store,user,link,login=request.scope["galpi.session"])
 
     @routes.post(path+"/status")
-    def status(user: Annotated[str,user_auth],data:dict):
+    def status(user: Annotated[str,user_auth],data:dict,request:Request):
         try:
             link=Probe.model_validate(data)
         except ValueError:
             raise HTTPException(422,"form_link") from None
-        return exchange(store,user,link)
+        return exchange(store,user,link,login=request.scope["galpi.session"])
 
     @routes.post(path+"/submit")
     async def send(user: Annotated[str,user_auth],request:Request):
@@ -281,20 +292,24 @@ def install(app,routes,user_auth):
                 raw=await upload.read(MAX_UPLOAD+1)
             except (KeyError,AttributeError,ValueError):
                 raise HTTPException(422) from None
-        return await asyncio.to_thread(exchange,store,user,link,raw)
+        return await asyncio.to_thread(exchange,store,user,link,raw,login=request.scope["galpi.session"])
 
     @routes.post(path+"/write/{model}")
-    @form_ops.observe_member_ai(store)
     async def write(user: Annotated[str,user_auth],model:str,data:dict,request:Request):
-        packet=form_writer.validate(data)
+        packet, authority = await form_ops.member_ai(store, user, data, request.scope["galpi.session"])
+        await asyncio.to_thread(authority)
+        packet=form_writer.validate(packet)
         require(user not in pending,429)
         pending.add(user)
         try:
             provider=await asyncio.to_thread(form_writer.resolve,store,user,model)
             def verify():
+                authority()
                 require(form_writer.resolve(store,user,model) is provider,403)
             result=await form_writer.generate(packet,provider,verify,request)
             await asyncio.to_thread(verify)
+            if data.get("invitation"):
+                await asyncio.to_thread(form_ops._attempt, store, data["invitation"]["doc"], "member_ai", 200)
             return result
         finally:
             pending.discard(user)

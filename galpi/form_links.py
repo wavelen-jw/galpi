@@ -4,7 +4,7 @@ import re
 import secrets
 from threading import BoundedSemaphore
 from fastapi import HTTPException
-from . import form_ops, collection, collection_close, guest_edit, market_access
+from . import form_ops, collection, collection_close, guest_edit, market_access, web_access
 from .backend.store import digest, dump, uid, now
 from .team_access import require
 
@@ -37,11 +37,30 @@ def organization(store,user):
     directory=getattr(store,"form_directory",None)
     return directory.organizations.get(user,"") if directory else ""
 
-def assert_live(db, job):
+def active_member(db, store, account):
+    # A retained document or team grant does not make a retired identity current.
+    directory = getattr(store, "form_directory", None)
+    institution = getattr(getattr(directory, "site", None), "institution", None)
+    if institution and account not in institution.links.values():
+        return False
+    return bool(db.execute(
+        """SELECT 1 FROM galpi_accounts WHERE workspace=? AND first_login IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM settings WHERE name=? AND value='1')""",
+        (account, "work.suspended." + account),
+    ).fetchone())
+
+
+def check_member(db, store, account, login=""):
+    if login:
+        require(web_access.identify(db, login) == account, 401)
+    require(active_member(db, store, account), 403)
+
+
+def assert_live(db, job, store):
     require(not collection_close.receipt(db,job["id"]),423)
     require(str(job["deadline"]) >= collection.today().isoformat(),410)
     require(not db.execute("SELECT 1 FROM weekly_rounds WHERE job=?",(job["id"],)).fetchone(),403)
-    require(not db.execute("SELECT 1 FROM settings WHERE name=? AND value='1'",("work.suspended."+job["manager"],)).fetchone(),403)
+    check_member(db, store, job["manager"])
 
 def options(db, job):
     return lookup(db,"options."+job)
@@ -61,7 +80,7 @@ def configure(store,user,job,data):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         item=collection.managed(db,user,job)
-        assert_live(db,item)
+        assert_live(db,item,store)
         state=options(db,job)
         require(state.get("group","")==data.get("previous",""),409)
         if action=="mode":
@@ -81,7 +100,7 @@ def configure(store,user,job,data):
         put(db,"options."+job,state)
         return public_options(state)
 
-def claim(store, user, data, browser=""):
+def claim(store, user, data, browser="", *, login=""):
     job, group = data.get("job"), data.get("group")
     require(isinstance(job,str) and re.fullmatch(r"C[0-9a-f]{16}",job) and isinstance(group,str)
             and re.fullmatch("[0-9a-f]{64}", group),422)
@@ -89,7 +108,9 @@ def claim(store, user, data, browser=""):
         item=db.execute("SELECT * FROM hwpx_collections WHERE id=?", (job,)).fetchone()
         state=options(db,job)
         require(item and secrets.compare_digest(group,state.get("group","")),410)
-        assert_live(db,item)
+        assert_live(db,item,store)
+        if user:
+            check_member(db, store, user, login)
         mode=rules(db,organization(store,item["manager"]))["external"]
         require(mode=="guest" or mode=="member" and user,403)
         require(state.get("locked",0)<=now(),429)
@@ -149,12 +170,14 @@ def claim(store, user, data, browser=""):
         row=db.execute("SELECT doc,team FROM hwpx_targets WHERE id=?",(target,)).fetchone()
         return guest_edit.issue(db,row["team"],row["doc"],manager,verifier)
 
-def gate(db,doc,user,store,*,editor=False):
+def gate(db,doc,user,store,*,editor=False,login=""):
     item=db.execute("""SELECT c.*, t.id AS target FROM hwpx_targets t JOIN hwpx_collections c ON c.id=t.collection
         WHERE t.doc=? AND NOT EXISTS(SELECT 1 FROM weekly_rounds WHERE job=c.id)""",(doc,)).fetchone()
     if not item:
         return None
-    assert_live(db,item)
+    assert_live(db,item,store)
+    if user:
+        check_member(db, store, user, login)
     opts=options(db,item["id"])
     org=organization(store,item["manager"])
     access=rules(db,org)
@@ -174,7 +197,7 @@ def replace(store,user,job,raw,expected):
     with store.db() as db:
         db.execute("BEGIN IMMEDIATE")
         item=collection.managed(db,user,job)
-        assert_live(db,item)
+        assert_live(db,item,store)
         state=options(db,job)
         require(expected==str(state.get("edition",1)),409)
         waiting=db.execute("""SELECT id FROM hwpx_targets t WHERE collection=? AND NOT EXISTS

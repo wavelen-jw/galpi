@@ -1,5 +1,7 @@
 import {useEffect,useRef,useState} from "react";
-import {traceNote,api,host,fromPacket,type Link,type Invitation,type PacketFile,type SubmissionState,type Receipt} from "./member";
+import {traceNote,api,host,fromPacket,submissionDecision,submissionJournal,recoverReceipt,submissionStatus,
+  type Link,type Invitation,type PacketFile,type Receipt} from "./member";
+import {draftScope} from "./draftVault";
 import {clearSubmissionDraft} from "./submissionDraft";
 import {decide} from "./decide";
 import {hash} from "../../web/editorBinding";
@@ -29,7 +31,7 @@ export function ReceiptNote({text}:{text:string}){
 }
 
 // Retain only an attempt identifier for an uncertain acknowledgement, never bytes or credentials.
-const attempts=new Map<string,string>();
+const scope=(link:Link)=>draftScope(link,host.account||"",!!host.trial);
 const pending=new Set<string>();
 export async function deliver(link:Link,file:File,title:string){
   if(pending.has(link.version))return;
@@ -39,34 +41,22 @@ export async function deliver(link:Link,file:File,title:string){
       "확인한 사본만 전달합니다. 이전 제출본은 이력에 남으며 공동편집 원본은 바뀌지 않습니다.");
     if(!await decide(title+"에 제출할까요?",bodyText,"제출"))return;
     const sha=await hash(await file.arrayBuffer());
-    const key=link.version+"."+sha;
-    const attempt=attempts.get(key)??crypto.randomUUID().replaceAll("-","");
-    if(attempts.size>=8&&!attempts.has(key))attempts.delete(attempts.keys().next().value!);
-    attempts.set(key,attempt);
+    const journal=submissionJournal(await scope(link));
+    const previous=journal.read();
+    const attempt=previous?.version===link.version?previous.attempt:crypto.randomUUID().replaceAll("-","");
     const proof={...link,attempt};
-    let response:Response|undefined;
-    const status=async():Promise<SubmissionState>=>{
-      try{return await api("/status",proof);}
-      catch(e){
-        const {status:code,trace=""}=e as {status?:number;trace?:string};
-        if(code===410||code===423)throw Object.assign(Error("링크가 회수되었거나 취합이 마감됐습니다. 작성본을 보관하고 담당자에게 접수 여부를 확인하세요."+trace),{status:code});
-        if(code===401||code===403)throw Object.assign(Error("제출 권한을 확인할 수 없습니다. 현재 사본을 보관하고 계정과 입장 암호를 확인하세요."+trace),{status:code});
-        if(code)throw e;
-        throw Error("서버 접수 상태를 확인하지 못했습니다. 연결을 확인하고 같은 사본으로 다시 시도하세요. 전송 전에 먼저 접수 여부를 확인합니다."+traceNote(response));
-      }
-    };
-    const verified=(state:SubmissionState)=>{
-      if(state.latest?.confirmed&&state.latest.hash===sha&&state.latest.receipt)return state.latest.receipt;
-      if(state.version!==link.version)throw Object.assign(Error("판본이나 제출 상태가 변경됐습니다. 현재 사본을 내려받은 뒤 링크를 다시 여세요."),{status:409});
-    };
     const done=async(r:Receipt)=>{
-      attempts.delete(key);
+      journal.forget(attempt);
       const notice=await clearSubmissionDraft(link);
       return receiptText(r,title)+(notice?"\n"+notice:"");
     };
-    const old=verified(await status());
-    if(old)return await done(old);
+    const first=submissionDecision(await submissionStatus(proof),link.version,sha);
+    if(first.receipt)return await done(first.receipt);
+    if(first.repeat&&!await decide("같은 파일을 다시 제출할까요?",
+      "같은 내용의 파일이 이미 접수됐습니다. 접수를 확인하려면 취소하세요. 다시 제출하면 차수가 추가됩니다.","새 차수로 제출"))return;
     const body=new FormData();body.set("link",JSON.stringify(proof));body.set("file",file);
+    journal.remember(link.version,attempt);
+    let response:Response|undefined;
     try{
       response=await host.api("/submit",{method:"POST",body});
       if(response.ok){
@@ -74,7 +64,7 @@ export async function deliver(link:Link,file:File,title:string){
         if(result.receipt)return await done(result.receipt);
       }
     }catch{/* Reconcile once through a read, never replay the upload automatically. */}
-    const receipt=verified(await status());
+    const {receipt}=submissionDecision(await submissionStatus(proof,response),link.version,sha);
     if(receipt)return await done(receipt);
     if(response?.status===429)throw Error("다른 제출 문서를 처리하고 있습니다. 잠시 후 같은 사본으로 다시 시도하세요. 먼저 접수 여부를 확인합니다."+traceNote(response));
     if(response?.status===413||response?.status===422)throw Error("파일 용량과 HWPX 형식을 확인해 주세요. 제출되지 않았습니다."+traceNote(response));
@@ -84,29 +74,56 @@ export async function deliver(link:Link,file:File,title:string){
 export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link:Link,label:string)=>void}){
   const [data,set]=useState<PacketFile>(),[error,fail]=useState(""),[busy,wait]=useState(false);
   const [message,note]=useState(""),[file,pick]=useState<File>();
+  const [recovered,markRecovered]=useState(false);
   const input=useRef<HTMLInputElement>(null);
+  const loading=useRef(false);
   async function load(){
+    if(loading.current)return;
+    loading.current=true;wait(true);fail("");
     try{
-      const result=await api("/receive",auth);
-      set(result);host.invitation={...auth,version:result.version} as Link;if(host.guest)host.model=result.model||"";
-    }catch{fail("작성 링크, 암호와 제출 기한을 확인해 주세요.");}
+      const result:PacketFile=await api("/receive",auth);
+      const current={...auth,version:result.version};
+      const prior=await recoverReceipt(current,await scope(current));
+      markRecovered(!!prior);
+      note(prior?receiptText(prior,result.title):"");
+      set(result);host.invitation=current;if(host.guest)host.model=result.model||"";
+    }catch(e){
+      const code=(e as {status?:number}).status;
+      if(code&&[401,403,404,410,423].includes(code)){
+        set(undefined);note("");markRecovered(false);
+        fail("작성 링크가 만료되었거나 권한이 변경됐습니다. 암호와 제출 기한을 확인해 주세요.");
+      }else fail("접수 상태를 확인하지 못했습니다. 연결을 확인한 뒤 다시 확인하세요.");
+    }finally{loading.current=false;wait(false);}
   }
   useEffect(()=>{void load();},[]);
-  if(!data)return <p role="status">{error||"서식과 제출 상태를 확인하는 중…"}</p>;
+  useEffect(()=>{
+    if(!error||busy)return;
+    const retry=()=>void load();
+    window.addEventListener("online",retry);
+    return ()=>window.removeEventListener("online",retry);
+  },[error,busy]);
+  const retry=error&&<div role="alert">{error}{" "}<button disabled={busy} className="secondary"
+    onClick={load}>접수 상태 다시 확인</button></div>;
+  if(!data)return retry||<p role="status">서식과 제출 상태를 확인하는 중…</p>;
   const link={...auth,version:data.version},title=data.title+" · "+data.name;
   const source=fromPacket(data);
   const receipt=message||(data.latest?.receipt?receiptText(data.latest.receipt,title):"");
   const raw=data.portable?new File([Uint8Array.from(atob(JSON.parse(data.file).document),c=>c.charCodeAt(0))],"배포 서식.hwpx"):source;
   async function send(value:File){
-    wait(true);fail("");
+    wait(true);fail("");markRecovered(false);
     try{
       const receipt=await deliver(link,value,title);
       if(!receipt)return false;
       note(receipt);pick(undefined);if(input.current)input.current.value="";
       await load();return true;
-    }catch(e){fail((e as Error).message);throw e;}finally{wait(false);}
+    }catch(e){
+      const code=(e as {status?:number}).status;
+      if(code&&[401,403,404,410,423].includes(code)){set(undefined);note("");}
+      fail((e as Error).message);throw e;
+    }finally{wait(false);}
   }
   return <section className="intro"><h1>{title}</h1>
+    {recovered&&<strong role="status">이전 제출의 접수를 확인했습니다.</strong>}
     <p>{data.previous?"이미 제출한 문서가 있습니다. 다시 제출하면 새 차수로 접수됩니다.":"제출 대기"} {data.replaced&&"배포 서식이 교체됐습니다. 새 서식을 사용하세요."}</p>
     <div className="delivery">
       {!data.uploadOnly&&<article><h2>웹에서 작성</h2><p>입력한 내용을 검토하고 제출하세요. 공용 PC에서는 이 기기에 초안을 보관하지 마세요.</p>
@@ -117,6 +134,6 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
       }}>배포 서식 받기</button>
       <p><input disabled={busy} ref={input} aria-label="제출할 HWPX" type="file" accept=".hwpx" onChange={e=>pick(e.target.files?.[0])}/></p>
       <button className="primary" disabled={!file||busy} onClick={()=>file&&send(file).catch(()=>{})}>{data.previous?"수정 제출":"파일 제출"}</button></article>
-    </div>{file&&receipt&&<strong>이전 제출 내역 · 새로 선택한 파일의 접수는 아직 확인되지 않았습니다.</strong>}{receipt&&<ReceiptNote text={receipt}/>}{error&&<p role="alert">{error}</p>}
+    </div>{file&&receipt&&!recovered&&<strong>이전 제출 내역 · 새로 선택한 파일의 접수는 아직 확인되지 않았습니다.</strong>}{receipt&&<ReceiptNote text={receipt}/>}{retry}
   </section>;
 }

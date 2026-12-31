@@ -213,3 +213,14 @@ def test_pinned_editor_patch(deploy, runtime):
         assert_released(BASE)
     else:
         assert not git("tag", "--list")
+
+
+def test_forms_require_assembled_candidate_before_switch(deploy):
+    Path("scripts").mkdir()
+    Path("scripts/galpi_forms_upgrade.sql").write_text("-- mock")
+    git("add", "scripts")
+    git("commit", "-m", "Install member forms")
+    head = git("rev-parse", "HEAD")
+    release("deploy", "--script", deploy, success=False)
+    assert git("rev-parse", "HEAD") == head
+    assert not Path(".chatnext-preview/galpi-production/current").exists()

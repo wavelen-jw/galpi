@@ -24,7 +24,7 @@ async def route(site,req,login,action):
             cookie=req.cookies.get(name,"")
             if not re.fullmatch("[a-f0-9]{64}",cookie):
                 cookie=secrets.token_hex(32)
-            result=await asyncio.to_thread(form_links.claim,store,user,await req.json(),cookie)
+            result=await asyncio.to_thread(form_links.claim,store,user,await req.json(),cookie,login=login)
             response=JSONResponse(result,status_code=409 if result.get("duplicate") else 200,
                                   headers={"Cache-Control":"no-store"})
             response.set_cookie(name,cookie,secure=True,httponly=True,samesite="strict",max_age=86400)
