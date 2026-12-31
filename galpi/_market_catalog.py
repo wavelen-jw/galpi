@@ -102,7 +102,8 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
         yield entry("skill", skill["key"], skill["sha256"], skill["title"], skill["description"],
                      store.PUBLISHER_NAME, field=skill["field"], builtin=True, installed=not skill.get("removed"),
                      removed=skill.get("removed", False), automatic=skill.get("automatic"), tags=skill["aliases"],
-                     short=skill["short"], conditions=["대화에 적용하면 선택한 작성 지침을 사용합니다."],
+                     short=skill["short"], suggestions=directory.SUGGESTIONS.get(skill["key"], []),
+                     conditions=["대화에 적용하면 선택한 작성 지침을 사용합니다."],
                      example=skill["example"], permissions=["사용자가 선택한 자료"])
     visible = list(personal._visible(db, owner, discovery=True))
     author = "사용자"
@@ -139,6 +140,8 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
                       direct=s.get("direct", False), available=s["available"], _offerTime=s.get("_offerTime", 0),
                       updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"],
                       example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.")
+        if key in directory.SEARCH_NAMES and (detail is None or detail == "skill/"+key):
+            item["suggestions"] = directory.SUGGESTIONS.get(directory.SEARCH_NAMES[key][0], [])
         if s.get("short"):
             item["short"] = s["short"]
         if detail is not None and "skill/"+key != detail:

@@ -1204,7 +1204,13 @@ def check_tool_flow(p):
     expect(category).to_have_value("추가한 공유 스킬")
 
     browse.click()
-    btn(market, "보고서").click()
+    from galpi.tool_market_store import PUBLISHER_NAME
+    report = btn(market.locator(".tm-grid"), "보고서")
+    expect(report.locator(".tool-mark")).to_have_attribute("data-mark", "report")
+    assert PUBLISHER_NAME not in report.evaluate("element => element.outerHTML")
+    report.click()
+    expect(market.locator(".tm-title")).to_contain_text(PUBLISHER_NAME)
+    expect(market.locator(".tm-prompt")).to_have_count(3)
     auto = btn(market, "자동 선택")
     manual = btn(market, "직접 선택만")
     expect(auto).to_have_attribute("aria-pressed", "true")
@@ -1282,8 +1288,10 @@ def check_tool_flow(p):
     expect(btn(market, "내 도구에 등록")).to_be_visible()
     expect(btn(market, "주간업무보고 열기")).to_have_count(0)
     btn(market, "뒤로").click()
-    expect(market.locator(".tm-empty")).to_be_visible()
-    btn(market, "취합·보고 둘러보기").click()
+    # Form filling is independently installed and stays visible.
+    expect(btn(market.locator(".tm-grid"), "서식 채우기")).to_be_visible()
+    expect(weekly).to_have_count(0)
+    btn(market, "둘러보기").click()
     expect(btn(market, "취합·보고")).to_have_attribute("aria-pressed", "true")
     weekly.click()
     btn(market, "내 도구에 등록").click()

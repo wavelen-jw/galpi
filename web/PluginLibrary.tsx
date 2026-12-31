@@ -1,3 +1,4 @@
+import {ToolMark} from "./ToolMark";
 import {useEffect, useMemo, useRef, useState} from "react";
 import {Icon, Modal, useAction} from "./ui";
 import {compilation,type NativePlugin} from "./nativePlugin";
@@ -41,12 +42,6 @@ const sharedFilters:Filter[]=["전체","추가 전","추가한 앱","업데이�
 const message = (e:unknown)=>e instanceof Error ? e.message : "처리하지 못했습니다. 다시 시도해 주세요.";
 const normalize = (s:string)=>s.normalize("NFKC").toLowerCase().trim();
 const toggle = (items:string[], id:string)=>items.includes(id)?items.filter(i=>i!==id):[...items,id];
-
-function PluginBadge({kind}:{kind:PluginItem["kind"]}) {
-  return <span className={"pl-badge pl-"+kind}>
-    <Icon name={kind==="url"?"panel":kind==="zip"?"archive":"file"} size={22}/>
-  </span>;
-}
 
 function PermissionSummary({permissions,installed}:{permissions:string[];installed:boolean}) {
   return <div className="pl-info">
@@ -425,14 +420,14 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
                 <span>동료가 나 또는 소속 조직에 공유한 앱이 여기에 표시됩니다.</span>}
             </div>:<div className="pl-grid">
               {builtins.map(it=><button className="pl-card" key={it.id} aria-label={it.name} onClick={()=>launch(it)}>
-                <Icon name="copy"/>
-                <span className="pl-summary"><b>{it.name}</b><small>{it.author} · 직접 실행</small></span>
+                <ToolMark kind="plugin" name={it.name}/>
+                <span className="pl-summary"><b>{it.name}</b><small>직접 실행</small></span>
                 <Icon name="right" size={16}/>
                 <span className="pl-description">{it.description}</span>
               </button>)}
               {items.map(it=><button className="pl-card" key={it.id} aria-label={it.name} onClick={()=>show("detail",it.id)}>
-                <PluginBadge kind={it.kind}/>
-                <span className="pl-summary"><b>{it.name}</b><small>{it.owned?"내가 등록":it.author} · {kinds[it.kind]} · v{it.version}</small></span>
+                <ToolMark kind="plugin" name={it.name}/>
+                <span className="pl-summary"><b>{it.name}</b><small>{it.owned&&"내가 등록 · "}{kinds[it.kind]} · v{it.version}</small></span>
                 <Icon name="right" size={16}/>
                 {it.description&&<span className="pl-description">{it.description}</span>}
                 <span className="pl-tags">
@@ -454,7 +449,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
           keep={()=>{show("detail");if(!item.blocked)say("v"+item.version+"을 계속 사용합니다.");}} change={mutate}/>}
         {page==="detail" && item && <>
           <div className="pl-heading">
-            <PluginBadge kind={item.kind}/>
+            <ToolMark kind="plugin" name={item.name}/>
             <div><h3>{item.name}</h3><small>{item.owned?"내가 등록":item.author} · {kinds[item.kind]} · v{item.version}</small></div>
           </div>
           {item.description&&<p className="pl-full-description">{item.description}</p>}

@@ -1,3 +1,4 @@
+import {ToolMark} from "./ToolMark";
 import {useCallback, useEffect, useRef, useState, type ReactNode} from "react";
 import type {StatisticsPreview} from "./chatTypes";
 import {StatisticsSummary} from "./StatisticsEvidence";
@@ -421,10 +422,13 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
       </div>}
       {!!sources.length && <>
         <label className="connector-label">{automaticControls?"직접 조회할 자료원":"자료원"}
-          <select disabled={!!onlyId&&sources.length<2} autoFocus={!onlyId} aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
-            <option value="">검색할 자료원을 선택하세요</option>
-            {sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
+          <span className="connector-choice">
+            {source&&<ToolMark kind="connector" name={source.name}/>}
+            <select disabled={!!onlyId&&sources.length<2} autoFocus={!onlyId} aria-label="자료원" value={selected} onChange={e=>choose(e.target.value)}>
+              <option value="">검색할 자료원을 선택하세요</option>
+              {sources.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
+            </select>
+          </span>
         </label>
         {!source && <p className="connector-description">자료원을 선택한 뒤 검색할 내용을 직접 입력하세요. 검색을 실행할 때만 조회 조건을 보냅니다.</p>}
         {source && <>

@@ -52,7 +52,7 @@ export function SubmissionBoard({items,busy,filter,setFilter,show}:BoardProps){
     {selected.map(it=><button key={identity(it)} disabled={busy} data-key={identity(it)} aria-label={it.name}
       aria-description={[labels[it.kind],statuses[it.status??"private"],it.feedback].filter(Boolean).join(" · ")}
       onClick={()=>show(identity(it))}>
-      <Badge kind={it.kind}/>
+      <Badge kind={it.kind} name={it.name} sourceGroup={it.sourceGroup}/>
       <span className="tm-summary">
         <b>{it.name}</b>
         <small>{labels[it.kind]} · {version(it)}{it.sharing&&" · 직접 공유 중"}</small>

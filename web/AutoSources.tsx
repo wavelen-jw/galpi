@@ -151,7 +151,7 @@ export function AutoMarketSettings({auto,id}:{auto:AutoSources;id:SourceGroup}) 
       checked={group.enabled} disabled={auto.saving}
       onChange={event=>void auto.update({group:id,enabled:event.target.checked})}/>
       <b>내 AI 자동 검색에 포함</b></label>
-    <small>꺼도 아래에서 직접 조회할 수 있습니다.</small>
+    <small>꺼도 직접 조회할 수 있습니다.</small>
     <Consent auto={auto}/>
   </div>;
 }
