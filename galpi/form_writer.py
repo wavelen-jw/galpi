@@ -1,5 +1,4 @@
 """Only the text explicitly confirmed by the member is passed to the selected provider."""
-import asyncio
 import json
 from fastapi import HTTPException
 from .writing.profiles import REPORT_DRAFT, REPORT_SHAPE, FINISH, SOURCE_RULES

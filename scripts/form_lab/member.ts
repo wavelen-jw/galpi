@@ -72,7 +72,7 @@ export async function submissionStatus(proof:Link&{attempt:string},response?:Res
     if(code===410||code===423)throw Object.assign(Error("링크가 회수되었거나 취합이 마감됐습니다. 작성본을 보관하고 담당자에게 접수 여부를 확인하세요."+trace),{status:code});
     if(code===401||code===403)throw Object.assign(Error("제출 권한을 확인할 수 없습니다. 현재 사본을 보관하고 계정과 입장 암호를 확인하세요."+trace),{status:code});
     if(code&&code<500)throw e;
-    throw Error("서버 접수 상태를 확인하지 못했습니다. 연결을 확인하고 같은 사본으로 다시 시도하세요. 전송 전에 먼저 접수 여부를 확인합니다."+(trace||traceNote(response)));
+    throw Error("서버 접수 상태를 확인하지 못했습니다. 연결을 확인하고 같은 사본으로 다시 시도하세요. 전송 전에 먼저 접수 여부를 확인합니다."+(trace||traceNote(response)),{cause:e});
   }
 }
 

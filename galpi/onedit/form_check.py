@@ -4,7 +4,7 @@ import re
 
 from fastapi import HTTPException
 
-from . import layout_map, template_fill
+from . import template_fill
 
 
 # These are fictional layout probes, never writing instructions or user examples.

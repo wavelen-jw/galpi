@@ -470,7 +470,8 @@ export function PositionReview({finishLabel,pictureSelection,press,auth,file,mod
           {flowConflict&&<p className="warn">본문을 표 뒤에 이어 쓰려면 한 칸에만 연결하세요.</p>}
           {report?.review.sensitive.length?<p className="warn">개인정보가 남을 수 있는 위치를 검사 상세에서 확인하세요.</p>:null}
           {[...counts].map(([name,n])=>n>1&&<p key={name}>{name} {n}곳 연결 · 중복 여부를 확인하세요.</p>)}
-          {scan.through&&<small>첫 구역 {scan.through}번째 문단까지만 사용합니다.</small>}
+          {!!scan.through&&<><small>첫 구역 {scan.through}번째 문단까지만 사용합니다.</small>
+            {!file.frontOnly&&<button type="button" disabled={fixed} onClick={()=>void scope(false)}>전체 문서 선택</button>}</>}
           {!!problems.length&&(!fitPlacement||flow||move||placement||titleFit)&&<button type="button" disabled={disabled} onClick={()=>correct(false)}>보정안 확인·재검사</button>}
           <button type="button" onClick={advanced}>검사 상세 · 범위와 전체 목록 →</button>
         </section>

@@ -200,8 +200,9 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     }finally{setClosing(false);}
   }
   if(sent)return <main className="lab-start">
-    <section className="intro"><h1>접수가 확인됐습니다</h1>
+    <section className="intro submission-finished"><h1>접수가 확인됐습니다</h1>
       <ReceiptNote text={savedNote}/>
+      <p>제출한 한글 문서가 필요하면 지금 저장하세요. 정정하려면 같은 작성 링크에서 다시 제출하세요.</p>
       <div className="actions">
         <button className="primary" onClick={()=>download(sent,sent.name)}>실제 제출본 저장</button>
         <button className="secondary" onClick={exit}>작성 종료</button>
@@ -305,6 +306,12 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     </div></div></>}
     {(!editing||reply)&&<div className="fill-grid" inert={recovery.busy} style={editing||previous||recovery.checking||recovery.blocked?{display:"none"}:undefined}><section className="entry">
       <div className="form-scroll">
+      {!!map?.through&&<div className="warn scope-note">
+        <b>작성 범위 · 첫 구역 {map.through}번째 문단까지</b>
+        <p>범위 뒤에 있는 본문과 표는 사본에 들어가지 않습니다. 선택한 그림은 별도로 붙을 수 있습니다.</p>
+        {source.frontOnly?<small>전체 문서를 읽을 수 없어 앞부분만 사용합니다.</small>:
+          <button type="button" className="secondary" disabled={busy} onClick={()=>edit(true)}>작성 범위 확인·변경</button>}
+      </div>}
       {reply&&local?<Draft mapping={map} changeMapping={accept} packet={source.packet} rescope={rescope} names={names} local={local} url={"/write/"+host.model} values={values} files={reply.refs}
         editing={editing} notes={reply.plan?.review??[]} unmapped={!map} locked={wait} correct={()=>edit(true)}
         apply={next=>{setValues(next);mark(true);fill(undefined);}}/>:<>
@@ -343,20 +350,21 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       {result&&<div className="copy-summary" role="status">
         {result.info.layoutChanges?.map(change=><p key={change}>자동 보정 · {change}</p>)}
         {result.info.layoutNotes?.map(note=><p role="alert" className="warn" key={note}>{note}</p>)}
-        <p>반영한 항목　{result.info.filled.join(" · ")}</p>
-        <p>본문 앞에 자동 포함한 미연결 항목　{result.info.included?.join(" · ")||"없음"}</p>
-        {!paste&&omitted.length>0&&<p className="warn">항목별 입력에서 제외한 항목　{omitted.join(" · ")}</p>}
-        {!!result.info.excluded?.length&&<p className="warn">연결되지 않아 제외된 항목　{result.info.excluded.join(" · ")}</p>}
-        {(["unplaced","pending","retained"] as const).map((k,i)=>result.info[k]?.length?<p key={k} className="warn">{["배치하지 못한 항목","값이 없는 항목","이전 문구 유지"][i]}　{result.info[k].join(" · ")}</p>:null)}
+        <p>반영한 항목&#12288;{result.info.filled.join(" · ")}</p>
+        <p>본문 앞에 자동 포함한 미연결 항목&#12288;{result.info.included?.join(" · ")||"없음"}</p>
+        {!paste&&omitted.length>0&&<p className="warn">항목별 입력에서 제외한 항목&#12288;{omitted.join(" · ")}</p>}
+        {!!result.info.excluded?.length&&<p className="warn">연결되지 않아 제외된 항목&#12288;{result.info.excluded.join(" · ")}</p>}
+        {(["unplaced","pending","retained"] as const).map((k,i)=>result.info[k]?.length?<p key={k} className="warn">{["배치하지 못한 항목","값이 없는 항목","이전 문구 유지"][i]}&#12288;{result.info[k].join(" · ")}</p>:null)}
         {!!result.info.omittedPictures&&<p className="warn">안전하게 처리할 수 없는 그림 {result.info.omittedPictures}개가 제외됐습니다.</p>}
         <p>원문과 그림에 연락처가 남아 있는지 확인하세요. 편집기에서 바꾼 내용은 별도로 저장하세요.</p>
         </div>}
       </div>
-      <div className="save-row">
+      <div className={reply?.link?"save-row delivery-actions":"save-row"}>
+        {reply?.link&&<small>{sending?"접수 상태를 확인하고 있습니다.":"저장한 사본은 PC에만 남습니다. 담당자에게 보내려면 ‘이 사본 제출’을 누르세요."}</small>}
         {!reply&&<button className="secondary" disabled={busy} onClick={()=>edit(true)}>← 칸 다시 고르기</button>}
         <button className="save-copy" disabled={!previewFile||pending} onClick={()=>previewFile&&download(previewFile,reply?(source.packet&&!source.packet.whole&&!source.packet.failed?"제출용.hwpx":"작성본.hwpx"):"서식-시험본.hwpx")}>{source.packet&&!source.packet.whole&&!source.packet.failed?"제출용 ":""}HWPX 사본 저장</button>
         {source.preview&&<button disabled={!previewFile||busy||pending} className="secondary" onClick={downloadWhole}>전체본 저장</button>}
-        {!reply?.example&&(!host.trial||reply?.link)&&<button className={local?"primary":"secondary edit-copy"} disabled={!result||pending||busy} onClick={()=>previewFile&&(reply?.link?editCopy(previewFile,reply.label||"제출처",reply.link,send):host.editor(previewFile)).catch(()=>fail("온편집을 열 수 없습니다. 사본을 저장해 주세요."))}>온편집에서 바로 다듬기</button>}
+        {!reply?.example&&(!host.trial||reply?.link)&&<button className={local&&!reply?.link?"primary":"secondary edit-copy"} disabled={!result||pending||busy} onClick={()=>previewFile&&(reply?.link?editCopy(previewFile,reply.label||"제출처",reply.link,send):host.editor(previewFile)).catch(()=>fail("온편집을 열 수 없습니다. 사본을 저장해 주세요."))}>온편집에서 바로 다듬기</button>}
         {reply?.link&&<button className="primary" disabled={!previewFile||pending||busy} onClick={()=>previewFile&&send(previewFile).catch(()=>{})}>이 사본 제출</button>}
       </div>
     </section><CopyView compare={result?(blankFile??received):undefined} original={!!received&&!result} file={previewFile??(!ready?(blankFile??received):undefined)} pending={pending} local={local}/></div>}
@@ -501,7 +509,7 @@ function Lab(){
         launchInfo.current={example,label:example.name+" · 연습용"};
         writeForm(new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],example.name+".hwpx"));
       }}/><section className="intro"><h1>함께 쓸 한글 서식 만들기</h1>
-      <p>문서에서 바꿀 칸을 지정하고 시험해 본 뒤 빈 서식을 저장하거나 공유하세요.</p>
+      <p>입력할 칸을 지정하고 시험한 뒤 ‘서식 저장·공유’에서 빈 서식을 확인하세요.</p>
       <label className={"drop-form"+(drag?" dragging":"")} onDragOver={e=>{e.preventDefault();setDrag(true);}}
         onDragLeave={()=>setDrag(false)} onDrop={e=>{e.preventDefault();setDrag(false);const f=e.dataTransfer.files[0];if(f&&!busy)void open(f);}}>
         <svg width="48" height="48" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinejoin="round" strokeLinecap="round" aria-hidden="true">

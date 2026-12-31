@@ -18,16 +18,16 @@ function receiptText(r:Receipt,title:string){
     "\n접수 시각　"+time+"\n파일명　"+r.filename+"\n접수번호　"+r.id;
 }
 export function ReceiptNote({text}:{text:string}){
-  return <span style={{display:"flex",gap:16,flexWrap:"wrap",alignItems:"center",justifyContent:"space-between",
-    whiteSpace:"pre-line",overflowWrap:"anywhere",textAlign:"left",borderRadius:12,padding:"12px 16px",
-    background:"#eaf7f3",color:"#155c4b",margin:"10px 0"}}>
-    <span role="status">{text}</span>{" "}
-    <button type="button" className="secondary" onClick={()=>{
+  return <section className="form-receipt" aria-label="접수 내역">
+    <span role="status">{text}</span>
+    <div><button type="button" className="secondary" onClick={()=>{
       const a=document.createElement("a");
       a.href=URL.createObjectURL(new Blob(["\ufeff",text],{type:"text/plain;charset=utf-8"}));
       a.download="제출 확인증.txt";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
     }}>제출 확인증 저장</button>
-  </span>;
+      <small>접수 내역 · TXT</small>
+    </div>
+  </section>;
 }
 
 // Retain only an attempt identifier for an uncertain acknowledgement, never bytes or credentials.
@@ -102,7 +102,7 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
     window.addEventListener("online",retry);
     return ()=>window.removeEventListener("online",retry);
   },[error,busy]);
-  const retry=error&&<div role="alert">{error}{" "}<button disabled={busy} className="secondary"
+  const retry=error&&<div className="delivery-error" role="alert">{error}{" "}<button disabled={busy} className="secondary"
     onClick={load}>접수 상태 다시 확인</button></div>;
   if(!data)return retry||<p role="status">서식과 제출 상태를 확인하는 중…</p>;
   const link={...auth,version:data.version},title=data.title+" · "+data.name;
@@ -122,18 +122,33 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
       fail((e as Error).message);throw e;
     }finally{wait(false);}
   }
-  return <section className="intro"><h1>{title}</h1>
+  const accepted=!!receipt||data.previous;
+  return <section className="intro delivery-page"><h1>{title}</h1>
     {recovered&&<strong role="status">이전 제출의 접수를 확인했습니다.</strong>}
-    <p>{data.previous?"이미 제출한 문서가 있습니다. 다시 제출하면 새 차수로 접수됩니다.":"제출 대기"} {data.replaced&&"배포 서식이 교체됐습니다. 새 서식을 사용하세요."}</p>
+    {receipt&&<ReceiptNote text={receipt}/>}
+    {accepted?<p>{!receipt&&"이미 제출한 문서가 있습니다. "}
+      {host.trial?"수정 제출하면 이전 체험 사본이 교체됩니다.":"정정하려면 수정한 문서를 다시 제출하세요. 새 차수로 접수됩니다."}</p>:
+      <p><b>제출 대기</b> · {data.uploadOnly?"작성한 HWPX 파일을 제출하세요.":"웹에서 작성하거나 PC에서 작성한 파일을 제출하세요."}</p>}
+    {data.replaced&&<p className="warn">배포 서식이 교체됐습니다. 새 서식을 사용하세요.</p>}
     <div className="delivery">
-      {!data.uploadOnly&&<article><h2>웹에서 작성</h2><p>입력한 내용을 검토하고 제출하세요. 공용 PC에서는 이 기기에 초안을 보관하지 마세요.</p>
+      {!data.uploadOnly&&<article><h2>웹에서 작성</h2>
+        <p>‘바로 작성’에서 항목을 채우고 미리보기를 확인한 뒤 ‘이 사본 제출’을 누르세요.</p>
+        <small>문서에 직접 입력하려면 온편집을 이용하세요. 공용 PC에서는 이 기기에 초안을 보관하지 마세요.</small>
         <div className="actions"><button className="primary" disabled={busy} onClick={()=>receive(source,link,title)}>바로 작성</button>
         <button className="secondary" disabled={busy} onClick={()=>edit(raw,title,link,send)}>온편집에서 열기</button></div></article>}
-      <article><h2>PC 한/글 파일 제출</h2><button className="secondary" onClick={()=>{
-        const a=document.createElement("a");a.href=URL.createObjectURL(raw);a.download=raw.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-      }}>배포 서식 받기</button>
-      <p><input disabled={busy} ref={input} aria-label="제출할 HWPX" type="file" accept=".hwpx" onChange={e=>pick(e.target.files?.[0])}/></p>
-      <button className="primary" disabled={!file||busy} onClick={()=>file&&send(file).catch(()=>{})}>{data.previous?"수정 제출":"파일 제출"}</button></article>
-    </div>{file&&receipt&&!recovered&&<strong>이전 제출 내역 · 새로 선택한 파일의 접수는 아직 확인되지 않았습니다.</strong>}{receipt&&<ReceiptNote text={receipt}/>}{retry}
+      <article><h2>PC 한/글 파일 제출</h2>
+        <p>배포 서식을 내려받아 작성한 뒤, 아래에서 작성본을 선택하세요.</p>
+        <button className="secondary" onClick={()=>{
+          const a=document.createElement("a");a.href=URL.createObjectURL(raw);a.download=raw.name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+        }}>배포 서식 받기</button>
+        <div className="actions">
+          <input disabled={busy} ref={input} aria-label="제출할 HWPX" type="file" accept=".hwpx" onChange={e=>{pick(e.target.files?.[0]);markRecovered(false);}}/>
+          <button className="primary" disabled={!file||busy} onClick={()=>file&&send(file).catch(()=>{})}>{data.previous?"수정 제출":"파일 제출"}</button>
+        </div>
+        {file&&!busy&&!error&&!recovered&&<small role="status">선택한 파일은 아직 제출되지 않았습니다.</small>}
+      </article>
+    </div>
+    {busy&&<p role="status">접수 상태를 확인하고 있습니다.</p>}
+    {retry}
   </section>;
 }

@@ -12,7 +12,11 @@ export function Contacts({client,mailbox,apply,existing}:Props){
   const [found,show]=useState<{people:Contact[];groups:{name:string;id:string}[]}>(),[busy,lock]=useState(false);
   const key="galpi.recipients."+client.headers["X-Galpi-Workspace"];
   const [recent,remember]=useState<Person[]>(()=>{
-    try{return JSON.parse(sessionStorage.getItem(key)||"[]");}catch{return [];}
+    try{
+      const rows=JSON.parse(sessionStorage.getItem(key)||"[]");
+      return Array.isArray(rows)?rows.filter(item=>item&&typeof item.name==="string"&&typeof item.email==="string"&&
+        typeof item.dept==="string"&&(item.group==null||typeof item.group==="string")).slice(0,50):[];
+    }catch{return [];}
   });
   const generation=mailbox.works?.generation;
   const path="/collections/directory";
@@ -37,7 +41,8 @@ export function Contacts({client,mailbox,apply,existing}:Props){
   }
   function save(rows:Person[]){
     remember(rows);
-    try{if(rows.length)sessionStorage.setItem(key,JSON.stringify(rows));else sessionStorage.removeItem(key);}catch{}
+    try{if(rows.length)sessionStorage.setItem(key,JSON.stringify(rows));else sessionStorage.removeItem(key);}
+    catch{fail(rows.length?"최근 담당자는 이 화면을 닫을 때까지만 표시됩니다.":"탭의 최근 기록을 삭제하지 못했습니다. 공용 PC에서는 탭을 닫아 주세요.");}
   }
   function confirmRows(){
     const selected=people.filter(p=>(!group||group===p.group)&&[p.name,p.email,p.dept].join(" ").toLowerCase().includes(term.toLowerCase()));
@@ -46,7 +51,7 @@ export function Contacts({client,mailbox,apply,existing}:Props){
     if(!rows.length)return fail("추가할 주소가 없습니다. 중복과 검색 조건을 확인하세요.");
     if(!confirm(rows.length+"명 추가 · 중복 "+(selected.length-rows.length)+"명 제외\n"+rows.map(p=>p.name+" "+p.email).join("\n")+"\n명단만 추가하며 메일은 발송하지 않습니다."))return;
     apply(rows.map(p=>({name:p.dept||p.name,email:p.email})));
-    save([...rows,...recent.filter(p=>!byMail.has(p.email))].slice(0,50));set([]);text("");fail("");
+    fail("");save([...rows,...recent.filter(p=>!byMail.has(p.email.toLowerCase()))].slice(0,50));set([]);text("");
   }
   return <details className="intake-controls"><summary>담당자 이메일 · CSV · 최근 담당자</summary>
     <textarea value={paste} aria-label="이메일 여러 명 붙여넣기" placeholder="김담당 &lt;staff@example.test&gt;" onChange={e=>text(e.target.value)}/>

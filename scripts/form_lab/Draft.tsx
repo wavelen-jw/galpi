@@ -235,7 +235,7 @@ export function Draft({mapping,changeMapping,packet,rescope,local,url,names,file
       {error&&<p role="alert" className="warn">{error}</p>}
       {preview&&<div className="revision">
         <b>기존 값</b><p>{values[target]}</p>
-        <b>새 제안</b><p>{preview.value}</p><small>{preview.label}　{preview.quote}</small>
+        <b>새 제안</b><p>{preview.value}</p><small>{preview.label}&#12288;{preview.quote}</small>
         <button className="secondary" onClick={()=>commit({[target]:preview.value},{[target]:preview})}>이 값으로 교체</button>
       </div>}
     </section>}
@@ -250,6 +250,8 @@ export function Draft({mapping,changeMapping,packet,rescope,local,url,names,file
     {notes.length>0&&<details className="field-caution"><summary>서식 확인 사항 {notes.length}건</summary>{notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
     <div className="bar correct"><b>작성할 항목</b>
       {correct&&<button className="secondary" disabled={!!busy} onClick={correct}>위치 수정</button>}</div>
+    {mapping&&!editing&&Object.values(mapping.slots).includes("비우기")&&
+      <small>‘비우기’로 지정된 원문은 사본에서 빠집니다. 필요한 소제목이나 안내문은 ‘위치 수정’에서 그대로 두세요.</small>}
     {mapping&&!editing&&<FieldReview map={mapping} local={local} values={values} update={v=>change("전체",v)}
       disabled={!!busy} remap={changeMapping}/>}
     {names.map(k=>{

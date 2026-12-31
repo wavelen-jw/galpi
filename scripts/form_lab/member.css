@@ -57,3 +57,47 @@ main.work,body:has(.work) .lab-top>div{max-width:1320px}
 .work .draft-choices button.secondary{display:grid;gap:4px;text-align:left;height:auto;min-width:0;padding:12px;white-space:normal}
 .work .draft-choices button[aria-pressed=true]{background:#edf4ff;border-color:#2363cf;box-shadow:inset 0 0 0 1px #2363cf;color:#174e9e}
 .work .draft-choices span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* Keep a distribution link distinct from opening a private working copy. */
+.shelf .invitation-choice,.work .distribution-tip{
+  margin:0 0 14px;padding:10px 16px;border-radius:12px;
+  background:var(--tint);color:var(--strong);text-align:left;font-size:14px
+}
+.shelf .invitation-choice summary{font-weight:700;cursor:pointer}
+.shelf .invitation-choice p{font-size:14px;margin:8px 0}
+.invitation-choice input{min-width:0;flex:1 1 145px;background:white;border:1px solid var(--line);border-radius:9px;padding:8px 12px}
+.invitation-choice input:first-child{flex:2 1 240px}
+
+.delivery-page .delivery article{display:flex;flex-direction:column;align-items:flex-start;min-width:0;text-align:left;padding:22px;gap:12px}
+.delivery-page .delivery h2,.delivery-page .delivery p,.delivery-page .delivery small{margin:0}
+.delivery-page .delivery p{font-size:15px}
+.delivery-page .delivery .actions{width:100%;margin-top:auto;gap:8px}
+.delivery-page .delivery input[type=file]{min-width:0;flex:1 1 200px;font-size:13px;color:var(--sub)}
+.delivery-page .delivery input::file-selector-button{
+  padding:8px 12px;margin-right:8px;border-radius:8px;border:1px solid var(--line);
+  background:#f5f8fc;color:var(--ink);font:inherit;cursor:pointer
+}
+.delivery-page .delivery input:enabled:hover::file-selector-button{border-color:var(--brand)}
+.delivery-error{margin:14px 0;padding:12px 16px;background:#fff3df;color:#7e4100;border-radius:10px}
+.form-receipt{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;
+  text-align:left;background:#eaf7f3;color:#155c4b;border:1px solid #c7e6df;border-radius:14px;
+  margin:16px auto;padding:14px 20px
+}
+.form-receipt>span{white-space:pre-line;overflow-wrap:anywhere;min-width:0;flex:1 1 260px;font-size:14px}
+.form-receipt>span::first-line{font-weight:700;font-size:17px;line-height:1.9}
+.form-receipt>div{display:grid;text-align:center;gap:4px}
+.lab-start .submission-finished{max-width:680px}
+.submission-finished .actions{justify-content:center}
+
+/* The only main action in an invitation is submission. Downloads stay local. */
+.fill-grid .delivery-actions small{color:var(--sub);line-height:1.45}
+.fill-grid .delivery-actions .save-copy{border:1px solid #cfd8e7;background:#fff;color:var(--ink)}
+.fill-grid .delivery-actions .save-copy:enabled:hover{border-color:var(--brand);background:var(--tint)}
+.fill-grid .delivery-actions .save-copy+.edit-copy{grid-column:auto}
+.fill-grid .delivery-actions .primary{min-height:42px}
+@media(max-width:480px){
+  .delivery-page .delivery article,.form-receipt{padding:14px}
+  .delivery-page .delivery .actions>*{width:100%}
+  .fill-grid .delivery-actions{grid-template-columns:1fr}
+}

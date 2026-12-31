@@ -56,6 +56,7 @@ export function Publish({review,write}:{review:(name:string)=>Promise<Review>;wr
           {data.images.map((src,i)=><img key={i} src={src} alt={"유지할 그림 "+(i+1)}/>)}</div>
         <p><label><input type="checkbox" checked={ok} onChange={e=>confirm(e.target.checked)}/> {data.images.length?"그림 속 정보까지 확인했고":"남는 문구를 확인했고"} 이 내용을 공유해도 됩니다.</label></p>
         <p>저장한 서식은 내 서식에서 동료에게 공유할 수 있습니다. 이미 전달한 사본은 회수할 수 없습니다.</p>
+        {ok&&<p className="distribution-tip"><b>여러 기관의 답변을 받으려면</b> ‘문서 취합 요청’에서 대상과 기한을 정하고 취합을 시작한 뒤 작성 링크를 전달하세요.</p>}
         {ok&&<div className="actions"><SaveButton item={item}/><button className="secondary" onClick={()=>collect(item.file)}>문서 취합 요청</button><Share item={item}/>
           <button className="secondary" onClick={()=>write(asFile(item))}>이 서식으로 작성 →</button></div>}
       </>}
@@ -113,12 +114,17 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
   return <section className="intro shelf">{!manage&&<><h1>받은 서식에 답변하기</h1>
     {receiving&&<p role="status">취합 권한과 원본 서식을 확인하고 있습니다.</p>}
     <p>한글 파일과 근거자료를 함께 넣으세요. 칸을 지정하지 않아도 서식에 맞춰 초안을 작성합니다.</p>
+    {!host.trial&&<details className="invitation-choice"><summary>취합 작성 링크로 열기</summary>
+      <p>담당자에게 받은 링크로 열면 작성 후 바로 제출할 수 있습니다.</p>
+      <div className="actions"><input aria-label="취합 작성 링크" placeholder="받은 작성 링크" autoComplete="off" value={url} onChange={e=>link(e.target.value)}/>
+      <input aria-label="작성 링크 암호" type="password" autoComplete="off" placeholder="암호가 있는 경우" value={password} onChange={e=>secret(e.target.value)}/>
+      <button className="secondary" disabled={!url||busy||receiving} onClick={()=>void accept()}>작성 링크 열기</button></div></details>}
     <label className={"drop-form"+(over?" dragging":"")}
       onDragOver={e=>{e.preventDefault();drag(true);}} onDragLeave={()=>drag(false)}
       onDrop={e=>{e.preventDefault();drag(false);attach(Array.from(e.dataTransfer.files));}}>
       <span className="inbox-icon" aria-hidden="true">↑</span>
       <strong>{busy?"이 PC에서 서식 분석 중…":"받은 서식과 자료를 끌어 놓거나 선택하세요"}</strong>
-      <small>작성할 서식　HWP · HWPX · .galpi　　참고자료　HWPX · TXT · MD · CSV</small>
+      <small>작성할 서식&#12288;HWP · HWPX · .galpi&#12288;&#12288;참고자료&#12288;HWPX · TXT · MD · CSV</small>
       <input multiple type="file" aria-label="받은 서식 열기" accept=".hwp,.hwpx,.galpi,.txt,.md,.csv" disabled={busy}
         onChange={e=>{attach(Array.from(e.target.files??[]));e.target.value="";}}/></label>
     {!!pending.length&&<div className="pick-target"><b>어느 파일에 답변을 작성할까요?</b>
@@ -127,10 +133,7 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
         onClick={()=>{ask([]);open(f,pending.filter(x=>x!==f&&!/\.galpi$/i.test(x.name)));}}>{f.name}</button>)}</div>}
     <div className="bar receive-note"><small>파일 분석은 이 PC에서 처리합니다. AI 작성 시에는 확인한 글자만 보냅니다.</small>
       <button disabled={busy} className="secondary" onClick={demo}>사업 계획 예시로 체험 →</button></div>
-    {!host.trial&&<details><summary>취합 작성 링크로 열기</summary>
-      <div className="actions"><input aria-label="취합 작성 링크" placeholder="받은 작성 링크" autoComplete="off" value={url} onChange={e=>link(e.target.value)}/>
-      <input aria-label="작성 링크 암호" type="password" autoComplete="off" placeholder="암호가 있는 경우" value={password} onChange={e=>secret(e.target.value)}/>
-      <button className="secondary" disabled={!url||busy||receiving} onClick={()=>void accept()}>작성 링크 열기</button></div></details>}</>}
+    </>}
     {error&&<p className="warn" role="alert">{error}</p>}
     <Library open={open} manage busy={busy}/>{!host.trial&&["작성 중인 문서","내 서식","공유받은 서식"].map((heading,i)=>{
       const rows=list.filter(r=>i===0?r.kind==="draft":r.kind==="form"&&r.mine===(i===1));

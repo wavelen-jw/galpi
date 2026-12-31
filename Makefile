@@ -90,11 +90,12 @@ inventory:
 
 lint: inventory
 	$(QA)/ruff check galpi scripts tests
-	node_modules/.bin/eslint web scripts/*.mjs vite.config.mjs
+	node_modules/.bin/eslint web scripts/form_lab scripts/*.mjs vite.config.mjs
 	$(QA)/vulture galpi --min-confidence 90
 
 typecheck: typecheck-python
 	node_modules/.bin/tsc --noEmit
+	node_modules/.bin/tsc -p scripts/form_lab --noEmit
 
 typecheck-python:
 	$(PY) scripts/typing_check.py

@@ -55,3 +55,11 @@ GALPI_FORM_VOLUME=5 CHROME_BIN="$(command -v google-chrome)" \
 3. 변경 승인 후 스키마 소유자 권한으로 접속합니다. 현재 검색 경로의 첫 스키마를 기존 회원 업무 스키마로 지정하고 `SELECT current_schema();`로 확인합니다. 같은 접속에서 `psql`의 오류 시 중단을 켜고 `scripts/galpi_forms_upgrade.sql`을 실행합니다. 잠금 대기 또는 대상 확인 실패 시 전환을 중단합니다. 세 테이블에 웹 역할의 조회·추가·삭제, galpi_form_packets에 갱신 권한도 부여합니다. 새 소유권이나 전역 권한은 필요하지 않습니다.
 4. 웹 역할의 기존 libpq 서비스와 절대 경로인 GALPI_WORK_DATA를 지정합니다. 저장소 루트에서 `.venv/bin/python -m scripts.check_form_schema "$GALPI_WORK_DATA"`를 실행합니다. 앱 전환 명령도 이 읽기 전용 검사를 실행합니다. 실제 DB 변경을 자동 실행하지 않습니다. 검사 실패 시 원인을 해소하고 다시 검사합니다.
 5. 앱 전환 실패 시 신규 제출을 잠시 멈추고 직전 앱으로 복귀합니다. 추가한 테이블과 접수 이력은 삭제하지 않습니다. 미확인 접수는 같은 제출 링크로 상태를 재확인하고 확인증과 접수번호를 대조한 뒤 정정 여부를 결정합니다. 장애 전 백업을 이후 제출 위에 덮어쓰지 않습니다.
+
+## 동시 접수 확인
+
+```sh
+GALPI_FORM_BURST=1 bash scripts/isolated_postgres.sh .venv/bin/python -m pytest -qs tests/galpi/test_form_burst.py
+```
+
+격리 PostgreSQL에서 요청별 작성 링크와 서로 다른 합성 HWPX를 사용합니다. 로컬 HTTPS로 10·30·50개 요청을 동시에 시작해 실제 처리 중이던 최대 요청 수, 응답 시간 중앙값과 95백분위, 응답 코드와 접수 건수를 기록합니다. 429로 접수 전 거절된 건만 대기 후 재시도합니다. 접수 이력과 원본 해시, 인원 합계와 예산 합계를 각각 확인합니다. 수치는 이 시험 환경과 표본에 한정합니다.

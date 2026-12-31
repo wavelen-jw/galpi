@@ -325,8 +325,8 @@ def _clean_xml(name, data, slots, fixed, mapped, *, artwork=None, clear_other=Fa
                         t.text = "·" if parts else marker + "·"
                     if t.text and parts:
                         t.text = (marker if prefix is None else prefix)[len("".join(parts)):] + t.text
-            for cache in p.findall("{*}linesegarray"):
-                p.remove(cache)
+            for line_segments in p.findall("{*}linesegarray"):
+                p.remove(line_segments)
     for element in list(root.iter()):
         tag = etree.QName(element).localname
         check(tag.lower() not in ("ole", "script", "memo", "memolist", "trackchange", "trackchanges",
