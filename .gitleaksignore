@@ -7,3 +7,5 @@ ddb3c83fe2e1291af28bbeeb299aa0e4c7dfa79d:chatnext/model_specs/kanana.json:generi
 05fa74464693ba1323215ab0f512d0461e35152a:galpi/instruction_settings.py:generic-api-key:14
 # Two deliberately invalid PEM markers (never-retain-this and not-a-key) in the CA rejection tests.
 eee67ba1101300a742107cdb8a1f763f9f7c0658:tests/galpi/test_connector_ca.py:private-key:235
+# Browser storage key expression, no credential literal.
+3036ec055659216c3b967e96cea2a6aadbc76110:scripts/form_lab/member.ts:generic-api-key:36
