@@ -219,8 +219,12 @@ async def entry(panel, req, login=""):
                 response = dict(password=bool(rec["verifier"]))
                 if not rec["verifier"] and panel.panel.get("origin"):
                     response["liveOrigin"] = panel.panel["origin"]
-                if db.execute("SELECT 1 FROM hwpx_targets WHERE doc=?", (doc,)).fetchone():
+                target = db.execute("""SELECT w.job FROM hwpx_targets t
+                            LEFT JOIN weekly_rounds w ON w.job=t.collection WHERE t.doc=?""", (doc,)).fetchone()
+                if target:
                     response["collection"] = True
+                    if user and not target[0]:
+                        response["form"] = True
                 if user:
                     response["account"] = user
                 return JSONResponse(response)

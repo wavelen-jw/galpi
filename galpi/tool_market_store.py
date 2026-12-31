@@ -146,6 +146,9 @@ def enrich(db, payload: dict, uid=None) -> dict:
         else:
             key = (item["kind"], item["id"])
             item["pinned"] = key in pins
+            if uid and item["kind"]=="agent":
+                item["pinned"]=item["installed"] and not db.execute("SELECT 1 FROM settings WHERE name=?",
+                    ("galpi.agent.hidden."+item["id"]+"."+uid,)).fetchone()
         if r := ranks.get(key):
             item.update(users=r["users"], uses=r["uses"], popularity=r["popularity"])
         if not uid:

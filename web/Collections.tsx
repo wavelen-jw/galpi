@@ -30,7 +30,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {weekly?:{series:string;week:string;time:string;level?:PlanLevel};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-export type Props={weekly?:boolean;resumePlan?:import("./WeeklyTasks").PlanEntry;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={formAgent?:(file?:File,refs?:File[],accept?:(file:File)=>void,author?:boolean)=>void;weekly?:boolean;resumePlan?:import("./WeeklyTasks").PlanEntry;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown,home?:undefined,signal?:AbortSignal)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -211,7 +211,7 @@ function reportWarnings(board:Board,mailbox:Mailbox,stale:boolean,held:number){
   return notes.join(" · ");
 }
 
-function Dashboard({composer,client,editReport,planActions,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
+function Dashboard({composer,client,formAgent,editReport,planActions,home,initial,entry,refresh,close,download,read,mailbox}:Props & {initial:Board;entry:Entry;home:()=>void;mailbox:Mailbox}){
   const [board,update]=useState(initial);
   const [level,compose]=useState<PlanLevel>();
   const [schedule,setup]=useState(false);
@@ -385,6 +385,33 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
     const owner=item.job?"/collections/"+item.job:path;
     download(await request(client,owner+"/files/"+item.source+"/download"),item.filename);
   }
+  const [sources,pickSources]=useState<Set<string>>();
+  const appliedForms=board.targets.flatMap(t=>{
+    const item=applied(t);
+    return item?[{name:t.name,item}]:[];
+  });
+  const useForm=(source:string)=>sources?sources.has(source):appliedForms.length<=8;
+  const selectedForms=appliedForms.filter(({item})=>useForm(item.source));
+  async function summarizeForm(){
+    lock(true);fail("");
+    try{
+      const p=await request(client,"/forms/collection/"+board.id);
+      const file=new File([p.portable?p.file:Uint8Array.from(atob(p.file),c=>c.charCodeAt(0))],board.title+(p.portable?".galpi":".hwpx"));
+      const refs:File[]=[];
+      let bytes=0;
+      for(const {name,item} of selectedForms){
+        const blob=await request(client,path+"/files/"+item.source+"/download");
+        bytes+=blob.size;
+        if(bytes>30*1024**2||blob.size>10*1024**2){
+          fail("근거자료는 한 파일에 10MB, 합계 30MB 이내로 선택하세요.");
+          return;
+        }
+        refs.push(new File([blob],name+" v"+item.number+".hwpx"));
+      }
+      formAgent?.(file,refs);
+    }catch{fail("취합 자료를 열지 못했습니다. 반영된 판본과 접근 권한을 확인하세요.");}
+    finally{lock(false);}
+  }
   async function identified(source:string,mode:string){
     const blob=await request(client,path+"/compilation/"+source+"/"+mode+"/download");
     download(blob,board.title+(mode==="index"?"_기관목차":"_기관구분")+"_전체취합본.hwpx");
@@ -461,6 +488,18 @@ function Dashboard({composer,client,editReport,planActions,home,initial,entry,re
       {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> {board.weekly?"제출 반영":"기관 제출 반영"}</div>}
     </div>
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
+    {!board.weekly&&board.applied>0&&formAgent&&<>
+      <details><summary>원본 서식에 활용할 제출본 선택 · {selectedForms.length}/{appliedForms.length}</summary>
+        <p>현재 반영본을 근거로 새 초안을 만듭니다. 원본과 취합 결과는 바뀌지 않습니다. AI 작성 전 전송할 글자를 확인하세요.</p>
+        {appliedForms.map(({name,item})=><label key={item.source}><input type="checkbox" disabled={busy}
+          checked={useForm(item.source)} onChange={e=>{
+            const next=new Set(selectedForms.map(({item})=>item.source));
+            if(e.target.checked)next.add(item.source);else next.delete(item.source);
+            pickSources(next);
+          }}/>{name} · {edition(item)}</label>)}
+      </details>
+      <button className="secondary" disabled={busy||stale||!selectedForms.length} onClick={summarizeForm}>반영한 제출본으로 최초 서식 작성</button>
+    </>}
     {board.closed&&<div className="collection-notice" role="status">취합 마감 · {hhmm.format(board.closed.time*1000)} 기준 · 제출과 회신 확인이 중지됐습니다.</div>}
     {held.length>0&&<div className="collection-held" role="status">
       <b>보완 필요 · 이전본 반영 중 {held.length}곳</b>

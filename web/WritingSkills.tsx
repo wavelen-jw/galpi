@@ -1,8 +1,9 @@
+import {ToolMark} from "./ToolMark";
 import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject} from "react";
 import {createPortal} from "react-dom";
 import type {Doc} from "./chatTypes";
 import {explain, hostApi, type HostAccess, type WritingSpec} from "./onedit";
-import {Icon, Modal, type SymbolName} from "./ui";
+import {Icon, Modal} from "./ui";
 import {SkillStudio, type StudioOptions} from "./SkillStudio";
 import type {TrialAnswer} from "./SkillTrial";
 import {audiences, PersonalSkill, skillChoice, skillUseLabel, type Skill,
@@ -25,14 +26,7 @@ export type WritingFiles = {
 type Pick = (choice:WritingChoice)=>void;
 // Public titles, examples and search aliases are shared with the tool market.
 // The browser only supplies presentation icons. Personal skills retain their own metadata.
-const methodIcons:Record<string,SymbolName> = {
-  "public-report":"report", press:"file", spoken:"quote",
-};
 type Entry = Method | PersonalSummary;
-function skillIcon(m:Entry):SymbolName {
-  if ("owned" in m) return methodIcons[m.documentStyle??""] ?? (m.owned ? "book" : "people");
-  return "book";
-}
 function names(m:Entry):string[] {
   return "owned" in m ? [m.title,...(m.tags??[]),...(m.command?[m.command]:[])] : [m.title,...(m.aliases??[])];
 }
@@ -223,7 +217,7 @@ export function useSkillShortcuts(field:RefObject<HTMLTextAreaElement|null>, aut
           {(!i || group(m)!==group(items[i-1])) && <div className="shortcut-group" aria-hidden="true">{group(m)}</div>}
           <button type="button" tabIndex={-1} role="option" id={id+i} aria-selected={i===index} aria-label={m.title}
             onPointerMove={e=>{if(e.pointerType==="mouse")highlight(i);}} onClick={()=>apply(m)}>
-            <Icon name={skillIcon(m)} size={18}/><b>{m.title}</b><small>{"owned" in m?m.description:m.short||m.description}</small>
+            <ToolMark kind="skill" name={m.title}/><b>{m.title}</b><small>{"owned" in m?m.description:m.short||m.description}</small>
           </button>
         </div>;
       })}
@@ -322,7 +316,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
       if("owned" in m)select(m);
       else setCurrent(m);
     }} aria-label={m.title+(activeSkill===m.key?" 적용 중":"")}>
-    <span className="skill-icon"><Icon name={skillIcon(m)}/></span>
+    <ToolMark kind="skill" name={m.title} className="skill-icon"/>
     <span className="market-summary"><b>{matchText(m.title,query)}</b>{activeSkill===m.key&&<small>적용 중</small>}{skill?.available===false && <small className="skill-unavailable">자료 확인 필요</small>}
       <small>{matchText(m.description,query)}</small>
       {skill ? <span className="market-meta">

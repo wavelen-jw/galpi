@@ -97,7 +97,8 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
     setMarket(undefined);
     if(market?.skillQuery!==undefined)work.choose(false);
   }
-  const performTool:Market["onAction"]=async(action,kind,item)=>{
+  const readInput=useAction(()=>input);
+  const performTool:Market["onAction"]=async(action,kind,item,example)=>{
     if(kind==="bundle" || kind==="agent" || current()!==scope)return;
     leaveMarket();
     pending.current?.abort();
@@ -124,7 +125,10 @@ export function useChatTools({demo,workspace,chat,model,canConsult,canPickSkill,
       const result=await marketSkill(work.auth,item.id,item.version,action==="add",request.signal);
       if(request.signal.aborted||current()!==scope)return;
       if(action==="add")work.choose({skill:item.id});
-      else work.compose(result);
+      else if(work.compose(result)&&example){
+        const draft=readInput();
+        setInput(draft?draft+"\n"+example:example);
+      }
     }catch(error){
       if(!request.signal.aborted&&current()===scope)fail(explain(error));
     }finally{

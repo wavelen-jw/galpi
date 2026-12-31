@@ -466,7 +466,7 @@ export function useDocuments(o: Options) {
     if (e?.pin || intent==="working" || intent==="file" || intent==="form") {
       o.issue("먼저 선택한 문서 범위를 확인하고 연결을 해제하세요.");
       choose(false);
-      return;
+      return false;
     }
     choose(false);
     setOff(false);
@@ -474,6 +474,7 @@ export function useDocuments(o: Options) {
     o.prepare();
     o.focus();
     if (!e || narrow()) show(false);
+    return true;
   }
   function useChat() {
     setSolo(false);

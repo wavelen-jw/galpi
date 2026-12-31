@@ -175,7 +175,7 @@ class Submission:
         review = collection_review.pending(db, self.target)
         prior = db.execute(
             """SELECT h.id FROM hwpx_submissions h JOIN sources s ON s.id=h.source
-               WHERE h.target=? AND (h.source=? OR (s.hash=? AND h.channel IN ('mail','weekly') AND h.id IN (?,?)))
+               WHERE h.target=? AND (h.source=? OR (s.hash=? AND h.channel IN ('mail','weekly','form') AND h.id IN (?,?)))
                ORDER BY h.rowid DESC LIMIT 1""",
             (self.target, saved["id"], saved["hash"], data.previous, review["id"] if review else None),
         ).fetchone()

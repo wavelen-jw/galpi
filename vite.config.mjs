@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync, realpathSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { brotliCompressSync, brotliDecompressSync, constants, gzipSync } from "node:zlib";
 
 // Resolve the pair once. The running server selects the same immutable release
@@ -50,7 +50,12 @@ export default {
     __ONEDIT_210__: paired, __ONEDIT_MEMOS__: paired || ["2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_HOST_OPEN__: paired || ["2.0.9","2.0.10","2.0.17","2.0.18","2.0.19","2.0.21","2.0.26", "2.0.27", "2.0.29","2.0.30","2.0.31","2.0.32"].includes(JSON.parse(stamp).version), __ONEDIT_RELEASE__: JSON.stringify(release), __ONEDIT_REPORT__: reportMode, __ONEDIT_FIT__: fitPage },
   plugins: [{
     name: "galpi-onedit-release",
-    writeBundle({dir}) {
+    async writeBundle({dir}) {
+      // Keep the worker and its offline assets out of the ordinary chat entry.
+      const {build} = await import("vite");
+      await build({configFile:resolve("scripts/form_lab/vite.mjs"),
+        build:{outDir:resolve(dir,"forms")}});
+
       // Vite copies public/ verbatim. Stamp only the built, downloadable guide.
       const file = join(dir, "about/index.html");
       const guide = readFileSync(file, "utf8");

@@ -267,8 +267,9 @@ export function GuestLink({client,target}:{client:TeamClient;target:PanelTarget}
 }
 
 type Entry={origin:string;sessionId:string;sessionProof:string;timing:LiveTiming;collection?:CollectionInfo};
-export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=>void}){
+export function GuestPage({code,open,fill}:{code:string;fill:(account:string,auth:import("../scripts/form_lab/member").Invitation)=>void;open:(target:JoinedDocument)=>void}){
   const [needsPassword,requirePassword]=useState<boolean>();
+  const [canFill,allowFill]=useState(false);
   const [collection,setCollection]=useState(false);
   const [account,setAccount]=useState<string>();
   const [entry,admit]=useState<Entry>();
@@ -281,7 +282,7 @@ export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=
     inspectInvitation(code).then(v=>{
       if(!active)return;
       if(v.liveOrigin&&!v.password)release=prepareLiveFrame(v.liveOrigin,!!v.account);
-      setAccount(v.account);setCollection(!!v.collection);requirePassword(v.password);
+      setAccount(v.account);allowFill(!!v.form);setCollection(!!v.collection);requirePassword(v.password);
     }).catch(e=>{if(active)say(e.message);});
     return ()=>{active=false;release?.();};
   },[code]);
@@ -312,6 +313,11 @@ export function GuestPage({code,open}:{code:string;open:(target:JoinedDocument)=
         account?"로그인한 계정으로 참여합니다. 작업이 끝날 때까지 ‘공동편집’에서 이 문서를 다시 열 수 있습니다.":
         "로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다."}</p>
       <button className="primary" disabled={busy}>{busy?"입장 중…":"참여하기"}</button>
+      {canFill&&account&&<><button type="button" className="secondary" disabled={busy} onClick={e=>{
+        const form=e.currentTarget.form!;
+        if(form.reportValidity())fill(account,{doc,token,password:String(new FormData(form).get("password")??"")});
+      }}>서식 채우기로 작성</button>
+        <small>빈 서식에서 개인 초안을 시작합니다. 공동편집 중인 내용은 가져오지 않으며 제출한 사본만 담당자에게 전달됩니다.</small></>}
     </form>}
     {note?<p role="alert">{note}</p>:needsPassword===undefined&&<p>링크 확인 중…</p>}
   </div></main>;

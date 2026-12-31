@@ -131,7 +131,7 @@ class Existing(Exception):
     """Roll back the duplicate ingest, retaining the first request's identity."""
 
 
-def create(store, user, start, filename, data, spec=None, source=None, *, weekly=None, on_reserved=None):
+def create(store, user, start, filename, data, spec=None, source=None, *, weekly=None, on_reserved=None, manifest=None):
     if not data or not valid_empty_hwpx(data):
         raise HTTPException(422, "collection_template")
     job = uid("C")
@@ -140,6 +140,8 @@ def create(store, user, start, filename, data, spec=None, source=None, *, weekly
     if spec:
         spec["shape"] = collection_messages.shape(data)
     fields = [start.title, deadline, names, digest(data)]
+    if manifest:
+        fields.append(manifest)
     if start.contacts:
         for key, addresses in start.contacts.items():
             require(key in names and all(collection_roster.EMAIL.fullmatch(a) and "\0" not in a for a in addresses), 422)
@@ -168,6 +170,8 @@ def create(store, user, start, filename, data, spec=None, source=None, *, weekly
         )
         # The immutable template has its own ID. Preserve the precise selected
         # workspace edition, never infer provenance from names or equal bytes.
+        if manifest:
+            db.execute("INSERT INTO settings(name,value) VALUES(?,?)", ("forms.manifest."+job, manifest))
         if source:
             db.execute("INSERT INTO settings(name,value) VALUES(?,?)", ("collection.template." + job, source))
         db.executemany(
@@ -213,7 +217,7 @@ def provision_pending(store, user, job, *, recurring):
 async def changed(panel, row, submitted, watch=False):
     """Check actual acknowledged operations, never admissions or presence."""
     # A new series may start above v1 if a namesake was deleted.
-    if submitted and submitted["channel"] in ("mail", "weekly"):
+    if submitted and submitted["channel"] in ("mail", "weekly", "form"):
         different = row["head"]!=row["series"] and row["draft_hash"]!=submitted["hash"]
     else:
         different = row["head"] != (submitted["source"] if submitted else row["series"])
@@ -328,7 +332,7 @@ async def dashboard(store, panel, user, job, *, brief=None):
     by_id = {h["id"]:h for entries in history.values() for h in entries}
     changes = await asyncio.gather(*(
         changed(panel, r, by_id.get(r["applied"]),
-                bool(mail) or (r["applied"] in by_id and by_id[r["applied"]]["channel"] == "weekly"))
+                bool(mail) or (r["applied"] in by_id and by_id[r["applied"]]["channel"] in ("weekly","form")))
         for r in rows
     ))
     targets, dirty = [], []
@@ -371,6 +375,8 @@ async def dashboard(store, panel, user, job, *, brief=None):
 
 
 def install(app, routes, user_auth):
+    from . import form_agent
+    form_agent.install(app,routes,user_auth)
     from .collection_submit import submit
     from . import collection_dispatch, collection_directory
     collection_directory.install(app, routes, user_auth)
@@ -476,7 +482,15 @@ def install(app, routes, user_auth):
                 data = await asyncio.to_thread(original, store, row)
             require(len(data) <= MAX_UPLOAD, 413)
             require(name.lower().endswith(".hwpx"), 422)
-            job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None, weekly=weekly)
+            manifest=form.get("manifest")
+            if manifest:
+                require(isinstance(manifest,str) and len(manifest)<200000 and isinstance(file,UploadFile) and not weekly,422)
+                try:
+                    plan=json.loads(manifest)
+                    require(set(plan)=={"format","title","press","layout"} and plan["format"]=="galpi-form-v1",422)
+                except (ValueError,TypeError,RecursionError):
+                    raise HTTPException(422) from None
+            job = await asyncio.to_thread(create, store, user, fields, name, data, spec, source or None, weekly=weekly,manifest=manifest)
         return await dashboard(store, panel(), user, job)
 
     @routes.get("/teams/collections/{job}")

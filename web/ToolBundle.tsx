@@ -1,14 +1,14 @@
+import {ToolMark} from "./ToolMark";
 import {useState} from "react";
-import {Icon,type SymbolName} from "./ui";
+import {Icon} from "./ui";
 import {permissionHelp,pluginPermissions} from "./pluginPermissions";
 import type {Kind,MarketItem} from "./ToolMarket";
 
 export type Reference={kind:Exclude<Kind,"bundle"|"agent">;id:string};
 export const labels={agent:"에이전트",skill:"스킬",plugin:"플러그인",connector:"커넥터",bundle:"묶음"};
-const icons:Record<Kind,SymbolName>={agent:"report",skill:"book",plugin:"panel",connector:"report",bundle:"folder"};
 export const identity=(it:{kind:Kind;id:string})=>it.kind+"/"+it.id;
-export function Badge({kind}:{kind:Kind}){
-  return <span className={"tm-icon tm-"+kind}><Icon name={icons[kind]} size={22}/></span>;
+export function Badge({kind,name,sourceGroup}:{kind:Kind;name?:string;sourceGroup?:string}){
+  return <ToolMark kind={kind} name={name} group={sourceGroup} className="tm-icon"/>;
 }
 
 // Resolve against this viewer's current catalog. Unavailable entries never
@@ -50,7 +50,7 @@ export function BundleMembers({item,items,show,busy,skills,add,start}:BundleProp
         </div>;
         const state=status(tool,skills);
         return <button key={identity(tool)} disabled={busy} aria-label={tool.name} aria-description={state} onClick={()=>show(tool)}>
-          <Badge kind={tool.kind}/>
+          <Badge kind={tool.kind} name={tool.name} sourceGroup={tool.sourceGroup}/>
           <span className="tm-summary"><b>{tool.name}</b><small>{labels[tool.kind]} · {tool.author}</small></span>
           <span className={"tm-member-state"+(tool.requiresLogin||!tool.installed&&tool.kind==="plugin"?" tm-attention":"")}>{state}</span>
           <Icon name="right" size={16}/>
@@ -171,7 +171,7 @@ export function BundleEditor({item,items,busy,submit}:{
         return <div key={key}><label>
           <input type="checkbox" aria-label={tool.name} checked={checked} disabled={!checked&&chosen.length>=100}
             onChange={()=>select(checked?chosen.filter(k=>k!==key):[...chosen,key])}/>
-          <Badge kind={tool.kind}/>
+          <Badge kind={tool.kind} name={tool.name} sourceGroup={tool.sourceGroup}/>
           <span className="tm-summary"><b>{tool.name}</b><small>{labels[tool.kind]} · {tool.author}</small></span>
         </label>
           {only&&<>
