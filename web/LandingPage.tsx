@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { PageFlow } from "./PageFlow";
-import { SERVICE_NAME } from "./serviceName";
-import { Brand, Icon, Modal } from "./ui";
+import { ServiceWordmark, Icon, Modal } from "./ui";
 import board from "./collection-example/board.png";
 import interim from "./collection-example/interim.png";
 import updated from "./collection-example/updated.png";
@@ -71,7 +70,7 @@ const stories = [
         heading:["어제 온 요청은", "아직 검토 중이다."],
         copy:"AI가 세 자료를 대조해 결재된 87명과 증원 요청 13명을 구분했습니다. 근거를 확인하고 보고서로 열어 보세요.",
         action:"한 쪽 보고서 열기", status:"근거 확인",
-        notice:["모두의 행정AI", "최종 결재본의 87명을 기준으로 썼습니다."],
+        notice:["온편집", "최종 결재본의 87명을 기준으로 썼습니다."],
       },
       {
         heading:["확정된 계획과", "검토할 일을 한눈에."],
@@ -320,7 +319,7 @@ export function LandingPage({institution}:{institution?:boolean}) {
   return <div className="intro-page">
     <header className="intro-nav" id="home">
       <div className="intro-wrap">
-        <a className="wordmark" href="#home"><Brand size={34}/>{SERVICE_NAME}</a>
+        <a className="wordmark" href="#home"><ServiceWordmark size={34}/></a>
         <div className="intro-access">
           <a className="intro-about" href="/about/">서비스 소개</a>
           <a href="#login">{institution?"기관 로그인":"로그인"}</a>
@@ -334,7 +333,7 @@ export function LandingPage({institution}:{institution?:boolean}) {
     </main>
     <footer className="intro-foot">
       <div className="intro-wrap">
-        <span><Brand size={22}/>{SERVICE_NAME}</span>
+        <span><ServiceWordmark size={22}/></span>
         <a href="/about/">서비스 소개</a>
         <a href="/about/#terms">서비스 이용약관</a>
         <a href="/about/#privacy">개인정보 처리방침</a>

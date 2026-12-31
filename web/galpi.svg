@@ -1,7 +1,45 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40" fill="none">
-  <path fill="#163F99" d="M1 10a2 2 0 0 1 2-2c6-1 11 .5 17 4 6-3.5 11-5 17-4a2 2 0 0 1 2 2v21a2 2 0 0 1-2 2c-6-1-11-.2-16 2.5a2.2 2.2 0 0 1-2 0C14 32.8 9 32 3 33a2 2 0 0 1-2-2Z"/>
-  <path fill="#76B5FF" d="M4 5.5Q4 4 5.5 4C11 4 16 6 19 9.3V32C15 29 10 28 4 28.5Z"/>
-  <path fill="#367BEE" d="M36 5.5Q36 4 34.5 4C29 4 24 6 21 9.3V32C25 29 30 28 36 28.5Z"/>
-  <path fill="#EFF6FF" d="M19 9.3 20 10.3 21 9.3V32L20 32.8 19 32Z"/>
-  <path fill="#FFAC73" d="M26 5.8Q29 4.3 32 4.2V21L29 19 26 22Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none" role="img" aria-label="온편집 심볼">
+  <defs>
+    <linearGradient id="sym-blue" x1="8" y1="22" x2="40" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="sym-mint" x1="24" y1="8" x2="56" y2="42" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="48%" stop-color="#0EA5E9"/>
+      <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="sym-fold-blue" x1="6" y1="45" x2="18" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60A5FA"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+    <linearGradient id="sym-fold-mint" x1="45" y1="8" x2="58" y2="20" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#34D399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="sym-indigo-pill" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4F46E5"/>
+      <stop offset="100%" stop-color="#6366F1"/>
+    </linearGradient>
+  </defs>
+  <g>
+    <!-- Bottom-left Royal Cobalt document ring -->
+    <path d="M18 22 H31 C36.5 22 40 25.5 40 31 V46 C40 51.5 36.5 55 31 55 H18.5 L9 45.5 V31 C9 25.5 12.5 22 18 22 Z"
+          fill="none" stroke="url(#sym-blue)" stroke-width="6.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <!-- Bottom-left folded page corner accent -->
+    <path d="M9 44.5 H16.5 C17.8 44.5 18.8 45.5 18.8 46.8 V54.5 Z"
+          fill="url(#sym-fold-blue)"/>
+
+    <!-- Top-right Emerald-Cobalt interlocking document ring -->
+    <path d="M33 9 H45.5 L55 18.5 V33 C55 38.5 51.5 42 46 42 H33 C27.5 42 24 38.5 24 33 V18 C24 12.5 27.5 9 33 9 Z"
+          fill="none" stroke="url(#sym-mint)" stroke-width="6.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <!-- Top-right folded dog-ear accent -->
+    <path d="M45 9 V16.8 C45 18 46 19 47.2 19 H55 Z"
+          fill="url(#sym-fold-mint)"/>
+
+    <!-- Over-weave segment: Cobalt top bar crosses OVER Emerald left bar for interlocking link -->
+    <path d="M19 22 H30.5"
+          fill="none" stroke="url(#sym-blue)" stroke-width="6.6" stroke-linecap="round"/>
+  </g>
 </svg>

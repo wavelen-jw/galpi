@@ -114,7 +114,7 @@ export function ManagerSchedule({client,busy,lock,item,level,setLevel,job,model,
       </details>
       {!model?<small>현재 AI를 사용할 수 없습니다.</small>:<>
         <small>매주 같은 명단의 제출본 본문·표 전문과 계획 기간을 {model}에 보냅니다. 개인정보가 포함될 수 있습니다.</small>
-        {updates&&<small>변경안에는 현재 반영본 전체와 정정 전 제출본, AI 초안을 보냅니다. 직접 고친 문장은 모두의 행정AI에서 비교합니다.</small>}
+        {updates&&<small>변경안에는 현재 반영본 전체와 정정 전 제출본, AI 초안을 보냅니다. 직접 고친 문장은 온편집에서 비교합니다.</small>}
       </>}
       <small>예약 시각이 지나면 받은 자료로 바로 작성합니다.{updates&&" 변경안은 검토 후 저장하세요."}{level!=="agency"&&" 상위 제출은 직접 합니다."}</small>
       <label><input type="checkbox" checked={consent===scope} disabled={!valid}

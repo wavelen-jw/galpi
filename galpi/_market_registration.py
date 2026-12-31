@@ -56,7 +56,7 @@ def add_selected(registry, db, uid, model, payload, bundle, selected):
 def plugin(db, uid, item, enabled):
     if (item["kind"] != "plugin" or not item.get("builtin") or type(enabled) is not bool
             or item["id"] not in native_plugins.OPERATIONS):
-        raise Problem("모두의 행정AI 플러그인 등록 설정을 확인하세요.")
+        raise Problem("온편집 플러그인 등록 설정을 확인하세요.")
     setting = native_plugins.removed_setting(uid, item["id"])
     if enabled:
         db.execute("DELETE FROM settings WHERE name=?", (setting,))

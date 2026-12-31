@@ -1,3 +1,4 @@
+import {ServiceLabel} from "./ui";
 import {useEffect,useState} from "react";
 import {FormAgent} from "./FormAgent";
 type Job={title:string;expires:number;id:string;targets:{doc:string;token?:string;name:string;number:number}[]};
@@ -38,7 +39,7 @@ export default function FormExercise({code}:{code?:string}){
     void change("create",form);
   }
   return <main className="exercise">
-    <a href="/">모두의 행정AI</a><h1>{code?"제출자 실습":"문서 취합 · 서식 채우기 체험"}</h1>
+    <a href="/"><ServiceLabel/></a><h1>{code?"제출자 실습":"문서 취합 · 서식 채우기 체험"}</h1>
     {message&&<p role="alert">{message}</p>}
     {policy&&<><p>가상 자료만 사용하세요. 체험 요청은 {policy.minutes}분 후 삭제됩니다. 최대 {policy.people}명 · 파일당 {policy.mib}MiB</p>
       {code?<button className="primary" onClick={()=>edit(true)}>제출 화면 열기</button>:<>

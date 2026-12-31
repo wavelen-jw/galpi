@@ -10,7 +10,7 @@ import {SubmissionBar,syncIssue,type CollectionInfo,type SubmissionSession} from
 import {createPortal} from "react-dom";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {OneditHostClient,type State} from "onedit-live-sdk";
-import {Icon,Modal} from "./ui";
+import {Icon,Modal,ServiceLabel} from "./ui";
 import {LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,type TeamClient,type PanelTarget} from "./Teams";
 import "./coauthor.css";
 
@@ -309,7 +309,7 @@ export function GuestPage({code,open,fill}:{code:string;fill:(account:string,aut
   if(guestForm)return <GuestForm invitation={guestForm} close={()=>submitForm(undefined)}/>;
   if(entry)return <GuestEditor entry={entry} retry={()=>admit(undefined)}/>;
   return <main className="guest-page"><div className="organize coauthor">
-    <strong>모두의 행정AI</strong><h2>{collection?"문서 취합":"공동편집"}</h2>
+    <strong><ServiceLabel/></strong><h2>{collection?"문서 취합":"공동편집"}</h2>
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();if(!direct)void join(new FormData(e.currentTarget));}}>
       {!account&&!direct&&<label>이름<input name="name" autoFocus required={!canFill} maxLength={10} placeholder="참여자에게 표시할 이름"/></label>}
       {needsPassword&&<label>입장 암호<input autoFocus={!!account} name="password" autoComplete="off" required maxLength={64} type="password"/></label>}

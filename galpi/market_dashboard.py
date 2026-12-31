@@ -73,7 +73,7 @@ def market_panel():
 <button id="market-history-tab" class="secondary" aria-pressed="false">처리 이력</button>
 </div>
 <div id="market-site-controls" hidden><label><input type="checkbox" id="market-approval">기관 마켓 · 스킬·플러그인{'·묶음' if bundles else ''} 게시 전 관리자 승인</label>
-<label id="market-all-label" hidden><input type="checkbox" id="market-all-approval">모두의 행정AI 전체 마켓 · 게시 전 관리자 승인</label>
+<label id="market-all-label" hidden><input type="checkbox" id="market-all-approval">온편집 전체 마켓 · 게시 전 관리자 승인</label>
 <label><input type="checkbox" id="market-sharing">스킬 전체 회원 직접 공유 허용</label>
 <p>마켓 승인은 새 게시 신청부터 적용됩니다. 전체 회원 직접 공유를 끄면 기존 전체 공유도 중단됩니다. 특정인·업무공간 공유와 마켓 게시는 유지됩니다.</p></div>
 </div>
@@ -166,7 +166,7 @@ def market_panel():
 <article id="market-edition" hidden>
 <div class="line split"><h2 id="market-edition-title" tabindex="-1"></h2><span id="market-edition-state"></span></div>
 <dl id="market-edition-info"></dl>
-<p class="block">긴급 차단은 해당 버전의 실행과 모두의 행정AI 연계를 중단합니다. 제작자와 직접 공유·마켓 사용자에게 모두 적용되며 다른 버전과 개인 저장 데이터는 유지됩니다.</p>
+<p class="block">긴급 차단은 해당 버전의 실행과 온편집 연계를 중단합니다. 제작자와 직접 공유·마켓 사용자에게 모두 적용되며 다른 버전과 개인 저장 데이터는 유지됩니다.</p>
 <label><span id="market-block-label">차단 사유</span>
 <textarea id="market-block-reason" rows="2" maxlength="500" required placeholder="처리 이력에 남길 사유를 입력하세요."></textarea></label>
 <small>관리자에게만 보입니다. 개인정보나 인증정보는 적지 마세요.</small>
@@ -220,7 +220,7 @@ def market_panel():
 </div>
 </div>
 <div class="line"><button id="market-review-preview" class="secondary" hidden>격리 미리보기</button>
-<small id="market-preview-note" hidden>실제 개인정보를 입력하지 마세요. 모두의 행정AI 연계와 외부 연결은 제공되지 않습니다.</small></div>
+<small id="market-preview-note" hidden>실제 개인정보를 입력하지 마세요. 온편집 연계와 외부 연결은 제공되지 않습니다.</small></div>
 <div id="market-review-frame"></div>
 <label id="market-review-confirm-label" class="line"><input type="checkbox" id="market-review-confirm">공개할 내용과 필요 권한, 게시 범위를 확인했습니다.</label>
 </div>
@@ -253,7 +253,7 @@ def market_panel():
 <label>키워드<input id="market-tags" placeholder="쉼표로 구분 · 8개까지" maxlength="256"></label>
 <label class="span">사용 예<input id="market-example" required maxlength="300" placeholder="연도별 예산 집행 자료 찾기"></label>
 <label>게시 범위<select id="market-scope" required>
-<option value="">범위 선택</option><option value="org">특정 기관</option><option value="all">모두의 행정AI 전체</option>
+<option value="">범위 선택</option><option value="org">특정 기관</option><option value="all">온편집 전체</option>
 </select></label>
 <label id="market-org-box" hidden>게시 기관<select id="market-org" required disabled></select></label>
 </div>
@@ -306,7 +306,7 @@ MARKET_SCRIPT = r"""
     return values.length ? values.map(p=>Object.hasOwn(permissions,p)?permissions[p]:p).join(' · ') : '없음';
   }
   function scopeLabel(item) {
-    return item.scope==='org' ? item.org : '모두의 행정AI 전체';
+    return item.scope==='org' ? item.org : '온편집 전체';
   }
   const tabs = {items:'업무도구', reports:'신고', editions:'플러그인 버전', history:'처리 이력'};
   let tab = 'items';
@@ -933,7 +933,7 @@ MARKET_SCRIPT = r"""
     get('delegation').hidden=duty!=='root';
     const scope=get('policy-org'), chosen=scope.value;
     scope.replaceChildren(...[...new Set([...(duty==='root'?['']:[]),...value.orgs,
-      ...Object.keys(value.policies).filter(Boolean)])].map(org=>new Option(org||'모두의 행정AI 전체',org)));
+      ...Object.keys(value.policies).filter(Boolean)])].map(org=>new Option(org||'온편집 전체',org)));
     if ([...scope.options].some(opt=>opt.value===chosen)) scope.value=chosen;
     policyFields();
     get('policy-reason').value=get('role-reason').value=get('resume-note').value='';
@@ -956,7 +956,7 @@ MARKET_SCRIPT = r"""
   get('policy-save').onclick=()=> {
     const reason=get('policy-reason').value.trim(), org=get('policy-org').value;
     if (!reason) return focus(get('policy-reason'));
-    if (confirm((org||'모두의 행정AI 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
+    if (confirm((org||'온편집 전체')+'의 기존 공유와 새 공유에 적용할까요?'))
       request('policy',{org,reason,intake:{external:get('external').value,trial:get('trial').checked,
         minutes:+get('minutes').value,people:+get('people').value,mib:+get('mib').value,model:get('model').value,calls:+get('calls').value,cents:+get('cents').value},policyRevision:catalogue.policyRevision,
         skill:get('policy-skill').value,plugin:get('policy-plugin').value,form:get('policy-form').value,sheet:get('policy-sheet').value},'직접 공유 정책을 저장했습니다.');
@@ -1022,7 +1022,7 @@ MARKET_SCRIPT = r"""
   });
   for (const [id,scope] of [['approval','org'],['all-approval','all']]) get(id).onchange = event => {
     const approval = event.target.checked;
-    const label = scope==='org'?'기관':'모두의 행정AI 전체';
+    const label = scope==='org'?'기관':'온편집 전체';
     if ((dirty && !confirm('저장하지 않은 변경 사항을 버릴까요?')) ||
         (!approval && !confirm(label+' 마켓의 새 신청은 관리자 검수 없이 게시됩니다. 승인제를 끌까요?'))) {
       event.target.checked = !approval;

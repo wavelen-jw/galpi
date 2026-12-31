@@ -14,6 +14,7 @@ import secrets
 import sys
 import threading
 import time
+from .branding import BADGE_STYLE, WORDMARK
 from . import __version__
 from . import entry_timing, ops_diagnostics as diag, ops_layout as layout
 from .ops_alerts import Alerts, classify
@@ -458,7 +459,7 @@ button,nav a[aria-current]{background:#2563eb;color:white;cursor:pointer}form{ma
 .usage .breakdown td:first-child{font-weight:600;align-self:center}.usage .breakdown td:first-child small{font-weight:400}
 }
 """
-STYLE += layout.STYLE
+STYLE += layout.STYLE + BADGE_STYLE
 STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
 DASHBOARD_CSP = f"default-src 'none'; style-src 'sha256-{STYLE_HASH}'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
@@ -744,7 +745,7 @@ def dashboard(result,trace,hours,*,invalid_trace=False,view="home",status_filter
     """
     title = layout.VIEWS[view][0]
     return f"""<!doctype html><html lang="ko"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · 서비스 운영 현황 · 모두의 행정AI</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>{title} · 서비스 운영 현황 · 온편집 베타</title>
     <style>{STYLE}</style><body class="console">{layout.sidebar(view,hours)}
     <main><header><h1>{title}</h1>{period_nav}</header>{body}
-    <footer>모두의 행정AI · 한국시간 기준 · 빌드 {safe(result['build'])}</footer></main></body></html>"""
+    <footer>{WORDMARK} · 한국시간 기준 · 빌드 {safe(result['build'])}</footer></main></body></html>"""

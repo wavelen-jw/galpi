@@ -86,7 +86,7 @@ class Alerts:
             mail = self.accounts.mailer
             message = EmailMessage()
             message["From"], message["To"] = mail.sender, recipient
-            message["Subject"] = "[모두의 행정AI] 긴급 점검 · " + title
+            message["Subject"] = "[온편집 베타] 긴급 점검 · " + title
             message.set_content(
                 f"{stamp} (한국 시간) 기준 최근 5분 동안 {title} 조건에 해당하는 기록이 "
                 f"{count}건 이상 발생했습니다.\n\n관리자 계정으로 로그인한 후 계정 메뉴에서 "

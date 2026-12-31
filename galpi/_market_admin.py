@@ -228,7 +228,7 @@ def admin(registry, db, uid, data, name):
         if action == "market.sharing":
             field, setting, label = "allowGlobalSharing", "market.allow_global_sharing", "스킬 전체 직접 공유"
         elif data.get("scope") == "all":
-            field, setting, label = "approval", "market.approval_all", "모두의 행정AI 전체 게시 승인제"
+            field, setting, label = "approval", "market.approval_all", "온편집 전체 게시 승인제"
         elif data.get("scope") == "org":
             field, setting, label = "approval", "market.approval", "기관 게시 승인제"
             # A site which only had the old common switch keeps the previous

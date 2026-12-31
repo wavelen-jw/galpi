@@ -54,7 +54,7 @@ function PermissionSummary({permissions,installed}:{permissions:string[];install
         </div>)}
       </dl>
       <p>{!installed&&"내 플러그인에 추가하면 위 권한을 허용합니다. "}앱은 허용한 기능만 요청할 수 있습니다. 자료 선택과 전송, 문서 반영은 직접 확인합니다.</p></>:
-        <p>모두의 행정AI 연계 권한이 필요하지 않습니다. 앱은 분리된 화면에서 실행됩니다.</p>}
+        <p>온편집 연계 권한이 필요하지 않습니다. 앱은 분리된 화면에서 실행됩니다.</p>}
     </div>
   </div>;
 }
@@ -84,7 +84,7 @@ function StoredPreview({account,item}:{account:string;item:PluginItem}){
     return ()=>{active=false;releasePreview(account,run);};
   },[account,item.id,item.version,launch,retry]);
   return <section className="pl-stack" aria-label="등록된 앱 미리보기">
-    <small>미리보기에서는 모두의 행정AI 연계와 임시저장을 사용하지 않습니다. 내부 서비스에는 조회 요청만 가능합니다.</small>
+    <small>미리보기에서는 온편집 연계와 임시저장을 사용하지 않습니다. 내부 서비스에는 조회 요청만 가능합니다.</small>
     {connection.dialog}
     {preview?<div className="pl-preview">
       <PluginFrame key={preview.run} {...preview} account={account} preview title={item.name+" 미리보기"}/>
@@ -201,9 +201,9 @@ function Register({account,item,services=[],run,created}:{
         <textarea aria-label="변경 내용" maxLength={500} rows={2} value={notes} onChange={e=>setNotes(e.target.value)}
           placeholder="동료가 업데이트 전에 확인할 변경 사항을 적어 주세요."/>
       </label>}
-      <div className="pl-permissions" role="group" aria-label="모두의 행정AI 연계 권한">
-        <b>모두의 행정AI 연계 권한 <small>선택 사항</small></b>
-        <small>앱에 필요한 기능만 선택하세요. 미리보기에서는 모두의 행정AI 연계가 꺼져 있습니다.</small>
+      <div className="pl-permissions" role="group" aria-label="온편집 연계 권한">
+        <b>온편집 연계 권한 <small>선택 사항</small></b>
+        <small>앱에 필요한 기능만 선택하세요. 미리보기에서는 온편집 연계가 꺼져 있습니다.</small>
         <div className="pl-grant-options">
           {Object.entries(pluginPermissions).map(([key,label])=><label key={key} title={permissionHelp[key]}>
             <input type="checkbox" aria-label={label} checked={permissions.includes(key)}
@@ -362,7 +362,7 @@ function LibrarySession({account,entry,close,launch,changed}:LibraryProps) {
   const native=mine?catalog?.native?.filter(compilation)??[]:[];
   const included=(label:string)=>label==="전체"||label==="추가한 앱";
   const builtins=included(filter)?native.filter(it=>{
-    const text=normalize([it.name,it.description,it.author,"모두의 행정AI","갈피",...it.tags].join(" "));
+    const text=normalize([it.name,it.description,it.author,"온편집","갈피",...it.tags].join(" "));
     return words.every(word=>text.includes(word));
   }):[];
   const items=tabItems.filter(it=>{

@@ -3,6 +3,7 @@ from base64 import b64encode
 from hashlib import sha256
 from html import escape
 from pathlib import Path
+from .branding import BADGE_STYLE, WORDMARK
 
 
 def _asset(ext):
@@ -13,7 +14,7 @@ def _hash(text):
     return b64encode(sha256(text.encode()).digest()).decode()
 
 
-STYLE, SCRIPT = _asset(".css"), _asset(".js")
+STYLE, SCRIPT = _asset(".css") + BADGE_STYLE, _asset(".js")
 CSP = (f"default-src 'none'; style-src 'sha256-{_hash(STYLE)}'; script-src 'sha256-{_hash(SCRIPT)}'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
@@ -111,11 +112,11 @@ def render(groups, steps, values, revision, message, status, active, focus, url)
 
     notice = f'<p role="alert" class="{"bad" if status != 200 else "notice"}">{escape(message)}</p>' if message else ""
     return f'''<!doctype html><html lang="ko"><meta charset="utf-8">
-    <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI 지침 관리 · 모두의 행정AI</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>AI 지침 관리 · 온편집 베타</title>
     <style>{STYLE}</style><body><header><nav>
     <svg class="brand" aria-hidden="true" viewBox="0 0 32 32"><path fill="currentColor" stroke="none" d="M1 5q7-2 14 2v22q-7-4-14-2zM31 5q-7-2-14 2v22q7-4 14-2z"/>
     <path stroke="white" d="M5 11q3-.4 6 1m-6 4q3-.4 6 1m10-5q3-1.4 6-1m-6 6q3-1.4 6-1"/></svg>
-    <strong>모두의 행정AI</strong><span>관리자</span><a href="{url}?starters=1">신규 가입 스킬</a><a href="/work/ops">운영 현황 {icon("arrow")}</a></nav></header>
+    <strong>{WORDMARK}</strong><span>관리자</span><a href="{url}?starters=1">신규 가입 스킬</a><a href="/work/ops">운영 현황 {icon("arrow")}</a></nav></header>
     <main><form method="post" action="{url}" autocomplete="off">
     <input type="hidden" name="revision" value="{escape(revision)}">
     <div class="title"><h1>AI 지침 관리</h1><span id="count" aria-live="polite" data-error="{int(status != 200)}"></span>

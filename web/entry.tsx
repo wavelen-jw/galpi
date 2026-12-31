@@ -1,7 +1,6 @@
 import { type FormEvent } from "react";
-import { Brand, Icon } from "./ui";
+import { ServiceWordmark, Icon } from "./ui";
 import { hosted } from "./site";
-import { SERVICE_NAME } from "./serviceName";
 
 type EntryProps = {
   archive: boolean;
@@ -27,7 +26,7 @@ export function Entry({ archive, pending, error, submit, guest, readerOnly }: En
   return (
     <main className="entry">
       <div className="entry-art" aria-hidden="true" />
-      <div className="wordmark"><Brand size={33}/>{SERVICE_NAME}</div>
+      <div className="wordmark"><ServiceWordmark size={33}/></div>
       <div className="entry-body">
         <div className="entry-content">
           <h1>{readerOnly ? "평가 자료 열람" : "대화 시작하기"}</h1>

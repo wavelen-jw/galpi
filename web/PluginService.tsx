@@ -108,7 +108,7 @@ function Connect({account,prompt,close}:{account:string;prompt:Pending;close:(p:
         <span>앱 주소 · {service.url}</span>
         {service.loginUrl&&<span>로그인 주소 · {service.loginUrl}</span>}
       </div>
-      {service.login?<><p>이 서비스에 등록된 본인 계정으로 로그인하세요. 모두의 행정AI 서버는 이번 실행에만 인증을 사용합니다. 앱과 공유받은 동료에게 비밀번호를 전달하지 않습니다.</p>
+      {service.login?<><p>이 서비스에 등록된 본인 계정으로 로그인하세요. 온편집 서버는 이번 실행에만 인증을 사용합니다. 앱과 공유받은 동료에게 비밀번호를 전달하지 않습니다.</p>
         <label className="pl-field">서비스 아이디
           <input type="text" required ref={username} autoComplete="off" data-initial-focus disabled={working}/>
         </label>

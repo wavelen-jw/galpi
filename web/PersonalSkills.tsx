@@ -177,7 +177,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
   const sharedFiles=skill?.attachments.filter(a=>a.share)??[];
   const team=library.teams.find(t=>t.id===skill?.team);
   const target=skill?.audience==="people"?`특정인 ${recipients.length}명`:
-    skill?.audience==="workspace"?(team?`${team.title} 구성원`:"업무공간 미선택"):"모두의 행정AI 전체 회원";
+    skill?.audience==="workspace"?(team?`${team.title} 구성원`:"업무공간 미선택"):"온편집 전체 회원";
   const unavailable=skill?.attachments.some(a=>a.available===false);
   const blocked=skill && blockedFiles(files,skill.attachments);
   const ready=skill && !paused && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
@@ -207,7 +207,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
             <small>기존 대상 중 직접 공유가 제한된 계정이 있습니다. 받는 사람을 확인하세요.</small>}
           {skill.audience==="people" && <label>공유할 이메일
             <textarea aria-label="공유할 이메일" value={emails} onChange={e=>{addresses(e.target.value);touched(true);issue("");}}
-              placeholder="모두의 행정AI에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>
+              placeholder="온편집에 가입한 이메일을 쉼표나 줄바꿈으로 구분해 입력하세요"/>
             <small>중복을 제외한 공유 대상 {recipients.length}명</small>
           </label>}
           {skill.audience==="workspace" && <label>공유할 업무공간

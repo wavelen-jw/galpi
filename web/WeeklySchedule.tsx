@@ -137,7 +137,7 @@ export function WeeklySchedule({client,busy,lock,space,model,sources,previous,ed
         <label><input type="checkbox" checked={reuse} onChange={e=>roll(e.target.checked)}/>
           다음 회차부터 지난주 계획이 있으면 내 최신 저장본 함께 보내기</label>}
       <small>예약 시각에 본문·표 전문과 날짜, 계획 기간을 보냅니다. 개인정보가 있는지 확인하세요. 제출은 직접 합니다.</small>
-      {discover&&<small>다음 주가 시작되기 전에 자료가 바뀌면 자료 전문과 AI 초안을 보내 변경안을 준비합니다. 직접 고친 문장은 모두의 행정AI 안에서만 비교합니다.</small>}
+      {discover&&<small>다음 주가 시작되기 전에 자료가 바뀌면 자료 전문과 AI 초안을 보내 변경안을 준비합니다. 직접 고친 문장은 온편집 안에서만 비교합니다.</small>}
       <label className="personal-agree"><input type="checkbox" checked={consent===scope} disabled={!valid}
         onChange={e=>agree(e.target.checked?scope:"")}/>
         {discover?"새 자료를 포함한 전문 전송과 변경안 작성에 동의합니다.":"매주 선택한 자료의 전문 전송에 동의합니다."}</label>

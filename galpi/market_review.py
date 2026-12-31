@@ -33,7 +33,7 @@ def feedback(data, *, required):
 
 
 def log(db, uid, action, item, reason="", *, feedback=""):
-    scope = item.get("org") if item.get("scope") == "org" else "모두의 행정AI 전체"
+    scope = item.get("org") if item.get("scope") == "org" else "온편집 전체"
     return store.log_event(db, uid, action, item["kind"], item["id"], item["version"], item["name"],
                            scope, reason, revision=item["revision"], feedback=feedback)
 
@@ -236,7 +236,7 @@ def _plugin(registry, db, name, uid, item, index, offset, preview) -> dict:
         files.append(dict(name=path, role="앱 파일", size=len(body), text=text))
     result: dict = dict(instructions=r["notes"], files=files, warnings=warnings, canPreview=True,
                 summary="정적 앱 전체가 공유됩니다. 민감정보 점검은 텍스트 파일별 앞 128 KiB, 합계 2 MiB까지입니다. "
-                        "동적 코드와 이미지도 확인하세요. 미리보기에는 모두의 행정AI 연계 권한이 없습니다.")
+                        "동적 코드와 이미지도 확인하세요. 미리보기에는 온편집 연계 권한이 없습니다.")
     if item.get("live"):
         result["comparison"] = market_diff.compare(db,item,package=package)
     return result

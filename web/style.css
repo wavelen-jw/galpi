@@ -863,3 +863,25 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .email-auth .account-row {margin-top:6px}
 .email-auth .account-row a {font-weight:650;color:var(--strong);text-decoration:none}
 .email-auth .account-row a:hover {text-decoration:underline}
+
+.service-beta {
+  display:inline-flex;
+  flex:none;
+  align-items:center;
+  vertical-align:middle;
+  border:1px solid #bfdbfe;
+  border-radius:999px;
+  padding:3px 8px;
+  background:#eff6ff;
+  color:#1d4ed8;
+  font:700 10px/1.2 system-ui,sans-serif;
+  letter-spacing:.06em;
+}
+[data-theme=dark] .service-beta {
+  background:#172e54;
+  border-color:#365988;
+  color:#bfdbfe;
+}
+@media(max-width:375px) {
+  .service-beta { font-size:9px; padding:2px 6px; }
+}

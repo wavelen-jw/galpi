@@ -1,3 +1,4 @@
+import { SERVICE_NAME } from "./serviceName";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
 
 // For event props of memoized lists only. A click must use the latest
@@ -73,6 +74,14 @@ const emblem = new URL("./galpi.svg", import.meta.url).href;
 
 export function Brand({ size = 30 }: { size?: number }) {
   return <img src={emblem} width={size} height={size} alt="" className="emblem"/>;
+}
+
+export function ServiceLabel() {
+  return <>{SERVICE_NAME} <span className="service-beta" lang="en">BETA</span></>;
+}
+
+export function ServiceWordmark({ size }: { size: number }) {
+  return <><Brand size={size}/><ServiceLabel/></>;
 }
 
 export function WelcomeBook() {

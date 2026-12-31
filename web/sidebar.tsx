@@ -2,8 +2,7 @@ import {chatTime} from "./ChatDiscovery";
 import {AccountManager} from "./EmailLogin";
 import { memo, useEffect, useRef, useState, type DragEvent, type PointerEvent } from "react";
 import { hosted } from "./site";
-import { SERVICE_NAME } from "./serviceName";
-import { Brand, Icon, Modal, Popover, useAction } from "./ui";
+import { ServiceWordmark, Icon, Modal, Popover, useAction } from "./ui";
 import type { Chat, Demo, Example, Me } from "./chatTypes";
 
 // Preserve published group IDs, order and #example= links across frontend builds.
@@ -426,7 +425,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
     else if(!e.shiftKey&&document.activeElement===nodes.at(-1)){e.preventDefault();nodes[0]?.focus();}
   }}>
     <header className="side-head">
-      <button type="button" className="wordmark" title="초기 화면" disabled={p.navigationBlocked} onClick={()=>p.start()}><Brand size={27}/>{SERVICE_NAME}</button>
+      <button type="button" className="wordmark" title="초기 화면" disabled={p.navigationBlocked} onClick={()=>p.start()}><ServiceWordmark size={27}/></button>
       <button className="icon-btn" aria-label="대화 목록 닫기" title="대화 목록 닫기" onClick={p.close}>
         <Icon name={p.mobile?"cross":"panel"}/></button>
     </header>

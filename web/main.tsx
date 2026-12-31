@@ -21,7 +21,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
 import {copyReport} from "./reportClipboard";
-import { Brand, WelcomeBook, Icon, Modal, Popover, useAction } from "./ui";
+import { Brand, ServiceLabel, WelcomeBook, Icon, Modal, Popover, useAction } from "./ui";
 import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
@@ -2050,7 +2050,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       separate={demo?.accountLogin}/>;
   if (!demo || (!reader && !demo.enabled && session && !me))
     return <main className="loading" aria-busy={!error}><Brand size={38}/>
-      <p role={error ? "alert" : "status"}>{error || "모두의 행정AI를 준비하고 있습니다…"}</p>
+      <p role={error ? "alert" : "status"}>{error || "온편집을 준비하고 있습니다…"}</p>
       {error && <button className="secondary" onClick={() => location.reload()}>다시 연결</button>}
     </main>;
   if (hosted && demo.accountLogin && !reader && (gate || !me))
@@ -2343,7 +2343,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         {!reader && !sidebar && !empty && <button className="icon-btn quick-new" title="새 대화" aria-label="새 대화 시작" disabled={navigationBlocked} onClick={()=>startChat()}><Icon name="compose"/></button>}
         <div className="page-title">
           {homeProject && <small className="chat-membership" title={homeProject.title}>업무공간{!empty && " · "+homeProject.title}</small>}
-          <span title={example ? exampleTitle(example) : empty ? homeProject?.title : visible?.title}>{example ? exampleTitle(example) : empty ? homeProject?.title ?? (mobile ? SERVICE_NAME : sidebar ? "새 대화" : SERVICE_SHORT_NAME) : visible?.title || "새 대화"}</span>
+          <span title={example ? exampleTitle(example) : empty ? homeProject?.title : visible?.title}>{example ? exampleTitle(example) : empty ? homeProject?.title ?? (mobile || !sidebar ? <ServiceLabel/> : "새 대화") : visible?.title || "새 대화"}</span>
           {demo.enabled && empty && <small className="preview-tag">체험판</small>}
         </div>
         {example && example.turns.length > 1 && <select className="turn-picker" aria-label="대화 턴으로 이동" key={example.id}

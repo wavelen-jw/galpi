@@ -1,7 +1,7 @@
 import {accountClient, LoginRequired, recoveryWorkspace} from "./accountRequest";
 import {localTime} from "./versionLabel";
 import {useEffect,useRef,useState} from "react";
-import {Brand,Icon,Modal} from "./ui";
+import {ServiceWordmark,Icon,Modal} from "./ui";
 
 const errors:Record<string,string>={
   too_many:"요청이 많습니다. 잠시 후 다시 시도하세요.",
@@ -99,7 +99,7 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
     step==="email"?"인증번호 받기":recovering?"새 비밀번호 발급받기":
     step==="otp"&&mode==="signup"?"이메일 인증하기":"로그인";
   return <main className="entry account-entry">
-    <a className="wordmark" href={busy||issued?undefined:"#home"}><Brand size={33}/>모두의 행정AI</a>
+    <a className="wordmark" href={busy||issued?undefined:"#home"}><ServiceWordmark size={33}/></a>
     <div className="entry-body"><div className="entry-content">
     {issued?<div className="account-issued">
       <h1>비밀번호가 발급됐습니다</h1>

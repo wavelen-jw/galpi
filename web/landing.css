@@ -24,7 +24,7 @@
 .intro-page a { color:inherit; text-decoration:none; display:inline-flex; align-items:center; }
 .intro-wrap { width:min(1180px,90%); margin:auto; }
 .intro-nav { position:relative; z-index:1; }
-.intro-nav .intro-wrap,.intro-access,.intro-foot .intro-wrap,.intro-foot span {
+.intro-nav .intro-wrap,.intro-access,.intro-foot .intro-wrap,.intro-foot .intro-wrap > span {
   display:flex; align-items:center;
 }
 .intro-nav .intro-wrap { justify-content:space-between; min-height:78px; width:min(1330px,90%); }
@@ -214,7 +214,7 @@ button[aria-pressed=true] .story-track { background:#bfdbfe; }
 
 .intro-foot { border-top:1px solid var(--line); color:#707589; font-size:13px; margin-top:auto; }
 .intro-foot .intro-wrap { min-height:82px; gap:12px 24px; flex-wrap:wrap; padding-block:16px; }
-.intro-foot span { margin-right:auto; gap:6px; font-weight:700; font-size:15px; }
+.intro-foot .intro-wrap > span { margin-right:auto; gap:6px; font-weight:700; font-size:15px; }
 .intro-foot .emblem { filter:grayscale(1); opacity:.75; }
 
 .example-steps { display:flex; gap:6px; }
@@ -320,7 +320,7 @@ button[aria-pressed=true] .story-track { background:#bfdbfe; }
   .intro-features button { flex:auto; width:auto; font-size:14px; gap:5px; min-height:49px; }
   .intro-features button svg { width:16px; }
   .story-toggle { height:32px; width:32px; }
-  .intro-foot span { flex-basis:100%; }
+  .intro-foot .intro-wrap > span { flex-basis:100%; }
   .intro-foot .intro-wrap { gap:10px 15px; font-size:12px; }
 }
 @media (max-width:375px) {

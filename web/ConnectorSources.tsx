@@ -472,7 +472,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
           </div>}
           <div className="connector-destination"><Icon name="shield" size={18}/>
             <span><b>{source.host}</b>{source.clovanote ? "에서 본인 계정의 내 노트만 조회합니다. 검색어를 입력하면 해당 기관에 검색어를 보냅니다." :
-              aggregate ? "에 조회 조건을 보내고, 모두의 행정AI가 모든 행을 집계합니다. 질문을 보내면 모두의 행정AI가 필요한 계산 결과를 골라 모델에 전달합니다." :
+              aggregate ? "에 조회 조건을 보내고, 온편집이 모든 행을 집계합니다. 질문을 보내면 온편집이 필요한 계산 결과를 골라 모델에 전달합니다." :
               source.inputs?.length ? "에 검색 조건을 보냅니다." :
               source.fixed || source.inputs ? "에서 등록된 주소의 자료를 불러옵니다." :
               source.kind==="worldbank" ? "에 연도 조건만 보냅니다." : "에 검색어만 보냅니다."} {!aggregate && source.can_read && <>

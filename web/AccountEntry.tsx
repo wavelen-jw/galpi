@@ -1,9 +1,8 @@
 import {accountClient, recoveryWorkspace} from "./accountRequest";
 import {EmailLogin} from "./EmailLogin";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Brand, Icon } from "./ui";
+import { ServiceWordmark, Icon } from "./ui";
 import { LandingPage } from "./LandingPage";
-import { SERVICE_NAME } from "./serviceName";
 
 type Props = {
   idSignup?:string; emailLogin?:boolean; initialEmail?:string|null;
@@ -139,7 +138,7 @@ export function AccountEntry({idSignup,emailLogin,initialEmail,institution,previ
   }
   if (home) return <LandingPage institution={institution}/>;
   if (emailLogin && !institution) return <EmailLogin idSignup={idSignup} key={signup?"signup":"login"} signup={signup} initial={initialEmail||""} connected={connected}/>;
-  const wordmark = <><Brand size={33}/>{SERVICE_NAME}</>;
+  const wordmark = <ServiceWordmark size={33}/>;
   const header = busy || issued ? <div className="wordmark">{wordmark}</div> :
     <a href="#home" className="wordmark" aria-label="첫 화면으로">{wordmark}</a>;
   if (institution) return <main className="entry account-entry">

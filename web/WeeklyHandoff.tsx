@@ -187,7 +187,7 @@ function HandoffForm({plan,next,client,lock,busy,fileLabel,items,preferredRoute,
   async function send(destination:string,{confirm=false,url=link,reuse=remember,secret=password}={}){
     if(busy||pending.current||preview?.sent||confirm&&!preview)return;
     const key=destination?{route:destination}:invitation(url);
-    if(!key){fail("모두의 행정AI에서 받은 전용 작성 링크 전체를 붙여 넣으세요.");return;}
+    if(!key){fail("온편집에서 받은 전용 작성 링크 전체를 붙여 넣으세요.");return;}
     pending.current=true;lock(true);check(confirm?"confirm":"preview");fail("");
     try{
       const result:Receipt=await request(client,"/weekly/handoff","POST",{
