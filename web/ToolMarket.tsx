@@ -343,11 +343,32 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
       </div>}
     </div>
     {!usable&&<p role="alert">{kind==="skill"&&!skills?"현재 대화에서는 스킬을 사용할 수 없습니다.":"현재 사용할 수 없습니다. 자료와 권한을 확인하세요."}</p>}
+    {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
+      {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
+    {kind==="plugin"&&!item.blocked&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
+    {kind==="skill"&&!item.operation&&<SkillControls {...item} busy={busy}
+      register={enabled=>submit({action:"market.skillRegistration",enabled})}
+      setAuto={enabled=>submit({action:"market.skillAutomatic",enabled})}/>}
+    {kind==="agent"&&<small>{agent==="form-fill"?"등록 해제 후에도 저장한 서식과 개인 초안은 유지됩니다.":agent==="weekly-report"
+        ?"내 도구에서 제거해도 반복 일정은 유지됩니다. 새 회차 준비를 멈추려면 주간업무보고 → 일정·지난 보고 → 반복 중지를 누르세요."
+        :"내 도구에서 제거해도 진행 중인 요청과 제출 자료는 유지됩니다. 왼쪽 메뉴의 표시 여부는 별도로 설정합니다."}</small>}
+    {item.sourceGroup&&automatic&&<AutoMarketSettings auto={automatic} id={item.sourceGroup}/>}
+    {native&&<small>내 도구에서 제거해도 저장한 문서와 요약은 유지됩니다. 대화에 HWPX 파일을 첨부해 직접 합칠 수도 있습니다.</small>}
+    {canPublish&&<div className="tm-owner" inert={busy}>
+      <div><strong>마켓 게시</strong><p>{kind==="bundle"?"직접 공유한 동료·조직과 마켓 공개 범위는 따로 관리합니다.":
+        labels[kind]+" 관리에서 원본과 직접 공유 설정을 변경하세요. 마켓 게시는 별도로 관리됩니다."}</p></div>
+      <div className="tm-actions">
+        {(item.published||item.status==="pending"||item.status==="outdated")&&<button className="tm-link" onClick={()=>open("stop")}>
+          {item.status==="pending"&&!item.published?"요청 취소":"게시 중지"}</button>}
+        {item.live&&item.status==="pending"&&<button className="tm-link" onClick={()=>submit({action:"market.withdraw"})}>요청 취소</button>}
+        <button className="secondary" disabled={!item.available} onClick={()=>open("publish")}>
+          {item.status==="pending"?"요청 변경":item.status==="rejected"?"다시 신청":item.published?"게시 변경":"마켓에 게시"}</button>
+      </div>
+    </div>}
     <MarketExamples key={identity(item)+item.version} item={item} edition={exampleVersion} choose={useExample} busy={busy}/>
     <p className="tm-full">{item.description||empty[kind]}</p>
     <Tags item={item} automatic={automatic} continued={continued}/>
     <ReviewStatus item={item}/>
-    {item.sourceGroup&&automatic&&<AutoMarketSettings auto={automatic} id={item.sourceGroup}/>}
     {kind==="bundle"&&<>
       <BundleMembers item={item} items={bundleItems(catalog)} show={showMember} busy={busy} skills={skills}
         add={()=>open("addSelected")} start={start}/>
@@ -362,15 +383,6 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
       <dl className="tm-facts"><Permissions item={item}/></dl>
     </section>
     {kind==="plugin"&&!native&&usable&&<EditionCompatibility account={account} id={item.id} version={Number(item.version)}/>}
-    {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
-      {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
-    {kind==="plugin"&&!item.blocked&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
-    {kind==="skill"&&!item.operation&&<SkillControls {...item} busy={busy}
-      register={enabled=>submit({action:"market.skillRegistration",enabled})}
-      setAuto={enabled=>submit({action:"market.skillAutomatic",enabled})}/>}
-    {kind==="agent"&&<small>{agent==="form-fill"?"등록 해제 후에도 저장한 서식과 개인 초안은 유지됩니다.":agent==="weekly-report"
-        ?"내 도구에서 제거해도 반복 일정은 유지됩니다. 새 회차 준비를 멈추려면 주간업무보고 → 일정·지난 보고 → 반복 중지를 누르세요."
-        :"내 도구에서 제거해도 진행 중인 요청과 제출 자료는 유지됩니다. 왼쪽 메뉴의 표시 여부는 별도로 설정합니다."}</small>}
     <dl className="tm-facts tm-meta">
       {!item.builtin&&<div><dt>버전</dt><dd>{version(item).replace(/^버전 /,"")}</dd></div>}
       {!!item.tags.length&&<div><dt>키워드</dt><dd>{item.tags.join(" · ")}</dd></div>}
@@ -379,7 +391,6 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
       {item.published&&item.created>0&&<div><dt>게시일</dt><dd>{new Date(item.created*1000).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul"})}</dd></div>}
     </dl>
     {item.builtin&&catalog.admin&&<details><summary>관리 정보</summary>{version(item)}</details>}
-    {native&&<small>내 도구에서 제거해도 저장한 문서와 요약은 유지됩니다. 대화에 HWPX 파일을 첨부해 직접 합칠 수도 있습니다.</small>}
     {item.published&&!item.owned&&<div className="tm-report-link"><button disabled={busy} className="tm-link" onClick={()=>open("report")}>신고</button></div>}
     {kind==="bundle"&&item.owned&&item.version!==(item.reviewVersion??item.marketVersion)&&(item.reviewVersion||item.marketVersion)&&
       <p className="tm-help">편집본 v{item.version}은 아직 제출하지 않았습니다.
@@ -391,17 +402,6 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
         {item.status==="pending"&&<p className="tm-help">승인 대기 중입니다. 관리자가 승인한 뒤 마켓에 공개됩니다.</p>}
         {item.status==="rejected"&&<p className="tm-help">게시 요청이 반려됐습니다. 버전과 공개 범위를 검토한 뒤 다시 요청하세요.</p>}
       </>)}
-    {canPublish&&<div className="tm-owner" inert={busy}>
-      <div><strong>마켓 게시</strong><p>{kind==="bundle"?"직접 공유한 동료·조직과 마켓 공개 범위는 따로 관리합니다.":
-        labels[kind]+" 관리에서 원본과 직접 공유 설정을 변경하세요. 마켓 게시는 별도로 관리됩니다."}</p></div>
-      <div className="tm-actions">
-        {(item.published||item.status==="pending"||item.status==="outdated")&&<button className="tm-link" onClick={()=>open("stop")}>
-          {item.status==="pending"&&!item.published?"요청 취소":"게시 중지"}</button>}
-        {item.live&&item.status==="pending"&&<button className="tm-link" onClick={()=>submit({action:"market.withdraw"})}>요청 취소</button>}
-        <button className="secondary" disabled={!item.available} onClick={()=>open("publish")}>
-          {item.status==="pending"?"요청 변경":item.status==="rejected"?"다시 신청":item.published?"게시 변경":"마켓에 게시"}</button>
-      </div>
-    </div>}
   </article>;
 }
 
