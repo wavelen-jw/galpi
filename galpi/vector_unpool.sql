@@ -1,0 +1,15 @@
+DROP FUNCTION galpi_expand_vector(bigint);
+DROP TRIGGER move_source_payload ON sources;
+DROP TRIGGER move_block_payload ON blocks;
+DROP TRIGGER move_record_payload ON record_vectors;
+DROP TRIGGER release_payload ON blocks;
+DROP TRIGGER release_payload ON record_vectors;
+DROP TRIGGER intern_payload ON blocks;
+DROP TRIGGER intern_payload ON record_vectors;
+UPDATE blocks b SET vec=p.payload FROM galpi_vector_pool p WHERE p.id=b.vector_id;
+UPDATE record_vectors r SET vec=p.payload FROM galpi_vector_pool p WHERE p.id=r.vector_id;
+DROP VIEW galpi_read_blocks,galpi_read_records;
+ALTER TABLE blocks DROP COLUMN vector_id;
+ALTER TABLE record_vectors DROP COLUMN vector_id;
+DROP FUNCTION galpi_move_vector(),galpi_release_vector(),galpi_intern_vector();
+DROP TABLE galpi_vector_pool;

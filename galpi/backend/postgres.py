@@ -75,16 +75,24 @@ _PARAM = re.compile(r"'(?:''|[^'])*'|\?|(?<!:):[a-zA-Z_]\w*")
 
 
 @lru_cache(maxsize=512)
-def adapt(sql):
+def adapt(sql, pooled=False):
     # No values are ever interpolated. Translate fixed SQL idioms before binding.
     sql = sql.strip().rstrip(";")
+    # Route read sides only. INSERT ... SELECT (edition copies) also needs
+    # the logical payload. Never change the caller's scoped sources relation.
+    if pooled and re.match(r"(?:SELECT|WITH|EXPLAIN|INSERT INTO blocks)\b", sql, re.I):
+        sql = re.sub(r"\b(FROM|JOIN)\s+blocks\b", r"\1 galpi_read_blocks", sql, flags=re.I)
+        sql = re.sub(r"\b(FROM|JOIN)\s+record_vectors\b", r"\1 galpi_read_records", sql, flags=re.I)
     rep = re.match(r"INSERT OR REPLACE INTO (\w+)", sql, re.I)
     if rep:
         keys, fields = _REPLACE[rep[1].lower()]
         driver = import_module("psycopg.sql")
         conflict = driver.SQL(",").join(driver.Identifier(k) for k in keys.split(","))
         updates = driver.SQL(",").join(
-            driver.SQL("{0}=excluded.{0}").format(driver.Identifier(k))
+            # BEFORE INSERT interns the bytes before ON CONFLICT is evaluated.
+            driver.SQL('"vec"=coalesce(galpi_expand_vector(excluded.vector_id),excluded.vec)')
+            if pooled and rep[1].lower() == "record_vectors" and k == "vec"
+            else driver.SQL("{0}=excluded.{0}").format(driver.Identifier(k))
             for k in fields.split()
         )
         sql = (
@@ -215,6 +223,7 @@ def parameters(p):
 class Session:
     def __init__(self, conn, ns, *, file_lookup=False):
         self.pg = conn
+        self.pooled = getattr(conn, "galpi_pooled", False)
         self.namespace = ns
         self.file_lookup = file_lookup
         self.locked = False
@@ -343,7 +352,7 @@ class Session:
         if upper.endswith("LIMIT ?") and params[-1] == -1:
             s = s[:-1] + "ALL"
             params = params[:-1]
-        sql = adapt(s)
+        sql = adapt(s, self.pooled)
         if "idx.body ILIKE ANY" in sql:
             values = list(params)
             index = sql.partition("idx.body ILIKE ANY")[0].count("%s")
@@ -366,7 +375,7 @@ class Session:
     def executemany(self, sql, params):
         self._write()
         cur = self.cursor()
-        cur.executemany(adapt(sql), map(parameters, params))
+        cur.executemany(adapt(sql, self.pooled), map(parameters, params))
         return cur
 
     def copy_blocks(self, rows):
@@ -473,6 +482,9 @@ class Primary:
             conn.autocommit = True
             try:
                 select_schema(conn, self.marker)
+                conn.galpi_pooled = conn.execute(
+                    "SELECT to_regclass('galpi_vector_pool') IS NOT NULL"
+                ).fetchone()[0]
                 conn.execute("SET lock_timeout='10s'")
             except BaseException:
                 conn.close()

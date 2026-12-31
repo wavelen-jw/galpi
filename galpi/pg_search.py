@@ -86,11 +86,12 @@ def refresh(store):
     with store.db() as db:
         pg = db.pg
         with pg.transaction():
+            from .pg_transfer import statement
             rows = pg.execute(
-                """SELECT p.block,s.owner,b.vec FROM pending_vectors p
-                LEFT JOIN blocks b ON b.id=p.block AND b.vec_contract=%s AND length(b.vec)=16384
+                statement("""SELECT p.block,s.owner,b.vec FROM pending_vectors p
+                LEFT JOIN {} b ON b.id=p.block AND b.vec_contract=%s AND length(b.vec)=16384
                 LEFT JOIN sources s ON b.source=s.id AND s.approved=1
-                ORDER BY p.block LIMIT 32 FOR UPDATE OF p SKIP LOCKED""",
+                ORDER BY p.block LIMIT 32 FOR UPDATE OF p SKIP LOCKED""", "galpi_read_blocks" if db.pooled else "blocks"),
                 (CONTRACT.key,),
             ).fetchall()
             if not rows:

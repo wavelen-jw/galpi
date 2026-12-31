@@ -127,3 +127,26 @@ python -m galpi.core.worker "$WORK" --drain
 `GALPI_PG_DUMP_TIMEOUT`은 기본 3600초, `GALPI_PG_RESTORE_TIMEOUT`은 기본 7200초입니다. 각각 1~604800초 사이 정수로 지정합니다. 최근 소요 시간과 백업 용량에 맞춰 여유를 두세요. 제한은 각 도구의 실행에 적용되며 파일 복사나 전체 작업 시간은 별도로 관리합니다.
 
 시간을 초과하면 도구를 종료하고 임시 디렉터리를 정리합니다. 복원 완료 직후 응답이 끊기면 DB에 이미 반영됐을 수 있습니다. 자동 재시도하지 말고 대상 스키마와 저장 파일 상태를 확인하세요. 원본 백업을 보존하고 사용하지 않은 새 DB와 새 디렉터리에 복원하세요.
+
+## 임베딩 중복 저장 줄이기 (선택 전환, PostgreSQL 16 검증)
+
+기본값은 기존 저장 방식이다. 문서 조각과 대화·기억 검색 기록의 벡터 바이트만 같은 스키마·소유자·모델 규격 안에서 공유한다. 문서 ID, 판본, 원문, 위치, 승인과 검색 범위는 각 기록에 유지한다. 마지막 참조를 삭제하면 해당 벡터도 같은 트랜잭션에서 삭제한다. 미생성 값, 256바이트 미만 값, 소유자나 모델 규격이 없는 값은 기존 열에 둔다. 스킬 캐시와 pgvector 검색 후보는 별개다.
+
+1. 기존 PostgreSQL 접속 설정을 사용한다. ROOT는 .galpi-primary가 있는 저장소 경로다. 회원과 게스트를 따로 판단한다. 점검은 읽기 전용이지만 벡터 전체를 읽으므로 한산한 시간에 한다.
+
+       python -m galpi.vector_pool ROOT check
+
+   eligible과 unique는 대상 수와 고유값 수다. duplicate_bytes는 공유 가능한 논리 바이트다. pooled 상태에서는 이미 공유한 양이다. 행·인덱스 비용을 뺀 실제 디스크 절감량은 복구 사본에서 비교한다. 중복이 적으면 기존 방식을 유지한다.
+2. 웹·작업자·색인기와 직접 DB에 연결하는 기존 프로그램을 모두 중지한다. 기존 절차로 DB와 파일을 함께 백업하고 별도 DB 복원 시험을 마친다. 테이블 재기록과 WAL, 백업에 필요한 여유 공간을 확인한다. 새 코드를 준비한 뒤 스키마 소유자로 실행한다. 전용 실행 역할이 있으면 기존 쓰기 역할만 --writer로 지정한다. 같은 소유자 계정으로 실행할 때는 옵션을 생략한다.
+
+       python -m galpi.vector_pool ROOT enable --writer ROLE
+       python -m galpi.vector_pool ROOT check
+
+   배타 잠금 대기 한도는 5초다. 전환 전후 두 테이블의 전체 논리 행 지문과 소유권·참조·내용 일치 검사를 통과해야 커밋된다. 스키마별 테이블 1개, 기존 테이블 2개에 vector_id 열 각 1개, 뷰·함수·트리거와 인덱스가 추가된다. 승인한 스키마 차이만 배포 검사에 반영한다. 기존 134/103개 기준은 두 저장소 모두 전환한 경우에만 135/104개가 된다.
+3. 실행 역할로 조회·저장을 확인한 뒤 새 프로세스로만 재시작한다. 원시 열 vec는 공유 시 빈 바이트 표시값이다. 직접 SQL로 읽을 때는 galpi_read_blocks와 galpi_read_records를 사용한다. 쓰기는 기존 갈피 트랜잭션 잠금과 명시적 열 목록을 사용하며 vector_id를 직접 쓰지 않는다. pgvector가 있으면 검색 후보 재구축 큐가 소진되는지 확인한다. 이전 행의 디스크 공간은 즉시 반환되지 않는다. 물리적 축소가 필요하면 별도 점검 시간에 잠금과 여유 공간을 확인하고 재작성한다. 자동으로 VACUUM FULL을 실행하지 않는다.
+4. 백업 복원은 권한을 복제하지 않으므로 기존 역할과 새 읽기 뷰 SELECT, galpi_vector_pool SELECT·INSERT·DELETE 권한을 원래 실행 역할에만 복원하고 check를 실행한다. 구버전으로 돌아갈 때도 먼저 모든 프로세스를 중지하고 현재 코드에서 아래 명령을 실행한다. inline 확인 후 이전 프로그램을 시작한다.
+
+       python -m galpi.vector_pool ROOT disable
+       python -m galpi.vector_pool ROOT check
+
+격리 시험은 scripts/isolated_postgres.sh .venv/bin/python -m pytest -s tests/galpi/test_vector_pool.py tests/backend/bench_pool.py 로 실행한다. 벤치마크는 시험 전용 DB에서만 테이블을 재작성한다.

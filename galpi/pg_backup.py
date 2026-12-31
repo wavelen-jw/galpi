@@ -188,6 +188,8 @@ def restore(src, dest, expected):
             ],
         )
         select_schema(pg, marker)
+        from .vector_pool import verify
+        verify(pg)
         copy_objects(pg, stage / "work")
         # Server credentials are not part of the object snapshot. Require an
         # operator to bind a fresh credential and test it before reuse.

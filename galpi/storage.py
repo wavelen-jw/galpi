@@ -125,14 +125,20 @@ def usage(root, previous=None):
             "text_bytes",
             "SELECT s.owner,sum(octet_length(b.body)) FROM blocks b JOIN sources s ON s.id=b.source GROUP BY s.owner",
         )
-        measure(
-            "document_vectors",
-            "SELECT s.owner,sum(length(b.vec)) FROM blocks b JOIN sources s ON s.id=b.source GROUP BY s.owner",
-        )
-        measure(
-            "history_vectors",
-            "SELECT owner,sum(length(vec)) FROM record_vectors GROUP BY owner",
-        )
+        if db.execute("SELECT to_regclass('galpi_vector_pool') IS NOT NULL").fetchone()[0]:
+            measure("document_vectors", """SELECT s.owner,sum(length(b.vec)) FROM galpi_read_blocks b
+                    JOIN sources s ON s.id=b.source GROUP BY s.owner""")
+            measure("history_vectors", "SELECT owner,sum(length(vec)) FROM galpi_read_records GROUP BY owner")
+            measure("unique_embedding_bytes", "SELECT owner,sum(length(payload)) FROM galpi_vector_pool GROUP BY owner")
+        else:
+            measure(
+                "document_vectors",
+                "SELECT s.owner,sum(length(b.vec)) FROM blocks b JOIN sources s ON s.id=b.source GROUP BY s.owner",
+            )
+            measure(
+                "history_vectors",
+                "SELECT owner,sum(length(vec)) FROM record_vectors GROUP BY owner",
+            )
         measure("draft_bytes", "SELECT owner,sum(content) FROM galpi_desk GROUP BY owner")
         measure(
             "window_vectors",
