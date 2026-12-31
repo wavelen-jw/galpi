@@ -111,3 +111,47 @@ def test_receipt_filenames_cannot_add_paths_or_forge_fields():
     assert form_receipts.filename("a/../name\u202e.hwpx") == "name.hwpx"
     assert form_receipts.filename("x.txt") == "제출본.hwpx"
     assert len(form_receipts.filename("a"*200+".hwpx")) == 160
+
+
+def test_receipt_survives_worker_restart(manager, browsers):
+    """Read the durable acknowledgement in a new interpreter with no inherited pool."""
+    import os
+    import subprocess
+    import sys
+    from scripts.galpi_eval_store import isolated_host
+
+    isolated_host()
+    job = start(manager, names=["교육과"]).json()
+    client = browsers()
+    link = invitation(job["targets"][0])
+    attempt = dict(link, version=client.post(GUEST+"/receive", json=link).json()["version"],
+                   attempt=uuid4().hex)
+    receipt = upload(client, GUEST+"/submit", attempt).raise_for_status().json()["receipt"]
+    store = manager.web.work.state.store
+    src = Path(__file__).resolve().parents[2]
+    child = """
+import json, sys
+from datetime import date
+from scripts.galpi_eval_store import isolated_host
+from galpi.backend.store import Store
+from galpi import form_agent, collection
+
+isolated_host()
+collection.today = lambda: date(2026, 12, 28)
+data = json.load(sys.stdin)
+store = Store(data["root"])
+status = form_agent.exchange(store, "", form_agent.Probe(**data["attempt"]))
+assert status["latest"]["confirmed"]
+assert status["latest"]["receipt"] == data["receipt"]
+"""
+    # Keep the invitation and receipt off the process command line and test logs.
+    clean = {k: v for k, v in os.environ.items() if k in (
+        "PATH", "LD_LIBRARY_PATH", "PGHOST", "PGDATABASE", "PGUSER", "GALPI_TEST_PG", "PYTHONPATH",
+    )}
+    clean.update(CHATNEXT_EMBEDDING="lexical", HF_HUB_OFFLINE="1", OPENBLAS_NUM_THREADS="1")
+    result = subprocess.run([sys.executable, "-B", "-c", child], cwd=src, env=clean,
+                            input=json.dumps(dict(root=str(store.root), attempt=attempt, receipt=receipt)),
+                            text=True, timeout=40)
+    assert result.returncode == 0
+    assert upload(client, GUEST+"/submit", attempt).json()["receipt"] == receipt
+    assert len(manager.get(JOBS+"/"+job["id"]).json()["targets"][0]["history"]) == 1

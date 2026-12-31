@@ -1196,7 +1196,7 @@ def check_tool_flow(p):
     expect(market.get_by_role("searchbox", name="업무도구 검색")).to_have_value("현황 정리·분석·기획")
     expect(btn(market, "문서 작성")).to_have_attribute("aria-pressed", "true")
     expect(btn(market, "보고서")).to_be_enabled()
-    expect(btn(market, "자료 취합 열기")).to_have_count(0)
+    expect(btn(market, "문서 취합 열기")).to_have_count(0)
     p.keyboard.press("Escape")
     expect(market).to_have_count(0)
     expect(browse).to_be_focused()
@@ -1272,13 +1272,13 @@ def check_tool_flow(p):
     btn(p, "업무도구").click()
     btn(market, "취합·보고").click()
     btn(market, "내 도구").click()
-    card = btn(market.locator(".tm-grid"), "자료 취합")
+    card = btn(market.locator(".tm-grid"), "문서 취합")
     card.click()
     p.set_viewport_size({"width": 320, "height": 690})
-    expect(btn(market, "자료 취합 열기")).to_be_in_viewport(ratio=1)
+    expect(btn(market, "문서 취합 열기")).to_be_in_viewport(ratio=1)
     btn(market, "내 도구에서 제거").click()
     expect(btn(market, "내 도구에 등록")).to_be_visible()
-    expect(btn(market, "자료 취합 열기")).to_have_count(0)
+    expect(btn(market, "문서 취합 열기")).to_have_count(0)
     btn(market, "뒤로").click()
     expect(card).to_have_count(0)
     weekly = btn(market.locator(".tm-grid"), "주간업무보고")
@@ -1300,12 +1300,12 @@ def check_tool_flow(p):
     market.get_by_role("searchbox", name="업무도구 검색").fill("자료취합")
     card.click()
     btn(market, "내 도구에 등록").click()
-    expect(btn(market, "자료 취합 열기")).to_be_enabled()
+    expect(btn(market, "문서 취합 열기")).to_be_enabled()
     btn(market, "뒤로").click()
     btn(market, "내 도구").click()
     card.click()
     p.set_viewport_size({"width": 1363, "height": 936})
-    btn(market, "자료 취합 열기").click()
+    btn(market, "문서 취합 열기").click()
     expect(btn(p, "새 한글 서식으로 요청하기")).to_be_enabled()
     expect(market).to_have_count(0)
     p.keyboard.press("Escape")
@@ -2127,12 +2127,21 @@ def run(root, browser):
     sends = []
     increments = []
     visits = []
+    availability = "/work/guest/forms/trial/available"
+
+    def check_public_preview():
+        assert not sends and not issues
+        assert all(m == "GET" or (m, path) == ("POST", availability) for m, path in visits)
+
     with TestClient(institution or site, base_url=SITE) as client:
 
         def dispatch(route):
             req = route.request
             u = urlsplit(req.url)
             visits.append((req.method,u.path))
+            if u.path == availability and (req.url != SITE + availability or req.post_data != "{}"):
+                issues.append("unexpected public form availability payload")
+                return route.abort()
             if u.scheme + "://" + u.netloc not in (SITE, EDITOR):
                 issues.append("unexpected origin")
                 return route.abort()
@@ -2261,7 +2270,7 @@ def run(root, browser):
         progress = preview.locator(".story-track i")
         expect(progress).to_have_css("animation-play-state", "paused")
         choices = preview.locator(".intro-features button")
-        expect(choices).to_have_text(["자료 취합", "공동편집", "AI 보고서 작성"])
+        expect(choices).to_have_text(["문서 취합", "공동편집", "AI 보고서 작성"])
         paper = preview.locator(".story-paper")
         for index, (scene, before, first_action, middle, confirm, result) in enumerate([
                 ("collection", "2,021", "정정 메일 열기", "2,031", "변경안 채택", "대체 인력이 필요한 기관"),
@@ -2281,7 +2290,7 @@ def run(root, browser):
         expect(paper).to_contain_text("2,021")
         btn(p, "예시 재생").click()
         expect(progress).to_have_css("animation-play-state", "running")
-        assert not sends and not any(m != "GET" for m, _ in visits)
+        check_public_preview()
         btn(p,"로그인 없이 대화 체험").click()
         trial=p.get_by_role("dialog",name="보고 문장 다듬기")
         trial.get_by_role("button",name="47개 기관 중",exact=False).click()
@@ -2291,7 +2300,7 @@ def run(root, browser):
         btn(trial,"수정 반영").click()
         expect(trial).to_contain_text("제출 완료(미제출 2곳)")
         p.keyboard.press("Escape")
-        assert not sends and not any(m != "GET" for m, _ in visits)
+        check_public_preview()
         preview.get_by_role("link", name="시작하기", exact=True).click()
         expect(p.locator(".account-entry .wordmark")).to_have_text("모두의 행정AI")
         expect(p.locator("#account-name")).to_have_count(0)
@@ -2509,7 +2518,7 @@ def run(root, browser):
             expect(composer).not_to_contain_text("문서 편집 · Gemma 4")
             for width,height in ((1363,936),(390,844),(320,660)):
                 p.set_viewport_size(dict(width=width,height=height))
-                expect(quick.locator("button")).to_have_text(["한글 문서 편집","보고서 작성","공동편집","자료 취합"])
+                expect(quick.locator("button")).to_have_text(["한글 문서 편집","보고서 작성","공동편집","문서 취합"])
                 p.mouse.move(1,1)
                 p.wait_for_timeout(400)
                 assert quick.evaluate("e=>getComputedStyle(e).overflowY==='visible' && e.scrollHeight<=e.clientHeight+1")
@@ -2565,7 +2574,7 @@ def run(root, browser):
                 button.hover()
                 p.wait_for_timeout(350)
                 assert button.evaluate("b=>getComputedStyle(b,'::after').visibility==='visible'")
-            for label,title in [("한글 문서 편집","불러오기"),("공동편집 시작","공동편집"),("자료 취합 시작","자료 취합")]:
+            for label,title in [("한글 문서 편집","불러오기"),("공동편집 시작","공동편집"),("문서 취합 시작","문서 취합")]:
                 btn(quick,label).click()
                 dialog=p.get_by_role("dialog",name=title,exact=True)
                 expect(dialog).to_be_visible()
@@ -2779,7 +2788,7 @@ def run(root, browser):
             return
         if os.getenv("CHECK_REQUEST_DRAFT"):
             offset=len(visits)
-            btn(p,"자료 취합").click()
+            btn(p,"문서 취합").click()
             btn(p,"새 한글 서식으로 요청하기").click(timeout=6000)
             p.locator(".collection-create input[type=file]").set_input_files({"name":"가상원본.hwpx","mimeType":"application/octet-stream","buffer":b"fixture only - never sent"})
             for field,value in (("취합명","가상 자료 검토"),("제출 기한","2032-01-05"),("대상 기관","동부\n서부")):

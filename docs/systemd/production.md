@@ -27,14 +27,16 @@ cat /sys/fs/cgroup/galpi.slice/memory.{current,peak,events,pressure}
 
 1. 배포할 변경을 검토하고 `main`에 커밋한다. 추적 파일의 미커밋 변경이 남아 있으면 배포가 중단된다. 다른 저장소에서 준비했다면 전체 Git 이력과 태그를 동기화한다.
 2. `GALPI_DEPLOY_SCRIPT`에 이번 배포를 위해 검증한 서버 측 Bash 스크립트 경로를 지정한다. 이전 배포의 커밋이나 DB 이관 건수가 고정된 스크립트를 재실행하지 않는다.
-3. 아래 명령 중 승인받은 범위에 맞는 하나를 실행한다.
+3. 버전 확정 후 포장한다. 예를 들어 2.8.0에서 2.8.1로 올릴 때는 `make release-prepare BUMP=patch`를 먼저 실행한다. 준비된 커밋이 있으면 판본과 이력이 같은지 확인한다. 승인된 해당 커밋으로 조립한 후보의 revision과 HEAD가 일치해야 한다. 추가 변경이 생기면 다시 포장한다.
+4. [기존 서버 전환과 복구](../../scripts/form_lab/README.md#기존-서버-전환과-복구)에 따라 격리 검사 후 승인된 회원 업무 DB를 전환한다. 웹 역할과 같은 libpq 연결 설정과 절대 경로 `GALPI_WORK_DATA`를 환경에 지정한다. 후보의 DB 검사 도구·전환 SQL, 실제 웹 역할의 권한이나 테이블이 누락되면 전환을 중단한다. 인증정보를 명령줄에 넣지 않는다.
+5. 아래 명령 중 승인받은 범위에 맞는 하나를 실행한다.
 
 ```bash
 # 운영 전환과 로컬 태그 생성
-make deploy GALPI_DEPLOY_SCRIPT=/path/to/rollout.sh
+make deploy GALPI_CANDIDATE=/path/to/candidate GALPI_DEPLOY_SCRIPT=/path/to/rollout.sh
 
 # GitHub main과 태그 게시까지 승인된 경우
-make deploy GALPI_DEPLOY_SCRIPT=/path/to/rollout.sh GALPI_RELEASE_PUSH=1
+make deploy GALPI_CANDIDATE=/path/to/candidate GALPI_DEPLOY_SCRIPT=/path/to/rollout.sh GALPI_RELEASE_PUSH=1
 ```
 
 `GALPI_RELEASE_PUSH=1`이면 먼저 원격 태그를 가져오고 준비한 커밋을 `origin/main`에 푸시한다. 운영 검사에 성공하면 이번 태그 하나를 푸시한다. 기존 태그를 이동하거나 강제로 덮어쓰지 않는다. GitHub 검사 완료를 기다려야 하면 먼저 `make release-prepare`로 배포 커밋을 준비하고 해당 커밋을 푸시해 검사를 마친 뒤 위 명령을 실행한다.

@@ -85,12 +85,51 @@ def verify_db(db, a):
          '웹 계정의 로그인·임시 테이블 권한, 설치 계정과의 분리 및 과도한 권한을 점검하세요.')
 
 
+def select_store(db, root, schema):
+    from galpi import pg_primary
+    from galpi.backend.postgres import select_schema
+
+    pg_primary.check_work_store(root)
+    marker = json.loads((root / pg_primary.MARKER).read_bytes())
+    need(marker["schema"] == schema, '승인한 대상 스키마와 복원 표식이 다릅니다.')
+    select_schema(db, marker)
+    need(db.execute("SELECT current_schema()").fetchone() == (schema,), 'DB 대상 스키마를 확인하세요.')
+
+
+def prepare_forms(db, root, schema):
+    """Only called inside --apply on the new, isolated destination."""
+    from scripts.check_form_schema import MIGRATION, COLUMNS, check_form_schema
+
+    with db.transaction():
+        select_store(db, root, schema)
+        if any(db.execute("SELECT to_regclass(%s)", (schema + "." + name,)).fetchone()[0] is None
+               for name in COLUMNS):
+            # Keep DDL and postconditions in one transaction, even on a partial restore.
+            migration = MIGRATION.read_text().strip()
+            need(migration.startswith('BEGIN;') and migration.endswith('COMMIT;'),
+                 '서식 DB 전환 파일을 확인하세요.')
+            db.execute(migration.removeprefix('BEGIN;').removesuffix('COMMIT;'))
+        check_form_schema(db)
+
+
+def verify_web(db, root, schema, role):
+    from scripts.check_form_schema import check_form_schema
+
+    need(db.execute('SELECT current_user').fetchone() == (role,), '웹 계정 인증 오류')
+    select_store(db, root, schema)
+    need(not db.execute("SELECT has_table_privilege('_galpi_primary','UPDATE')").fetchone()[0],
+         '저장소 표식 변경 권한을 해제하세요.')
+    check_form_schema(db)
+
+
 def grants(db, schemas, role):
     from psycopg import sql
     for schema in schemas:
         for stmt in ('GRANT USAGE ON SCHEMA {} TO {}',
                      'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA {} TO {}',
                      'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA {} TO {}',
+                     'REVOKE UPDATE ON {}.galpi_forms FROM {}',
+                     'REVOKE UPDATE ON {}.galpi_form_grants FROM {}',
                      'REVOKE INSERT, UPDATE, DELETE ON {}._galpi_primary FROM {}'):
             db.execute(sql.SQL(stmt).format(sql.Identifier(schema), sql.Identifier(role)))
     ops = sql.Identifier(schemas[0] + '_ops')
@@ -102,12 +141,14 @@ def provision(a, root):
     app = root / 'galpi'
     sys.path.insert(0, str(app))
     from galpi import pg_backup, pg_primary, standalone
-    from galpi.backend.postgres import select_schema
     from galpi.storage import manifest
     from galpi.pg_transfer import postgres
     from galpi.closed_env import validate_environment
     from galpi.onedit.assets import Config
     from scripts.stage_onedit import read_workspace_archive, unpack_local_tree
+    from scripts.check_form_schema import MIGRATION
+
+    need(MIGRATION.is_file() and not MIGRATION.is_symlink(), '서식 DB 전환 파일이 없습니다.')
 
     data = root / 'data'
     settings = dict(GALPI_HOME=str(data), GALPI_CLOSED_MODE='1', GALPI_OPS='1',
@@ -162,14 +203,13 @@ def provision(a, root):
                 codes = standalone.initialize()
                 pg_primary.initialize(data / 'work', db, work)
             pg_primary.initialize(data / 'preview', db, guest)
+            prepare_forms(db, data / 'work', work)
             grants(db, (work, guest), a.web)
             db.commit()
             os.environ.update(web)
             with postgres() as live:
-                for area in ('work', 'preview'):
-                    select_schema(live, json.loads((data / area / pg_primary.MARKER).read_bytes()))
-                    need(not live.execute("SELECT has_table_privilege('_galpi_primary','UPDATE')").fetchone()[0],
-                         '저장소 표식 변경 권한을 해제하세요.')
+                for area, schema in (('work', work), ('preview', guest)):
+                    verify_web(live, data / area, schema, a.web)
             (root / 'web.env').write_text(''.join(f'{k}={v}\n' for k,v in {**settings, **web}.items()))
             launcher = root / 'run-web'
             launcher.write_text(LAUNCHER)

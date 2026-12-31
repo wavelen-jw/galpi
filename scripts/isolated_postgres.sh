@@ -23,8 +23,10 @@ unset PGSERVICE PGHOSTADDR PGUSER PGOPTIONS PGPORT GALPI_SOLAR_SERVICE GALPI_SOL
 export PATH="$bin:$PATH"
 export PGHOST="$dir" PGDATABASE=postgres GALPI_TEST_PG=1
 # Each test builds fresh schemas. Durability beyond this process is unnecessary.
+# Catalog scans in pg_dump can hit the JIT threshold after many synthetic schemas.
+# Keep short-lived test databases independent of optional LLVM libraries.
 "$bin/initdb" -D "$dir/data" -A trust -E UTF8 --no-locale --no-sync >/dev/null
-"$bin/pg_ctl" -D "$dir/data" -l "$dir/server.log" -o "-F -c listen_addresses='' -k $dir" -w start >&2 || {
+"$bin/pg_ctl" -D "$dir/data" -l "$dir/server.log" -o "-F -c jit=off -c listen_addresses='' -k $dir" -w start >&2 || {
     tail -20 "$dir/server.log" >&2
     exit 1
 }

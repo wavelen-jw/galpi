@@ -28,6 +28,11 @@ if [[ -n "${GALPI_LINK_ARCHIVE:-}" ]]; then
     bundle="$dest/.onedit/onedit-link-workspace.tar.gz"
     cp -- "$GALPI_LINK_ARCHIVE" "$bundle"
     echo "$link_sha  $bundle" | sha256sum -c -
+    for tool in galpi-install.py check_form_schema.py galpi_forms_upgrade.sql; do
+        test -s "$dest/scripts/$tool"
+        cmp "scripts/$tool" "$dest/scripts/$tool"
+    done
+    GALPI_ONEDIT_DEV_KIT="$version" .venv/bin/python -m scripts.form_lab.bundle --check-dist "$dest/dist/forms"
     .venv/bin/python -m pip download --only-binary=:all: -r requirements-link.txt -d "$dest/wheels"
 fi
 git rev-parse HEAD > "$dest/REVISION"
