@@ -2,6 +2,23 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.8.1
+
+- `aa590995f46f` `fix(forms): 사본 범위와 제출 절차를 안내하고 동시 접수와 복합 서식 검증`
+- `d14623cad5ca` `fix(install): 구버전 백업의 서식 테이블 복원과 새 프로세스의 접수 확인 검증`
+- `3036ec055659` `fix(forms): 배포 전 서식·회원 DB 확인과 접수 복구 및 권한 재검사`
+- `691ff80ba433` `Validate repeated form rows, recover browser drafts and bound bulk collection runs`
+- `a37d4d8f8fce` `Harden form submission recovery, bulk review, repeatable fields and operator audit`
+- `538309dc70d8` `Document the member and guest workflows, upgrade and 19 integration checks`
+- `dbdd55912f19` `Show one set of collection columns per workflow and restore the intake disclosure marker`
+- `353ac91e0b91` `Clarify upload-only intake and site trial controls, bound exports and isolate expiry cleanup`
+- `7e7e36f4e59a` `Add offline practice catalog and direct routes, retain submission scope, and verify consent and cost limits`
+- `1cc5a0cf3015` `Extend opt-in collection address book to departments and groups with recipient checks`
+- `ccd644c6b47f` `Bind direct submission to verified editor exports and handle cancel and receipt recovery`
+- `e266476c50d9` `Scope form invitations, trials, revisions and selected exports to the existing collection and market policy`
+- `e598bfb2a5eb` `Separate document collection, writing and form management; port scoped mapping controls and local shelf`
+- `655325dc8844` `Merge member forms and market review onto Galpi 2.8.0 with closed-network setup preserved`
+
 ## 2.8.0
 
 - `0b56f36e20c6` `Add offline installation, VM inventory and closed network handover instructions`
