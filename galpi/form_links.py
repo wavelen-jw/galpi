@@ -2,6 +2,7 @@
 import json
 import re
 import secrets
+from threading import BoundedSemaphore
 from fastapi import HTTPException
 from . import collection, collection_close, guest_edit, market_access
 from .backend.store import digest, dump, uid, now
@@ -178,7 +179,19 @@ def replace(store,user,job,raw,expected):
         put(db,"options."+job,state)
         return dict(public_options(state),updated=len(waiting))
 
-def selected(bridge,user,job,ids,kind):
+_export_slot = BoundedSemaphore(1)
+
+
+def selected(bridge, user, job, ids, kind):
+    # Bound in-memory copies per worker. A busy export can safely be retried.
+    require(_export_slot.acquire(blocking=False), 429)
+    try:
+        return _selected(bridge, user, job, ids, kind)
+    finally:
+        _export_slot.release()
+
+
+def _selected(bridge, user, job, ids, kind):
     import io
     import zipfile
     from .collection_compile import manifest,compile_ordered

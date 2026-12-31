@@ -271,6 +271,7 @@ import {GuestForm} from "./FormIntake";
 export function GuestPage({code,open,fill}:{code:string;fill:(account:string,auth:import("../scripts/form_lab/member").Invitation)=>void;open:(target:JoinedDocument)=>void}){
   const [needsPassword,requirePassword]=useState<boolean>();
   const [direct,only]=useState(false);
+  const [uploadOnly,setUploadOnly]=useState(false);
   const [guestForm,submitForm]=useState<import("../scripts/form_lab/member").Invitation>();
   const [canFill,allowFill]=useState(false);
   const [collection,setCollection]=useState(false);
@@ -285,7 +286,7 @@ export function GuestPage({code,open,fill}:{code:string;fill:(account:string,aut
     inspectInvitation(code).then(v=>{
       if(!active)return;
       if(v.liveOrigin&&!v.password)release=prepareLiveFrame(v.liveOrigin,!!v.account);
-      setAccount(v.account);allowFill(!!v.form);only(!!v.uploadOnly||!!v.replaced);setCollection(!!v.collection);requirePassword(v.password);
+      setAccount(v.account);allowFill(!!v.form);setUploadOnly(!!v.uploadOnly);only(!!v.uploadOnly||!!v.replaced);setCollection(!!v.collection);requirePassword(v.password);
     }).catch(e=>{if(active)say(e.message);});
     return ()=>{active=false;release?.();};
   },[code]);
@@ -312,7 +313,7 @@ export function GuestPage({code,open,fill}:{code:string;fill:(account:string,aut
     {needsPassword!==undefined&&<form onSubmit={e=>{e.preventDefault();if(!direct)void join(new FormData(e.currentTarget));}}>
       {!account&&!direct&&<label>이름<input name="name" autoFocus required={!canFill} maxLength={10} placeholder="참여자에게 표시할 이름"/></label>}
       {needsPassword&&<label>입장 암호<input autoFocus={!!account} name="password" autoComplete="off" required maxLength={64} type="password"/></label>}
-      <p>{direct?"받은 서식을 내려받아 제출하세요.":collection?(account?"로그인한 계정으로 함께 작성하고 제출할 수 있습니다.":
+      <p>{uploadOnly?"배포 서식을 내려받아 PC에서 작성한 뒤 HWPX를 제출하세요.":direct?"새 배포판을 확인한 뒤 작성하세요.":collection?(account?"로그인한 계정으로 함께 작성하고 제출할 수 있습니다.":
         "로그인 없이 함께 작성하고 제출할 수 있습니다. 이름과 편집 내용은 다른 참여자에게 보입니다."):
         account?"로그인한 계정으로 참여합니다. 작업이 끝날 때까지 ‘공동편집’에서 이 문서를 다시 열 수 있습니다.":
         "로그인 없이 참여합니다. 이름과 편집 내용은 다른 참여자에게 보이며, 회원이 버전을 저장합니다."}</p>
@@ -322,8 +323,8 @@ export function GuestPage({code,open,fill}:{code:string;fill:(account:string,aut
         if(!form.reportValidity())return;
         const auth={doc,token,password:String(new FormData(form).get("password")??"")};
         if(account)fill(account,auth);else submitForm(auth);
-      }}>서식 채우기로 작성</button>
-        <small>빈 서식에서 개인 초안을 시작합니다. 공동편집 중인 내용은 가져오지 않으며 제출한 사본만 담당자에게 전달됩니다.</small></>}
+      }}>{uploadOnly?"PC 한/글 파일 제출":"서식 채우기로 작성"}</button>
+        {!uploadOnly&&<small>빈 서식에서 개인 초안을 시작합니다. 공동편집 중인 내용은 가져오지 않으며 제출한 사본만 담당자에게 전달됩니다.</small>}</>}
     </form>}
     {note?<p role="alert">{note}</p>:needsPassword===undefined&&<p>링크 확인 중…</p>}
   </div></main>;

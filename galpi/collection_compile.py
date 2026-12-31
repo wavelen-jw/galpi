@@ -222,10 +222,13 @@ async def attached(bridge):
         from .form_trial import clean
         last_clean=0
         while not stop.is_set():
+            if now() - last_clean >= 60:
+                last_clean = now()
+                try:
+                    await asyncio.to_thread(clean, bridge.store)
+                except Exception as exc:
+                    log.warning("Form exercise cleanup deferred (%s)", type(exc).__name__)
             try:
-                if now()-last_clean>=60:
-                    await asyncio.to_thread(clean,bridge.store)
-                    last_clean=now()
                 for job in await asyncio.to_thread(due, bridge.store):
                     if stop.is_set():
                         break

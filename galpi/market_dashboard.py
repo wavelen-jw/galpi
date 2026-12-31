@@ -807,6 +807,8 @@ MARKET_SCRIPT = r"""
     }
     const intake={external:'guest',trial:false,minutes:120,people:50,mib:8,model:'',calls:3,cents:500,...rules['']?.intake,...rules[org]?.intake};
     for(const k of Object.keys(intake))get(k)[k==='trial'?'checked':'value']=intake[k];
+    // Anonymous practice has no verified organization. Only site policy applies.
+    for(const k of ['trial','minutes','people','mib']) get(k).disabled=Boolean(org);
     get('policy-form').value=rules[org]?.form||'inherit';
     get('policy-sheet').value=rules[org]?.sheet||'basic';
     get('minimum').textContent=org?'전체 기준 · 스킬 '+scopeNames[rules['']?.skill||'open']+
