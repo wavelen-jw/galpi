@@ -4,6 +4,7 @@
 
 ## 2.7.0
 
+- `0639f0bbf3d1` `Show the count of additional web sources in the unified references panel`
 - `00d60a84bb88` `첫 사용 화면과 문서함 개선, 공동편집 명칭 통일 및 온편집 2.2.9 연동`
 
 ## 2.6.17
