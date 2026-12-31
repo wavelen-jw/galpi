@@ -12,6 +12,16 @@ export function traceNote(response?:Response){
   const id=response?.headers.get("X-Galpi-Trace")??"";
   return /^[0-9a-f]{24}$/.test(id)?" (작업번호 "+id+")":"";
 }
+export function draftSaveError(error:unknown){
+  const {status,trace}=(error??{}) as {status?:number;trace?:string};
+  const reason=status===401?"로그인이 만료됐습니다. 사본을 내려받은 뒤 다시 로그인하세요.":
+    status===403?"이 계정의 저장 권한을 확인하세요. 작성본은 PC에 저장할 수 있습니다.":
+    status===413?"계정의 저장 한도를 확인하세요.":
+    status===422?"서식 파일의 이름과 형식, 크기를 확인하세요.":
+    status===429?"다른 저장 작업이 끝난 뒤 다시 시도하세요.":"";
+  if(reason)return "초안을 저장하지 못했습니다. "+reason+(trace||"");
+  return "초안 저장 여부를 확인하지 못했습니다. PC에 사본을 저장하고 연결이 복구되면 내 계정의 초안을 확인하세요."+(trace||"");
+}
 export async function api(path:string,data?:unknown){
   const res=await host.api(path,data===undefined?{}:{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)});
   if(!res.ok)throw Object.assign(Error((res.status===429?"다른 서식을 저장하고 있습니다. 잠시 뒤 다시 시도하세요.":res.status===409?"자료가 변경되었습니다. 다시 열어 주세요.":res.status===413?"저장 한도를 확인하세요.":"이용 권한과 입력 내용을 확인하세요.")+traceNote(res)),{status:res.status,trace:traceNote(res)});

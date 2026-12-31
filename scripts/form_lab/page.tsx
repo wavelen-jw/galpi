@@ -1,7 +1,8 @@
+import {decide} from "./decide";
 import {ttl} from "./draftVault";
 import {useSubmissionDraft,matching} from "./submissionDraft";
 import {ReceiptNote,deliver,edit as editCopy} from "./Delivery";
-import {api,host,bind,collect,type Launch,type Link} from "./member";
+import {api,host,bind,collect,draftSaveError,type Launch,type Link} from "./member";
 import {Publish,Shelf,SaveButton,Share} from "./Shelf";
 import {Draft} from "./Draft";
 import {PictureGallery} from "./PictureGallery";
@@ -160,7 +161,10 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
   const gone=previous?Object.keys(previous.values).filter(k=>!Object.hasOwn(restored,k)&&previous.values[k].trim()):[];
   useEffect(()=>{if(!sent)note("");},[map,values,sent]);
   async function saveDraft(){
-    if(!reply?.original||!confirm("서식 원본과 작성값을 내 계정에 저장할까요? 참고자료와 작성 링크는 저장하지 않습니다."))return;
+    if(!reply?.original||busy)return;
+    if(!await decide("내 계정에 초안을 저장할까요?",
+      reply.original.name+" 원본과 작성값을 저장합니다. 참고자료와 작성 링크는 저장하지 않습니다.","계정에 저장"))return;
+    note("");
     wait(true);fail("");
     try{
       const reader=new FileReader();
@@ -170,7 +174,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       const file=JSON.stringify({name:reply.original.name,content,values,mapping:map,bounds:source.packet&&!source.packet.failed?[source.packet.start,source.packet.stop]:undefined});
       const row=await api("/save",{name:reply.original.name,kind:"draft",file});
       note("초안 저장 완료 · v"+row.version);
-    }catch{fail("초안을 저장하지 못했습니다. 파일 크기와 저장 공간을 확인하세요.");}finally{wait(false);}
+    }catch(e){fail(draftSaveError(e));}finally{wait(false);}
   }
   async function send(file:File){
     if(!reply?.link||busy||sent)return false;

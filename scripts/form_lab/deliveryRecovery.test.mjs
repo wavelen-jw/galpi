@@ -110,3 +110,15 @@ test("Unavailable tab storage retains a live retry nonce and uses server duplica
   assert.equal(reloaded.submissionJournal(scope).read(),undefined);
   assert.equal(reloaded.submissionDecision({...accepted,latest:{...accepted.latest,confirmed:false}},second,sha).repeat,true);
 });
+
+test("Draft save guidance distinguishes permissions, storage and lost acknowledgements",async()=>{
+  const {draftSaveError}=await reload(()=>{throw Error("unexpected request");});
+  for(const [status,expected] of [[401,"로그인"],[403,"권한"],[413,"한도"],[422,"형식"],[429,"다른 저장"]]){
+    const message=draftSaveError({status,trace:" (작업번호 ABC)",message:"private"});
+    assert.ok(message.includes(expected)&&message.includes("작업번호 ABC"));
+    assert.ok(!message.includes("private"));
+  }
+  for(const e of [new TypeError("offline"),{status:502},null]){
+    assert.match(draftSaveError(e),/저장 여부를 확인하지 못했습니다/);
+  }
+});

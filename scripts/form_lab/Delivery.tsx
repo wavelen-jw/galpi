@@ -77,6 +77,10 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
   const [recovered,markRecovered]=useState(false);
   const input=useRef<HTMLInputElement>(null);
   const loading=useRef(false);
+  function clearFile(){
+    pick(undefined);
+    if(input.current)input.current.value="";
+  }
   async function load(){
     if(loading.current)return;
     loading.current=true;wait(true);fail("");
@@ -84,6 +88,12 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
       const result:PacketFile=await api("/receive",auth);
       const current={...auth,version:result.version};
       const prior=await recoverReceipt(current,await scope(current));
+      // A correction can be selected before a lost acknowledgement is recovered.
+      const selected=input.current?.files?.[0];
+      if(prior&&selected&&selected.size<=30*1024*1024&&result.latest?.receipt?.id===prior.id){
+        const digest=await selected.arrayBuffer().then(hash).catch(()=>null);
+        if(digest===result.latest.hash&&selected===input.current?.files?.[0])clearFile();
+      }
       markRecovered(!!prior);
       note(prior?receiptText(prior,result.title):"");
       set(result);host.invitation=current;if(host.guest)host.model=result.model||"";
@@ -114,7 +124,7 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
     try{
       const receipt=await deliver(link,value,title);
       if(!receipt)return false;
-      note(receipt);pick(undefined);if(input.current)input.current.value="";
+      note(receipt);clearFile();
       await load();return true;
     }catch(e){
       const code=(e as {status?:number}).status;
@@ -145,7 +155,7 @@ export function Delivery({auth,receive}:{auth:Invitation;receive:(file:File,link
           <input disabled={busy} ref={input} aria-label="제출할 HWPX" type="file" accept=".hwpx" onChange={e=>{pick(e.target.files?.[0]);markRecovered(false);}}/>
           <button className="primary" disabled={!file||busy} onClick={()=>file&&send(file).catch(()=>{})}>{data.previous?"수정 제출":"파일 제출"}</button>
         </div>
-        {file&&!busy&&!error&&!recovered&&<small role="status">선택한 파일은 아직 제출되지 않았습니다.</small>}
+        {file&&!busy&&!error&&<small role="status">선택한 파일은 아직 제출되지 않았습니다.</small>}
       </article>
     </div>
     {busy&&<p role="status">접수 상태를 확인하고 있습니다.</p>}
