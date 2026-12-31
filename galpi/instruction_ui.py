@@ -48,7 +48,7 @@ def _category(step, key):
         return "자료와 도구"
     if step == "system":
         return "모델별 추가 지침" if key in ("luna", "inkling", "solar") else "공통 지침"
-    if key in ("finish", "page", "remaining", "intent_compose"):
+    if key in ("finish", "remaining", "intent_compose"):
         return "기본 설정"
     if key in ("draft_public-report", "format_public-report", "pair", "reference", "intent_form"):
         return "기타 작성 방식"

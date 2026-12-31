@@ -203,7 +203,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
     from galpi.backend.runtime import Luna
     from galpi.core.inkling import Inkling
     from galpi.core.solar import _Provider
-    from galpi.writing.profiles import REPORT_DRAFT, FINISH, POLICY_SHAPE, PAGE, PRESS_CONTENT
+    from galpi.writing.profiles import REPORT_DRAFT, FINISH, POLICY_SHAPE, PRESS_CONTENT
     from galpi.writing.stages import DRAFT_ROLE
     from tests.galpi.test_policy_stages import selected
     from tests.galpi.test_accounts import EMAIL, register
@@ -277,7 +277,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             for packet in (author, manual, editor, layout):
                 assert DRAFT_ROLE not in str(packet)
             for packet in (editor, layout):
-                assert packet[-1]["content"] == "\n".join((FINISH, POLICY_SHAPE, PAGE))
+                assert packet[-1]["content"] == "\n".join((FINISH, POLICY_SHAPE))
             assert settings["select"] in first[1]["writing_method"]["description"]
             assert keys["보고서"] in first[1]["writing_method"]["parameters"]["properties"]["method"]["enum"]
             assert settings["request"] in first[1]["request_tools"]["description"]

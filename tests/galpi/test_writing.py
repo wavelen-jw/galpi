@@ -32,7 +32,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 22, "press-release": 11, "speaking-notes": 11}[item["key"]]
+        assert item["version"] == receipt["version"] == {"policy-report": 24, "press-release": 11, "speaking-notes": 11}[item["key"]]
         assert item["shared"] in guide
         assert ("확정된 사항과 검토 중인 사항" if item["style"]=="spoken" else "결정 상태") in guide
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
@@ -242,6 +242,13 @@ def test_studio_starters_match_reviewed_editions():
             edited = stages.from_prompt(prompt.replace("## 2차 편집\n", "## 2차 편집\n추가 편집 기준\n"), item["style"])
             assert edited.writing == saved.writing
             assert edited.finish == "추가 편집 기준\n" + saved.finish
+            assert "## 한 쪽 분량" not in prompt and not saved.compression
+            legacy = prompt + "\n## 한 쪽 분량\n사용자 지정 요약"
+            prior = stages.from_prompt(legacy, item["style"])
+            assert prior.serialize() == legacy
+            for text, single in [("한 쪽으로 작성", True), ("두 쪽으로 작성", False)]:
+                guide = prior.compose([], text, "초안", {})[-1]["content"]
+                assert ("사용자 지정 요약" in guide) == single
             with pytest.raises(HTTPException) as error:
-                stages.from_prompt(prompt.split("## 한 쪽 분량")[0], item["style"])
+                stages.from_prompt(prompt.split("## 출력 서식")[0], item["style"])
             assert error.value.status_code == 422

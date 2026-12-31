@@ -261,7 +261,7 @@ def enable(job):
 
 def test_collection_editor_needs_new_consent_and_only_receives_the_draft(manager, project, job, monkeypatch):
     from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
-    from galpi.writing.profiles import REPORT_DRAFT, POLICY_SHAPE, FINISH, PAGE
+    from galpi.writing.profiles import REPORT_DRAFT, POLICY_SHAPE, FINISH
     from tests.galpi import test_gemma
 
     status, change, refresh = job
@@ -290,7 +290,7 @@ def test_collection_editor_needs_new_consent_and_only_receives_the_draft(manager
     messages = posts[0]["messages"]
     assert [m["role"] for m in messages] == ["system","user","assistant","user"]
     assert messages[0]["content"] == COMMON_INSTRUCTIONS and messages[2]["content"] == "교육 실적 {M1}"
-    assert messages[-1]["content"] == "\n".join([FINISH, POLICY_SHAPE, PAGE])
+    assert messages[-1]["content"] == "\n".join([FINISH, POLICY_SHAPE])
     assert "tools" not in posts[0] and posts[0]["provider"]["only"] == ["primeintellect/fp8"]
     assert change("save", edits=dict(overview="담당자 검토")).is_success
     assert line(refresh(), "overview")["text"] == "담당자 검토"

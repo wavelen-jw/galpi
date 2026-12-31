@@ -28,7 +28,7 @@ def test_policy_guide_pins_content_and_layout_together(mode):
     assert guide.index(POLICY_CONTENT) < guide.index(writing.POLICY_SHAPE)
     assert "근거를 요청하면" in guide and "부분 수정은 지정한 범위만" in guide
     assert "사용자가 지정한 문장 수·표 개수·분량" in method["principles"]
-    assert "대안 선택 및 전환 기준" in method["principles"]
+    assert "최초 원고의 핵심 판단" in method["principles"]
     assert "### 장 제목" in guide and "GFM" in guide
     assert receipt["sha256"] == receipt["deliveredSha256"] == digest(guide.encode())
     assert receipt["styleSha256"] == digest(method["principles"].encode())
@@ -496,7 +496,8 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     assert "약 8줄" not in guide and "두 줄" not in guide and "한/글" not in guide
     assert guide.count(writing.REPORT_SHAPE if mode == "public" else writing.POLICY_SHAPE) == 1
     assert SOURCE_RULES not in guide and POLICY_CONTENT not in guide
-    assert ("제목과 표를 포함해 한 쪽" in guide) == single
+    assert "한 쪽" not in guide
+    assert "문서의 분량과 내용에 따라 ### 장 제목과 □ **대제목**을 필요한 수준으로 활용한다." in guide
     assert last(luna)["receipts"][-1].get("onePage", False) == single
     if mode == "public":
         assert not any(r.get("writingSkill") for r in last(luna)["receipts"])
@@ -670,6 +671,6 @@ def test_retired_admin_fields_migrate_into_distinct_editions():
         updated.record(proof)
         assert proof["deliveredSha256"] == digest((config[draft]+"\n"+config[layout] if item.get("singlePass") else config[draft]).encode())
         assert proof["formatSha256"] == digest(config[layout].encode())
-        assert updated.compression == ("한 쪽" if original.method in (REPORT_SHAPE, writing.POLICY_SHAPE) else "")
+        assert not updated.compression and "page" not in groups["layout"]
         assert updated.finish == "완성"
         assert plan(item, guide, system_draft=True) == original

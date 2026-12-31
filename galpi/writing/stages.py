@@ -5,7 +5,7 @@ import re
 
 from galpi.backend.store import dump, digest
 from galpi.core.context import BOUNDARY
-from .profiles import REPORT_DRAFT, REPORT_SHAPE, FINISH, PAGE, author_guide, draft_key
+from .profiles import REPORT_DRAFT, REPORT_SHAPE, FINISH, author_guide, draft_key
 
 # Layout hints only affect the finisher. Never rewrite a user's request
 # based on units that may also describe substantive business conditions.
@@ -95,7 +95,7 @@ class Plan:
     content: str
     method: str
     finish: str = FINISH
-    compression: str = PAGE
+    compression: str = ""  # Optional fourth section in previously saved personal skills.
     single_pass: bool = False
 
     @property
@@ -167,7 +167,7 @@ def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT, config=N
         key = item["key"]
         draft = report_draft if key == "policy-report" else base.content
         return Plan(key, config.get(draft_key(key), draft), config.get("format_" + key, base.method),
-                    config.get("finish", base.finish), config.get("page", base.compression) if base.compression else "",
+                    config.get("finish", base.finish), base.compression,
                     base.single_pass)
     content = report_draft if system_draft and item["key"] == "policy-report" else author_guide(item)
     layout = item.get("principles", REPORT_SHAPE)
@@ -179,9 +179,8 @@ def plan(item, guide, *, system_draft=False, report_draft=REPORT_DRAFT, config=N
         content += "\n" + DRAFT_ROLE
     key = item["key"]
     config = config or {}
-    compression = config.get("page", PAGE) if key == "policy-report" or layout == REPORT_SHAPE else ""
     return Plan(key, config.get(draft_key(key), content), config.get("format_" + key, layout),
-                config.get("finish", FINISH), compression, bool(item.get("singlePass")))
+                config.get("finish", FINISH), single_pass=bool(item.get("singlePass")))
 
 
 def delivered_document(answer):
@@ -215,7 +214,7 @@ def from_prompt(prompt, style):
     if style != "public-report":
         return None
     fields = re.split(r"^## (1차 집필|2차 편집|출력 서식|한 쪽 분량)[ \t]*$", prompt, flags=re.M)
-    if fields[0].strip() or tuple(fields[1::2]) != STEPS or not all(x.strip() for x in fields[2::2]):
+    if fields[0].strip() or tuple(fields[1::2]) not in (STEPS[:3], STEPS) or not all(x.strip() for x in fields[2::2]):
         raise HTTPException(422, "editor_writing_selection")
-    content, finish, method, page = (v.strip() for v in fields[2::2])
-    return Plan("policy-report", content, method, finish, page)
+    content, finish, method, *legacy = (v.strip() for v in fields[2::2])
+    return Plan("policy-report", content, method, finish, legacy[0] if legacy else "")

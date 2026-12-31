@@ -759,23 +759,33 @@ def test_only_installed_unchanged_spoken_follows_service_upgrade(four, edition):
 
 
 @pytest.mark.parametrize("official", [True, False])
-def test_press_upgrade_follows_only_unmodified_public_edition(four, official):
+@pytest.mark.parametrize("source,title,edition", [
+    ("press-release", "보도자료", 10), ("policy-report", "보고서", 22), ("policy-report", "보고서", 23),
+])
+def test_skill_upgrade_follows_only_unmodified_public_edition(four, official, source, title, edition):
     from galpi.backend.store import dump
     from galpi.writing import starters, preferences
     from tests.galpi.test_personal_skills import member
 
     a, b, c, _ = four
-    card = publications(a)["보도자료"]
+    if source == "policy-report":
+        old_pin = starters._REPORT_V22 if edition == 22 else starters._REPORT_V23
+        upgrade = starters._REPORT_UPGRADE
+        rule = "문서의 분량과 내용에 따라"
+    else:
+        old_pin, upgrade = starters._PRESS_V10, starters._PRESS_UPGRADE
+        rule = "발언 주체와 서술어를 맞추고"
+    card = publications(a)[title]
     key, current = card["id"], card["version"]
     private = act(a, "copy", **pin(act(a, "get", key=key).json())).json()
-    previous = starters._PRESS_V10 if official else "a"*64
+    previous = old_pin if official else "a"*64
     expected = current if official else previous
     with a.web.db() as db:
         db.execute("BEGIN IMMEDIATE")
         mapping = starters._value(db, starters.MIGRATION)
-        mapping["press-release"]["sha256"] = starters._PRESS_V10
+        mapping[source]["sha256"] = old_pin
         db.execute("UPDATE settings SET value=? WHERE name=?", (dump(mapping), starters.MIGRATION))
-        db.execute("DELETE FROM settings WHERE name=?", (starters._PRESS_UPGRADE,))
+        db.execute("DELETE FROM settings WHERE name=?", (upgrade,))
         db.execute("UPDATE settings SET value=? WHERE name=?", (dump({key:previous}), starters.SELECTION))
         db.execute("UPDATE galpi_writing_skills SET pin=?,prompt='old' WHERE id=?", (previous,key))
         db.execute("UPDATE galpi_market SET version=? WHERE source=?", (previous,key))
@@ -792,7 +802,7 @@ def test_press_upgrade_follows_only_unmodified_public_edition(four, official):
     after = act(a, "get", key=private["key"]).json()
     assert pin(after) == pin(private) and after["prompt"] == private["prompt"]
     prompt = act(a, "get", key=key).json()["prompt"]
-    assert ("발언 주체와 서술어를 맞추고" in prompt) is official
+    assert (rule in prompt) is official
 
 
 def test_native_plugin_preserves_old_pins_and_usage_but_never_gets_a_frame(four):
