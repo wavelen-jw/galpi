@@ -4,6 +4,7 @@
 
 ## 2.8.5
 
+- `aff59169b356` `랜딩 화면에서 예시 진행과 로그인 구분 및 배포 전 검사 정비`
 - `05d46860d6bd` `온AI 베타 홈과 실험실 로고, 공개 안내, 업무 기능 및 온편집 2.2.22 연동 개선`
 - `eeff4e5b1e09` `Merge forms initialization and collection workflow repairs with WORKS directory controls`
 - `77038b508f33` `Merge WORKS connectors into Galpi 2.8.4 integration candidate`
