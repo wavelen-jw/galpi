@@ -8,6 +8,7 @@ from copy import deepcopy
 import json
 import re
 import time
+from typing import NamedTuple
 
 from galpi.backend.compaction import policy
 from galpi.backend.embeddings import EmbeddingError
@@ -45,18 +46,22 @@ MEMORY = schema(
 ACCOUNT_MEMORY = deepcopy(MEMORY)
 ACCOUNT_MEMORY["description"] = (
     "Manage durable personal memory automatically, including explicit remember requests. "
-    "Quote the current user exactly with conditions/reason. Skip one-off requests, assistant suggestions and silence. "
+    "For changes quote the current user exactly with conditions/reason. Skip one-off requests, assistant suggestions and silence. "
     "Use repeat only for recurring user preferences. Adopt/exclude require an explicit user decision. "
-    "Correct or forget a known record by ID, never widen its scope. Published only on successful completion.")
+    "Correct or forget a known record by its S reference, never widen its scope. Published only on successful completion.")
 _fields = ACCOUNT_MEMORY["parameters"]["properties"]
-_fields["action"]["enum"].append("repeat")
+_fields["action"]["enum"].extend(["repeat", "read", "status"])
+ACCOUNT_MEMORY["description"] += (
+    " Read a visible memory by S reference with read. Use status for the last committed change "
+    "in this conversation (record null). For these read-only actions use an empty quote. "
+    "Keep internal IDs and tool states private. A deleted value needs new user wording to save again.")
 _fields["kind"]["enum"].extend(["adopt", "exclude", *ACCOUNT_KINDS])
 _fields["kind"]["description"] = (
     "role: user's stated job/responsibilities. background or progress: ongoing work, include its name. "
     "work_method: recurring convention for a named task. method: this thread. preference_all_work: personal default. "
     "fact: confirmed fact. adopt/exclude: user's explicit decision with reason.")
 _fields["record"]["description"] = ("For repeat use the S reference of an earlier user request with the same preference "
-                                  "or null for an exact repeat. Null on save. Otherwise use a memory ID or S reference.")
+                                  "or null for an exact repeat. Null on save or status. Otherwise use the visible S reference.")
 CHOICES = ("adopt", "exclude")
 
 
@@ -93,7 +98,7 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
         memories = evidence.memory_rows(db)
         evidence.recall_timings = {"memoryReadSeconds": round(time.monotonic() - started, 4)}
         started = time.monotonic()
-    if not memories:
+    if not memories or (getattr(evidence.store, "common", False) and no_topic(evidence, row["question"])):
         return []
     # The user's chosen work label is not necessarily in the question. Without
     # it the model cannot tell whether a scoped writing method applies here.
@@ -208,6 +213,10 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
                 data["usage"] = "같은 종류의 작업에서 이번 요청에 다른 지정이 없을 때 적용할 작성 선호"
         if m.get("decision"):
             data["decision"] = decision_context(m["decision"])
+        if (getattr(evidence.store, "common", False) and m["kind"] in ("preference", "method", "work_method")
+                and not (m.get("source") or "").startswith(memory_import.ORIGIN)):
+            # S references already identify the authorized record.
+            data.pop("record")
         size = limits(dump(data)) + 32
         if size <= room:
             data["ref"] = evidence.cite(m["id"], "record", m["scope"])
@@ -218,6 +227,28 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
         result.append({"confirmed_records_available": "search memory for other relevant records"})
     if hasattr(evidence, "recall_timings"):
         evidence.recall_timings["profileSeconds"] = round(time.monotonic() - started, 4)
+    return result
+
+
+class MemoryEvent(NamedTuple):
+    sequence: int
+    actions: list[str]
+    immediate: bool
+    turn: str
+
+
+def committed_actions(row):
+    return [action for receipt in json.loads(row["receipts"])
+            for action in receipt.get("memoryActions", ()) if action in ("save", "update", "forget")]
+
+
+def change_status(store):
+    event = getattr(store, "memory_event", None)
+    if not event:
+        return {"last_memory_change": None}
+    result = dict(last_memory_change=event.actions, status="completed", previous_turn=event.immediate)
+    if "forget" in event.actions:
+        result["meaning"] = "저장돼 있던 기억의 삭제 완료. 삭제한 내용을 다시 저장하려면 사용자가 내용을 새로 알려줘야 함."
     return result
 
 
@@ -236,6 +267,27 @@ def stage(access, args):
         # silently publish them as a default for all other work.
         kind = "method"
     account = getattr(ev.store, "common", False)
+    if account and action in ("read", "status"):
+        with ev.store.db() as db:
+            access.guard(db)
+            if action == "status":
+                if not ev.history:
+                    return {"error": "history_disabled"}
+                return {"status": "pending_commit"} if access.changes else change_status(ev.store)
+            rows = ev.memory_rows(db)
+            if not rows:
+                return {"visible_memories": []}
+            if not isinstance(key, str) or not re.fullmatch(r"S[1-9][0-9]{0,6}", key):
+                return {"error": "visible_reference_required"}
+            try:
+                source = ev._address(key)
+            except (PermissionError, ValueError):
+                return {"error": "visible_reference_required"}
+            if any(ref["source"] == source and ref["location"] == "record" for ref in ev.refs):
+                for m in rows:
+                    if m["id"] == source:
+                        return {"memory": m["body"], "kind": m["kind"], "ref": ev.cite(source, "record", m["scope"])}
+            return {"error": "visible_reference_required"}
     kinds = (*KINDS, *ACCOUNT_KINDS) if account else KINDS
     if account and kind == "preference" and action in ("repeat", "save") and isinstance(quote, str) and recurrence.qualified(quote):
         kind = "work_method"
@@ -313,7 +365,10 @@ def stage(access, args):
                 and scope == prior["scope"]):
             return {"status": "already_remembered"}
     access.changes.append((key, action, scope, kind, quote, prior))
-    return {"status": "on_completion", "action": action, "scope": scope}
+    result = {"status": "on_completion", "action": action, "scope": scope}
+    if account:
+        result["delivery"] = "성공한 변경만 답변과 함께 표시됩니다. 처리 결과를 간결히 안내하고 삭제한 내용은 반복하지 마세요."
+    return result
 
 
 def manual_revision(db, owner):
@@ -386,9 +441,14 @@ def retire_copies(db, owner, memory, quote):
     for row in rows:
         refs = [i for i,r in enumerate(json.loads(row["refs"]),1) if r["source"]==memory]
         cited = any(f"[S{i}]" in row["answer"] for i in refs)
-        if refs and (cited or quote and quote in row["answer"]):
+        # A reply may quote only the substantive clause of a labelled preference.
+        # Never carry the rest of a paraphrase across a withdrawal.
+        partial = memory in row["answer"] or any(
+            len(piece.strip()) >= 6 and piece.strip() in row["answer"]
+            for piece in re.split(r"[:：\n]", quote or "") if piece != quote)
+        if refs and (cited or partial or quote and quote in row["answer"]):
             withheld = True
-            omit(db,owner,row["id"],quote,reply=True,cited=cited)
+            omit(db,owner,row["id"],quote,reply=True,cited=cited or partial)
         elif refs and markers:
             # The answer can reproduce a requested prefix without quoting the
             # instruction. A marker independently given by the user stays.

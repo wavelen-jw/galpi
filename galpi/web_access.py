@@ -125,12 +125,23 @@ class ThreadView:
         # A retry may be appended after additional turns. Its allowed history
         # still ends immediately before the original request.
         head = params.parent
-        if limit and getattr(params, "retry_of", None):
+        if getattr(params, "retry_of", None):
             head = db.execute("SELECT parent FROM turns WHERE owner=? AND id=?",
                               (owner, params.retry_of)).fetchone()[0]
+        # Admission enforces ancestry, epoch, workspace and provider permissions.
+        # Keep the committed action, never the withdrawn text or its references.
+        self.memory_event = None
+
+        def remainder(db, row):
+            if row["id"] not in self.blocked:
+                actions = personal.committed_actions(row)
+                if actions:
+                    self.memory_event = personal.MemoryEvent(row["rowid"], actions, row["id"] == head, row["id"])
+            return personal.remainder(db, row)
+
         self.rows = [] if limit and limit.mode == "current" else store.admitted(
             db, owner, head, epoch, provider, workspace, share_with=pair, visible_policies=self.visible_policies,
-            remainder=None if thread_only or params.web or limit else personal.remainder,
+            remainder=None if thread_only or params.web or limit else remainder,
             visible_fragment=not (thread_only or params.web or limit or getattr(params, "retry_of", None)))
         if self.blocked:
             self.rows = [t for t in self.rows if t["id"] not in self.blocked]
@@ -138,6 +149,13 @@ class ThreadView:
                 t["attachments"] = json.dumps([x for x in json.loads(t["attachments"]) if x not in self.blocked])
                 hidden = dict(source="", location="unavailable", title="전송 범위 밖의 출처")
                 t["refs"] = json.dumps([hidden if x["source"] in self.blocked else x for x in json.loads(t["refs"])])
+        if not (thread_only or params.web or limit):
+            for t in reversed(self.rows):
+                if self.memory_event and t["rowid"] <= self.memory_event.sequence:
+                    break
+                if t["access"] in ("raw", "shared") and (actions := personal.committed_actions(t)):
+                    self.memory_event = personal.MemoryEvent(t["rowid"], actions, t["id"] == head, t["id"])
+                    break
         self.shared = [t["id"] for t in self.rows if t["access"] == "shared"]
         self.search_spaces = (workspace,)
         self.workspace_links = getattr(store, "workspace_links", False)

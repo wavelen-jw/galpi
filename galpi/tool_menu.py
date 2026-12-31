@@ -6,7 +6,7 @@ _GROUP = {"web_search": "web", "search_web": "web",
           "search_in": "sources", "related": "sources"}
 _HELP = {"web": "web은 웹 검색·최신 정보·공개 출처 확인",
          "sources": "sources는 알고 있는 참조의 원문 열람·연관 기록 확인",
-         "memory": "memory는 장기 기억 저장·변경·삭제"}
+         "memory": "memory는 기억 조회·저장·변경·삭제 및 처리 결과 확인"}
 
 
 def _name(tool):
@@ -68,4 +68,6 @@ class ToolMenu:
         group = args["group"]
         self.opened.add(group)
         self.enabled_this_round = True
-        return {"enabled": group, "executed": False}
+        return {"status": "ready", "group": group,
+                "next": "필요한 작업은 이제 personal_memory를 호출하세요." if group == "memory"
+                        else "추가된 도구를 호출해 작업을 실행하세요."}

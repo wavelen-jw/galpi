@@ -321,6 +321,12 @@ class Library(Sources):
         if getattr(self.store, "common", False) and self.history:
             from .recall import project
             records = project(self, db, row, provider, frames)
+            event = getattr(self.store, "memory_event", None)
+            if (event and self.personal and self.store.auto_memory
+                    and (event.immediate or self.store.rows and self.store.rows[-1]["parent"] == event.turn)):
+                from .personal import change_status, no_topic
+                if not no_topic(self, row["question"]):
+                    records.insert(0, change_status(self.store))
             if row["workspace"]:
                 from .work_memo import load
                 note = load(db, self.owner, row["workspace"])["text"]
