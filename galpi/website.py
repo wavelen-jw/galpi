@@ -849,7 +849,8 @@ class Site:
         action = req.url.path.rsplit("/", 1)[-1]
         channel = account_routes.channel(action, data, institution=bool(self.institution), otp=self.accounts.otp)
         if channel == "institution":
-            assert self.institution is not None
+            if self.institution is None:
+                raise HTTPException(403, "institution_unavailable")
             if self.connectors and self.connectors.provider:
                 if data or name:
                     raise HTTPException(400)

@@ -121,3 +121,9 @@ python -m galpi.core.worker "$WORK" --drain
 ### 개발 환경 검증
 
 `make install` 후 PostgreSQL 16, pg_trgm 및 pgvector가 설치된 비관리자 환경에서 `make test`로 임시 Unix 소켓 전용 DB를 사용합니다. 기본 경로 이외의 설치는 스크립트 실행 시 `GALPI_TEST_PG_BIN`으로 지정할 수 있습니다. 외부 DB를 테스트 대상으로 지정하지 않습니다. 부하 측정은 `PYTHONPATH=. python scripts/bench_department.py "$TEST_ROOT" --seed`로 새 합성 자료를 만들고, 재실행부터는 `--seed`를 생략합니다.
+
+### PostgreSQL 도구 실행 시간 제한
+
+`GALPI_PG_DUMP_TIMEOUT`은 기본 3600초, `GALPI_PG_RESTORE_TIMEOUT`은 기본 7200초입니다. 각각 1~604800초 사이 정수로 지정합니다. 최근 소요 시간과 백업 용량에 맞춰 여유를 두세요. 제한은 각 도구의 실행에 적용되며 파일 복사나 전체 작업 시간은 별도로 관리합니다.
+
+시간을 초과하면 도구를 종료하고 임시 디렉터리를 정리합니다. 복원 완료 직후 응답이 끊기면 DB에 이미 반영됐을 수 있습니다. 자동 재시도하지 말고 대상 스키마와 저장 파일 상태를 확인하세요. 원본 백업을 보존하고 사용하지 않은 새 DB와 새 디렉터리에 복원하세요.

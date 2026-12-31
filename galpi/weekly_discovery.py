@@ -188,7 +188,8 @@ def _snapshot(store, db, user, folder, *, source=None, key=None):
     config = json.loads(row["config"])
     state = packet.get("_discovery")
     require(state and state["grant"] == config.get("discover") and packet["start"] == start)
-    assert state is not None
+    if state is None:
+        raise HTTPException(409, "weekly_plan_changed")
     require(key is None or state.get("update", {}).get("key") == key)
     page, provider, owner = plan.catalog(store, db, user, folder)
     space = page["spaces"][0]
@@ -202,7 +203,8 @@ def _snapshot(store, db, user, folder, *, source=None, key=None):
         ids.insert(0, previous)
     draft = plan.Draft(workspace=folder, version=space["version"], sources=ids, previous=previous,
                        model=page["model"], fullText=True)
-    assert head is not None
+    if head is None:
+        raise HTTPException(409, "weekly_plan_changed")
     return Snapshot(user, source, head, packet, space, draft, provider, owner)
 
 

@@ -147,3 +147,11 @@ def test_independent_table_runs_inside_template_body(mapped):
     assert "".join(output.itertext()) == "안내문도서관좌석 수본관27요일시간수10:00~14:00예약은 별도 접수"
     for node in output.iter("{*}tc"):
         assert styles.find(f".//{{*}}borderFill[@id='{node.get('borderFillIDRef')}']") is not None
+
+
+def test_object_cell_requires_placement_handler():
+    header, section, paragraph = _source()
+    writer = BodyTables(header, section)
+    with pytest.raises(HTTPException) as error:
+        writer.insert(paragraph, [["개체"]], ["LEFT"], cells={(0, 0): (1, 1, [object()])})
+    assert error.value.status_code == 422 and error.value.detail == "editor_template"

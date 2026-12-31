@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from importlib import import_module
 import os
+from pathlib import Path
 import subprocess
 import time
 from unittest.mock import patch
@@ -13,8 +14,20 @@ from scripts.galpi_eval_store import isolated_host, provision
 from scripts.galpi_pg_watchdog import monitor
 
 
+def pg_tool(name):
+    directory = Path(os.environ.get("GALPI_TEST_PG_BIN", "/usr/lib/postgresql/16/bin"))
+    if not directory.is_absolute() or os.pathsep in str(directory):
+        raise ValueError("absolute_pg_bin_required")
+    return directory / name
+
+
+def require_evidence(actual, expected, message):
+    if actual != expected:
+        raise AssertionError(message)
+
+
 def control(node, *args):
-    subprocess.run(["pg_ctl", "-D", str(node / "data"), "-w", "-t", "30", *args], check=True)
+    subprocess.run([pg_tool("pg_ctl"), "-D", str(node / "data"), "-w", "-t", "30", *args], check=True)
 
 
 def stop(node):
@@ -24,7 +37,7 @@ def stop(node):
 
 def clone(stack, source, node, *, standby):
     node.mkdir(mode=0o700)
-    subprocess.run(["pg_basebackup", "-h", str(source), "-D", str(node / "data"),
+    subprocess.run([pg_tool("pg_basebackup"), "-h", str(source), "-D", str(node / "data"),
                     "-c", "fast", "-X", "stream", *(["-R"] if standby else [])], check=True)
     stack.callback(stop, node)
     options = (f"-k {node} -c listen_addresses='' -c shared_buffers=24MB "
@@ -108,7 +121,8 @@ def main():
 
             def promote_after_gap():
                 with probe(1) as pg:
-                    assert pg.execute("SELECT pg_is_in_recovery()").fetchone()[0]
+                    require_evidence(pg.execute("SELECT pg_is_in_recovery()").fetchone()[0],
+                                     True, "standby already promoted")
                 try:
                     with store.db():
                         raise AssertionError("read-only standby accepted")
@@ -118,7 +132,8 @@ def main():
 
             monitor(probe, fence, promote_after_gap, timeout=5)
             with store.db() as db:
-                assert db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0] == "still-live"
+                require_evidence(db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0],
+                                 "still-live", "write lost during promotion")
                 db.execute("UPDATE settings SET value='promoted' WHERE name='ha.test'")
         pair(stack, follower, rebuilt)
         with patch.dict(os.environ, PGHOST=f"{rebuilt},{follower}"):
@@ -129,7 +144,8 @@ def main():
             stop(follower)
             control(rebuilt, "promote")
             with store.db() as db:
-                assert db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0] == "returned"
+                require_evidence(db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0],
+                                 "returned", "write lost during switchback")
     print("PASS rejected paused replica and missing fence, automatic promotion, rejoin and switchback")
 
 

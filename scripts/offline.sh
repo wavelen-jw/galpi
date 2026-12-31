@@ -9,7 +9,7 @@ dest="$tmp/galpi"
 mkdir -p "$dest/.onedit/releases"
 git archive HEAD | tar -x -C "$dest"
 test -s "$dest/LICENSE.md"
-git diff --quiet HEAD -- LICENSE.md galpi scripts web requirements.lock package.json package-lock.json public vite.config.mjs index.html
+git diff --quiet HEAD -- LICENSE.md galpi scripts web ci/wheels requirements-link.txt requirements.lock package.json package-lock.json public vite.config.mjs index.html
 version=2.0.2
 if [[ -n "${GALPI_LINK_ARCHIVE:-}" ]]; then
     version=$(.venv/bin/python -c 'import json; print(json.load(open("dist/onedit.json"))["version"])')
@@ -33,10 +33,10 @@ if [[ -n "${GALPI_LINK_ARCHIVE:-}" ]]; then
         cmp "scripts/$tool" "$dest/scripts/$tool"
     done
     GALPI_ONEDIT_DEV_KIT="$version" .venv/bin/python -m scripts.form_lab.bundle --check-dist "$dest/dist/forms"
-    .venv/bin/python -m pip download --only-binary=:all: -r requirements-link.txt -d "$dest/wheels"
+    .venv/bin/python -m pip download --only-binary=:all: --require-hashes -r ci/wheels/link.txt -d "$dest/wheels"
 fi
 git rev-parse HEAD > "$dest/REVISION"
-.venv/bin/python -m pip download --only-binary=:all: -r requirements.lock -d "$dest/wheels"
+.venv/bin/python -m pip download --only-binary=:all: --require-hashes -r ci/wheels/host.txt -d "$dest/wheels"
 (cd "$dest"; find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
 tar -czf output/galpi-offline.tar.gz -C "$tmp" galpi
 sha256sum output/galpi-offline.tar.gz

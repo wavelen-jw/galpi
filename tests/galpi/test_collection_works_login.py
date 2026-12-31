@@ -268,7 +268,37 @@ def test_environment_and_callback_isolation(manager, works):
     assert manager.post(CONNECT).status_code == 503
 
 
-def test_rate_limit_survives_restart_and_refresh_without_rotation(manager, works, monkeypatch):
+@pytest.mark.parametrize("value, seconds", [
+    ("0", 1), (" 2 ", 2), ("86400", 86400), ("86401", 86400),
+    ("9" * 5000, 86400), ("0" * 5000 + "30", 30), ("-1", 60),
+])
+def test_works_pause_bounds(value, seconds):
+    assert works_auth._retry_seconds(value) == seconds
+
+
+def test_works_rejects_invalid_endpoint_ports(works):
+    for port in ("0", "65536", "bad", ""):
+        url = f"https://127.0.0.1:{port}/token"
+        works.path.write_text(json.dumps({**works.settings, "token_url": url}))
+        with pytest.raises(works_auth.Interrupted, match=works_auth.LOGIN):
+            works_auth.settings(HOST)
+
+
+def test_untrusted_mail_certificate_preserves_grant(manager, works):
+    authenticate(manager, works)
+    session = works_auth.Session(manager.web.work.state.store, manager.headers["X-Galpi-Workspace"])
+    with WorksLab() as unrelated:
+        config = works_auth.Settings(**{**works.settings, "ca": unrelated.ca})
+        before = works.calls.copy()
+        with pytest.raises(works_auth.Interrupted, match=works_auth.UNAVAILABLE):
+            works_auth.request(config, config.mail_url, token=session.access())
+        assert works.calls == before
+    assert manager.get(MAIL + "/sent?provider=works").json() == []
+    assert works.calls["refresh_token"] == 0
+
+
+@pytest.mark.parametrize("delay, expected", [(30, 30), ("invalid", 60), (10**20, 86400)])
+def test_rate_limit_survives_restart_and_refresh_without_rotation(manager, works, monkeypatch, delay, expected):
     authenticate(manager, works)
     store = manager.web.work.state.store
     workspace = manager.headers["X-Galpi-Workspace"]
@@ -280,17 +310,19 @@ def test_rate_limit_survives_restart_and_refresh_without_rotation(manager, works
     assert works.calls["refresh_token"] == 2 and set(works.refresh) == first
     works.add(7, SENT, SUBJECT, table(2), recipients=[PERSON])
     works.limited.add(7)
-    works.rate_delay = 30
+    works.rate_delay = delay
     clock = works_auth.now()
     monkeypatch.setattr(works_auth, "now", lambda: clock)
     path = "/7/attachments/1"
-    with pytest.raises(works_auth.Limited):
+    with pytest.raises(works_auth.Limited) as limited:
         works_auth.Session(store, workspace).get(path)
+    assert limited.value.seconds == expected
     works.restart()
-    with pytest.raises(works_auth.Interrupted):
+    clock += expected - 1
+    with pytest.raises(works_auth.Interrupted, match=works_auth.LIMIT):
         works_auth.Session(store, workspace).get(path)
     assert works.calls["attachment"] == 1
-    clock += 31
+    clock += 2
     assert works_auth.Session(store, workspace).get(path)["data"]
     assert works.calls["attachment"] == 2
 

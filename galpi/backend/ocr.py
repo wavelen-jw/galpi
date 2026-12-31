@@ -6,6 +6,7 @@ import io
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -27,9 +28,9 @@ def _stop():
     if _worker is not None:
         _worker.kill()
         _worker.wait()
-        assert _worker.stdin and _worker.stdout
-        _worker.stdin.close()
-        _worker.stdout.close()
+        for pipe in (_worker.stdin, _worker.stdout):
+            if pipe is not None:
+                pipe.close()
         _worker = None
 
 
@@ -45,13 +46,17 @@ def _infer(data, deadline):
         if time.monotonic() < _retry:
             return None
         if _worker is None:
-            python = Path(os.getenv("GALPI_OCR_PYTHON", _ROOT / ".venv-ocr/bin/python")).absolute()
+            python = Path(os.getenv("GALPI_OCR_PYTHON", _ROOT / ".venv-ocr/bin/python"))
             weights = Path(os.getenv("GALPI_OCR_MODEL", _ROOT / ".models/ocr/ko.onnx"))
-            if not python.is_file() or not weights.is_file():
+            if not python.is_absolute() or not weights.is_absolute() or not python.is_file() or not weights.is_file():
                 return None
             threads = str(max(1, min(4, int(os.getenv("GALPI_OCR_THREADS", "1")))))
-            env = {k: os.environ[k] for k in ("PATH", "LD_LIBRARY_PATH", "CUDA_VISIBLE_DEVICES",
+            env = {k: os.environ[k] for k in ("CUDA_VISIBLE_DEVICES",
                    "GALPI_OCR_CPUS", "GALPI_OCR_DEVICE") if k in os.environ}
+            env["PATH"] = os.defpath
+            libraries = os.getenv("LD_LIBRARY_PATH", "").split(os.pathsep)
+            if paths := os.pathsep.join(path for path in libraries if os.path.isabs(path)):
+                env["LD_LIBRARY_PATH"] = paths
             env.update(FLAGS_use_mkldnn="0", FLAGS_use_onednn="0", OMP_NUM_THREADS=threads, OPENBLAS_NUM_THREADS="1", MKL_NUM_THREADS=threads)
             _worker = subprocess.Popen(
                 # Operator-configured interpreter, fixed worker and argv, no shell or upload path.
@@ -59,7 +64,8 @@ def _infer(data, deadline):
                 [str(python), "-I", str(Path(__file__).with_name("ocr_worker.py")), str(weights)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         child = _worker
-        assert child.stdin and child.stdout
+        if child.stdin is None or child.stdout is None:
+            raise OSError("missing_ocr_pipe")
         timer = threading.Timer(max(0, min(35, deadline - time.monotonic())), child.kill)
         timer.start()
         try:
@@ -90,7 +96,8 @@ def run_poppler(tool, args, data, *, stdout, timeout):
     if not command or not limit:
         raise FileNotFoundError
     return subprocess.run(
-        [limit, "--core=0", *limits, "--", command, *args],
+        [sys.executable, "-I", "-S", str(Path(__file__).with_name("pdf_guard.py")),
+         limit, "--core=0", *limits, "--", command, *args],
         input=data, stdout=stdout, stderr=subprocess.DEVNULL, timeout=timeout, check=True,
         cwd="/", env={"PATH": os.defpath, "LANG": "C.UTF-8", "HOME": "/nonexistent", "OMP_THREAD_LIMIT": "1"},
     )

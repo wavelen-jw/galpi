@@ -7,7 +7,33 @@ from pathlib import Path
 import sys
 
 
-def sql_context(tree, line):
+def fragment_context(tree, item, path):
+    # Pin direct module SQL constants and sibling-module constants imported
+    # through "from . import module as alias". Never execute reviewed code.
+    names = {n.id for n in ast.walk(item) if isinstance(n, ast.Name) and n.id.isupper()}
+    modules = {}
+    for statement in tree.body:
+        if isinstance(statement, ast.ImportFrom) and statement.level == 1 and not statement.module:
+            for alias in statement.names:
+                modules[alias.asname or alias.name] = alias.name
+    sources = {path: names}
+    for node in ast.walk(item):
+        if (isinstance(node, ast.Attribute) and node.attr.isupper()
+                and isinstance(node.value, ast.Name) and node.value.id in modules):
+            sibling = path.with_name(modules[node.value.id] + ".py")
+            sources.setdefault(sibling, set()).add(node.attr)
+    fragments = []
+    for source, selected in sources.items():
+        module = tree if source == path else ast.parse(source.read_text())
+        for statement in module.body:
+            if isinstance(statement, (ast.Assign, ast.AnnAssign)):
+                targets = statement.targets if isinstance(statement, ast.Assign) else [statement.target]
+                if any(isinstance(t, ast.Name) and t.id in selected for t in targets):
+                    fragments.append(source.name + ":" + ast.dump(statement))
+    return "".join(sorted(fragments))
+
+
+def sql_context(tree, line, path):
     # A reported line can be just the first literal of a multiline query.
     # Also pin the enclosing function, including its local SQL fragments and
     # parameter bindings, or the whole assignment for a module-level constant.
@@ -16,7 +42,20 @@ def sql_context(tree, line):
             continue
         if isinstance(item, ast.ClassDef):
             item = next(node for node in item.body if node.lineno <= line <= node.end_lineno)
-        return ast.dump(item)
+        # Include same-module helpers directly interpolated into the
+        # reported SQL, even when the helper is defined below its caller.
+        helpers = {
+            call.func.id
+            for string in ast.walk(item)
+            if isinstance(string, ast.JoinedStr) and string.lineno <= line <= string.end_lineno
+            for call in ast.walk(string)
+            if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+        }
+        context = ast.dump(item) + fragment_context(tree, item, path)
+        for helper in tree.body:
+            if isinstance(helper, ast.FunctionDef) and helper.name in helpers:
+                context += "\n" + ast.dump(helper) + fragment_context(tree, helper, path)
+        return context
     raise ValueError("Missing SQL review context")
 
 
@@ -40,7 +79,7 @@ def findings(report):
         if rule == "B608":
             if path not in trees:
                 trees[path] = ast.parse(path.read_text())
-            code += "\n" + sql_context(trees[path], issue["line_number"])
+            code += "\n" + sql_context(trees[path], issue["line_number"], path)
         fingerprint = hashlib.sha256(code.encode()).hexdigest()[:20]
         counts[f"{path} {rule} {fingerprint}"] += 1
     return counts

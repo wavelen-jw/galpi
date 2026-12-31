@@ -10,6 +10,7 @@ from playwright.sync_api import expect
 from galpi.backend.store import digest
 from galpi.onedit import weekly
 from scripts.galpi_chat_browser import button
+from scripts.qa_tools import qa_tool
 
 
 def _inputs(assets):
@@ -34,7 +35,7 @@ def _inputs(assets):
     with TemporaryDirectory() as work:
         root = Path(work)
         weekly._engine(assets, root)
-        subprocess.run(["node", "--input-type=module", "-e", seed], cwd=root, check=True, timeout=30)
+        subprocess.run([qa_tool("node"), "--input-type=module", "-e", seed], cwd=root, check=True, timeout=30)
         return [dict(name=f.name, mimeType="application/hwp+zip", buffer=f.read_bytes())
                 for f in sorted(root.glob("*.hwpx"))]
 

@@ -1,5 +1,6 @@
 """Navigate the weekly home using the visible disclosure controls in Chrome."""
 
+from defusedxml import ElementTree
 from playwright.sync_api import expect
 
 
@@ -18,3 +19,8 @@ def more_plans(panel):
     if section.count() and section.get_attribute("open") is None:
         section.locator(":scope > summary").click()
     expect(panel.locator(".weekly-starts")).to_be_visible()
+
+
+def rendered_text(pages):
+    return "".join(node.text or "" for page in pages
+                   for node in ElementTree.fromstring(page, forbid_dtd=True).findall(".//{*}text"))

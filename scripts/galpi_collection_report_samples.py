@@ -8,12 +8,12 @@ import argparse
 from dataclasses import dataclass
 import json
 from pathlib import Path
-import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
 from galpi.onedit import weekly
 from galpi.onedit.assets import Config
+from scripts.qa_tools import qa_tool
 
 
 TITLE = "2026년 12월 민원 처리 개선 실적"
@@ -320,9 +320,7 @@ def long_samples(assets) -> dict[str, bytes]:
 
 
 def _exports(assets, records, checks):
-    node = shutil.which("node")
-    if not node:
-        raise RuntimeError("Node.js required for synthetic Onedit exports")
+    node = qa_tool("node")
     with TemporaryDirectory(prefix="galpi-collection-samples-") as temp:
         root = Path(temp)
         weekly._engine(assets, root)

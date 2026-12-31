@@ -5,6 +5,7 @@ from time import monotonic
 from urllib.parse import quote
 
 from scripts.galpi_skill_eval import API, post
+from scripts.qa_tools import qa_tool
 
 
 CASES = {
@@ -33,7 +34,7 @@ CASES = {
 
 def parse(markdown, sources):
     # Run the editor's parser, including its private source-hint stripping.
-    result = subprocess.run(["node", "-e", """
+    result = subprocess.run([qa_tool("node"), "-e", """
         const ts=require('typescript'),fs=require('fs');
         const mod={};
         const src=ts.transpileModule(fs.readFileSync('web/skillDraft.ts','utf8'),
@@ -41,7 +42,7 @@ def parse(markdown, sources):
         new Function('exports',src)(mod);
         const [body,sources]=JSON.parse(fs.readFileSync(0,'utf8'));
         process.stdout.write(JSON.stringify(mod.parseDraft(body,sources)));
-    """], input=json.dumps([markdown, sources]), check=True, capture_output=True, text=True)
+    """], input=json.dumps([markdown, sources]), check=True, capture_output=True, text=True, timeout=30)
     return json.loads(result.stdout)
 
 

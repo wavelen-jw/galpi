@@ -4,6 +4,8 @@ import re
 
 import lxml.etree as etree
 
+from .template_xml import parse_xml
+
 
 _LIST = re.compile(r"^(?:[-+*–—]\s|[•·●○□■※▶☞▪▫◦①-⑳]|(?:\d+|[가나다라마바사아자차카타파하])[.)]\s|\(\d+\)\s)")
 
@@ -87,7 +89,7 @@ def link_footer(root, mapped, header):
 def set_link(first, last, header, enabled):
     # Only the first anchor gets the native flag. Its paragraph properties
     # can also be shared by unrelated paragraphs elsewhere in the document.
-    doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
+    doc = parse_xml(header)
     if doc.getroottree().docinfo.doctype:
         return
     styles = doc.find(".//{*}paraProperties")
@@ -129,7 +131,7 @@ def apply_links(root, mapped, header, links, single):
 
 def clear_bullets(emptied, header):
     """An empty paragraph can still display its automatic bullet. Clone per style."""
-    doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
+    doc = parse_xml(header)
     if doc.getroottree().docinfo.doctype:
         return
     styles = doc.find(".//{*}paraProperties")
@@ -178,7 +180,7 @@ def _hang_values(nodes, height):
 
 def apply_indents(paragraphs, header, cache):
     """Clone only changed styles. A subtitle may share a source style with prose."""
-    doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
+    doc = parse_xml(header)
     if doc.getroottree().docinfo.doctype:
         return
     styles = doc.find(".//{*}paraProperties")
@@ -249,7 +251,7 @@ def hang_bullets(root, header, cache):
                   and not any(t.get("protect", "0") != "0" for t in p.iterancestors("{*}tc"))]
     if not candidates:
         return
-    doc = etree.fromstring(header, etree.XMLParser(resolve_entities=False, no_network=True))
+    doc = parse_xml(header)
     styles = doc.find(".//{*}paraProperties")
     if doc.getroottree().docinfo.doctype or styles is None:
         return

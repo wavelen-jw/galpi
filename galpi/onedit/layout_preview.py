@@ -8,6 +8,8 @@ from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
 import lxml.etree as etree
+
+from .template_xml import parse_xml
 from PIL import Image
 
 from . import layout_map, weekly
@@ -56,7 +58,7 @@ def prepare(raw, root, *, omit_thumbnail=False):
             data = compatible_asset(name, src.read(info), resized)
             if m := re.fullmatch(r"Contents/section(\d+)\.xml", name):
                 section = int(m[1])
-                xml = etree.fromstring(data, etree.XMLParser(resolve_entities=False, no_network=True))
+                xml = parse_xml(data)
                 check(not xml.getroottree().docinfo.doctype, "editor_template", 422)
                 # A large table used to rescan all sibling cells once per paragraph.
                 index = {xml: {p: i for i, p in enumerate(xml.findall("{*}p"))}}

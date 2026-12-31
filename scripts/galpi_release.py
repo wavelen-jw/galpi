@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -27,8 +28,15 @@ def require(ok, message):
         raise ValueError(message)
 
 
+def system_tool(name):
+    executable = shutil.which(name, path=os.defpath)
+    if not executable:
+        raise FileNotFoundError(name)
+    return executable
+
+
 def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+    return subprocess.check_output([system_tool("git"), *args], text=True).strip()
 
 
 def clean_main():
@@ -226,7 +234,9 @@ def release(args):
     if args.action == "deploy" and live != sha:
         env = dict(os.environ, REV=sha, GALPI_VERSION=version,
                    ROOT=str(Path.cwd()), PROD=str(PROD.resolve()))
-        subprocess.run(["bash", args.script.resolve(strict=True)], env=env, check=True)
+        env.pop("BASH_ENV", None)
+        env.pop("ENV", None)
+        subprocess.run([system_tool("bash"), args.script.resolve(strict=True)], env=env, check=True)
     finish(sha, version, args.push)
 
 
