@@ -98,7 +98,8 @@ class Site:
     def _guide_csp(self) -> str:
         # Pin just the single stylesheet in this release, never request data.
         # Match browser HTML newline normalization before computing the digest.
-        assert self.static.directory is not None
+        if self.static.directory is None:
+            raise RuntimeError("missing_static_directory")
         source = (Path(self.static.directory) / "about/index.html").read_text(encoding="utf-8")
         style = "'none'"
         if source.count("<style>") == source.count("</style>") == 1:

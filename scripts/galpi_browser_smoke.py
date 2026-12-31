@@ -2380,9 +2380,9 @@ def run(root, browser):
         expect(choices).to_have_text(["문서 취합", "공동편집", "AI 보고서 작성"])
         paper = preview.locator(".story-paper")
         for index, (scene, before, first_action, middle, confirm, result) in enumerate([
-                ("collection", "2,021", "정정 메일 열기", "2,031", "변경안 채택", "대체 인력이 필요한 기관"),
-                ("coauthor", "오후 6시", "동료와 함께 열기", "오후 9시", "함께 쓴 문서 확인", "3월 25일"),
-                ("report", "100명", "AI에 초안 요청", "13명 추가 요청", "한 쪽 보고서 열기", "261만 원")]):
+                ("collection", "2,021", "정정 예시 보기", "2,031", "반영 결과 보기", "대체 인력이 필요한 기관"),
+                ("coauthor", "오후 6시", "공동편집 예시 보기", "오후 9시", "완성본 보기", "3월 25일"),
+                ("report", "100명", "자료 대조 예시 보기", "13명 추가 요청", "보고서 예시 보기", "261만 원")]):
             choices.nth(index).click()
             expect(choices.nth(index)).to_have_attribute("aria-pressed", "true")
             expect(preview).to_have_attribute("data-scene", scene)
@@ -2408,7 +2408,7 @@ def run(root, browser):
         expect(trial).to_contain_text("제출 완료(미제출 2곳)")
         p.keyboard.press("Escape")
         check_public_preview()
-        preview.get_by_role("link", name="시작하기", exact=True).click()
+        preview.get_by_role("link", name="로그인하고 시작", exact=True).click()
         expect(p.locator(".account-entry .wordmark")).to_have_text("온AI BETA")
         expect(p.locator("#account-name")).to_have_count(0)
         p.go_back()
@@ -3613,7 +3613,7 @@ def run(root, browser):
         expect(phone.locator(".story-track i")).to_have_css("animation-name","none")
         assert phone.locator(".intro-page").evaluate("el => el.scrollWidth <= el.clientWidth")
         phone.emulate_media(reduced_motion="no-preference")
-        phone.get_by_role("link", name="시작하기", exact=True).click()
+        phone.get_by_role("link", name="로그인하고 시작", exact=True).click()
         expect(phone.locator(".account-entry .wordmark")).to_have_text("온AI BETA")
         btn(phone, "회원가입").click()
         expect(phone.get_by_label("이름", exact=True)).to_be_visible()

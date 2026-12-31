@@ -64,7 +64,7 @@
   font-size:clamp(16px,1.38vw,20px); max-width:22em; width:95%; min-height:4.4em; text-wrap:pretty;
   line-height:1.7; letter-spacing:-.035em; color:var(--sub);
 }
-.intro-actions { display:flex; align-items:center; gap:12px; margin-top:24px; }
+.intro-actions { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-top:24px; }
 .intro-actions>* {
   min-height:54px; padding:0 25px; font-size:17px; font-weight:650; border-radius:32px;
   transition:transform .2s,background .2s,box-shadow .2s;

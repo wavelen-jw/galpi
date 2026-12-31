@@ -28,7 +28,7 @@ def verify(directory, revision, version):
             raise ValueError("서식 DB 전환 도구 불일치")
     if kit.resolve() != (app / ".onedit/releases" / editor).resolve():
         raise ValueError("온편집 경로 불일치")
-    if f"갈피 {version} · 온편집 {editor}<" not in (dist / "about/index.html").read_text():
+    if f"<span>갈피 {version}</span><span>온편집 {editor}</span>" not in (dist / "about/index.html").read_text():
         raise ValueError("이용 안내 버전 불일치")
     pin = LIVE_KITS.get(editor)
     if pin:

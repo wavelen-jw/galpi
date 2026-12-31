@@ -166,7 +166,7 @@ export function WorksDesk({client,menu,draft,docs,close,insert,collections}:Prop
           const r=await call(feature,{id,board:data.board,attachment:f.id,cursor:f.cursor});
           const a=document.createElement("a");
           a.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))],{type:"application/octet-stream"}));
-          a.download=f.name.replace(/[\\/\x00-\x1f]/g,"_");a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+          a.download=f.name.replace(/[\\/\p{Cc}]/gu,"_");a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
         })}>{f.name} 내려받기{f.timed?" (기한부)":""}</button>}</p>;})}
         <button onClick={()=>insert(detail.title+"\n"+detail.body)}>본문을 대화 입력란에 넣기</button>
       </article>}
