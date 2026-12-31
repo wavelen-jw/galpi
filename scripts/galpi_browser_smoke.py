@@ -864,7 +864,7 @@ def check_saved_selection(page, model):
     page.locator("#chat-sidebar .thread-item").filter(has_text="시범운영").first.locator("button").first.click()
     expect(percentages).to_have_text(["90%", "105%"])
     btn(page, "이 대화의 저장본 v1 열기").click()
-    expect(page.locator(".doc-selection strong")).to_have_text(f"편집 중 · {name}.hwpx · v1")
+    expect(page.locator(".doc-selection strong")).to_have_text(f"대화 연결됨 · {name}.hwpx · v1")
     expect(glyphs.first).to_be_visible()
     assert "[검토용]" not in "".join(glyphs.all_text_contents())
     reopen(2)
