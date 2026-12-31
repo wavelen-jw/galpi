@@ -93,9 +93,10 @@ def test_member_editor_routes(site, monkeypatch, tmp_path):
                 assert [r.get("editorModel") for r in t["receipts"] if "usage" in r] == [None] * (1 + auto) + ["gemma"]
                 req = posts[-1]
                 guide = req["messages"][-1]["content"]
-                for rule in ("중복과 부수적인 설명을 제거하되, 정책 판단의 근거와 적용 범위, 실행 조건, 위험 통제 및 성과 확인 기준은 유지한다.",
-                             "사용자가 별도 분량을 지정하지 않은 경우 필수 내용의 보존을 분량 축소보다 우선한다.",
-                             "표현을 간결하게 다듬더라도 가능성·추정·조건부 제안·금지사항의 의미를 변경하지 않는다.",
+                assert "명백히 확인되는 오류는 바로잡고" not in guide
+                for rule in ("세부 내역, 부수적인 설명 및 중요도가 낮은 정보는 생략할 수 있다.",
+                             "허용과 금지, 확정과 검토, 원칙과 예외, 조건과 적용 범위를 명확히 구분한다.",
+                             "새로운 사실·요건·판단을 임의로 추가하거나 수정하지 않는다.",
                              "해당 불릿의 핵심 내용을 나타내는 구체적인 용어", "필요한 경우 하위 불릿에는",
                              "굵은 글씨는 제목·소제목·핵심 판단·주요 수치에 한정하여 선택적으로 적용한다."):
                     assert guide.count(rule) == 1 and rule not in str(author.inputs)

@@ -28,7 +28,7 @@ def test_policy_guide_pins_content_and_layout_together(mode):
     assert guide.index(POLICY_CONTENT) < guide.index(writing.POLICY_SHAPE)
     assert "근거를 요청하면" in guide and "부분 수정은 지정한 범위만" in guide
     assert "사용자가 지정한 문장 수·표 개수·분량" in method["principles"]
-    assert "대안 선택 및 전환 기준" in method["principles"]
+    assert "최초 원고의 핵심 판단" in method["principles"]
     assert "### 장 제목" in guide and "GFM" in guide
     assert receipt["sha256"] == receipt["deliveredSha256"] == digest(guide.encode())
     assert receipt["styleSha256"] == digest(method["principles"].encode())

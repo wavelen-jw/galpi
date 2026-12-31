@@ -40,6 +40,8 @@ _SPOKEN_V11 = "1da17d4b9bd52d28b697c0dda084557900284b891b69f0e97b8245908e403b78"
 _SPOKEN_UPGRADE = "galpi.skills.spoken.v11.final"
 _PRESS_V10 = "cb49faf0fa87f1b0df35006976943df18f6f037b22bae72de023052bd41f1151"
 _PRESS_UPGRADE = "galpi.skills.press.v11"
+_REPORT_V22 = "86a2f112e1de3e8efd77c29df40d315e500be8db0325df773303df693011254c"
+_REPORT_UPGRADE = "galpi.skills.report.v23"
 
 
 def _upgrade_public(db, source, previous_pins):
@@ -111,8 +113,8 @@ def eligible(db):
 
 def ensure(db, home):
     if not market_editions.ready(db) or db.execute(
-            "SELECT 1 FROM settings WHERE name IN (?,?,?) HAVING count(*)=3",
-            (SEEN+home, _SPOKEN_UPGRADE, _PRESS_UPGRADE)).fetchone():
+            "SELECT 1 FROM settings WHERE name IN (?,?,?,?) HAVING count(*)=4",
+            (SEEN+home, _SPOKEN_UPGRADE, _PRESS_UPGRADE, _REPORT_UPGRADE)).fetchone():
         return
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE")
@@ -140,6 +142,8 @@ def ensure(db, home):
                                               _SPOKEN_V9, _SPOKEN_V10, _SPOKEN_V11))
     if _claim(db, _PRESS_UPGRADE):
         _upgrade_public(db, "press-release", (_PRESS_V10,))
+    if _claim(db, _REPORT_UPGRADE):
+        _upgrade_public(db, "policy-report", (_REPORT_V22,))
     if _claim(db, SEEN+home):
         picks = _value(db, SELECTION)
         for key, (pin, _, _) in eligible(db).items():
