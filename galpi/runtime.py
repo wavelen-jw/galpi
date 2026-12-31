@@ -211,9 +211,18 @@ class Access(tools.Access):
             if name == "request_tools":
                 with self.evidence.store.db() as db:
                     self.guard(db)
-                if time.monotonic() >= self.until:
-                    raise TimeoutError
-                return self.tool_menu.enable(args)
+                    if time.monotonic() >= self.until:
+                        raise TimeoutError
+                    enabled = self.tool_menu.enable(args)
+                    if (enabled["group"] == "memory" and getattr(self.evidence.store, "common", False)
+                            and not self.live_connection and self.evidence.personal):
+                        self.local_lookup = True
+                        if getattr(self.evidence.store, "retry_change", False):
+                            return dict(enabled, next="기존 요청의 처리 결과가 확인됐습니다.",
+                                        **memory.change_status(self.evidence.store))
+                        enabled["next"] = "현재 대화의 발언과 장기 기억은 별개입니다. 저장·수정·삭제는 personal_memory 실행이 필요합니다."
+                        enabled["현재 조회 가능한 장기 기억 수"] = len(self.evidence.memory_rows(db))
+                return enabled
         if (self.evidence.attachments_only or self.evidence.conversation_only) and not (name == "writing_method" and self.writing):
             source = args.get("source") if isinstance(args, dict) else None
             if name != "read" or not self.evidence.readable_files or not isinstance(source, str):
@@ -722,6 +731,8 @@ class Run(engine.Run):
                 delivered = any(p["kind"] == "personal" for p in self.writing.delivered.values())
                 selected_last = complete and self.params.target == self.store.rows[-1]["id"]
                 menu = _solar_skill_tools(menu, complete=complete, delivered=delivered, selected_last=selected_last)
+        if self.access.changes and getattr(self.store, "common", False):
+            menu = [memory.remaining_changes(t) if t.get("name") == "personal_memory" else t for t in menu]
         if self.access.tool_menu:
             # A late menu request can use the same single setup allowance as an early one.
             if reading is None and items:
@@ -1037,6 +1048,13 @@ class Run(engine.Run):
                 or self.params.web or self.access.public_only or not self.store.auto_tools
                 or self.store.explicit_target):
             self.receipts[-1]["learningOff"] = True
+        if getattr(self.store, "common", False) and self.receipts:
+            from .backend.request_models import intent
+            from .recall_privacy import chat_local
+            # Later replies in this branch can repeat the temporary material.
+            if chat_local(intent(self.row["question"])[0]) or any(
+                    '"chatLocal":true' in r["receipts"] for r in self.store.rows):
+                self.receipts[-1].update(chatLocal=True, learningOff=True)
         if self.receipts and (self.row["workspace"] or getattr(self.store, "note_revisions", None)):
             self.receipts[-1]["workspaceNoteUsed"] = self.evidence.used_workspace_note
         if getattr(self, "context_refs", None) and self.receipts:

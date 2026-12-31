@@ -322,10 +322,17 @@ class Library(Sources):
             from .recall import project
             records = project(self, db, row, provider, frames)
             event = getattr(self.store, "memory_event", None)
-            if (event and self.personal and self.store.auto_memory
-                    and (event.immediate or self.store.rows and self.store.rows[-1]["parent"] == event.turn)):
+            scope = getattr(self.store, "references", None)
+            if getattr(scope, "no_past", False) and not scope.documents:
+                return records
+            if event and self.personal and self.store.auto_memory:
                 from .personal import change_status, no_topic
-                if not no_topic(self, row["question"]):
+                from .reference_scope import recall_requested
+                # A bare follow-up follows the latest subject. For a later
+                # recall question expose the receipt, never the withdrawn text.
+                q = row["question"]
+                if not no_topic(self, q) and (event.immediate or (
+                        recall_requested(q) and scope and not (scope.documents or scope.history or scope.fresh))):
                     records.insert(0, change_status(self.store))
             if row["workspace"]:
                 from .work_memo import load

@@ -43,6 +43,7 @@ class References:
     fresh: bool = False
     linked: frozenset[str] = frozenset()
     original_file: OriginalFile | None = None
+    no_past: bool = False
 
 
 _RECALL = re.compile(r"기억|선호|예전|기존\s*(?:자료|문서|파일|대화)|이전|과거|찾아|검색(?!부터|까지|과|을|의|용|률|기능)|원문|인용|출처|근거|기록|확정|결정|정정|담당|내가|우리|\bS\d+|memory|recall|search", re.I)
@@ -185,6 +186,9 @@ def references(params, workspace, rows):
     if input_limit(params):
         return References(False, False, False, True)
     q, pasted = intent(params.text.strip())
+    from .recall_privacy import no_past
+    if no_past(q):
+        return References(bool(_WORK.search(q)), False, False, no_past=True)
     if _EXCLUDE.search(q):
         return References(False, False, False, True)
     past = bool(_PAST.search(q))

@@ -45,23 +45,26 @@ MEMORY = schema(
 # decision using the user's literal words, or consolidate a repeated preference.
 ACCOUNT_MEMORY = deepcopy(MEMORY)
 ACCOUNT_MEMORY["description"] = (
-    "Manage durable personal memory automatically, including explicit remember requests. "
-    "For changes quote the current user exactly with conditions/reason. Skip one-off requests, assistant suggestions and silence. "
-    "Use repeat only for recurring user preferences. Adopt/exclude require an explicit user decision. "
-    "Correct or forget a known record by its S reference, never widen its scope. Published only on successful completion.")
+    "현재 대화와 구분되는 장기 기억 전용. 현재 발언에서 직접 요청한 지속적인 내용만 저장한다. "
+    "read는 저장 항목, status는 이 대화의 처리 이력 조회. 과거 대화의 발언은 저장 증거가 아니다. "
+    "save는 새 내용, repeat는 반복된 선호. 일부 삭제는 keep으로 남길 원문을 지정한다. "
+    "update는 단어·구절 치환. forget은 명시한 항목 전체 삭제. 여러 항목은 참조별로 한 번씩 처리한다. "
+    "변경은 답변과 함께 확정되므로 재조회하지 않는다. 내부 식별자·도구 상태는 사용자에게 노출하지 않는다.")
 _fields = ACCOUNT_MEMORY["parameters"]["properties"]
-_fields["action"]["enum"].extend(["repeat", "read", "status"])
-ACCOUNT_MEMORY["description"] += (
-    " Read a visible memory by S reference with read. Use status for the last committed change "
-    "in this conversation (record null). For these read-only actions use an empty quote. "
-    "Keep internal IDs and tool states private. A deleted value needs new user wording to save again.")
+_fields["action"]["enum"].extend(["repeat", "read", "status", "keep"])
+_fields["quote"]["description"] = (
+    "현재 사용자 발언에서 발췌. update는 지시문을 뺀 새 값만, keep·forget은 사용자의 삭제 요청문, "
+    "저장은 조건을 포함한 내용, 조회는 빈 문자열.")
+_fields["original"] = {"type": ["string", "null"], "description": (
+    "기존 기억에서 그대로 복사. keep은 보존할 구절, update는 바뀔 최소 단위만(전체 문장 제외). 그 외 null.")}
+ACCOUNT_MEMORY["parameters"]["required"].append("original")
 _fields["kind"]["enum"].extend(["adopt", "exclude", *ACCOUNT_KINDS])
 _fields["kind"]["description"] = (
     "role: user's stated job/responsibilities. background or progress: ongoing work, include its name. "
     "work_method: recurring convention for a named task. method: this thread. preference_all_work: personal default. "
     "fact: confirmed fact. adopt/exclude: user's explicit decision with reason.")
-_fields["record"]["description"] = ("For repeat use the S reference of an earlier user request with the same preference "
-                                  "or null for an exact repeat. Null on save or status. Otherwise use the visible S reference.")
+_fields["record"]["description"] = (
+    "변경 대상 기억의 S 참조. repeat는 같은 선호의 이전 사용자 발언 참조. save·status·목록 조회는 null.")
 CHOICES = ("adopt", "exclude")
 
 
@@ -217,6 +220,11 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
                 and not (m.get("source") or "").startswith(memory_import.ORIGIN)):
             # S references already identify the authorized record.
             data.pop("record")
+            data.pop("source")
+            data.pop("updated")
+            data["scope"] = "개인 기본 설정" if data["scope"] == "global" else data["scope"]
+            if data["applies_to"] == "personal_default":
+                data.pop("applies_to")
         size = limits(dump(data)) + 32
         if size <= room:
             data["ref"] = evidence.cite(m["id"], "record", m["scope"])
@@ -247,9 +255,97 @@ def change_status(store):
     if not event:
         return {"last_memory_change": None}
     result = dict(last_memory_change=event.actions, status="completed", previous_turn=event.immediate)
-    if "forget" in event.actions:
-        result["meaning"] = "저장돼 있던 기억의 삭제 완료. 삭제한 내용을 다시 저장하려면 사용자가 내용을 새로 알려줘야 함."
+    if getattr(store, "retry_change", False):
+        names = {"save": "저장", "update": "수정", "forget": "삭제"}
+        result["처리 결과"] = [names[op] + " 완료" for op in event.actions]
+        result["meaning"] = "같은 요청의 기존 처리 이력입니다. 다시 실행하지 않습니다."
+    elif "forget" in event.actions:
+        result["meaning"] = "삭제 완료. 삭제한 내용은 다시 제공받아야 저장 가능."
     return result
+
+
+def remaining_changes(tool):
+    """Allow additional writes, but no polling before the answer transaction commits."""
+    result = deepcopy(tool)
+    action = result["parameters"]["properties"]["action"]
+    action["enum"] = [op for op in action["enum"] if op not in ("read", "status")]
+    result["description"] = "다른 항목의 변경이 더 필요한 경우에만 사용. 반영된 작업을 반복하지 않습니다."
+    return result
+
+
+def _delivery(access):
+    # No success text is visible until commit and publication both succeed.
+    changes = access.changes
+    refs = {r["source"]: f"S{i}" for i, r in enumerate(access.evidence.refs, 1)
+            if r["location"] == "record"}
+    return {"반영": [{"작업": {"save": "저장", "update": "수정", "forget": "삭제"}[op],
+                    **({"ref": refs[key]} if key in refs else {}),
+                    **({"내용": body} if op != "forget" else {})}
+                   for key, op, _, _, body, _ in changes],
+            "변경하지 않은 참조": [ref for key, ref in refs.items() if not any(c[0] == key for c in changes)],
+            "안내": "목록의 변경만 답변과 함께 반영됩니다. 요청 중 미처리 항목이 있으면 그 항목만 처리하세요."}
+
+
+def _lookup(access, db, action, key):
+    ev = access.evidence
+    if access.changes:
+        return _delivery(access)
+    if action == "status":
+        if not ev.history:
+            return {"error": "history_disabled"}
+        return change_status(ev.store)
+    rows = ev.memory_rows(db)
+    if not rows:
+        return {"visible_memories": [], "안내": "저장된 기억 없음. 현재 대화 내용은 이 목록과 별개입니다."}
+    # Only disclose already referenced entries in the current permission scope.
+    visible = {r["source"]: f"S{n}" for n, r in enumerate(ev.refs, 1) if r["location"] == "record"}
+    entries = [dict(memory=m["body"], kind=m["kind"], ref=visible[m["id"]])
+               for m in rows if m["id"] in visible]
+    if key is not None:
+        for entry in entries:
+            if entry["ref"] == key:
+                return entry
+        return {"error": "visible_reference_required"}
+    return {"visible_memories": entries[:10], "more": len(rows) > min(10, len(entries)),
+            "안내": "목록 밖의 기억은 필요한 경우 기억 자료에서 검색합니다."}
+
+
+def _edit_preference(old, action, original, quote, question):
+    # Only compose literal spans from this visible record and this user message.
+    if not isinstance(original, str) or not original.strip() or old.count(original) != 1:
+        return None
+    if action == "keep":
+        return original.strip() if original.strip() != old.strip() else None
+    if original.strip() == old.strip() and len(old.split()) > 1:
+        # Replacing a compound record loses context unless the user supplied
+        # an explicit new wording. Otherwise require a smaller span or keep.
+        if not any(left + quote + right in question for left, right in (
+                ("“", "”"), ("‘", "’"), ('"', '"'), ("'", "'"), ("「", "」"))):
+            return None
+    elif original != old and (quote.strip() == question.strip() or re.search(r"[.!?。！？]\s*$", quote)):
+        return None
+    left, _, right = old.partition(original)
+    if (left.strip() and quote.startswith(left)) or (right.strip() and quote.endswith(right)):
+        return None
+    revised = (left + quote + right).strip()
+    return revised if revised and len(revised) <= 4000 else None
+
+
+def _narrow_edit(before, pending, original, quote, question):
+    """A correction can narrow a staged substitution, never widen its scope."""
+    if not isinstance(original, str) or not original.strip():
+        return None
+    if original not in before and pending.count(original) == 1 and quote in original:
+        return _edit_preference(pending, "update", original, quote, question)
+    if before.count(original) != 1:
+        return None
+    left, _, right = before.partition(original)
+    if not (pending.startswith(left) and pending.endswith(right)):
+        return None
+    inserted = pending[len(left):len(pending) - len(right)]
+    if quote in inserted:
+        return _edit_preference(before, "update", original, quote, question)
+    return None
 
 
 def stage(access, args):
@@ -257,7 +353,7 @@ def stage(access, args):
     ev = access.evidence
     access.memory_attempted = True
     if (not ev.personal or not getattr(ev.store,"auto_memory",True) or access.params.web or not isinstance(args, dict)
-            or set(args) != {"action", "quote", "kind", "record"}):
+            or set(args) - {"original"} != {"action", "quote", "kind", "record"}):
         raise PermissionError
     action, quote, kind, key = (args[k] for k in ("action", "quote", "kind", "record"))
     if kind == "preference_all_work":
@@ -267,27 +363,26 @@ def stage(access, args):
         # silently publish them as a default for all other work.
         kind = "method"
     account = getattr(ev.store, "common", False)
-    if account and action in ("read", "status"):
+    replay = getattr(ev.store, "retry_change", False)
+    if account and (replay or action in ("read", "status")):
         with ev.store.db() as db:
             access.guard(db)
-            if action == "status":
-                if not ev.history:
-                    return {"error": "history_disabled"}
-                return {"status": "pending_commit"} if access.changes else change_status(ev.store)
-            rows = ev.memory_rows(db)
-            if not rows:
-                return {"visible_memories": []}
-            if not isinstance(key, str) or not re.fullmatch(r"S[1-9][0-9]{0,6}", key):
-                return {"error": "visible_reference_required"}
-            try:
-                source = ev._address(key)
-            except (PermissionError, ValueError):
-                return {"error": "visible_reference_required"}
-            if any(ref["source"] == source and ref["location"] == "record" for ref in ev.refs):
-                for m in rows:
-                    if m["id"] == source:
-                        return {"memory": m["body"], "kind": m["kind"], "ref": ev.cite(source, "record", m["scope"])}
-            return {"error": "visible_reference_required"}
+            if replay:
+                return change_status(ev.store)
+            return _lookup(access, db, action, key)
+    # Older local clients used raw record keys without a span parameter.
+    legacy_update = "original" not in args and isinstance(key, str) and key.startswith("M")
+    keep = account and action == "keep"
+    if keep:
+        action = "update"
+    if account and action == "update" and access.changes:
+        # A later edit to the very same record supersedes a pending
+        # removal. If the edit is invalid, the record must still survive.
+        try:
+            target = ev._address(key)
+        except (PermissionError, ValueError):
+            return {"error": "read_memory_before_changing"}
+        access.changes[:] = [c for c in access.changes if c[:2] != (target, "forget")]
     kinds = (*KINDS, *ACCOUNT_KINDS) if account else KINDS
     if account and kind == "preference" and action in ("repeat", "save") and isinstance(quote, str) and recurrence.qualified(quote):
         kind = "work_method"
@@ -298,9 +393,23 @@ def stage(access, args):
     if (action not in ("save", "update", "forget") or (kind not in kinds and not decision)
             or not isinstance(quote, str) or not quote.strip() or len(quote) > 4000
             or quote not in access.row["question"]):
+        if account and (keep or action == "forget"):
+            return {"error": "literal_current_user_quote_required", "안내": "quote에는 이번 사용자의 삭제 요청을 그대로 넣으세요."}
+        if account and action == "update":
+            return {"error": "literal_current_user_quote_required",
+                    "안내": "기존 내용을 남기는 작업은 keep입니다. 값을 바꿀 때는 original에 기존 값만, quote에는 이번 발언에서 새 값만 정확히 복사하세요."}
+        if account and action == "save":
+            return {"error": "literal_current_user_quote_required",
+                    "안내": "저장되지 않았습니다. 현재 사용자 문장의 표현과 어미를 바꾸지 말고 그대로 발췌하세요."}
         return {"error": "literal_current_user_quote_required"}
-    if account and action!="forget" and quote not in recurrence.durable(access.row["question"]):
-        return {"error": "temporary_instruction"}
+    durable = recurrence.durable(access.row["question"]) if account and action != "forget" else ""
+    if account and action == "save" and kind in ("method", "work_method", "preference"):
+        # Exclude a separate one-off output request even if the model copied both sentences.
+        if durable and quote.startswith(durable) and quote != durable:
+            quote = durable
+    if account and action != "forget" and quote not in durable:
+        return {"error": "temporary_instruction",
+                "안내": "저장하지 않았습니다. 일회성 또는 저장 제외 조건이 있어 현재 대화에서만 사용합니다. 재시도하지 마세요."}
     if (account and action != "forget" and (decision or kind in (*WORK_FACTS, "fact"))
             and not recurrence.asserted(access.row["question"], quote, decision=decision)):
         return {"error": "explicit_user_statement_required"}
@@ -347,12 +456,32 @@ def stage(access, args):
                     or decision and prior["scope"]!=ev.workspace):
                 return {"error": "memory_scope_mismatch"}
             scope = prior["scope"]
+            for index, change in enumerate(access.changes):
+                if change[0] != key:
+                    continue
+                if not account:
+                    return {"error": "memory_already_staged"}
+                if (not keep and action == change[1] == "update" and prior == change[5]
+                        and prior["kind"] in ("preference", "method", "work_method")):
+                    corrected = _narrow_edit(prior["body"], change[4], args.get("original"),
+                                             quote, access.row["question"])
+                    if corrected and corrected != prior["body"]:
+                        access.changes[index] = (*change[:4], corrected, prior)
+                return _delivery(access)
+            if account and action == "update" and (keep or not legacy_update) and (
+                    keep or prior["kind"] in ("preference", "method", "work_method")):
+                if prior["kind"] not in ("preference", "method", "work_method"):
+                    return {"error": "memory_scope_mismatch"}
+                revised = _edit_preference(prior["body"], "keep" if keep else action,
+                                           args.get("original"), quote, access.row["question"])
+                if revised is None:
+                    return {"error": "exact_original_required",
+                            "안내": "일부 삭제는 keep의 original에 남길 구절만 지정하세요. 수정은 original과 quote에 각각 교체할 낱말과 새 값만 넣으세요. 전체 교체는 사용자가 따옴표로 지정한 문구만 가능합니다."}
+                quote, kind = revised, prior["kind"]
             if action == "update" and prior.get("matchingWork") and kind == "preference":
                 return {"error": "memory_scope_mismatch"}
             if action == "update" and kind == "method" and scope == "global":
                 scope = ev.workspace
-            if any(change[0] == key for change in access.changes):
-                return {"error": "memory_already_staged"}
         if decision and action == "save" and any(
                 m["kind"]=="decision" and m["scope"]==scope and m["action"]==kind and m["quote"]==quote
                 for m in rows):
@@ -365,10 +494,9 @@ def stage(access, args):
                 and scope == prior["scope"]):
             return {"status": "already_remembered"}
     access.changes.append((key, action, scope, kind, quote, prior))
-    result = {"status": "on_completion", "action": action, "scope": scope}
     if account:
-        result["delivery"] = "성공한 변경만 답변과 함께 표시됩니다. 처리 결과를 간결히 안내하고 삭제한 내용은 반복하지 마세요."
-    return result
+        return _delivery(access)
+    return {"status": "on_completion", "action": action, "scope": scope}
 
 
 def manual_revision(db, owner):
@@ -427,6 +555,24 @@ def retire(db, owner, memory):
     omit(db,owner,source,primary)
 
 
+def _standalone_memory_value(quote, question, answer):
+    """A short uncited answer can be the value alone, without its instruction.
+
+    Require the entire visible reply to be a separate phrase in the linked
+    record. An independent mention in the user request is not evidence of reuse.
+    """
+    value = answer.strip(" \r\n\t*_~`'‘’“”\"「」.,!?。！？，")
+    if not value or not quote or value in question or value not in quote:
+        return False
+    # Korean case particles attach to the value without a word boundary.
+    # Match the whole value, never a shared fragment inside a different word.
+    for start in re.finditer(r"(?<!\w)(?=\w)", quote):
+        if quote.startswith(value, start.start()) and re.match(
+                r"(?:으로|로|이라고|라고|은|는|이|가|을|를)?(?!\w)", quote[start.start()+len(value):]):
+            return True
+    return False
+
+
 def retire_copies(db, owner, memory, quote):
     """A retired value can otherwise return via an answer that quoted it.
 
@@ -446,7 +592,8 @@ def retire_copies(db, owner, memory, quote):
         partial = memory in row["answer"] or any(
             len(piece.strip()) >= 6 and piece.strip() in row["answer"]
             for piece in re.split(r"[:：\n]", quote or "") if piece != quote)
-        if refs and (cited or partial or quote and quote in row["answer"]):
+        if refs and (cited or partial or quote and quote in row["answer"]
+                     or _standalone_memory_value(quote, row["question"], row["answer"])):
             withheld = True
             omit(db,owner,row["id"],quote,reply=True,cited=cited or partial)
         elif refs and markers:

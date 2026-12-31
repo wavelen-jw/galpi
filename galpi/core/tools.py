@@ -379,6 +379,14 @@ class Sources(Evidence):
         spaces = getattr(self.store, "search_spaces", (self.workspace,))
         args.extend((self.owner, dump(spaces), self.owner))
         if getattr(self.store, "common", False):
+            # A thread-scoped disclosure remains usable in its own branch.
+            # The same filter covers proactive recall, tool searches and reads.
+            branch = [r["id"] for r in self.store.rows if r["access"] in ("raw", "shared")]
+            if getattr(scope, "no_past", False):
+                sql += " AND id IN (SELECT value FROM json_each(?))"
+            else:
+                sql += """ AND (instr(receipts, '"chatLocal":true')=0 OR id IN (SELECT value FROM json_each(?)))"""
+            args.append(dump(branch))
             # Exact installed keys, including the provider-account fingerprint.
             sql += """ AND substr(provider,1,instr(provider,'/history=')-1) IN (SELECT value FROM json_each(?))
                        AND substr(provider,instr(provider,'/history=')+9) IN (SELECT value FROM json_each(?))"""

@@ -28,14 +28,19 @@ def durable(text):
     Return a prefix of the original, so all stored Unicode offsets still refer
     to the user's message. Do not split a privacy request or an ambiguous clause.
     """
+    from .recall_privacy import chat_local
+    if chat_local(text):
+        return ""
     if not temporary(text):
         return text
-    if re.search(r"기억|저장|학습|삭제|잊어|철회|참고|remember|forget|store", text, re.I):
-        return ""
     parts = re.split(r"(?<=[.!?。])\s+|\n+", text.rstrip())
-    if (len(parts) < 2 or not temporary(parts[-1]) or
+    if len(parts) < 2:
+        return ""
+    tail = re.sub(r"^(?:단|다만)[,，]?\s*", "", parts[-1])
+    if (not temporary(tail) or re.search(
+            r"기억|저장|학습|삭제|잊어|철회|참고|remember|forget|store", tail, re.I) or
             not re.match(r"(?:이번(?:에|한\s*번)?만\s*(?:답변|응답|문체|형식|분량|말투|출력)|"
-                         r"이번\s*(?:답변|응답|문체|형식|분량|말투|출력)(?:에|에서)?만)", parts[-1])):
+                         r"이번\s*(?:답변|응답|문체|형식|분량|말투|출력)(?:에|에서)?만)", tail)):
         return ""
     earlier = text.rstrip()[:-len(parts[-1])].rstrip()
     return earlier if not temporary(earlier) else ""
@@ -230,7 +235,8 @@ def collect(run, db):
     """Local evidence only, staged in the same transaction as a completed turn."""
     ev, access = run.evidence, run.access
     if (not getattr(ev.store,"common",False) or not run.receipts or run.params.web
-            or not _eligible(ev) or ev.store.explicit_target
+            or not _eligible(ev) or ev.store.explicit_target or getattr(ev.store, "retry_change", False)
+            or run.receipts[-1].get("chatLocal")
             or access.public_only or getattr(access,"memory_attempted",False)):
         return
     scope,kind = (ev.workspace,"method") if ev.workspace else ("global","preference")
