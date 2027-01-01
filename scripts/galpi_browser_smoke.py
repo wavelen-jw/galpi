@@ -1476,6 +1476,162 @@ def check_composer_return(p, luna, solar, editor):
     print("PASS draft skill, explicit model preference and studio cancellation", flush=True)
 
 
+def check_skill_wizard(page, solar, models, out):
+    """Exercise both entry points with the isolated host and its model recorders."""
+    out.mkdir(parents=True, exist_ok=True)
+
+    def calls():
+        return sum(len(model.inputs) for model in models)
+
+    studio = page.locator("dialog.skill-studio")
+    name = studio.get_by_label("스킬 이름")
+    usage = studio.get_by_label("사용 시점")
+    rule = studio.get_by_label("지침 1", exact=True)
+    question = studio.get_by_label("시험 질문", exact=True)
+    events = []
+
+    def capture(request):
+        if request.url.endswith("/skill-studio/run"):
+            events.append(request.post_data_json["onedit"]["writing"]["studio"])
+        if request.url.endswith(("/personal-save", "/personal-add", "/personal-copy")):
+            events.append("save")
+
+    def screen(stage):
+        expect(studio.locator('[aria-current="step"] span')).to_have_text(str(stage))
+        assert studio.evaluate("""e => e.scrollWidth<=e.clientWidth+1 &&
+            e.querySelector('.wizard-body').scrollWidth<=e.querySelector('.wizard-body').clientWidth+1 &&
+            e.querySelector('.wizard-footer').getBoundingClientRect().bottom<=innerHeight+1"""), stage
+        page.screenshot(path=out/f"{width}-{case}-{stage}.png")
+
+    page.on("request", capture)
+    for width,height in [(1280,712),(375,812)]:
+        for case in ("trial","skip"):
+            page.set_viewport_size({"width":width,"height":height})
+            if width == 375 and case == "trial":
+                page.reload()  # Start with a mobile layout and collapsed sidebar.
+            title = f"교육 안내 {width} {case}"
+            body = "교육 일정과 장소를 먼저 적으세요."
+            task = "교육 신청 안내를 쓸 때"
+            events.clear()
+            start = calls()
+            if width == 1280 and case == "trial":
+                btn(page,"업무도구").click()
+                market=page.locator("dialog.tool-market")
+                btn(market,"등록·관리").click()
+                btn(market,"스킬 만들기").click()
+            else:
+                open_writing_skills(page)
+                btn(page,"스킬 만들기").click()
+            expect(name).to_be_focused()
+            expect(name).to_have_value("")
+            expect(rule).to_have_count(0)
+            expect(btn(studio,"다음")).to_be_disabled()
+            name.fill(title)
+            usage.fill(task)
+            screen(1)
+            btn(studio,"다음").press("Enter")
+            expect(btn(studio,"다음")).to_be_disabled()
+            expect(rule).to_be_visible()
+            expect(studio.locator(".wizard-body > h3")).to_be_focused()
+            if case=="trial":
+                studio.locator("summary").filter(has_text="AI로 지침 초안").click()
+                studio.get_by_label("만들 스킬 설명").fill("교육 자료를 활용한 안내문")
+                studio.get_by_label("초안 모델").select_option("solar")
+                solar.replies=["# 임의 제안\n사용 시점: 제안된 설명\n\n## 지침\n- "+body]
+                btn(studio,"AI 초안 작성").click()
+                expect(rule).to_have_value(body)
+                studio.locator(".studio-materials input[type=file]").set_input_files(
+                    {"name":"agenda.txt","mimeType":"text/plain","buffer":"가상 교육은 별관에서 합니다.".encode()})
+                studio.get_by_label("agenda.txt 연결").check()
+            else:
+                rule.fill(body)
+                btn(studio,"상세 편집").click()
+                expect(rule).to_have_value(body)
+                expect(name).to_have_value(title)
+                btn(studio,"간편 모드").click()
+                expect(rule).to_have_value(body)
+                expect(studio.locator(".wizard-body > h3")).to_be_focused()
+            screen(2)
+            btn(studio,"이전").click()
+            expect(name).to_have_value(title)
+            expect(usage).to_have_value(task)
+            btn(studio,"다음").click()
+            expect(rule).to_have_value(body)
+            btn(studio,"취소").click()
+            expect(studio).to_have_count(0)
+            page.reload()
+            open_writing_skills(page)
+            btn(page,"스킬 만들기").click()
+            expect(rule).to_have_value(body)
+            if case=="trial":
+                expect(studio.get_by_label("agenda.txt 연결")).to_be_checked()
+            btn(studio,"다음").click()
+            expect(question).to_be_focused()
+            question.fill("가상 교육을 안내해 줘")
+            btn(studio,"이전").click()
+            btn(studio,"다음").click()
+            expect(question).to_have_value("가상 교육을 안내해 줘")
+            if case=="trial":
+                assert events==["create"], events
+                studio.locator("summary").filter(has_text="시험 설정").click()
+                studio.get_by_label("시험 모델").select_option("solar")
+                studio.get_by_role("checkbox",name="적용 전후 비교").check()
+                solar.replies=["교육을 합니다.","별관에서 교육을 합니다."]
+                btn(studio,"시험 실행").click()
+                expect(studio.get_by_role("article",name="초안 적용")).to_contain_text("별관에서")
+                screen(3)
+                btn(studio,"다음").click()
+                assert events==["create","control","test"], events
+            else:
+                screen(3)
+                btn(studio,"시험 건너뛰기").click()
+                assert not events,events
+            expect(studio.locator(".wizard-body > h3")).to_be_focused()
+            if case=="trial":
+                page.keyboard.press("Escape")
+                expect(studio).to_have_count(0)
+                btn(page,"스킬 만들기").click()
+                expect(studio.locator(".wizard-summary")).to_contain_text("agenda.txt")
+                btn(studio,"이전").click()
+                expect(studio.get_by_role("article",name="초안 적용")).to_contain_text("별관에서")
+                btn(studio,"다음").click()
+                assert events==["create","control","test"], events
+            screen(4)
+            assert calls() - start == (3 if case=="trial" else 0)
+            expect(studio).to_contain_text(title)
+            expect(studio).to_contain_text(body)
+            with page.expect_request(lambda r:r.url.endswith("/personal-save")) as save:
+                btn(studio,"내 스킬로 저장").click()
+            saved=save.value.post_data_json
+            assert saved["audience"]=="private" and saved["title"]==title
+            assert len(saved["attachments"])==int(case=="trial")
+            assert not saved["emails"] and all(not a["share"] for a in saved["attachments"])
+            assert events.count("save")==1
+            expect(page.locator(".skill-details")).to_contain_text(body)
+            btn(page,"스킬 목록").click()
+            page.get_by_role("searchbox",name="스킬 검색").fill(title)
+            btn(page,title).click()
+            btn(page,"만들기에서 편집").click()
+            expect(rule).to_have_value(body)
+            expect(studio.locator(".wizard-progress")).to_have_count(0)
+            rule.fill(body+" 담당 부서를 확인하세요.")
+            btn(studio,"변경 사항 저장").click()
+            expect(page.locator(".skill-details")).to_contain_text("담당 부서를 확인하세요.")
+            page.screenshot(path=out/f"{width}-{case}-saved.png")
+            btn(page,"이번 요청에 사용").click()
+            page.get_by_label("메시지",exact=True).fill("교육 일정과 장소를 공지해 줘")
+            answer=f"교육 공지 {width} {case}"
+            solar.replies=[answer]
+            btn(page,"전송").click()
+            expect(page.get_by_text(answer,exact=True)).to_be_visible()
+            assert "담당 부서를 확인하세요." in str(solar.inputs[-1])
+            assert calls() - start == (4 if case=="trial" else 1)
+            assert events.count("save") == 2
+            page.screenshot(path=out/f"{width}-{case}-used.png")
+            print("PASS skill wizard",width,case,events,flush=True)
+            page.reload()
+
+
 def check_personal_skills(page, visit, invite_code, luna, solar):
     """Two real browser contexts, a fresh account store and synthetic model outputs."""
     page.get_by_role("combobox", name="대화 모델").select_option("solar")
@@ -1487,6 +1643,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     rule = studio.get_by_label("지침 1", exact=True)
     open_writing_skills(page)
     btn(page, "스킬 만들기").click()
+    btn(studio, "상세 편집").click()
     studio.get_by_label("스킬 이름").fill(title)
     studio.get_by_label("사용 시점").fill("독서모임 회원에게 알릴 때")
     rule.fill("시간과 장소를 먼저 제시합니다.")
@@ -1534,6 +1691,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     page.get_by_label("스킬 분류").select_option(label="내 스킬")
     expect(btn(page, title)).to_be_visible()
     btn(page, "스킬 만들기").click()
+    btn(studio, "상세 편집").click()
     studio.get_by_label("초안 모델").select_option("solar")
     if not studio.get_by_label("시험 모델").is_visible():
         studio.locator("summary").filter(has_text="시험 설정").click()
@@ -1739,7 +1897,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     assert payload["audience"] == "private" and len(payload["attachments"])==1
     assert payload["attachments"][0]["role"]=="knowledge" and not payload["attachments"][0]["share"]
     assert final in payload["prompt"] and all(x not in str(payload) for x in ("채택본","파란 보관함","은빛공원",principle,"[일자]"))
-    expect(page.locator(".skill-text")).to_contain_text(final)
+    expect(page.locator(".skill-details")).to_contain_text(final)
     btn(page, "만들기에서 편집").click()
     expect(rule).to_have_value(final)
     expect(heading).to_contain_text("확인함")
@@ -1749,7 +1907,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(studio.locator(".trial-stale")).to_have_count(0)
     expect(applied).to_contain_text("기한 및 연락처 재시험 결과")
     btn(studio, "스킬 목록").click()
-    expect(page.locator(".skill-text")).to_contain_text(final)
+    expect(page.locator(".skill-details")).to_contain_text(final)
     btn(page, "스킬 목록").click()
     expect(btn(page, "모임 인계표")).to_be_visible()
     print("PASS isolated comparison, retest, temporary restore and private save",flush=True)
@@ -1818,12 +1976,13 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     retained = shared_save.value.post_data_json
     assert retained["emails"] == [recipient] and retained["audience"] == "people"
     assert len(retained["attachments"]) == 1 and retained["attachments"][0]["share"]
-    expect(page.locator(".skill-text")).to_contain_text(updated)
+    expect(page.locator(".skill-details")).to_contain_text(updated)
     open_writing_skills(phone)
     btn(phone, "스킬 만들기").click()
     mobile = phone.locator(".skill-studio")
     expect(mobile.get_by_label("스킬 이름")).to_have_value("")
     expect(mobile).not_to_contain_text("기한 및 연락처 재시험 결과")
+    btn(mobile, "상세 편집").click()
     assert mobile.locator(".studio-columns").evaluate("el=>el.scrollWidth<=el.clientWidth")
     if dest:
         phone.screenshot(path=Path(dest)/"studio-mobile.png")
@@ -1881,7 +2040,7 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     colleague.goto(SITE)
     open_writing_skills(colleague)
     btn(colleague, "모임 인계표").click()
-    expect(colleague.locator(".skill-text")).to_contain_text(final)
+    expect(colleague.locator(".skill-details")).to_contain_text(final)
     expect(colleague.get_by_role("dialog")).to_contain_text("manual.txt")
     expect(colleague.get_by_role("dialog")).not_to_contain_text("format.txt")
     btn(colleague, "내 스킬로 복제").click()
@@ -3017,6 +3176,14 @@ def run(root, browser):
         if dest := os.getenv("CHECK_MEMORY_IMPORT"):
             check_memory_import(p, Path(dest), luna, sends)
             assert len(sends) == 1 and not issues, issues
+            return
+        if dest := os.getenv("CHECK_SKILL_WIZARD"):
+            try:
+                check_skill_wizard(p, solar, (luna, solar, inkling), Path(dest))
+                assert not issues, issues
+            except Exception:
+                p.screenshot(path=Path(dest)/"failure.png")
+                raise
             return
         if os.getenv("CHECK_TOOL_FLOW"):
             offset = len(visits)

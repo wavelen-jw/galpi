@@ -65,3 +65,43 @@
 .studio-presets button.secondary,.studio-flow { display:grid; text-align:left; gap:6px; padding:14px 16px; border-radius:12px; line-height:1.45; }
 .studio-presets button.secondary:hover,.studio-flow { background:var(--tint); color:var(--strong); }
 .studio-presets small,.studio-flow small { font-size:12px; font-weight:400; }
+
+/* New skills use one scrolling pane between the progress indicator and actions. */
+.studio-mode { display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;margin-right:12px }
+.studio-mode strong { font-size:18px;letter-spacing:-.035em }
+.studio-mode .secondary { padding:6px 12px;font-size:13px }
+.panel.skill-wizard { width:min(720px,96vw) }
+.skill-wizard>.panel-inner { height:min(730px,94dvh) }
+.wizard-progress { flex:none;display:grid;grid-template-columns:repeat(4,1fr);list-style:none;margin:0;padding:20px 24px 15px;border-bottom:1px solid var(--line) }
+.wizard-progress li { position:relative;display:grid;justify-items:center;gap:6px;font-size:13px;color:var(--sub);font-weight:550 }
+.wizard-progress li+li::before { content:"";height:1px;background:var(--line);position:absolute;top:14px;right:calc(50% + 21px);width:calc(100% - 42px) }
+.wizard-progress span { display:grid;place-items:center;width:28px;height:28px;border-radius:50%;font-weight:650;background:var(--well) }
+.wizard-progress .complete span { color:var(--strong);background:var(--tint) }
+.wizard-progress [aria-current] { color:var(--strong);font-weight:700 }
+.wizard-progress [aria-current] span { color:var(--canvas);background:var(--strong) }
+.wizard-body { flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere;padding:24px 32px;overscroll-behavior:contain;scroll-padding-block:14px }
+.wizard-body>h3 { font-size:20px;line-height:1.35 }
+.wizard-body>p,.wizard-body small,.wizard-status { color:var(--sub);font-size:13px;line-height:1.6;word-break:keep-all }
+.wizard-body>p { margin:6px 0 20px }
+.wizard-body .wizard-tip { margin-top:22px;background:var(--well);border-radius:12px;padding:14px 16px }
+.wizard-body .studio-setup { padding:12px 15px;border-radius:12px;background:var(--well);border:0;margin-bottom:16px }
+.wizard-body .studio-setup>summary { font-size:14px }
+.wizard-body .studio-rule textarea { height:auto;min-height:105px;resize:vertical;margin-top:6px }
+.wizard-body .studio-materials { border-top:1px solid var(--line);padding-top:14px }
+.wizard-body .trial-wide { display:none }
+.wizard-summary { display:grid;grid-template-columns:auto minmax(0,1fr);gap:15px 24px;border-block:1px solid var(--line);padding:18px 0;line-height:1.65 }
+.wizard-summary dt { color:var(--sub);font-weight:600 }
+.wizard-summary dd { white-space:pre-wrap }
+.wizard-footer { flex:none;border-top:1px solid var(--line);padding:10px 24px 16px }
+.wizard-status { min-height:22px;margin-bottom:6px;max-height:12dvh;overflow:auto;overflow-wrap:anywhere }
+.wizard-footer button { min-height:40px }
+@media(max-width:780px) {
+  .panel.skill-wizard,.skill-wizard>.panel-inner { width:100vw;height:100dvh;max-height:100dvh }
+  .wizard-body { padding:18px 16px }
+  .wizard-body>h3 { font-size:18px }
+  .wizard-progress { padding:14px 6px 12px }
+  .wizard-progress li { font-size:12px }
+  .wizard-footer { padding:8px 14px max(12px,env(safe-area-inset-bottom)) }
+  .wizard-footer .studio-buttons { margin-left:0 }
+  .wizard-summary { gap:12px }
+}

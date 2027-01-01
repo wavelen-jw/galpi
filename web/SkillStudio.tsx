@@ -2,12 +2,12 @@ import {useEffect, useEffectEvent, useRef, useState} from "react";
 import type {Chat} from "./chatTypes";
 import {composerDrafts} from "./composerDraft";
 import type {ConnectorPick} from "./ConnectorSources";
-import {MarketEditor, normalizedMarket, type MarketFields} from "./MarketFields";
+import {MarketEditor, validMarket, normalizedMarket, type MarketFields} from "./MarketFields";
 import {explain, hostApi, type HostAccess} from "./onedit";
 import {audiences, blockedFiles, MAX_MATERIALS, roles, saveSkill, SkillMaterials, validFields,
   type Attachment, type PersonalSummary, type Skill} from "./PersonalSkills";
 import {initial, parseDraft, sections, validReport, ruleText, type Draft} from "./skillDraft";
-import {selectedPart, SkillReview, type TurnPin} from "./SkillReview";
+import {selectedPart, SkillIdentity, SkillReview, type TurnPin} from "./SkillReview";
 import {SkillSources, type SelectedTurn} from "./SkillSources";
 import {SkillTrial, blankTrial, type Trial, type TrialAnswer} from "./SkillTrial";
 import {chatModelLabel,type ModelInfo} from "./site";
@@ -29,7 +29,8 @@ type AnswerLink={chat:string;id:string};
 type SavedResult=Omit<NonNullable<Trial["result"]>,"answer"|"control"> & {answer?:AnswerLink;control?:AnswerLink};
 const link=(a?:TrialAnswer)=>a && {chat:a.chat,id:a.turn.id};
 type Material=Attachment & {linked?:boolean};
-type Snapshot={layoutMap?:LayoutMap;base?:string;model:string;trialModel:string;request:string;materials:Material[];skills:SkillPin[];market?:MarketFields;
+const steps=["기본 정보","작성 지침","시험 실행","최종 확인"];
+type Snapshot={step?:number;layoutMap?:LayoutMap;base?:string;model:string;trialModel:string;request:string;materials:Material[];skills:SkillPin[];market?:MarketFields;
   turns:TurnPin[];draft:Draft;trial:Omit<Trial,"result"|"previous">;result?:SavedResult;previous?:SavedResult};
 type Book={revision:string;snapshot?:Snapshot;saved?:Snapshot};
 const reference=(r:Trial["result"]):SavedResult|undefined=>r && {...r,answer:link(r.answer),control:link(r.control)};
@@ -68,6 +69,11 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const queue=useRef(Promise.resolve());
   const recorded=useRef(-1);
   const published=useRef(false);
+  // Step zero is the full editor. Only the author's private notebook stores this preference.
+  const [step,setStep]=useState(original?0:1);
+  const wizard=step>0;
+  const returnStep=useRef(1);
+  const panel=useRef<HTMLDivElement>(null);
   const [expand,setExpand]=useState(!original);
   const setup=useRef<HTMLElement>(null);
   const review=useRef<HTMLHeadingElement>(null);
@@ -76,6 +82,14 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     target?.focus({preventScroll:true});
     target?.scrollIntoView({block:"start"});
   }
+  useEffect(()=>{
+    if(!ready||original)return;
+    const node=panel.current;
+    if(node)node.scrollTop=0;
+    const selector=step===1?"input[required]":step===3?"textarea[aria-label='시험 질문']":"h3";
+    const target=wizard?node?.querySelector<HTMLElement>(selector):setup.current;
+    target?.focus({preventScroll:true});
+  },[step,ready,original,wizard]);
   const active=useRef<AbortController|null>(null);
   useEffect(()=>()=>active.current?.abort(),[]);
   const storage=composerDrafts(account);
@@ -96,8 +110,14 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const changed=()=>{touched(++edits.current);notify("");issue("");};
   function leave(){
     if(task || files.pending)return;
-    if(!dirty || (error && confirm("임시저장하지 못한 편집 내용을 버리고 나갈까요?")))back();
-    else void perform("loading",async()=>{await checkpoint();back();});
+    if(!dirty){back();return;}
+    void perform("loading",async()=>{
+      try{await checkpoint();}
+      catch(e){
+        if(!confirm(explain(e)+"\n임시저장하지 못한 편집 내용을 버리고 나갈까요?"))throw e;
+      }
+      back();
+    });
   }
   async function perform(kind:Task,work:()=>Promise<void>) {
     if(locked)return;
@@ -117,7 +137,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   materials.forEach((d,i)=>{sources["D"+(i+1)]={type:"file",id:d.source!,name:d.name};});
   skills.forEach((s,i)=>{sources["S"+(i+1)]={type:"skill",...pin(s)};});
   function generate(){
-    if((fields.prompt!==initialPrompt || fields.title!==(original?.title??"") || fields.description!==(original?.description??""))
+    if((fields.prompt!==initialPrompt || (!wizard && (fields.title!==(original?.title??"") || fields.description!==(original?.description??""))))
       && !confirm("현재 편집 내용을 새 초안으로 바꿀까요?"))return;
     void perform("create",async()=>{
       const spec={studio:"create",turns:turns.map(turnPin),skills:skills.map(({key,sha256})=>({key,sha256})),
@@ -129,9 +149,9 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         const rest=start>=0?draft.rules.slice(start):emptyStages().slice(1);
         next.rules=[{text:"## 1차 집필",refs:[]},...next.rules,...rest];
       }
-      edit(next);
+      edit(wizard?{...next,title:draft.title,description:draft.description}:next);
       changed();setExpand(false);
-      requestAnimationFrame(()=>review.current?.focus());
+      requestAnimationFrame(()=>jump(review.current));
     });
   }
 
@@ -139,7 +159,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   // from any other tab, including one that was opened before publication.
   function checkpoint(){
     const {result,previous,...input}=trial;
-    const snapshot:Snapshot={base:original?.sha256,model,trialModel,request,materials,skills,turns:turns.map(turnPin),
+    const snapshot:Snapshot={step,base:original?.sha256,model,trialModel,request,materials,skills,turns:turns.map(turnPin),
       draft,market,layoutMap,trial:input,result:reference(result),previous:reference(previous)};
     const seq=edits.current;
     const write=queue.current.then(async()=>{
@@ -210,6 +230,10 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     }
     const [result,previous]=await Promise.all([readResult(s.result),readResult(s.previous)]);
     mapLayout(s.layoutMap);
+    if(!original && pending){
+      const restored=pending.step;
+      setStep(typeof restored==="number"&&Number.isInteger(restored)&&restored>=0&&restored<=steps.length?restored:0);
+    }
     if(pending?.market)setMarket(pending.market);
     test({...s.trial,result,previous});
     if(models.some(m=>m.id===s.model))choose(s.model);
@@ -217,7 +241,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     select(parts);
     include(original?[pin(original),...s.skills.filter(v=>v.key!==original.key)]:s.skills);
     attach(pending?s.materials:s.materials.map(m=>({...m,linked:false})));describe(s.request);edit(pending?s.draft:base);
-    setExpand(!body(s.draft));
+    setExpand(!body(s.draft) && (!pending?.step || !!s.request));
     if(legacy && !stale)changed();
     notify(missing?"열 수 없는 원본 대화나 시험 결과는 제외했습니다.":pending?"임시저장본을 불러왔습니다.":"저장한 지침의 근거와 제작 기록을 불러왔습니다.");
     if(stale)issue("임시저장한 뒤 원본이 바뀌었습니다. 저장하기 전에 변경 사항을 비교하세요.");
@@ -231,14 +255,160 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     published.current=true;
     saved(skill);
   }
+  function change(patch:Partial<Draft>){edit({...draft,...patch});changed();}
+  const nameError=!draft.title.trim()?"스킬 이름을 입력하세요.":draft.title.length>80||draft.description.length>240?"이름은 80자, 사용 시점은 240자 이내로 줄여 주세요.":"";
+  const ruleError=!fields.prompt?"작성 지침을 한 가지 이상 입력하세요.":fields.prompt.length>4000?"작성 지침은 4,000자 이내로 줄여 주세요.":
+    invalidReport?"보고서 집필·편집·출력 서식을 모두 입력하세요.":!validMarket(market)?"상세 편집에서 업무 태그와 자료원 연결 목적을 확인하세요.":
+    blocked?"연결 자료의 전송 권한을 확인하거나 연결을 해제하세요.":"";
+  const problem=nameError||(step>1?ruleError:"");
+  function move(next:number){
+    if(locked||editing)return;
+    if(next===0)returnStep.current=step;
+    setStep(next);
+    setExpand(next===0 || (next===2 && !!request && !fields.prompt));
+    if(edits.current || revision.current)changed();
+  }
   function reset(){
     if(!confirm("이 임시저장본을 비울까요? 이전 실행 기록과 저장한 스킬은 유지됩니다."))return;
     describe("");select([]);include(original?[pin(original)]:[]);attach([]);edit(baseline??initial(original));
     mapLayout(savedLayout.current);reviewFile(undefined);
-    setMarket(metadata(original));setSelection(undefined);test(blankTrial);setExpand(true);changed();
+    setMarket(metadata(original));setSelection(undefined);test(blankTrial);setExpand(true);returnStep.current=1;changed();
   }
   const cancel=()=>active.current?.abort();
-  return <Modal title={original?"스킬 만들기 · 내 스킬 편집":"스킬 만들기"} variant="skill-studio" close={leave}>
+  const identity=<SkillIdentity draft={draft} change={change}/>;
+  const materialPicker=(
+    <div className="studio-materials">
+      <SkillMaterials draft files={allowed} attachments={materials}
+        update={v=>{changed();attach(v);}} run={fn=>void perform("loading",fn)}/>
+    </div>
+  );
+  const draftSetup=<>
+    <details open={expand} onToggle={e=>setExpand(e.currentTarget.open)} className="studio-setup">
+      <summary ref={setup}>{wizard?"AI로 지침 초안 만들기":"초안 자료"}{turns.length+skills.length+materials.length>0 && " · "+(turns.length+skills.length+materials.length)+"개 항목"}</summary>
+      <fieldset disabled={locked} className="skill-form">
+        <label>만들 스킬 설명<textarea data-initial-focus rows={3} value={request}
+          placeholder="반복할 업무와 꼭 지킬 원칙을 적거나 아래에서 자료를 선택하세요."
+          onChange={e=>{describe(e.target.value);changed();}}/></label>
+        {wizard&&draft.description&&!request&&<button className="secondary" onClick={()=>{describe(draft.description);changed();}}>사용 시점 가져오기</button>}
+        <SkillSources auth={auth} selected={turns} disabled={locked} change={v=>{changed();select(v);}}/>
+        {!wizard&&materialPicker}
+        <select aria-label="기존 스킬 추가" value="" onChange={e=>{
+          const item=catalog.find(s=>s.key===e.target.value);
+          if(item){include([...skills,pin(item)]);changed();}
+        }}>
+          <option value="">기존 스킬 추가 · 지침만 참고</option>
+          {catalog.filter(s=>!skills.some(t=>s.key===t.key)).map(s=><option key={s.key} value={s.key}>
+            {s.owned?"내 스킬":"공유 스킬"} · {s.title}
+          </option>)}
+        </select>
+        {skills.map(s=><div className="studio-line" key={s.key}>
+          <span>{s.title}</span><button aria-label={s.title+" 제외"} className="icon-btn"
+            onClick={()=>{include(skills.filter(i=>i.key!==s.key));changed();}}><Icon name="cross" size={16}/></button>
+        </div>)}
+        <div className="studio-line">
+          <select aria-label="초안 모델" value={model} disabled={!models.length} onChange={e=>{choose(e.target.value);changed();}}>
+            {!models.length && <option value="">AI 연결 대기</option>}
+            {models.map(m=><option key={m.id} value={m.id}>{chatModelLabel(m)}</option>)}
+          </select>
+          <button className="primary" disabled={!canGenerate} onClick={generate}>AI 초안 작성</button>
+        </div>
+        <small>{models.length ? "선택한 모델에 초안 자료와 설명을 보냅니다. 초안과 시험 답변은 제작 기록에만 남습니다." :
+          "AI 연결 전에도 지침을 직접 작성하고 저장할 수 있습니다. AI 초안 작성과 시험 실행은 연결 후 이용하세요."}</small>
+      </fieldset>
+    </details>
+    {task==="create" && <div className="studio-line"><span role="status">초안을 작성하고 있습니다…</span>
+      <button className="secondary" onClick={cancel}>중지</button></div>}
+  </>;
+  const instructions=<>
+    <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
+      change={change}/>
+    {invalidReport&&<small role="alert">보고서의 1차 집필, 2차 편집, 출력 서식을 모두 입력하세요.</small>}
+  </>;
+  const connections=<>
+    {additions.length>0 && <div className="studio-links">
+      <b>저장 후에도 참고할 자료</b>
+      <small>선택한 파일은 초안 시험과 저장 후 사용에 함께 적용됩니다.</small>
+      {original && <small>기존 자료는 유지합니다. 추가하는 자료는 나만 사용하며 공유 여부는 저장 후 수정에서 정합니다.</small>}
+      {additions.map(d=><label key={d.source}>
+        <input type="checkbox" checked={!!d.linked} disabled={!d.linked && linked.length>=MAX_MATERIALS} aria-label={d.name+" 연결"} onChange={e=>{
+          attach(materials.map(m=>m===d?{...m,linked:e.target.checked}:m));changed();
+        }}/>{d.name} · {roles[d.role]}</label>)}
+      {linked.length>=MAX_MATERIALS && <small>기존 자료를 포함해 최대 {MAX_MATERIALS}개까지 연결할 수 있습니다.</small>}
+      {blocked && <small role="alert">연결할 자료의 모델 전송을 허용하거나 선택을 해제하세요.</small>}
+    </div>}
+  </>;
+  const trialView=(
+    <SkillTrial model={trialModel} models={models} setModel={v=>{setSelection(undefined);chooseTrial(v);changed();}} turns={turns}
+      account={account} auth={auth} workspace={files.workspace} connection={normalizedMarket(market).connection}
+      selectedSource={selected} selectSource={pick=>setSelection(pick?{scope,pick}:undefined)}
+      fields={fields} linked={linked} original={original} materialsBlocked={blocked||invalidReport} files={allowed} trial={trial} update={v=>{test(v);changed();}}
+      run={run} open={answer=>void perform("loading",async()=>{await checkpoint();openTrial(answer);})} locked={!ready || (!!task && task!=="trial")} cancel={cancel} busy={task==="trial"}/>
+  );
+  const title=original?"스킬 만들기 · 내 스킬 편집":"스킬 만들기";
+  const detailStep=Math.min(returnStep.current,nameError?1:ruleError?2:steps.length);
+  return <Modal title={title} variant={"skill-studio"+(wizard?" skill-wizard":"")} close={leave}
+    navigation={original?undefined:<div className="studio-mode"><strong>{title}</strong>
+      <button className="secondary" disabled={locked||!!editing} onClick={()=>move(wizard?0:detailStep)}>
+        {wizard?"상세 편집":"간편 모드"}
+      </button></div>}>
+    {wizard?<>
+      <ol className="wizard-progress" aria-label="스킬 만들기 진행 단계">
+        {steps.map((name,i)=><li key={name} aria-current={step===i+1?"step":undefined} className={step>i+1?"complete":""}>
+          <span>{i+1}</span>{name}
+        </li>)}
+      </ol>
+      <div className="wizard-body" ref={panel} key={step}>
+        {step===1&&<>
+          <h3>어떤 업무에 쓸 스킬인가요?</h3>
+          <p>이름은 필수입니다. 사용할 상황을 적으면 자동 선택에 도움이 됩니다.</p>
+          <fieldset className="skill-form" disabled={locked}>{identity}</fieldset>
+          <p className="wizard-tip">취소해도 작성 중인 내용은 임시저장됩니다. 스킬 만들기를 다시 열면 이어서 작성할 수 있습니다.</p>
+        </>}
+        {step===2&&<>
+          <h3 ref={review} tabIndex={-1}>어떻게 작성할까요?</h3>
+          <p>지침을 한 가지 이상 적거나 AI 초안을 수정하세요. 필요하면 아래에서 파일을 추가하세요.</p>
+          {draftSetup}
+          <fieldset className="skill-form" disabled={locked}>
+            {instructions}
+            {materialPicker}
+            {connections}
+          </fieldset>
+          <p>서식과 자료원 연결은 상세 편집에서 설정할 수 있습니다.</p>
+        </>}
+        {step===3&&<>
+          <h3 tabIndex={-1}>예시 질문으로 시험해 보세요</h3>
+          <p>시험은 선택 사항입니다. 질문과 결과는 비공개 제작 기록에만 남습니다.</p>
+          {trialView}
+        </>}
+        {step===4&&<>
+          <h3 tabIndex={-1}>{draft.title}</h3>
+          <p>나만 사용으로 저장합니다. 공유와 마켓 게시는 저장한 뒤 직접 선택하세요.</p>
+          <dl className="wizard-summary">
+            <dt>사용 시점</dt><dd>{draft.description.trim()||"지정하지 않음"}</dd>
+            <dt>작성 지침</dt><dd>{fields.prompt}</dd>
+            <dt>연결 자료</dt><dd>{linked.length?linked.map(d=><div key={d.source}>{d.name} · {roles[d.role]}</div>):"없음"}</dd>
+            {market.connection&&<><dt>자료원</dt><dd>{market.connection.purpose} · {market.connection.required?"필수":"선택"}</dd></>}
+            <dt>최근 시험 질문</dt><dd>{trial.result?.answer?trial.result.question:"시험하지 않음"}</dd>
+          </dl>
+        </>}
+      </div>
+      <footer className="wizard-footer">
+        <div className="wizard-status">
+          {error?<span role="alert">{error}</span>:!ready?<span role="status">불러오는 중…</span>:problem?<span role="status">{problem}</span>:
+            <span role="status">{task==="saving"?"저장 중…":dirty?"임시저장 중…":notice||"나만 사용"}</span>}
+        </div>
+        <div className="studio-line">
+          <button className="secondary" disabled={!!task||files.pending} onClick={leave}>취소</button>
+          <div className="studio-buttons">
+            {step>1&&<button className="secondary" disabled={locked} onClick={()=>move(step-1)}>이전</button>}
+            {step<4?<button key="next" className="primary" disabled={locked||!!problem} onClick={()=>move(step+1)}>
+              {step===3&&!trial.result?.answer?"시험 건너뛰기":"다음"}
+            </button>:<button key="save" className="primary" disabled={locked||!!editing||!!problem||!validFields(fields)}
+              onClick={()=>void perform("saving",save)}>내 스킬로 저장</button>}
+          </div>
+        </div>
+      </footer>
+    </>:<>
     <nav className="studio-jumps" aria-label="스킬 만들기 바로가기">
       <button aria-label="초안 자료로 이동" onClick={()=>{setExpand(true);jump(setup.current);}}>초안 자료</button>
       <button aria-label="지침 검토로 이동" onClick={()=>jump(review.current)}>지침 검토</button>
@@ -247,43 +417,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     <div className="studio-columns">
       <div className="studio-edit">
         <StudioHistory auth={auth}/>
-        <details open={expand} onToggle={e=>setExpand(e.currentTarget.open)} className="studio-setup">
-          <summary ref={setup}>초안 자료{turns.length+skills.length+materials.length>0 && " · "+(turns.length+skills.length+materials.length)+"개 항목"}</summary>
-          <fieldset disabled={locked} className="skill-form">
-            <label>만들 스킬 설명<textarea data-initial-focus rows={3} value={request}
-              placeholder="반복할 업무와 꼭 지킬 원칙을 적거나 아래에서 자료를 선택하세요."
-              onChange={e=>{describe(e.target.value);changed();}}/></label>
-            <SkillSources auth={auth} selected={turns} disabled={locked} change={v=>{changed();select(v);}}/>
-            <div className="studio-materials">
-              <SkillMaterials draft files={allowed} attachments={materials}
-                update={v=>{changed();attach(v);}} run={fn=>void perform("loading",fn)}/>
-            </div>
-            <select aria-label="기존 스킬 추가" value="" onChange={e=>{
-              const item=catalog.find(s=>s.key===e.target.value);
-              if(item){include([...skills,pin(item)]);changed();}
-            }}>
-              <option value="">기존 스킬 추가 · 지침만 참고</option>
-              {catalog.filter(s=>!skills.some(t=>s.key===t.key)).map(s=><option key={s.key} value={s.key}>
-                {s.owned?"내 스킬":"공유 스킬"} · {s.title}
-              </option>)}
-            </select>
-            {skills.map(s=><div className="studio-line" key={s.key}>
-              <span>{s.title}</span><button aria-label={s.title+" 제외"} className="icon-btn"
-                onClick={()=>{include(skills.filter(i=>i.key!==s.key));changed();}}><Icon name="cross" size={16}/></button>
-            </div>)}
-            <div className="studio-line">
-              <select aria-label="초안 모델" value={model} disabled={!models.length} onChange={e=>{choose(e.target.value);changed();}}>
-                {!models.length && <option value="">AI 연결 대기</option>}
-                {models.map(m=><option key={m.id} value={m.id}>{chatModelLabel(m)}</option>)}
-              </select>
-              <button className="primary" disabled={!canGenerate} onClick={generate}>AI 초안 작성</button>
-            </div>
-            <small>{models.length ? "선택한 모델에 위 자료와 설명을 보냅니다. 초안과 시험 답변은 제작 기록에만 남습니다." :
-              "AI 연결 전에도 지침을 직접 작성하고 저장할 수 있습니다. AI 초안 작성과 시험 실행은 연결 후 이용하세요."}</small>
-          </fieldset>
-        </details>
-        {task==="create" && <div className="studio-line"><span role="status">초안을 작성하고 있습니다…</span>
-          <button className="secondary" onClick={cancel}>중지</button></div>}
+        {draftSetup}
         <h3 ref={review} tabIndex={-1}>지침 검토와 편집</h3><small>* 필수 · 스킬 이름과 작성 지침을 입력하세요.</small>
         <p>근거를 확인하고 일회성 조건, 실명, 수치와 철회한 요청은 지워 주세요.</p>
         <fieldset className="skill-form" disabled={locked}>
@@ -319,24 +453,13 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
             {market.documentStyle==="spoken"&&<small>발언 시간에 맞춰 분량을 안내하고 완성된 원고의 예상 낭독 시간을 표시합니다. 온편집 본문은 18pt입니다.</small>}
             {market.documentStyle==="public-report"&&<small>부분 수정은 지정한 범위만 고칩니다.</small>}
           </div>}
-          <SkillReview draft={draft} available={sources} baseline={baseline} fields={fields} original={original} auth={auth}
-            change={patch=>{edit({...draft,...patch});changed();}}/>
-          {invalidReport&&<small role="alert">보고서의 1차 집필, 2차 편집, 출력 서식을 모두 입력하세요.</small>}
+          {identity}
+          {instructions}
           <MarketEditor auth={auth} value={market} model={trialModel} workspace={files.workspace} onChange={value=>{
             if(value.connection?.id!==market.connection?.id)setSelection(undefined);
             setMarket(value);changed();
           }}/>
-          {additions.length>0 && <div className="studio-links">
-            <b>저장 후에도 참고할 자료</b>
-            <small>선택한 파일은 초안 시험과 저장 후 사용에 함께 적용됩니다.</small>
-            {original && <small>기존 자료는 유지합니다. 추가하는 자료는 나만 사용하며 공유 여부는 저장 후 수정에서 정합니다.</small>}
-            {additions.map(d=><label key={d.source}>
-              <input type="checkbox" checked={!!d.linked} disabled={!d.linked && linked.length>=MAX_MATERIALS} aria-label={d.name+" 연결"} onChange={e=>{
-                attach(materials.map(m=>m===d?{...m,linked:e.target.checked}:m));changed();
-              }}/>{d.name} · {roles[d.role]}</label>)}
-            {linked.length>=MAX_MATERIALS && <small>기존 자료를 포함해 최대 {MAX_MATERIALS}개까지 연결할 수 있습니다.</small>}
-            {blocked && <small role="alert">연결할 자료의 모델 전송을 허용하거나 선택을 해제하세요.</small>}
-          </div>}
+          {connections}
         </fieldset>
       </div>
       <div className="studio-test" ref={trialPanel} tabIndex={-1}>
@@ -346,11 +469,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
           open={trial.result?.answer?template=>void perform("loading",async()=>{
             await checkpoint();openTrial({...trial.result!.answer!,template});
           }):undefined}/>
-        <SkillTrial model={trialModel} models={models} setModel={v=>{setSelection(undefined);chooseTrial(v);changed();}} turns={turns}
-          account={account} auth={auth} workspace={files.workspace} connection={normalizedMarket(market).connection}
-          selectedSource={selected} selectSource={pick=>setSelection(pick?{scope,pick}:undefined)}
-          fields={fields} linked={linked} original={original} materialsBlocked={blocked||invalidReport} files={allowed} trial={trial} update={v=>{test(v);changed();}}
-          run={run} open={answer=>void perform("loading",async()=>{await checkpoint();openTrial(answer);})} locked={!ready || (!!task && task!=="trial")} cancel={cancel} busy={task==="trial"}/>
+        {trialView}
       </div>
     </div>
     <footer className="studio-actions">
@@ -374,5 +493,6 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         </div>
       </div>
     </footer>
+  </>}
   </Modal>;
 }

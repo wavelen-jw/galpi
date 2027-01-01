@@ -20,6 +20,16 @@ export function selectedPart(chat:Chat,pin:TurnPin):SelectedTurn {
     answer:pin.role==="both"||pin.role==="final"?t.answer:""};
 }
 
+export function SkillIdentity({draft,change}:{draft:Draft;change:(patch:Partial<Draft>)=>void}){
+  return <>
+    <label>스킬 이름 *<input required value={draft.title} maxLength={80} onChange={e=>change({title:e.target.value})}
+      placeholder="예) 현장 점검 결과 정리"/></label>
+    <label>사용 시점<input value={draft.description} maxLength={240} onChange={e=>change({description:e.target.value})}
+      placeholder="자동 선택에 쓸 업무나 요청을 간단히 적으세요"/></label>
+    {(draft.title.length>80 || draft.description.length>240) && <small role="alert">이름은 80자, 사용 시점은 240자 이내로 줄여 주세요.</small>}
+  </>;
+}
+
 export function SkillReview({auth,draft,fields,original,available,baseline,change}:{
   auth:HostAccess;draft:Draft;fields:Fields & Pick<Skill,"documentStyle">;original?:Skill;available?:Draft["sources"];baseline?:Draft;change:(patch:Partial<Draft>)=>void;
 }) {
@@ -40,11 +50,6 @@ export function SkillReview({auth,draft,fields,original,available,baseline,chang
     change({rules:[...rules.slice(0,head),...lines.slice(head,lines.length-tail).map(t=>rule(t)),...rules.slice(rules.length-tail)]});
   }
   return <>
-    <label>스킬 이름 *<input required value={draft.title} maxLength={80} onChange={e=>change({title:e.target.value})}
-      placeholder="예) 현장 점검 결과 정리"/></label>
-    <label>사용 시점<input value={draft.description} maxLength={240} onChange={e=>change({description:e.target.value})}
-      placeholder="자동 선택에 쓸 업무나 요청을 간단히 적으세요"/></label>
-    {(draft.title.length>80 || draft.description.length>240) && <small role="alert">이름은 80자, 사용 시점은 240자 이내로 줄여 주세요.</small>}
     {!!unused.length && <details className="proof-unused">
       <summary>근거로 연결되지 않은 자료 {unused.length}건</summary>
       <small>필요한 조건이 빠졌는지 확인하세요. 지침에서 근거를 연결하거나 그대로 둘 수 있습니다.</small>
