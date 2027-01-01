@@ -73,6 +73,7 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
         for marker in (
             "※로 결정 대상과 현재 상태", "금지·허용·의무와 예외",
             "표만 읽어도 원고와 같은 판단", "비교 대상이면 표 안에",
+            "같은 조건을 이행하는 사전 확인",
         ):
             assert marker not in str(requests[:-1]) and marker not in writing.REPORT_SHAPE
             assert requests[-1][-1]["content"].count(marker) == 1
