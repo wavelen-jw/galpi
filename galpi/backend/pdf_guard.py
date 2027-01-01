@@ -1,4 +1,4 @@
-"""Apply a Linux socket policy only in the isolated Poppler child, before exec."""
+"""Apply a Linux socket policy only in the isolated Poppler or SVG renderer, before exec."""
 import ctypes
 import errno
 import os
@@ -33,7 +33,7 @@ def restrict_network():
 
 
 if __name__ == "__main__":
-    # The parent supplies fixed tool paths and flags. Only document bytes arrive on stdin.
+    # The parent supplies fixed tool paths and flags. Document data is never a command.
     if sys.argv[1] not in ("/usr/bin/prlimit", "/bin/prlimit"):
         sys.exit(1)
     restrict_network()
