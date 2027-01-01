@@ -1,0 +1,23 @@
+.skill-studio .studio-help-open {margin-left:auto;margin-right:6px;flex:none;font-size:13px;padding:7px 11px;color:var(--strong);background:var(--tint);border-radius:9px;font-weight:650}
+.skill-studio .studio-help-open:hover {text-decoration:underline}
+.panel.skill-form-help {width:min(730px,96vw)}
+.skill-form-help nav {margin:0;flex:none;display:grid;grid-template-columns:repeat(6,1fr);gap:4px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.skill-form-help nav button {padding:9px 0;border-radius:9px;font-size:13px;font-weight:600;background:var(--well)}
+.skill-form-help nav button:hover {color:var(--strong)}
+.skill-form-help nav [aria-current] {color:var(--canvas);background:var(--ink)}
+.skill-form-help nav [aria-current]:hover {color:var(--canvas)}
+.skill-form-help .panel-body {line-height:1.75;word-break:keep-all}
+.skill-form-help :is(ul,ol) {padding-left:1.4em;margin:12px 0}
+.skill-form-help li {margin:8px 0}
+.skill-form-help li::marker {color:var(--strong);font-weight:700}
+.skill-form-help strong {color:var(--ink)}
+.skill-form-help blockquote {background:var(--well);padding:12px 16px;margin:8px 0;border-radius:10px;user-select:text}
+.skill-form-help blockquote p {margin:0}
+.skill-form-help footer {border-top:1px solid var(--line);display:flex;gap:8px;justify-content:space-between;padding:12px 18px}
+@media(max-width:650px){
+  .skill-form-help nav {grid-template-columns:repeat(3,1fr);padding:8px}
+  .skill-form-help .panel-body {padding:14px}
+  .skill-form-help footer {padding:10px}
+  .skill-form-help footer button {font-size:13px;padding:8px}
+  .skill-studio .studio-help-open {padding:6px 8px}
+}

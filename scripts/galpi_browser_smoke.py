@@ -1554,6 +1554,17 @@ def check_skill_wizard(page, solar, models, out):
                 btn(studio,"상세 편집").click()
                 expect(rule).to_have_value(body)
                 expect(name).to_have_value(title)
+                btn(studio,"한글 서식 사용법").click()
+                help_dialog = page.locator("dialog.skill-form-help")
+                for i in range(1, 7):
+                    expect(help_dialog.locator("h3")).to_contain_text(f"{i}.")
+                    assert help_dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
+                    if i == 1:
+                        page.screenshot(path=out/f"{width}-form-guide.png")
+                    if i < 6:
+                        help_dialog.locator("footer .primary").click()
+                btn(help_dialog,"작성 화면으로 돌아가기").click()
+                expect(rule).to_have_value(body)
                 btn(studio,"간편 모드").click()
                 expect(rule).to_have_value(body)
                 expect(studio.locator(".wizard-body > h3")).to_be_focused()

@@ -1,3 +1,4 @@
+import {SkillFormHelp} from "./SkillFormHelp";
 import {useEffect, useEffectEvent, useRef, useState} from "react";
 import type {Chat} from "./chatTypes";
 import {composerDrafts} from "./composerDraft";
@@ -346,7 +347,8 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   );
   const title=original?"스킬 만들기 · 내 스킬 편집":"스킬 만들기";
   const detailStep=Math.min(returnStep.current,nameError?1:ruleError?2:steps.length);
-  return <Modal title={title} variant={"skill-studio"+(wizard?" skill-wizard":"")} close={leave}
+  const [help,showHelp]=useState(false);
+  return <><Modal title={title} variant={"skill-studio"+(wizard?" skill-wizard":"")} close={leave}
     navigation={original?undefined:<div className="studio-mode"><strong>{title}</strong>
       <button className="secondary" disabled={locked||!!editing} onClick={()=>move(wizard?0:detailStep)}>
         {wizard?"상세 편집":"간편 모드"}
@@ -463,6 +465,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         </fieldset>
       </div>
       <div className="studio-test" ref={trialPanel} tabIndex={-1}>
+        <button type="button" className="studio-help-open" aria-haspopup="dialog" onClick={()=>showHelp(true)}>한글 서식 사용법</button>
         <TemplateShelf key={JSON.stringify([account,files.workspace])} auth={auth} files={files} locked={locked}
           model={trialModel} mapping={layoutMap} editing={editing} review={reviewFile}
           choose={map=>{mapLayout(map);changed();}}
@@ -494,5 +497,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
       </div>
     </footer>
   </>}
-  </Modal>;
+  </Modal>
+  {help&&<SkillFormHelp initial={editing?1:layoutMap?3:0} close={()=>showHelp(false)}/>}
+  </>;
 }
