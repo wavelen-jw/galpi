@@ -337,6 +337,11 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert rule not in first[0] and rule not in isolated[0]
             assert follow[0].count(rule) == 1 and follow[0].replace("\n" + rule, "") == base
             assert rule not in str(adapter.inputs[start:])
+            turns = [item for item in adapter.inputs[start + 1] if item.get("role") in ("user", "assistant")]
+            assert [item["role"] for item in turns] == ["user", "assistant", "user"]
+            assert turns[0]["content"][-1]["text"] == "나무 이름 하나만 추천해줘"
+            assert "소나무" in str(turns[1]["content"])
+            assert turns[2]["content"][-1]["text"] == "그 이름만 다시 적어줘"
             adapter.replies = [action("writing_method", "choose", method=keys["보고서"]),
                                "숲을 조성합니다.", "## 숲 조성\n\n○ 숲 조성"]
             send(client, dialogue, "나무 심기 보고서를 작성해 줘.", **opts)

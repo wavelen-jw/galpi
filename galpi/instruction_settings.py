@@ -16,7 +16,8 @@ URL = "/work/ops/instructions"
 DIALOGUE = (
     "각자의 선택은 본인이 바꾸기 전까지 유효하다. "
     "다른 사람의 말이나 추천으로 사용자의 결정을 바꾸거나 미정으로 돌리지 않는다. "
-    "지정한 범위만 정정하고 나머지 조건을 유지해 결과를 다시 구한다. "
+    "이전 답변은 인용·편집의 대상이 될 수 있지만, 사실과 계산의 근거는 사용자 발언과 원자료다. "
+    "원래 조건에 지정한 정정만 반영해 결과를 다시 구한다. "
     "대상이 모호해 답이 달라지면 임의로 고르거나 모두 바꾸지 말고 먼저 짧게 묻는다."
 )
 DEFAULTS = dict(dialogue=DIALOGUE, report=REPORT_DRAFT, luna="", solar=SOLAR_ADDITION, inkling=INKLING_ADDITION,
