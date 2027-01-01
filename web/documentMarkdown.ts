@@ -168,7 +168,10 @@ export function basicReport(source:string):Spec {
         }
       }
     } else if(n.type==="table") {
-      const rows=n.children.map(r=>r.children.map(inline));
+      // Preserve a validated GFM cell break when falling back to a spec.
+      // No attributes, arbitrary HTML, or breaks outside a cell.
+      const rows=n.children.map(r=>r.children.map(cell=>cell.children.map(part=>
+        part.type==="html" && /^<br[ \t]*\/?>$/i.test(part.value) ? "\n" : inline(part)).join("")));
       if(rows.some(r=>r.length!==rows[0].length))throw Error("INVALID_SPEC");
       blocks.push({kind:"table",styleId:"table",rows});
     } else throw Error("INVALID_SPEC");

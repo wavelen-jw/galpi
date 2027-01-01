@@ -160,3 +160,18 @@ def test_replayed_opening_cannot_reset_chat_search_consent(browsers, site):
     current = user(client, "auto.get", chat=chat)
     assert current["consent"] == "denied" and current["chatGroups"] == []
     assert len(site.models[0].inputs) == 1
+
+
+def test_send_denial_is_classified_without_message(browsers):
+    import json
+    client=browsers()
+    register(client)
+    ops=client.web.ops
+    ops.enabled=True
+    res=client.post(LUNA+"/chats/new/once/send",headers=key(),
+                    json=dict(text="PRIVATE QUESTION",model="luna",approve=False,auto_tools=True))
+    assert res.status_code==403
+    row=list(ops.q.queue)[-1]
+    assert row[2]=="chats.send.POST"
+    assert json.loads(row[-1])["cause"]=="external_transfer_not_approved"
+    assert "PRIVATE QUESTION" not in str(row)

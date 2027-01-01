@@ -12,7 +12,7 @@ export function totalWarnings(table:Element){
     section.children.flatMap(row=>row.type==="element"&&row.tagName==="tr"?
       [row.children.filter(cell=>cell.type==="element"&&["th","td"].includes(cell.tagName)).map(cell=>plain(cell).trim())]:[]):[]);
   const header=rows.shift(),total=rows.pop();
-  if(!header||!total||rows.length<2||! /^(합계|총계)$/.test(total[0])||
+  if(!header||!total||rows.length<2||!/^(합계|총계)(?:\s*[(（][^()（）]+[)）])?$/.test(total[0])||
     rows.some(r=>!r[0]||/합계|총계|소계|누계/.test(r[0])))return [];
   return total.flatMap((value,i)=>{
     if(!i)return [];

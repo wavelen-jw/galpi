@@ -342,7 +342,11 @@ export class Editor {
     this.renewAbort=request;
     const timer=window.setTimeout(()=>request.abort(),20000);
     try{
-      return await this.call<{matching?:boolean}>("renew",matching?{matching}:{},request.signal);
+      const resumeBinding=this.session.checkpoints && this.state && !this.operation && !this.pendingSave &&
+        !this.review && !this.state.readonly ? this.state.binding : undefined;
+      const result=await this.call<{matching?:boolean}>("renew",{matching,resumeBinding},request.signal);
+      this.renewedAt=Date.now();
+      return result;
     }finally{
       window.clearTimeout(timer);
       if(this.renewAbort===request)this.renewAbort=undefined;
@@ -778,11 +782,18 @@ export class Editor {
       throw error;
     }
   }
-  checkRecoveryExpiry() {
+  async checkRecoveryExpiry() {
     const review=this.review;
-    if(review?.kind==="open" && review.plan.recovered && review.grant &&
-       Math.min(review.grant.expiresAt,review.plan.expiresAt)<=Date.now()) {
-      this.rejectStale(review.plan.recovered,Error("PREVIEW_EXPIRED"));
+    if(!this.unsaved && !this.operation && review?.kind==="open" && review.plan.recovered && review.grant &&
+       Math.min(review.grant.expiresAt,review.plan.expiresAt)<=Date.now()+30000) {
+      const draft=review.plan.recovered;
+      const resume={...draft,name:review.plan.name,edition:draft.edition??null,base:null};
+      // Re-read this exact version; never reuse authorisation or silently
+      // substitute a newer draft. Leave approval to the user.
+      await this.cancel();
+      if(this.closed || this.review || this.operation)return;
+      await this.prepare({id:draft.source??draft.slot,name:resume.name,resume});
+      this.message="복원할 임시본을 다시 확인했습니다. 내용을 확인한 후 복원하세요.";
       this.changed();
     }
   }
@@ -1586,6 +1597,9 @@ export class Editor {
   }
   private async saveEdition(fileName?: string, keepHistory=false,destination?:{workspace:string;shared:boolean}): Promise<Saved> {
     if (this.pendingSave) return this.checkSave(this.pendingSave);
+    // A suspended tab may miss every heartbeat. Check before export and
+    // before the first write, never replay a submitted save.
+    if(this.session.checkpoints && (fileName || Date.now()-this.renewedAt>=60000))await this.renew();
     const x = await this.export("snapshot", !!this.caps?.notes.includes("export-thumbnail-v1"));
     const { exportId, binding, sha256, exportRevision, byteLength } = x;
     if (byteLength > 30 * 1024 * 1024) {

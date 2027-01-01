@@ -6,7 +6,15 @@ STAGES = {
     "editor":"편집 요청 처리", "editor_session":"편집 세션 확인", "editor_access":"편집 권한 확인",
     "editor_input":"편집 입력 검사", "storage":"저장소 접근", "delivery":"응답 전송",
 }
+SEND_DENIALS = {
+    "external_transfer_not_approved":"대화 전송 승인 없음", "file_transfer_not_approved":"파일 전송 승인 없음",
+    "plugin_unavailable":"플러그인 이용 불가", "editor_unavailable":"문서 연결 이용 불가",
+    "previous_private":"비공개 이전 대화", "connected_source_unavailable":"연결 자료 사용 불가",
+    "model_unavailable":"선택 모델 이용 불가", "ai_unavailable":"AI 요청 중지",
+    "send_denied":"대화 전송 권한 검사 거절",
+}
 CAUSES = {
+    **SEND_DENIALS,
     "cross_site":"허용되지 않은 사이트 호출", "origin_mismatch":"호출 출처 불일치",
     "no_login":"로그인 정보 없음", "no_workspace":"업무공간 정보 없음",
     "unverified":"로그인 또는 업무공간 확인 실패", "storage_unavailable":"저장소 이용 불가",

@@ -47,9 +47,17 @@ export function tableBoundaries(text:string) {
     if (divider.length<2 || !divider.every(s=>/^\s*:?-{3,}:?\s*$/.test(s))) continue;
     const heads=cells(lines[i-1]);
     if (heads.length!==divider.length || !heads.every(s=>s.trim()) || cells(lines[i+1]).length!==heads.length) continue;
-    if (i>=2 && /^ {0,3}\d{1,9}[.)][ \t]+\S/.test(lines[i-2])) lines[i-2]+="\n";
-    while (i+1<lines.length && cells(lines[i+1]).length===heads.length) i++;
-    if (/^ {0,3}[※○□ㅇ][ \t]+[^|]+$/.test(lines[i+1] ?? "")) lines[i]+="\n";
+    // Adjacent GFM tables are otherwise parsed as rows of the first table.
+    // Require a complete header, delimiter and first row before splitting.
+    const previous=lines[i-2]??"";
+    if (!previous.endsWith("\n") && (cells(previous).length>=2 ||
+        /^ {0,3}(?:\d{1,9}[.)]|[-*+] \[[ xX]\])[ \t]+\S/.test(previous))) lines[i-2]+="\n";
+    let end=i+1;
+    while (end+1<lines.length && cells(lines[end+1]).length===heads.length &&
+        !cells(lines[end+1]).every(s=>/^\s*:?-{3,}:?\s*$/.test(s))) end++;
+    if (/^ {0,3}(?:[※○□ㅇ]|[-*+] \[[ xX]\])[ \t]+[^|]+$/.test(lines[end+1] ?? "")) lines[end]+="\n";
+    i=end;
+
   }
   return lines.join("\n");
 }

@@ -13,6 +13,7 @@ time_budget token_budget max_output_tokens upstream_timeout upstream_disconnect 
 upstream_eof upstream_rate_limit upstream_protocol provider_incomplete stream_error
 skill_postprocess postprocess storage_unavailable finalization_error turn_inactive
 generation_error worker_interrupted empty_body provider_price_limit
+editor_pre_dispatch editor_unavailable provider_route provider_stream_error content_filter unexpected_tool_call
 """.split())
 
 
@@ -20,6 +21,8 @@ def outcome_status(row):
     if row["status"] in ("completed", "cancelled"):
         return 200 if row["status"] == "completed" else 499
     return {
+        "provider_route": 503, "editor_unavailable": 503, "provider_stream_error": 502,
+        "content_filter": 422, "unexpected_tool_call": 502,
         "provider_incomplete": 502, "upstream_failed": 502, "upstream_disconnect": 502,
         "upstream_protocol": 502, "upstream_eof": 502, "upstream_timeout": 504,
         "time_budget": 504, "provider_price_limit": 503, "upstream_rate_limit": 429,
@@ -41,6 +44,11 @@ def failure_reason(exc):
         return "upstream_disconnect"
     if isinstance(exc, openai.RateLimitError):
         return "upstream_rate_limit"
+    from ..core.solar import ProviderProblem
+    if isinstance(exc, ProviderProblem):
+        return {"provider_rate_limit":"upstream_rate_limit", "incomplete_provider_stream":"upstream_eof",
+                "provider_route_mismatch":"provider_route", "provider_returned_different_model":"provider_route",
+                "provider_stream_error":"provider_stream_error"}.get(exc.code, "upstream_failed")
     if isinstance(exc, (ProviderFailure, openai.APIStatusError)):
         return "upstream_failed"
     if isinstance(exc, PermissionError):
@@ -123,6 +131,8 @@ class ChatTiming:
             status = "unknown"
         error = data.get("error")
         reason = self.failure or last.get("failureReason")
+        stage = next((i for i,c in enumerate(receipts) if c.get("operation")=="policy_format"), None)
+        formatted = [c for c in receipts[stage+1:] if "modelStartSeconds" in c] if stage is not None else []
         if status == "completed":
             reason = "completed"
         elif error == "time_budget":
@@ -132,6 +142,17 @@ class ChatTiming:
             reason = error
         elif status == "cancelled":
             reason = "client_stop" if error == "stopped" else "task_cancelled"
+        elif error in ("provider_route_or_model_unavailable","approved_zdr_route_or_capability_unavailable",
+                       "provider_route_mismatch","provider_returned_different_model"):
+            reason = "provider_route"
+        elif error in ("document_editor_unavailable","policy_format_unavailable"):
+            reason = "editor_unavailable"
+        elif error in ("content_filter", "unexpected_tool_call"):
+            reason = error
+        elif error == "error" and last.get("incomplete_reason") == "error":
+            reason = "provider_stream_error"
+        elif status == "incomplete" and stage is not None and not formatted and not reason:
+            reason = "editor_pre_dispatch"
         elif status == "incomplete" and not reason:
             reason = "provider_incomplete"
         elif status == "interrupted" and not reason:
@@ -141,6 +162,7 @@ class ChatTiming:
         return dict(
             event="galpi.chat.timing", time=int(time.time()), model=self.model,
             termination=reason if isinstance(reason,str) and reason in REASONS else "generation_error",
+            formatCalls=len(formatted), formatHttp=receipts[stage].get("httpStatus") if stage is not None else None,
             usageReports=reports, missingUsage=len(calls)-reports,
             status=status, detached=not listening, totalMs=_ms(end - self.start),
             draftMs=_ms((self.format_started or end) - self.draft_started if self.draft_started is not None else None),

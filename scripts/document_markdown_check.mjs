@@ -210,3 +210,26 @@ test("previous editor kits still receive the single-line table projection",async
   assert.equal(previous.documentStructure(src),src.replace("<br>"," "));
   assert.match(previous.conversionIssue(src.replace("<br>","<br id=x>")),/HTML/);
 });
+
+test("adjacent tables and checklists retain native rows in the structured fallback",()=>{
+  const tasks=Array.from({length:20},(_,i)=>"- [ ] 점검 "+i).join("\n");
+  const raw=tasks+"\n"+[table,table.replace("계획 > 확정","계획<br>확정"),table].join("\n");
+  const copy=documentStructure(raw);
+  assert.equal(documentStructure(copy),copy);
+  const blocks=basicReport(copy).blocks;
+  assert.equal(blocks.filter(b=>b.kind==="table").length,3);
+  assert.equal(blocks.filter(b=>b.text?.includes("☐")).length,20);
+  assert.equal(blocks[21].rows[1][1],"계획\n확정");
+  assert.throws(()=>basicReport(copy.replace("<br>","<br id='x'>")));
+});
+test("total annotations are distinct from subtotal and rate labels",async()=>{
+  const {totalWarnings}=await import("../web/tableTotals.ts");
+  function check(label,second="4명"){
+    const rows=[["구분","인원"],["동부","2명"],["서부",second],[label,"7명"]];
+    return totalWarnings({children:[{type:"element",children:rows.map(row=>({type:"element",tagName:"tr",children:
+      row.map(value=>({type:"element",tagName:"td",children:[{type:"text",value}]}))}))}]});
+  }
+  for(const s of ["합계","합계(오기, 수정 안 함)","총계 （검토）"])assert.equal(check(s).length,1);
+  for(const s of ["소계","합계액","합계 비율","누계"])assert.equal(check(s).length,0);
+  assert.equal(check("합계(검토)","4건").length,0);
+});

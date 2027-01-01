@@ -723,3 +723,35 @@ def test_renew_diagnostics(draft,distributed,capsys,browsers):
             assert json.loads(rows[0][-1])["requestRef"]==data["requestRef"]
         captured = str(rows)+capsys.readouterr().err
         assert sid not in captured and str(s.owner) not in captured and "notice.hwpx" not in captured
+
+
+@pytest.mark.parametrize("distributed",[False,True])
+@pytest.mark.parametrize("case",["active", "other_frame", "too_late", "revoked", "pending", "no_binding"])
+def test_suspended_tab_only_renews_same_authorized_working_copy(draft, distributed, case):
+    from galpi.onedit import transient
+    from galpi.onedit.policy import RESUME_WINDOW
+    c,bridge,s=draft
+    bridge.distributed=distributed
+    bridge.models=c.web.models
+    with c.web.db() as db:
+        s.web_session=db.execute("SELECT name FROM settings WHERE starts_with(name,'work.account-session.') AND value LIKE ?",
+                                 (str(s.owner).partition('-')[2]+':%',)).fetchone()[0]
+        s.expires=ms()-(RESUME_WINDOW+100 if case=="too_late" else 468000)
+        if case=="revoked":
+            s.epoch+=1
+        if case=="pending":
+            s.receipt={"pending":True}
+        if distributed:
+            transient.track(bridge,db,s)
+    current=dict(s.current,mutationRevision=7)
+    if case=="other_frame":
+        current["documentInstanceId"]="foreign"
+    data={"sessionId":s.sid}
+    if case!="no_binding":
+        data["resumeBinding"]=current
+    response=c.post(LUNA+"/onedit/renew",json=data)
+    if case=="active":
+        assert response.is_success and response.json()["expiresAt"]>ms()
+        assert c.post(LUNA+"/onedit/renew",json={"sessionId":s.sid}).is_success
+    else:
+        assert response.status_code==403

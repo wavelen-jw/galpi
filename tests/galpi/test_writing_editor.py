@@ -64,6 +64,7 @@ def test_editor_failure_restores_author_and_keeps_partial_text_private(status, a
 
 
 @pytest.mark.parametrize("reason,output,attempts", [
+    ("error", [], 2), ("error", [{"type":"message"}], 1),
     (None, [], 2), ("provider_incomplete", [], 2), ("content_filter", [], 1),
     ("max_output_tokens", [], 1), (None, [{"type":"message"}], 1),
 ])

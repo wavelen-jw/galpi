@@ -139,13 +139,13 @@ async def _format_with_recovery(run: "Run", items, cap, size, window, info):
         # A terminal SSE event can carry no output at all. Retry only that
         # empty, tool-free response. Usage was already charged by attempt().
         reason = (result.get("incomplete_details") or {}).get("reason")
-        if (result.get("status") != "incomplete" or reason not in (None, "provider_incomplete")
+        if (result.get("status") != "incomplete" or reason not in (None, "provider_incomplete", "error")
                 or result.get("output") or run.answer or result.get("recovery_exhausted")
                 or size + cap > min(run.remaining, window) or time.monotonic() + 8 >= run.deadline
                 or (run.timer and run.timer.expired())):
             return result
         await run.save("incomplete_output", [])
-        info.update(retryError="provider_incomplete", retryDelaySeconds=3)
+        info.update(retryError="provider_stream_error" if reason == "error" else "provider_incomplete", retryDelaySeconds=3)
     except ProviderProblem as exc:
         # Only transport/service failures qualify. No new search, draft,
         # provider or quality review. An interrupted response may be billed.

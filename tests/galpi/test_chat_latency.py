@@ -425,3 +425,21 @@ def test_classify_failed_requests():
                         ("generation_error",500),("permissions_changed",403)):
         assert outcome_status(dict(status="failed",termination=reason)) == code
         assert outcome_status(dict(status="cancelled",termination=reason)) == 499
+
+
+@pytest.mark.parametrize("error,reason", [
+    ("approved_zdr_route_or_capability_unavailable","provider_route"),
+    ("invalid_editor_input","editor_pre_dispatch"),
+    ("content_filter","content_filter"),
+    ("max_output_tokens","max_output_tokens"),
+])
+def test_edit_failure_distinguishes_preflight_from_remote(error,reason):
+    clock=ChatTiming("solar")
+    receipts=[dict(modelStartSeconds=0,usage=dict(input_tokens=5,output_tokens=3)),
+              dict(operation="policy_format",httpStatus=503)]
+    row=clock.sample(dict(status="incomplete",receipts=receipts,error=error),True)
+    assert row["termination"]==reason and row["formatCalls"]==0 and row["formatHttp"]==503
+    receipts.append(dict(modelStartSeconds=1,operation="stream_interrupted",failureReason="upstream_disconnect"))
+    row=clock.sample(dict(status="incomplete",receipts=receipts,error="unknown"),False)
+    assert row["termination"]=="upstream_disconnect" and row["formatCalls"]==1
+    assert row["usageReports"]==1 and row["missingUsage"]==1

@@ -26,7 +26,7 @@ type PageFit = {
 const fitReasons:Record<string,string> = {
   MIXED_SPACING:"문단마다 줄 간격이 다릅니다.",
   NON_PERCENT:"고정 간격 등 비율로 바꿀 수 없는 문단이 있습니다.",
-  COMPLEX_STRUCTURE:"표·개체·다단 등 복합 구조가 있습니다.",
+  COMPLEX_STRUCTURE:"다단이나 배치가 복잡한 표·개체 등이 있습니다.",
   EXPLICIT_BREAK:"기존 쪽 나눔이나 단 나눔이 있습니다.",
   LAYOUT_UNSAFE:"내용이 조판 영역을 벗어납니다.",
   REOPEN_MISMATCH:"저장 후 다시 열었을 때 배치가 달라집니다.",
@@ -56,7 +56,7 @@ export function onePageReview(report:Report, layout:Prepared["layout"], supporte
   const ok=single && reason===null && (same || fitted);
   const title=ok && fitted ? `${a}쪽 → ${b}쪽 · 줄 간격 ${x}% → ${y}%` :
     ok ? "이미 한 쪽입니다" : `한 쪽 맞춤 불가 · 원본 ${a}쪽`;
-  const note=ok ? (fitted ? "모든 문단의 줄 간격만 바꿉니다. 본문과 문단 위아래 간격은 그대로입니다." :
+  const note=ok ? (fitted ? "일반 문단의 줄 간격만 바꿉니다. 표와 문단 위아래 간격은 유지합니다." :
     "원래 줄 간격과 서식을 유지합니다.") :
     reason==="MINIMUM_REACHED" ? `줄 간격 하한 ${minPercent}%로도 한 쪽에 들어가지 않습니다.` :
     fitReasons[reason||""] || "한 쪽에 안전하게 들어가는지 확인하지 못했습니다.";

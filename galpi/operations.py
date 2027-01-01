@@ -66,30 +66,36 @@ def idle(db):
 
 
 def artifacts():
-    from PIL import Image, ImageDraw, ImageFont
-    from .backend.materials import structured
     manifest = json.loads(Path("dist/onedit.json").read_bytes())
     if not manifest.get("runtime") or manifest != json.loads(Path(".onedit/current/release.json").read_bytes()):
         raise RuntimeError("onedit_mismatch")
     config = Config.configured() or Config("https://chat.example.org","https://editor.example.org")
     config.assets()
-    model = Path(os.getenv("GALPI_OCR_MODEL",".models/ocr/ko.onnx"))
+    check_ocr()
+    return dict(onedit=manifest["version"],ocr="korean_v5")
+
+
+def check_ocr():
+    from PIL import Image, ImageDraw, ImageFont
+    from .backend.materials import structured
+    from .backend.ocr import resources
+    _, model = resources()
     for line in Path("docs/ocr-models.sha256").read_text().splitlines():
         expected, path = line.split()
         file = model if path.endswith("ko.onnx") else model.with_name(Path(path).name)
         with file.open("rb") as stream:
             if hashlib.file_digest(stream,"sha256").hexdigest()!=expected:
                 raise RuntimeError("ocr_checksum")
-    image = Image.new("RGB",(1110,180),"white")
+    image = Image.new("RGB",(1300,280),"white")
     font = ImageFont.truetype("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",66,index=1)
-    ImageDraw.Draw(image).text((30,30),"서울시 접수번호 20271234",font=font,fill="black")
-    buf = io.BytesIO()
-    image.save(buf,format="PNG")
-    data = structured("sample.png",buf.getvalue())
-    text = "".join(b["text"] for b in data["blocks"]).replace(" ","")
-    if "서울시접수번호20271234" not in text or "ocr_korean_v5" not in data["warnings"]:
-        raise RuntimeError("ocr_probe_failed")
-    return dict(onedit=manifest["version"],ocr="korean_v5")
+    ImageDraw.Draw(image).text((55,80),"서울시 접수번호 20271234",font=font,fill="black")
+    for ext in ("PNG","PDF"):
+        buf = io.BytesIO()
+        image.save(buf,format=ext)
+        data = structured("sample."+ext.lower(),buf.getvalue())
+        text = "".join(b["text"] for b in data["blocks"]).replace(" ","")
+        if "서울시접수번호20271234" not in text or "ocr_korean_v5" not in data["warnings"]:
+            raise RuntimeError("ocr_probe_failed_"+ext)
 
 
 def check(mode):

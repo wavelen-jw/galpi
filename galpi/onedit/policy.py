@@ -29,6 +29,8 @@ METHODS = {
 SCOPE = {name: scope for scope, names in METHODS.items() for name in names.split()}
 WRITE = {'create': 'commitPreparedDocument', 'open': 'openDocument', 'edit': 'applyProposal'}
 TTL = 15 * 60_000
+# Keep a closed lease briefly for reauthentication, never for ordinary access.
+RESUME_WINDOW = 10 * 60_000
 RESTART_KEY = 'editor.restart.v1'
 
 def ms():
@@ -88,6 +90,18 @@ def binding(v) -> dict:
 
 def edition(b):
     return {k: b[k] for k in ('documentId','workingCopyId','hostVersion')}
+
+def may_resume(s, now, login, current):
+    # Only a logged-in member with this exact live frame can renew. A ticket,
+    # asset cookie, guest, preload, stale approval or pending write cannot.
+    if not (login and login == s.web_session and current and s.current and s.active
+            and s.connected and s.chat and not s.submission and not s.receipt
+            and not s.permit and not s.incoming and not s.review and not s.form
+            and 0 <= now - s.expires < RESUME_WINDOW):
+        return False
+    observed = binding(current)
+    return all(observed[k] == s.current[k] for k in observed if k != "mutationRevision")
+
 
 def record(db, owner, sid):
     row = db.execute('SELECT * FROM sources WHERE owner=? AND id=?',(owner, sid)).fetchone()
@@ -441,7 +455,7 @@ class Policy:
         if self.distributed:
             from .transient import track
             db._write()
-            db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms(),))
+            db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms()-RESUME_WINDOW,))
             track(self,db,s)
         self.sessions[s.sid]=s
         from ..shared import Member
@@ -449,22 +463,25 @@ class Policy:
                     **({"checkpoints":True} if isinstance(owner, Member) else {}),
                     editorOrigin=self.config.editor,permissions=s.permissions,expiresAt=s.expires)
 
-    def get(self, db, sid, owner):
+    def get(self, db, sid, owner, *, login=None, current=None):
         key = ident(sid)
         removed = self.prune(key)
         if self.distributed:
             from .transient import load
-            s=load(self,db,key)
+            s=load(self,db,key,login=login,current=current)
         else:
             if removed:
                 session,(cause,overdue) = removed
-                raise HostRejection("editor_session",cause,session,overdue=overdue)
-            s=self.sessions.get(key)
+                if not may_resume(session, ms(), login, current):
+                    raise HostRejection("editor_session",cause,session,overdue=overdue)
+            s=removed[0] if removed else self.sessions.get(key)
         if s is None:
             raise HostRejection("editor_session","session_missing")
         if s.owner != owner:
             raise HostRejection("editor_session","owner_mismatch")
         validate_access(db,s)
+        if removed and not self.distributed:
+            self.sessions[key]=s
         return s
 
     def has_asset_grant(self, cookie):

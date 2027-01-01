@@ -59,7 +59,7 @@ def preflight(directory):
                TRANSFORMERS_OFFLINE="1", OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
     bash = system_tool("bash")
     subprocess.run([bash, "scripts/isolated_postgres.sh", bash, "-ec",
-                    'cd "$1" && "$2" -m scripts.check_form_schema --rehearse && exec "$2" -m scripts.galpi_browser_smoke', "check", str(app), sys.executable],
+                    'cd "$1" && "$2" -c "from galpi.operations import check_ocr; check_ocr()" && "$2" -m scripts.check_form_schema --rehearse && exec "$2" -m scripts.galpi_browser_smoke', "check", str(app), sys.executable],
                    env=env, check=True)
     if verify(directory, revision, version) != editor:
         raise ValueError("검증 중 온편집 변경")

@@ -94,3 +94,16 @@ const footer=pressDraft({answer:"## 안전 안내\n\n본문\n\n문의: 안전과
 assert.equal(footer.body,"본문");
 assert.deepEqual(footer.contacts,[["안전과","담당자","","김가상","000-000-0000"]]);
 assert.match(pressDraft({answer:"## 안전 안내\n\n본문\n문의: 기관 홈페이지 참고"}).body,/문의:/);
+for(const sep of [", "," / "]){
+  const parsed=pressDraft({answer:"## 제목\n\n본문\n\n문의처: "+["담당 부서: 산림보호과","담당자: 홍길동 주무관","전화: 044-200-1234"].join(sep)});
+  assert.deepEqual(parsed.contacts,[["산림보호과","담당자","주무관","홍길동","044-200-1234"]]);
+  assert.equal(parsed.body,"본문");
+}
+assert.match(pressDraft({answer:"## 제목\n\n본문\n\n담당자: 가상인, 담당자: 다른사람"}).body,/다른사람/);
+{
+  const preview=structuredClone(split.blocks);
+  preview[6]={kind:"paragraph",text:"□ 참고자료"};
+  verifyPress(split,preview);
+  assert.throws(()=>verifyPress(split,preview.with(6,{kind:"paragraph",text:"□ 참고자료 2"})),/press_changed/);
+  assert.throws(()=>verifyPress(split,preview.with(3,{kind:"paragraph",text:"□ "+split.blocks[3].text})),/press_changed/);
+}

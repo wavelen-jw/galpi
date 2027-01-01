@@ -124,7 +124,7 @@ class Bridge(Policy):
         except (ValueError, TypeError, AttributeError, KeyError):
             raise HTTPException(422,'editor_input') from None
 
-    def action(self,db,owner,name,d,plugins=None):
+    def action(self,db,owner,name,d,plugins=None,*,login=None):
         if name == "template-scan":
             from .layout_map import inspect
             return inspect(self.store, db, owner, d.get("handle"))
@@ -182,7 +182,10 @@ class Bridge(Policy):
                     if head and head["id"]!=link["id"] and not head["archived"]:
                         link["latest"]={k:head[k] for k in ("id","name","version","final")}
             return links
-        s=self.get(db,d['sessionId'],owner)
+        if name == "renew" and login and d.get("resumeBinding"):
+            s=self.get(db,d['sessionId'],owner,login=login,current=d["resumeBinding"])
+        else:
+            s=self.get(db,d['sessionId'],owner)
         if name == "bind-chat":
             exact(d, "sessionId chat")
             check(not s.chat and s.connected and s.current and not s.active)
@@ -583,7 +586,7 @@ def install(app):
             with bridge.store.db() as db:
                 if bridge.distributed:
                     bridge.models=getattr(app.state,"turn_models",None)
-                result = bridge.action(db,owner,action,d,getattr(app.state,'plugins',None))
+                result = bridge.action(db,owner,action,d,getattr(app.state,'plugins',None),login=request.scope.get('galpi.session'))
                 if action == "session":
                     bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
                     if bridge.distributed:

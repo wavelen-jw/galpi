@@ -3,7 +3,7 @@
 from dataclasses import fields
 import json
 from ..shared import Member
-from .policy import HostRejection, expiry, Session, check, ms, validate_access, digest, matches
+from .policy import HostRejection, may_resume, expiry, Session, check, ms, validate_access, digest, matches
 
 
 def encode(bridge, s):
@@ -20,7 +20,7 @@ def encode(bridge, s):
     )
 
 
-def decode(bridge, db, raw):
+def decode(bridge, db, raw, *, login=None, current=None):
     data = json.loads(raw)
     check(
         data["env"] == [bridge.release, bridge.config.host, bridge.config.editor],
@@ -37,7 +37,7 @@ def decode(bridge, db, raw):
     d["operations"] = {k: tuple(v) for k, v in d["operations"].items()}
     s = Session(**d)
     expired = expiry(s,ms())
-    if expired:
+    if expired and not may_resume(s, ms(), login, current):
         cause, overdue = expired
         raise HostRejection("editor_session",cause,s,overdue=overdue)
     validate_access(db, s, bridge.store)
@@ -61,14 +61,14 @@ def track(bridge, db, s, original=None):
     db.before_commit.append(publish)
 
 
-def load(bridge, db, sid):
+def load(bridge, db, sid, *, login=None, current=None):
     db._write()
     row = db.execute(
         "SELECT data FROM editor_transient WHERE sid=? FOR UPDATE", (sid,)
     ).fetchone()
     if not row:
         raise HostRejection("editor_session","session_missing")
-    s = decode(bridge, db, row[0])
+    s = decode(bridge, db, row[0], login=login, current=current)
     track(bridge, db, s, row[0])
     return s
 

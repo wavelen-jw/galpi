@@ -37,6 +37,8 @@
 
 Linux x86-64, Python 3.12, PostgreSQL 16, Node.js 22, npm 10 기준입니다. PDF 텍스트 추출에는 `pdftotext`와 `prlimit`이 필요합니다. 스캔 PDF 변환에는 `pdftoppm`이 필요합니다. 한국어 PaddleOCR과 표 검출기는 [OCR 설치 안내](OCR.md)에 따라 별도로 준비하세요. 주간업무보고 취합에는 실행 시에도 Node.js가 필요합니다. 자료 취합의 [한 쪽 종합보고서](HWPX-COLLECTION.md#서버의-조판-환경)에는 서버에서 실행 가능한 Chrome 또는 Chromium, 한국어 글꼴과 Playwright가 필요합니다. 아래 명령은 Bash에서 저장소 루트를 기준으로 실행합니다.
 
+**OCR을 포함한 서버 배포 후보**는 앱을 새 디렉터리에 복사한 뒤 파일 목록을 확정하기 전에 빌드 저장소에서 `python scripts/stage_ocr.py "$CANDIDATE/app"`을 실행하세요. 전용 가상환경 `.venv-ocr`은 서비스 계정이 실행할 수 있는 고정 경로에 유지합니다. 이 명령은 가상환경을 연결하고 `.models/ocr`의 가중치를 지문 확인 후 복사합니다. 별도 보관 중이면 `GALPI_OCR_PYTHON`과 `GALPI_OCR_MODEL`에 각각 가상환경의 `bin/python`과 `ko.onnx`의 절대 경로를 지정하세요. 기존 후보는 덮어쓰지 않습니다. `release-preflight`는 후보의 기본 경로에서 PNG와 스캔 PDF의 한국어 및 숫자 인식을 검사합니다.
+
 문서함의 개인 저장 미리보기는 온편집 2.2.6 이상에서 `export-thumbnail-v1` 지원 여부를 확인한 뒤 사용합니다. 개발 키트는 `python scripts/stage_onedit.py --dev-2213 "$KIT"`로 검증하고 `GALPI_ONEDIT_DEV_KIT=2.2.13`으로 웹을 빌드합니다. 실행 서버에도 같은 판본이 필요합니다.
 
 브라우저에서 저장한 첫 쪽 상단 이미지는 판본 저장 직후 전송합니다. 서버는 회원 소유권과 파일 해시를 확인한 뒤 판본별 WebP(최대 64KiB)를 PostgreSQL에 저장합니다. 문서함은 저장된 이미지만 읽습니다. 휴지통으로 옮기면 조회할 수 없고 판본이 영구 삭제되면 이미지도 삭제됩니다. DB 백업에도 문서 미리보기가 포함되므로 원본과 동일하게 보호하세요.

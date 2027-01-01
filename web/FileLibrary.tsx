@@ -1274,7 +1274,7 @@ function ManageFile({doc:d,library:p,canMove,move,history,recent}:DetailProps & 
             <WorkspaceOptions spaces={p.spaces}/>
           </select></label>}
           {d.sharedTeam?<small>이동·삭제하려면 공유 관리에서 먼저 공유를 종료하세요.</small>:<ConfirmAction key={d.id} danger label={d.name+" v"+d.version+" 삭제"}
-            title={p.paged?"v"+d.version+"을 휴지통으로 옮길까요?":"이 버전만 삭제할까요?"}
+            title={p.paged?"v"+d.version+(/[013678]$/.test(String(d.version))?"을":"를")+" 휴지통으로 옮길까요?":"이 버전만 삭제할까요?"}
             description={d.name+(p.paged?" · 복구 전까지 AI 검색과 원본 열기가 중단됩니다.":" · 이전 대화에서도 원본을 열 수 없게 됩니다.")}
             action={p.paged?"휴지통으로 이동":"삭제"} disabled={p.blocked} run={()=>p.remove(d.id)}>
             {multiple?"이 버전 삭제":"삭제"}</ConfirmAction>}

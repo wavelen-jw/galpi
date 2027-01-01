@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from .backend.store import digest
 from .backend.extraction import MAX_UPLOAD
 from .onedit import transient
-from .onedit.policy import Session, check, fingerprint, ident, matches, ms, sha
+from .onedit.policy import RESUME_WINDOW, Session, check, fingerprint, ident, matches, ms, sha
 from .web_access import identify
 from . import form_agent, weekly_handoff
 
@@ -50,8 +50,9 @@ def command(bridge,user,login,action,data,*,exercise=False):
             s=Session("@submission-"+secrets.token_hex(16),"submission",0,digest(token.encode()),digest(ticket.encode()),
                       permissions=SCOPES,submission=ref,web_session=login)
             validate(db,s,store)
-            db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms(),))
-            check(db.execute("SELECT count(*) FROM editor_transient WHERE data LIKE ?",('%@submission-%',)).fetchone()[0]<128,"busy",429)
+            db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms()-RESUME_WINDOW,))
+            check(db.execute("SELECT count(*) FROM editor_transient WHERE expires>? AND data LIKE ?",
+                             (ms(),'%@submission-%')).fetchone()[0]<128,"busy",429)
             destination=dict(documentId=secrets.token_hex(16),workingCopyId=secrets.token_hex(16),
                              hostVersion="form-"+ref["stamp"][:24])
             file=dict(sha256=sha(data.get("sha256")),byteLength=size,fileName="작성본.hwpx",

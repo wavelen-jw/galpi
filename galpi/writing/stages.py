@@ -122,6 +122,7 @@ class Plan:
             parts.append(dict(type="input_text", text=BOUNDARY + dump(data)))
         parts.append(dict(type="input_text", text=question))
         instructions = self.finish + "\n" + self.method
+        instructions += "\n사용자가 직접 지정한 출력 형식과 제외 조건은 서식 예시보다 우선한다. 표를 제외하라고 한 경우 항목과 수치를 본문이나 목록에 보존한다."
         if one_page(question):
             info["onePage"] = True
         if info.get("onePage") and self.compression:

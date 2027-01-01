@@ -43,7 +43,7 @@ READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
 # and the archive on their own policies, including after a static file swap.
 ASSESSMENT_CSP = (
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
-    "style-src 'sha256-4qfFcsD4B5g6fkSoN55GbMGkrWnyNmsFYvu+XobY4jo='; "
+    "style-src 'sha256-MMR1TuDJuDP8nEH8F+pECjIfWvRBiVE7WvkMH1QDu1Y='; "
     "script-src 'sha256-YX9axvB6AFwNteZWqUbH+2CkljQ/1oI+9Jp7QfH1Ml4='"
 )
 
@@ -73,6 +73,16 @@ def private_models(root, bindings, *, skills=(), editor=None):
     app = build(root, models, skills=(*skills,*configured(models),reader))
     models.bind(app.state.store)
     app.state.store.document_editor = editor
+    @app.exception_handler(HTTPException)
+    async def rejection(request, exc):
+        from fastapi.exception_handlers import http_exception_handler
+        from .ops_diagnostics import SEND_DENIALS, note
+        if exc.status_code == 403 and request.scope["path"].endswith("/send"):
+            # Never log a response body, free-form detail or request parameters.
+            if isinstance(exc.detail, str) and exc.detail in SEND_DENIALS:
+                note(request.scope, cause=exc.detail)
+        return await http_exception_handler(request, exc)
+
     @app.exception_handler(StorageUnavailable)
     async def storage_unavailable(_request, _error):
         return JSONResponse({"detail": "storage_unavailable"}, status_code=503)
@@ -529,12 +539,14 @@ class Site:
                          or (req.method == "POST" and match[2] in (
                              "/api/account/library/lookup", "/api/account/library/saved-preview")))
             if owner and not safe_read:
+                note(scope,stage="dispatch",cause="model_unavailable")
                 return await JSONResponse({"detail": "model_unavailable"}, status_code=403)(scope, receive, protect)
         if not owner:
             note(scope,stage="identity",cause="no_login" if not name else (
                 "no_workspace" if not req.headers.get("x-galpi-workspace") else "unverified"))
             raise HTTPException(401)
         if self.models.blocks_request(match[1],match[2]):
+            note(scope,stage="dispatch",cause="ai_unavailable")
             return await JSONResponse({"detail": "ai_unavailable"}, status_code=403)(scope, receive, protect)
         if portal and (path.endswith("/send") or "/references/" in path):
             await asyncio.to_thread(oauth_sessions.prepare,self.connectors,req.headers.get("x-galpi-workspace"))

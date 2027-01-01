@@ -14,6 +14,7 @@ class GemmaEditor(OpenRouterTransport):
     capabilities = Capabilities(profile.window, 16_384, summary=False)
     effort = "enabled"
     native_media = False
+    requires_tools = False
     compaction_mode = "full"
     instructions = COMMON_INSTRUCTIONS
     instruction_suffix = ""

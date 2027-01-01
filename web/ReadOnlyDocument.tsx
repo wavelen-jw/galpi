@@ -9,6 +9,7 @@ export function useReadOnlyDocument(client:HostAccess,chat:(signal:AbortSignal)=
   useEffect(()=>{
     show(false);
     fail("");
+    const started=performance.now();
     const request=new AbortController();
     const {signal}=request;
     let editor:Editor|undefined,timer:number;
@@ -27,7 +28,9 @@ export function useReadOnlyDocument(client:HostAccess,chat:(signal:AbortSignal)=
     // and after it. Never replay an authorization or an open automatically.
     function watch(stage:string){
       window.clearTimeout(timer);
-      timer=window.setTimeout(()=>reject(stage+" 응답이 지연되고 있습니다."),45000);
+      // One deadline for the entire preview; a slow stage cannot reset it.
+      const remaining=Math.max(0,45000-(performance.now()-started));
+      timer=window.setTimeout(()=>reject(stage+" 응답이 지연되고 있습니다."),remaining);
     }
     async function load(){
       watch("열람 준비");
@@ -70,7 +73,7 @@ export function SavedReader({auth,chat,source,name,close}:{
     {error?<div role="alert">{error} <button className="secondary" onClick={()=>{fail("");retry(n=>n+1);}}>다시 열기</button></div>:
       <>
         {!ready&&<div role="status">온편집에서 저장본을 여는 중…</div>}
-        <iframe key={attempt} ref={frame} title="온편집 저장본" data-ready={ready} referrerPolicy="no-referrer"
+        <iframe key={attempt} ref={frame} title="온편집 저장본" data-ready={ready} tabIndex={ready?0:-1} aria-hidden={!ready} referrerPolicy="no-referrer"
           sandbox="allow-scripts allow-same-origin" allow="clipboard-read 'none'; clipboard-write 'none'"/>
       </>}
   </Modal>;

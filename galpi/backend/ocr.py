@@ -21,6 +21,12 @@ _ROOT = Path(__file__).resolve().parents[2]
 _lock = threading.Lock()
 _worker = None
 _retry = 0.0
+_diagnostic = threading.local()
+
+
+def resources():
+    return (Path(os.getenv("GALPI_OCR_PYTHON", _ROOT / ".venv-ocr/bin/python")),
+            Path(os.getenv("GALPI_OCR_MODEL", _ROOT / ".models/ocr/ko.onnx")))
 
 
 def _stop():
@@ -44,11 +50,15 @@ def _infer(data, deadline):
         raise TimeoutError
     try:
         if time.monotonic() < _retry:
+            _diagnostic.reason = "ocr_backoff"
             return None
         if _worker is None:
-            python = Path(os.getenv("GALPI_OCR_PYTHON", _ROOT / ".venv-ocr/bin/python"))
-            weights = Path(os.getenv("GALPI_OCR_MODEL", _ROOT / ".models/ocr/ko.onnx"))
-            if not python.is_absolute() or not weights.is_absolute() or not python.is_file() or not weights.is_file():
+            python, weights = resources()
+            if not python.is_absolute() or not python.is_file() or not os.access(python, os.X_OK):
+                _diagnostic.reason = "ocr_interpreter"
+                return None
+            if not weights.is_absolute() or not weights.is_file():
+                _diagnostic.reason = "ocr_weights"
                 return None
             threads = str(max(1, min(4, int(os.getenv("GALPI_OCR_THREADS", "1")))))
             env = {k: os.environ[k] for k in ("CUDA_VISIBLE_DEVICES",
@@ -77,6 +87,7 @@ def _infer(data, deadline):
             timer.cancel()
     except (OSError, ValueError):
         _stop()
+        _diagnostic.reason = "ocr_worker_exit"
         _retry = time.monotonic() + 30
         return None
     finally:
@@ -128,6 +139,7 @@ class ScanBudget:
             return self._read(data,warnings,page)
         start=time.monotonic()
         text=""
+        _diagnostic.reason=None
         page_warnings=set()
         try:
             text=self._read(data,page_warnings,page)
@@ -136,7 +148,9 @@ class ScanBudget:
             warnings.update(page_warnings)
             codes={"ocr_unavailable":503,"ocr_busy":503,"ocr_limit":504,"ocr_empty":422,"ocr_failed":422}
             reason="ocr_text" if text else next((k for k in codes if k in page_warnings),"ocr_failed")
-            emit("ocr.read",ms=(time.monotonic()-start)*1000,status=codes.get(reason,200),
+            if reason=="ocr_unavailable" and _diagnostic.reason:
+                reason=_diagnostic.reason
+            emit("ocr.read",ms=(time.monotonic()-start)*1000,status=codes.get(reason,200 if text else 503),
                  data={"pages":1,"count":len(text),"termination":reason})
 
     def _read(self,data,warnings,page):

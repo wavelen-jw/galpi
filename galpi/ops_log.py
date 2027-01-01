@@ -29,7 +29,7 @@ searchMs draftMs formatMs prepMs calls interruptedCalls modelMs modelFirstTextMs
 toolsMs postMs commitMs detached inputTokens outputTokens reasoningTokens attachments skills
 reused bytes count pages failed peers pending queued awaitingAck receiving parked reviewRequired
 recoveryPending hidden dirty durationMs version assetStatus retry""".split())
-FIELDS.update(("usageReports","missingUsage","totalTokens"))
+FIELDS.update(("formatCalls","formatHttp","usageReports","missingUsage","totalTokens"))
 EDITOR_ACTIONS = frozenset("""
 template-scan templates template-add template-remove template-preview template-open
 personal-save personal-list personal-get personal-copy personal-delete studio-load studio-checkpoint
@@ -43,7 +43,7 @@ form-plan form-cancel review approve save-state discard save checkpoint weekly-c
 def diagnostics(event, data):
     if event == "ocr.read":
         reason = data.get("termination")
-        return {"termination":reason} if reason in ("ocr_text","ocr_unavailable","ocr_busy","ocr_limit","ocr_empty","ocr_failed") else {}
+        return {"termination":reason} if reason in ("ocr_text","ocr_unavailable","ocr_interpreter","ocr_weights","ocr_backoff","ocr_worker_exit","ocr_busy","ocr_limit","ocr_empty","ocr_failed") else {}
     if event == "chat.timing":
         from .backend.chat_timing import REASONS
         value = data.get("termination")
@@ -337,6 +337,8 @@ class Operations:
                     # Preserve the HTTP status already sent, with a separate diagnostic.
                     self.record("error.response_interrupted",trace=trace,status=499 if info["cause"] in (
                         "cancelled","send_failed") else 500,data=info)
+                if status == 403 and action == "send":
+                    info.setdefault("cause","send_denied")
                 self.record(auth or area+"."+action+"."+method,trace=trace,status=status,
                             data=info if status>=400 or "responsePhase" in info else None,
                             ms=(time.monotonic()-start)*1000,model=parts[2] if len(parts)>2 else "")
@@ -484,7 +486,7 @@ def dashboard(result,trace,hours,*,invalid_trace=False,view="home",status_filter
             "".join(rows) or f'<tr><td colspan="{len(labels)}">기록이 없습니다</td></tr>'
         )+"</tbody></table></section>"
     labels_by_key = {**diag.LABELS,"denial":"거절 사유","caller":"요청 출처","assetPath":"경로","assetId":"자원 구분",
-                     "termination":"종료 사유","usageReports":"사용량 수신","missingUsage":"사용량 미보고"}
+                     "formatCalls":"편집 호출 수","formatHttp":"편집 응답 코드","termination":"종료 사유","usageReports":"사용량 수신","missingUsage":"사용량 미보고"}
     actions = {"browser.editor.timeout":"편집기 응답 시간 초과 (브라우저)",
                "browser.editor.previewUnsupported":"선택 수정 미리보기 제한 (브라우저)",
                "browser.editor.sdk":"개인 편집기 통계 수집 구간",

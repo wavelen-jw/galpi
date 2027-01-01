@@ -20,7 +20,7 @@ FINAL = "## 도서관 개선안\n\n○ 주말 개방 여부는 미정"
 DRAFT = "자료 검토 결과 주말 개방 여부는 미정입니다."
 
 
-def editor(posts):
+def editor(posts, text_only=True):
     profile = GemmaEditor.profile
     def handle(request):
         if request.method == "GET":
@@ -30,8 +30,10 @@ def editor(posts):
                                                                  safety_retention=False)]})
             return httpx2.Response(200, json={"data":{"endpoints":[dict(tag=profile.route,
                 pricing=dict(prompt="0.00000012",completion="0.00000034"),
-                supported_parameters=["reasoning","max_tokens","tools","tool_choice"],
-                supports_tool_choice=dict(auto=True,none=True),context_length=262144,
+                **(dict(supported_parameters=["reasoning","max_tokens"]) if text_only else
+                   dict(supported_parameters=["reasoning","max_tokens","tools","tool_choice"],
+                        supports_tool_choice=dict(auto=True,none=True))),
+                context_length=262144,
                 max_completion_tokens=16384)]}})
         posts.append(json.loads(request.content))
         event = dict(model=profile.model, provider="PrimeIntellect", id="editor",
@@ -61,7 +63,8 @@ def test_editor_configuration(monkeypatch, tmp_path):
     assert configured().profile.model == "google/gemma-4-31b-it"
 
 
-def test_member_editor_routes(site, monkeypatch, tmp_path):
+@pytest.mark.parametrize("text_only", [True,False])
+def test_member_editor_routes(site, monkeypatch, tmp_path, text_only):
     monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES")
     posts = []
     ink = Model("inkling","Inkling","OpenRouter","fixture/inkling",scoped_writing=True,
@@ -72,7 +75,7 @@ def test_member_editor_routes(site, monkeypatch, tmp_path):
         author.key = spec.destination + ("fixture" if spec.destination.endswith("/") else "")
         author.instructions = COMMON_INSTRUCTIONS
         bindings.append((spec,author))
-    work = private_models(tmp_path/"app", bindings, editor=editor(posts))
+    work = private_models(tmp_path/"app", bindings, editor=editor(posts,text_only))
     app = Site.members(site.web.legacy, work, site.web.archive)
     with TestClient(app,base_url=HOST,headers={"Origin":HOST}) as client:
         client.invite = site.invite

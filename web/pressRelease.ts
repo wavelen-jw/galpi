@@ -76,14 +76,24 @@ function splitContacts(d:Press) {
   while(i>0){
     const line=simple(lines[i-1]);
     if(!line){i--;continue;}
-    const match=line.match(/^(담당\s*부서|담당자|연락처)\s*[:：]\s*(.+)$/);
-    if(!match)break;
-    const key=match[1].replace(/\s/g,"");
-    if(fields.has(key))return;
-    fields.set(key,match[2]);i--;
+    const pieces=line.replace(/^문의(?:처)?\s*[:：]\s*/,"")
+      .split(/\s*[,，/]\s*(?=(?:담당\s*부서|담당자|전화(?:번호)?|연락처)\s*[:：])/);
+    const matches=pieces.map(part=>part.match(/^(담당\s*부서|담당자|연락처|전화(?:번호)?)\s*[:：]\s*(\S.*)$/));
+    if(matches.some(m=>!m))break;
+    for(const match of matches){
+      const key=match![1].startsWith("전화")?"연락처":match![1].replace(/\s/g,"");
+      if(fields.has(key))return;
+      fields.set(key,match![2]);
+    }
+    i--;
   }
   if(i>0 && (fields.has("담당부서") || fields.has("담당자"))){
-    d.contacts=[[fields.get("담당부서")??"",fields.has("담당자")?"담당자":"","",fields.get("담당자")??"",fields.get("연락처")??""]];
+    const person=fields.get("담당자")??"";
+    const words=person.split(/\s+/);
+    const rank=words.filter(v=>/^(?:주무관|사무관|서기관|연구관|연구사|과장|팀장|국장|실장|담당관)$/.test(v));
+    const separate=words.length===2 && rank.length===1;
+    d.contacts=[[fields.get("담당부서")??"",person?"담당자":"",separate?rank[0]:"",
+      separate?words.find(v=>v!==rank[0])!:person,fields.get("연락처")??""]];
     d.body=lines.slice(0,i).join("\n").trimEnd();
   }
 }
@@ -254,5 +264,12 @@ export function verifyPress(spec:HostDocumentSpec, blocks:Prepared["blocks"]) {
     if("rows" in b)return b.rows;
     return [b.grid.rowCount,b.grid.colCount,cellsFor(b.grid).map(row=>row.map(c=>[c.row,c.col,c.rowSpan,c.colSpan,c.text]))];
   };
-  if(JSON.stringify(spec.blocks.map(shape))!==JSON.stringify(blocks.map(shape)))throw Error("press_changed");
+  // The base template renders a subtitle as a marked paragraph, just
+  // as in verifyBasic. Only compare against that exact projected string.
+  if(spec.blocks.length!==blocks.length || spec.blocks.some((b,i)=>{
+    const actual=blocks[i];
+    if(b.kind==="heading" && b.styleId==="subtitle" && actual.kind==="paragraph" &&
+       actual.text==="□ "+b.text)return false;
+    return JSON.stringify(shape(b))!==JSON.stringify(shape(actual));
+  }))throw Error("press_changed");
 }

@@ -61,6 +61,7 @@ class _RouteCheck:
 
 class OpenRouterTransport:
     """Shared request and formatting wire. Only authors implement chat and summaries."""
+    requires_tools = True
     profile = Profile()
     effort = "high"
     compaction_mode = "portable"
@@ -114,10 +115,14 @@ class OpenRouterTransport:
                         and not price.get("overrides"))
             if eligible and not price_ok:
                 raise ProviderProblem("provider_price_limit")
-            features = {"reasoning","tools","tool_choice","max_tokens"}
-            choices = endpoint["supports_tool_choice"]
+            # The dedicated second pass never sends tools. Do not require
+            # tool_choice metadata from a text-only route.
+            features = {"reasoning","max_tokens"}
+            choices = endpoint.get("supports_tool_choice") or {}
+            if self.requires_tools:
+                features.update(("tools","tool_choice"))
             ready = (eligible and price_ok and features.issubset(endpoint["supported_parameters"])
-                     and choices.get("auto") is True and choices.get("none") is True
+                     and (not self.requires_tools or (choices.get("auto") is True and choices.get("none") is True))
                      and endpoint["context_length"]>=self.profile.window
                      and endpoint["max_completion_tokens"]>=self.capabilities.output)
         except (KeyError,TypeError,ValueError,StopIteration):
