@@ -773,6 +773,7 @@ def test_only_installed_unchanged_spoken_follows_service_upgrade(four, edition):
 @pytest.mark.parametrize("official", [True, False])
 @pytest.mark.parametrize("source,title,edition", [
     ("press-release", "보도자료", 10), ("policy-report", "보고서", 22), ("policy-report", "보고서", 23),
+    ("policy-report", "보고서", 24),
 ])
 def test_skill_upgrade_follows_only_unmodified_public_edition(four, official, source, title, edition):
     from galpi.backend.store import dump
@@ -781,9 +782,9 @@ def test_skill_upgrade_follows_only_unmodified_public_edition(four, official, so
 
     a, b, c, _ = four
     if source == "policy-report":
-        old_pin = starters._REPORT_V22 if edition == 22 else starters._REPORT_V23
+        old_pin = {22: starters._REPORT_V22, 23: starters._REPORT_V23, 24: starters._REPORT_V24}[edition]
         upgrade = starters._REPORT_UPGRADE
-        rule = "문서의 분량과 내용에 따라"
+        rule = "※로 결정 대상과 현재 상태"
     else:
         old_pin, upgrade = starters._PRESS_V10, starters._PRESS_UPGRADE
         rule = "발언 주체와 서술어를 맞추고"
