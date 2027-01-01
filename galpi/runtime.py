@@ -437,6 +437,7 @@ class Run(engine.Run):
         return prepared.tools
 
     def __init__(self, *args, skills=()):
+        self.dialogue_guide = ""
         self.conditional_citations = False
         self.original_author_guide = None
         self.deferred_files = False
@@ -506,6 +507,10 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide + self.instruction_suffix
             self.overhead += limits(self.provider.instructions) - limits(guide)
             self.conditional_citations = self.light_menu
+            if (managed and automatic and self.light_menu and not context and not self.limit
+                    and getattr(self.store, "rows", ()) and config["dialogue"]):
+                self.dialogue_guide = "\n" + config["dialogue"]
+                self.overhead += limits(self.dialogue_guide)
         writing = self.writing
         if writing:
             writing.system_draft = self.system_draft
@@ -781,6 +786,11 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide if self.evidence.refs or not self.conditional_citations else self.base_guide
         elif self.conditional_citations:
             guide = self.common_guide if self.evidence.refs else self.base_guide
+            # Check the packed messages on every attempt. Never carry this
+            # guidance into a selected method or a turn without visible history.
+            if (self.dialogue_guide and not (self.writing and (self.writing.returned or self.writing.delivered))
+                    and any(item.get("role") == "assistant" and item.get("content") for item in items)):
+                guide += self.dialogue_guide
             self.provider.instructions = guide + self.instruction_suffix
         if caps.exact_count:
             return await super().measure(items, caps, bound)
