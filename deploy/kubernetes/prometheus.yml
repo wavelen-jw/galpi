@@ -1,0 +1,41 @@
+# Merge into one in-cluster Prometheus per cluster.
+rule_files: [galpi.rules.yml]
+scrape_configs:
+  - job_name: galpi-ready
+    scrape_interval: 15s
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    dns_sd_configs:
+      - names: [galpi-web-probe.galpi.svc.cluster.local, galpi-worker-probe.galpi.svc.cluster.local,
+                galpi-scheduler-probe.galpi.svc.cluster.local]
+        type: A
+        port: 8000
+        refresh_interval: 15s
+    relabel_configs:
+      - source_labels: [__meta_dns_name]
+        regex: 'galpi-(web|worker|scheduler)-probe\..*'
+        target_label: component
+      - &instance
+        source_labels: [__address__]
+        target_label: instance
+      - &url
+        source_labels: [__address__]
+        target_label: __param_target
+        replacement: 'http://${1}/health/ready'
+      - &exporter
+        target_label: __address__
+        replacement: blackbox-exporter.monitoring.svc:9115
+  - job_name: galpi-leader
+    scrape_interval: 15s
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    dns_sd_configs:
+      - names: [galpi-scheduler-probe.galpi.svc.cluster.local]
+        type: A
+        port: 8000
+        refresh_interval: 15s
+    relabel_configs:
+      - *instance
+      - <<: *url
+        replacement: 'http://${1}/health/scheduler'
+      - *exporter
