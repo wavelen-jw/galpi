@@ -1,6 +1,7 @@
 """An actual ASGI disconnect must not end an accepted private Galpi turn."""
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -10,7 +11,7 @@ from galpi.core.app import create_app as legacy_app
 from tests.core.test_app import Recorder
 
 
-@pytest.mark.parametrize("outcome", ["complete", "stop", "legacy", "other_node"])
+@pytest.mark.parametrize("outcome", ["complete", "stop", "legacy", "other_node", "drain"])
 def test_disconnect_turn_lifecycle(tmp_path, monkeypatch, outcome):
     monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
     monkeypatch.delenv("CHATNEXT_PREVIEW_EXAMPLES", raising=False)
@@ -29,6 +30,10 @@ def test_disconnect_turn_lifecycle(tmp_path, monkeypatch, outcome):
         provider = Waiting()
         factory = legacy_app if outcome == "legacy" else galpi.create_app
         app = factory(tmp_path / "work", provider)
+        if outcome == "drain":
+            from galpi.node import Node
+            monkeypatch.setenv("GALPI_ROLE", "web")
+            app.state.node = Node(app.state.store)
         token = app.state.store.identity("fixture")
         other = app.state.store.identity("other")
         auth = {"Authorization": "Bearer " + token}
@@ -73,6 +78,11 @@ def test_disconnect_turn_lifecycle(tmp_path, monkeypatch, outcome):
                     ) as peer:
                         assert (await peer.get(path)).json()["turns"][-1]["status"] == "running"
                         assert (await peer.post(f"/api/runs/{rid}/stop")).is_success
+                elif outcome == "drain":
+                    async with app.state.node.running(SimpleNamespace(accounts=True, work=app)):
+                        asyncio.get_running_loop().call_later(.1, release.set)
+                    assert release.is_set()
+                    assert (await client.get(path)).json()["turns"][-1]["status"] == "completed"
                 elif outcome == "stop":
                     assert (await client.post(f"/api/runs/{rid}/stop")).is_success
                 else:
@@ -83,8 +93,8 @@ def test_disconnect_turn_lifecycle(tmp_path, monkeypatch, outcome):
                     break
                 await asyncio.sleep(.03)
             assert len(provider.inputs) == 1
-            assert saved["status"] == ("completed" if outcome=="complete" else "cancelled")
-            assert saved["answer"] == ("완료한 백그라운드 답변" if outcome=="complete" else "")
+            assert saved["status"] == ("completed" if outcome in ("complete", "drain") else "cancelled")
+            assert saved["answer"] == ("완료한 백그라운드 답변" if outcome in ("complete", "drain") else "")
             assert (await client.get("/api/chats")).json()[0]["head_status"] == saved["status"]
 
     asyncio.run(exercise())

@@ -18,6 +18,7 @@ from .collection_files import Busy, ingest, shutting_down
 from .backend.store import dump, digest, now, uid
 from .onedit import weekly
 from .team_access import require
+from .document_workers import Batch, DocumentWorkers
 
 log = logging.getLogger(__name__)
 
@@ -465,20 +466,20 @@ def backfill(store):
             SELECT job,1,generation,requested,'pending' FROM collection_runs WHERE generation>0""")
 
 
-def due(store):
+def due(store, *, batch=None):
     # claim() repeats this filter atomically. An unclaimed new revision bypasses
     # an older retry delay, but an active worker still owns its lease.
+    batch = batch or Batch()
     with store.db() as db:
-        return [
-            r[0]
-            for r in db.execute(
-                """SELECT job FROM collection_report_runs
-                   WHERE state='pending'
-                   AND ((lease IS NULL AND (problem IS NULL OR expires IS NULL)) OR expires<=?)
-                   AND requested<=? ORDER BY requested,rowid""",
-                (now(), now() - 2),
-            )
-        ]
+        rows = db.execute(
+            """SELECT job,requested,rowid FROM collection_report_runs
+               WHERE state='pending'
+               AND ((lease IS NULL AND (problem IS NULL OR expires IS NULL)) OR expires<=?)
+               AND requested<=? AND (requested,rowid)>(?,?) ORDER BY requested,rowid LIMIT ?""",
+            (now(), *batch.params(now()-2)),
+        ).fetchall()
+    batch.advance(rows)
+    return [row[0] for row in rows]
 
 
 def claim(store, job):
@@ -721,24 +722,27 @@ async def build(bridge, job, *, stop=None):
 
 
 @asynccontextmanager
-async def attached(bridge):
+async def attached(bridge, *, limits=None):
     # Only elected nodes may take a lease and start a provider request.
     role = os.environ.get("GALPI_REPORT_WORKER", "1")
     if role not in ("0", "1"):
         raise ValueError("GALPI_REPORT_WORKER must be 0 or 1")
-    if role == "0":
+    limits = limits or DocumentWorkers()
+    if role == "0" or "report" not in limits.queues:
         yield
         return
+    batch = Batch(limits.batch)
     stop = asyncio.Event()
     await asyncio.to_thread(backfill, bridge.store)
 
     async def poll():
-        while not stop.is_set():
+        while not stop.is_set() and not limits.draining():
             try:
-                for job in await asyncio.to_thread(due, bridge.store):
-                    if stop.is_set():
-                        break
-                    await build(bridge, job, stop=stop)
+                for job in await asyncio.to_thread(due, bridge.store, batch=batch):
+                    async with limits.slot(stop) as allowed:
+                        if not allowed:
+                            return
+                        await build(bridge, job, stop=stop)
             except Exception as exc:
                 log.warning("Report retry delayed (%s)", type(exc).__name__)
             try:

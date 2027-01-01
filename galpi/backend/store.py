@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import secrets
 import re
 from .postgres import Primary
@@ -92,10 +93,12 @@ class Store:
             raise RuntimeError("missing_or_invalid_primary")
         self.connections = Primary(json.loads(marker.read_text(encoding="utf-8")))
         with self.db() as db:
-            from .objects import root_for, require_volume, VOLUME_KEY
+            from .objects import object_mount, root_for, require_volume, VOLUME_KEY
             from .navigation import initialize
             db.require_tables("blocks", "galpi_skill_vectors", "galpi_block_windows")
-            self.objects = root_for(db)
+            self.object_mount = object_mount(root)
+            self.objects = root_for(db, self.object_mount)
+            self.connections.object_root = self.object_mount
             self.file_dir = self.objects / "files"
             if not all(path.is_dir() and not path.is_symlink()
                        for path in (self.file_dir, self.objects / "drafts")):
@@ -107,6 +110,32 @@ class Store:
             except OSError:
                 raise RuntimeError("object_storage_unavailable") from None
             initialize(db)
+
+    def scheduler_lock(self):
+        return self.connections.scheduler_lock()
+
+    def check_ready(self):
+        """Check the connected writer and matching object tree without making a test write."""
+        from .objects import VOLUME_KEY, require_volume
+        from .postgres import StorageUnavailable
+
+        with self.db() as db:
+            writable, volume = db.pg.execute(
+                """SELECT NOT pg_is_in_recovery() AND current_setting('transaction_read_only')='off',
+                          (SELECT value FROM settings WHERE name=%s)""",
+                (VOLUME_KEY,),
+            ).fetchone()
+        expected = None if isinstance(self.file_volume, os.stat_result) else self.file_volume
+        if not writable or volume != expected:
+            raise StorageUnavailable("writer_or_volume_changed")
+        try:
+            require_volume(self.file_dir, self.file_volume)
+            for path in (self.file_dir, self.objects / "drafts"):
+                if (path.is_symlink() or not path.is_dir() or not os.access(path, os.R_OK | os.W_OK | os.X_OK)
+                        or os.statvfs(path).f_flag & os.ST_RDONLY):
+                    raise OSError("object_storage_unavailable")
+        except OSError:
+            raise StorageUnavailable("object_storage_unavailable") from None
 
     def db(self):
         return self.connections.connect()

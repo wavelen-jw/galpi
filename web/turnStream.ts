@@ -340,6 +340,10 @@ export async function postTurn(
   if (options.preview && res.status === 429) throw Error("테스트 웹의 요청 한도에 도달했거나 다른 응답이 진행 중입니다.");
   if (!res.ok || !res.body) {
     const failure=await res.json().catch(()=>({}));
+    if (res.status === 429 && failure.detail==="chat_capacity")
+      throw Error("동시에 처리할 수 있는 요청 수에 도달했습니다. 잠시 후 다시 전송해 주세요.");
+    if (res.status === 429 && failure.detail==="chat_rate_limit")
+      throw Error("선택한 모델이 분당 처리할 수 있는 요청 수에 도달했습니다. 잠시 후 다시 전송해 주세요.");
     if (failure.detail==="ai_unavailable") throw Error(OFFLINE_NOTICE);
     if (failure.detail==="model_unavailable") throw Error("선택한 모델을 사용할 수 없습니다. 새로고침한 뒤 사용 가능한 모델을 확인하세요.");
     if (failure.detail==="attachment_storage_unavailable")

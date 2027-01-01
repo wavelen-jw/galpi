@@ -951,15 +951,16 @@ class Run(engine.Run):
         if (self.active_plan or getattr(self.store, "private_transcript", False)) and db.execute(
                 "SELECT 1 FROM run_leases WHERE turn=? AND cancelled=1", (self.turn,)).fetchone():
             raise PermissionError("stopped")
-        if getattr(self.store, "common", False):
-            from .file_access import check_run
-            check_run(db, self)
-        if (hasattr(self.store, "memory_at_start")
-                and self.store.memory_at_start != memory.revision(db, self.owner)):
-            raise PermissionError("memory_changed")
-        if hasattr(self.store, "manual_revision"):
-            revision = memory.manual_revision(db, self.owner)
-            if revision != self.store.manual_revision:
+        common = getattr(self.store, "common", False)
+        if common or hasattr(self.store, "memory_at_start") or hasattr(self.store, "manual_revision"):
+            from .web_access import turn_revisions
+            memories, manual_revision, files = turn_revisions(db, self.owner)
+            if common:
+                from .file_access import check_run
+                check_run(db, self, current_revision=files)
+            if hasattr(self.store, "memory_at_start") and self.store.memory_at_start != memories:
+                raise PermissionError("memory_changed")
+            if hasattr(self.store, "manual_revision") and self.store.manual_revision != manual_revision:
                 used = self.evidence.used_memories.copy()
                 if used and not used.issubset(m["id"] for m in self.evidence.memory_rows(db)):
                     raise PermissionError("memory_changed")

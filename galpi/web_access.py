@@ -82,6 +82,13 @@ def lock(db, session, expiry):
     db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)", (session, f"{'-'*32}:{expiry}"))
 
 
+def turn_revisions(db, owner):
+    """Read all three revocation markers together, once per guard, never cached."""
+    keys = ("galpi.memory."+owner, "galpi.manual."+owner, "galpi.files."+owner)
+    values = dict(db.execute("SELECT name,value FROM settings WHERE name IN (?,?,?)", keys))
+    return values.get(keys[0]), values.get(keys[1]), values.get(keys[2])
+
+
 class ThreadView:
     """One explicitly addressed send. Keep the chat, editor and ACL in their original store.
 
@@ -108,8 +115,7 @@ class ThreadView:
         self.input_limit = limit = input_limit(params)
         from . import personal
         from . import shared
-        self.memory_at_start = personal.revision(db, owner)
-        self.manual_revision = personal.manual_revision(db, owner)
+        self.memory_at_start, self.manual_revision, files_at_start = turn_revisions(db, owner)
         self.destinations = getattr(owner, "destinations", {})
         self.common = bool(self.destinations)
         if self.common and params.auto_tools and not params.web:
@@ -147,8 +153,7 @@ class ThreadView:
             if not thread_only:
                 from .decisions import correction
                 self.correction_at_start = correction(db, owner, self.search_spaces)
-        from . import file_access
-        self.file_revision = file_access.revision(db, owner) if self.common else None
+        self.file_revision = files_at_start if self.common else None
         self.references = None
         if limit or (self.common and params.auto_tools and not thread_only and not params.web):
             from .reference_scope import references

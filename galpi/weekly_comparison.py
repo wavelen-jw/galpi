@@ -14,6 +14,7 @@ from .backend.store import digest, dump, now, uid
 from fastapi import HTTPException
 
 from .team_access import original, require
+from .document_workers import Batch, DocumentWorkers
 
 log = logging.getLogger(__name__)
 
@@ -246,9 +247,16 @@ DUE = """SELECT x.job,s.manager FROM weekly_comparisons x
    OR (x.state='running' AND x.expires<=?)) AND """ + weekly._ACTIVE
 
 
-def due(store):
+def due(store, *, batch=None):
     with store.db() as db:
-        return [tuple(row) for row in db.execute(DUE, (now(),))]
+        if batch is None or batch.limit is None:
+            return [tuple(row) for row in db.execute(DUE, (now(),))]
+        rows = db.execute(
+            DUE + " AND c.requested<=? AND x.job>? ORDER BY x.job LIMIT ?",
+            (now(), *batch.params(now(), initial=("",))),
+        ).fetchall()
+    batch.advance(rows, key=lambda row: row[:1])
+    return [tuple(row) for row in rows]
 
 
 def claim(store, job, user):
@@ -316,16 +324,22 @@ async def build(store, job, user):
 
 
 @asynccontextmanager
-async def attached(store):
+async def attached(store, *, limits=None):
+    limits = limits or DocumentWorkers()
+    if "comparison" not in limits.queues:
+        yield
+        return
+    batch = Batch(limits.batch)
     stop = asyncio.Event()
 
     async def poll():
-        while not stop.is_set():
+        while not stop.is_set() and not limits.draining():
             try:
-                for job, user in await asyncio.to_thread(due, store):
-                    if stop.is_set():
-                        return
-                    await build(store, job, user)
+                for job, user in await asyncio.to_thread(due, store, batch=batch):
+                    async with limits.slot(stop) as allowed:
+                        if not allowed:
+                            return
+                        await build(store, job, user)
             except Exception as exc:
                 log.warning("Weekly comparison delayed (%s)", type(exc).__name__)
             try:

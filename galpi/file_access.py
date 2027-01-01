@@ -70,9 +70,9 @@ def revoke_many(db, owner, sources):
     return affected & running
 
 
-def check_run(db, run):
+def check_run(db, run, *, current_revision):
     view = run.store
-    if view.file_revision == revision(db,run.owner):
+    if view.file_revision == current_revision:
         return
     # The dedicated editor guard rechecks the saved edition on every call.
     # Do not require an attachment grant for it on unrelated file changes.

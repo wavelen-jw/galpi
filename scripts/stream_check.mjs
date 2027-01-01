@@ -377,3 +377,20 @@ test("public lookup progress ends before the first answer token",async()=>{
     assert.ok(searching>=0&&progress[searching+1].includes(label));
   }
 });
+
+for(const detail of ["chat_capacity","chat_rate_limit"]){
+  test(detail+" asks for a manual retry without dropping the opening receipt", async t=>{
+    const receipt=openingReceipt({read:()=>"",write:()=>true});
+    const keys=[];
+    t.mock.method(globalThis,"fetch",async (_,init)=>{
+      keys.push(new Headers(init.headers).get("X-Galpi-Request"));
+      return Response.json({detail},{status:429,headers:{"Retry-After":"2"}});
+    });
+    for(const opening of [true,true,false]){
+      await assert.rejects(postTurn(opening?"/chats/new/send":"/chats/one/send",{},
+        {text:"질문",files:[]},{common:true,opening,preview:false,receipt}),/처리할 수 있는 요청 수에 도달했습니다.*잠시 후 다시 전송/);
+    }
+    assert.ok(keys[0]);
+    assert.deepEqual(keys,[keys[0],keys[0],null]);
+  });
+}

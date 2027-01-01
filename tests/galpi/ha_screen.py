@@ -34,7 +34,10 @@ class RecoveryScreen:
 
     def send(self):
         page = self.page
-        page.goto(self.host+"/work/")
+        # The synthetic background load owns Solar. Pin this visible question
+        # to Luna so a change of the default model cannot mix the two scripts.
+        page.goto(self.host+"/work/luna/")
+        expect(page.get_by_label("대화 모델", exact=True)).to_have_value("luna")
         message = page.get_by_label("메시지", exact=True)
         expect(message).to_be_enabled()
         page.locator('input[type=file][multiple]').first.set_input_files([

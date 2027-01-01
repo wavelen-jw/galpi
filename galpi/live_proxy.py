@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
 from starlette.responses import Response, StreamingResponse
 
+from . import live_channels
 from .backend.store import digest
 from .team_access import require
 
@@ -41,6 +42,7 @@ class Binding:
     def __init__(self, endpoint, path, key, cookie, browser, check):
         self.endpoint, self.path, self.key = endpoint, path, key
         self.cookie, self.browser, self.check = cookie, browser, check
+        self.shared: live_channels.Channel | None = None
         self.stream = False
         self.last_access = monotonic()
         self.watcher: asyncio.Task | None = None
@@ -53,10 +55,18 @@ class Binding:
         finally:
             await self.release(link)
 
+    def available(self, link):
+        # Shared leases are checked in the database by check() itself.
+        return self.shared is not None or link.channels.get(self.key) is self
+
     async def release(self, link, *, notify=True):
-        if link.channels.get(self.key) is not self:
+        if self.shared is not None:
+            if not await asyncio.to_thread(self.shared.retire):
+                return
+        elif link.channels.get(self.key) is self:
+            del link.channels[self.key]
+        else:
             return
-        del link.channels[self.key]
         if self.watcher and self.watcher is not asyncio.current_task():
             self.watcher.cancel()
             await asyncio.gather(self.watcher, return_exceptions=True)
@@ -108,7 +118,7 @@ class AuthorizedStream(StreamingResponse):
         try:
             async for chunk in self.upstream.aiter_raw():
                 await self.binding.check()
-                if self.link.channels.get(self.binding.key) is not self.binding:
+                if not self.binding.available(self.link):
                     return
                 yield chunk
         except (HTTPException, httpx.HTTPError, OSError):
@@ -152,19 +162,24 @@ async def enter(link, req, room):
         require(re.fullmatch("[a-f0-9]{64}", key) and key not in link.channels, 502)
         cookie = "__Host-galpi-guest-" + room if guest_seat else COOKIE
         binding = Binding(endpoint, req.url.path, key, cookie, digest(req.cookies[cookie].encode()), check)
-        link.channels[key] = binding
-        try:
-            await check()
-        except BaseException:
-            await binding.release(link)
-            raise
-        binding.watcher = asyncio.create_task(binding.watch(link, guest_seat))
         reply = {"X-Galpi-Channel": key}
         if offered and upstream.headers.get("x-galpi-batch") == "1":
             reply["X-Galpi-Batch"] = "1"
             if "X-Galpi-Stream" in headers and upstream.headers.get("x-galpi-stream") == "1":
                 reply["X-Galpi-Stream"] = "1"
                 binding.stream = True
+        if link.shared_channels:
+            binding.shared = await asyncio.to_thread(live_channels.register, link, binding, grant, guest_seat)
+            binding.check = binding.shared.check
+        else:
+            link.channels[key] = binding
+        try:
+            await binding.check()
+        except BaseException:
+            await binding.release(link)
+            raise
+        if not binding.shared:
+            binding.watcher = asyncio.create_task(binding.watch(link, guest_seat))
         status = 201
         return Response(status_code=201, headers=reply)
     except HTTPException as exc:
@@ -184,10 +199,14 @@ async def forward(link, req, room):
     if action == "enter":
         return await enter(link, req, room)
     key = req.headers.get("x-galpi-channel")
-    binding = link.channels.get(key)
-    if not binding and action == "close":
-        return Response(status_code=204)
-    require(binding, 410)
+    if link.shared_channels:
+        binding = await asyncio.to_thread(live_channels.lookup, link, req, room, key)
+    else:
+        binding = link.channels.get(key)
+    if binding is None:
+        if action == "close":
+            return Response(status_code=204)
+        raise HTTPException(410, "team_unavailable")
     require(binding.path == req.url.path and
             binding.browser == digest(req.cookies.get(binding.cookie, "").encode()), 403)
     if action == "close":
@@ -201,7 +220,7 @@ async def forward(link, req, room):
         headers["X-Galpi-Seq"] = req.headers["x-galpi-seq"]
     try:
         await binding.check()
-        require(link.channels.get(key) is binding, 410)
+        require(binding.available(link), 410)
         binding.last_access = monotonic()
         url = binding.endpoint + binding.path
         if action == "poll" and binding.stream and req.headers.getlist("x-galpi-stream") == ["1"]:
@@ -221,7 +240,7 @@ async def forward(link, req, room):
         elif upstream.status_code == 200:
             # A poll may have waited while the document or session was revoked.
             await binding.check()
-            require(link.channels.get(key) is binding, 403)
+            require(binding.available(link), 403)
             if upstream.headers.get("x-galpi-close") == "1000":
                 await binding.release(link, notify=False)
         return response(upstream)

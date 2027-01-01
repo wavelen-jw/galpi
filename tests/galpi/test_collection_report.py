@@ -290,7 +290,13 @@ def test_collection_editor_needs_new_consent_and_only_receives_the_draft(manager
     messages = posts[0]["messages"]
     assert [m["role"] for m in messages] == ["system","user","assistant","user"]
     assert messages[0]["content"] == COMMON_INSTRUCTIONS and messages[2]["content"] == "교육 실적 {M1}"
-    assert messages[-1]["content"] == "\n".join([FINISH, POLICY_SHAPE])
+    # The isolated editor also gets the fixed output constraints. Keep an
+    # exact match so no source excerpts can ride along with the instructions.
+    assert messages[-1]["content"] == "\n".join([
+        FINISH, POLICY_SHAPE,
+        "사용자가 직접 지정한 출력 형식과 제외 조건은 서식 예시보다 우선한다. "
+        "표를 제외하라고 한 경우 항목과 수치를 본문이나 목록에 보존한다.",
+    ])
     assert "tools" not in posts[0] and posts[0]["provider"]["only"] == ["primeintellect/fp8"]
     assert change("save", edits=dict(overview="담당자 검토")).is_success
     assert line(refresh(), "overview")["text"] == "담당자 검토"
@@ -1538,3 +1544,37 @@ def test_recalculate_automatic_report_preserves_manual_text(job, project):
     assert after["audit"] == before["audit"]
     assert any(line["edited"] and line["text"] == "정기 교육 20명" for line in after["lines"])
     assert change("save", version=before["version"]).status_code == 409
+
+
+def test_competing_report_workers_publish_one_edition(manager, project, job, monkeypatch):
+    from threading import Barrier
+
+    _, key, _, deliver = project
+    status, _, _ = job
+    bridge = manager.web.work.state.onedit
+    deliver(form("교육 20명"), 1)
+    gate = Barrier(2, timeout=10)
+    claims, renders = [], []
+    original = report.claim
+
+    def race(store, job_id):
+        gate.wait()
+        claimed = original(store, job_id)
+        claims.append(bool(claimed))
+        return claimed
+
+    def render(_, text):
+        renders.append(1)
+        return sample(text)
+
+    monkeypatch.setattr(report, "claim", race)
+    monkeypatch.setattr(report, "render", render)
+
+    async def compete():
+        await asyncio.gather(report.build(bridge, key), report.build(bridge, key))
+
+    asyncio.run(compete())
+    assert sorted(claims) == [False, True] and renders == [1]
+    assert status()["status"] == "ready"
+    with bridge.store.db() as db:
+        assert db.execute("SELECT count(*) FROM collection_reports WHERE job=?", (key,)).fetchone()[0] == 1

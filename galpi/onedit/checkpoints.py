@@ -382,13 +382,15 @@ def write(bridge, owner, data, raw):
     value=digest(raw)
     check(type(data["byteLength"]) is int and len(raw)==data["byteLength"]
           and value==sha(data['sha256']) and _hwpx(raw), 'editor_export',422)
-    from ..backend.objects import object_path, staged
+    from ..backend.objects import object_path, require_draft_volume, staged
+    require_draft_volume(bridge.store)
     path = object_path(bridge.store.objects, 'drafts', value)
     # A matching file can be reused. Revalidate under the writer lock so GC
     # cannot remove it between verification and the new checkpoint reference.
     from contextlib import nullcontext
     with (nullcontext(None) if path.is_file() else staged(path,raw)) as publish, bridge.store.db() as db:
         _lock(db)
+        require_draft_volume(bridge.store)
         s=bridge.get(db, data['sessionId'], owner)
         s.same(data['binding'])
         doc=s.active
@@ -433,6 +435,7 @@ def write(bridge, owner, data, raw):
             if not reusable:
                 with staged(path,raw) as repair:
                     repair()
+        require_draft_volume(bridge.store)
         new=uid("checkpoint")
         changed=db.execute("""UPDATE galpi_desk SET content=?,sha=?,head=?,write_id=?,touched=?
                    WHERE slot=? AND owner=? AND chat=? AND head IS ?""",
@@ -504,7 +507,7 @@ def recover_rejected(bridge, owner, meta, raw):
     """Preserve a rejected export outside the shared series and its writer locks."""
     if not isinstance(owner, Member) or not _hwpx(raw):
         return False
-    from ..backend.objects import object_path, staged
+    from ..backend.objects import object_path, require_draft_volume, staged
     value = digest(raw)
     path = object_path(bridge.store.objects, "drafts", value)
     with bridge.store.db() as db:
@@ -517,9 +520,11 @@ def recover_rejected(bridge, owner, meta, raw):
             return False
         _check(doc["source"]==doc["base"]==s.current["hostVersion"])
         original=record(db, owner, doc["base"])
+        require_draft_volume(bridge.store)
         if not path.exists() or digest(path.read_bytes()) != value:
             with staged(path, raw) as publish:
                 publish()
+        require_draft_volume(bridge.store)
         matches=db.execute("""SELECT slot,name,source,base FROM galpi_desk WHERE owner=? AND chat=?
                 AND sha=? AND source=? AND base IS NULL AND head IS NOT NULL ORDER BY touched DESC,rowid DESC""",
                 (owner,s.chat,value,doc["base"]))

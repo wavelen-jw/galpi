@@ -183,6 +183,7 @@ def run(stack, browser, host, account, state, writer, replica, launch, first, ki
     done, partial, tool, upload = members = [member(i) for i in range(4)]
     peer = Member(browser, second, upload.account, 3)
     publishing = member(4)
+    peer.expect_health(True)
 
     def wait(check, seconds=15):
         limit = monotonic()+seconds
@@ -263,6 +264,7 @@ def run(stack, browser, host, account, state, writer, replica, launch, first, ki
         expect(upload.tab.locator(".uploads .failed")).to_be_visible()
         expect(publishing.tab.locator(".uploads .failed")).to_be_visible()
         assert standby.is_alive()
+        peer.expect_health(False)
         with peer.tab.expect_response(lambda r: r.url.endswith("/files") and r.request.method=="POST") as result:
             pick(peer)
         status = result.value.status
@@ -281,6 +283,8 @@ def run(stack, browser, host, account, state, writer, replica, launch, first, ki
         print("detach + web death: upload status",status,"sources",len(snapshot),
               "turns",sum(len(turns(m)) for m in members),"calls",calls[:],flush=True)
     replacement = launch(2)
+    peer.expect_health(True)
+    print("PASS storage detach and recovery, live 200, ready 200/503/200", flush=True)
     wait(lambda: len(done.downloads) == 1, 20)
     assert flags[CHANGED] and flags[READS] == 3
     assert done.downloads[0].path().read_bytes() == original_bytes(0)
@@ -353,6 +357,7 @@ def run(stack, browser, host, account, state, writer, replica, launch, first, ki
         assert len([p for p in (store.root / ".usage-pending").iterdir() if p.is_file()]) == 1
         start = monotonic()
         assert standby.is_alive() and replacement.is_alive()
+        peer.expect_health(False)
         standby.kill()
         replacement.kill()
         kill(standby)

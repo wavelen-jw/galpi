@@ -59,7 +59,7 @@ def disrupt(app, state, index):
 
     async def web(scope, receive, send):
         path = scope["path"]
-        opening = index == 0 and path == OPEN and flags[CUT]
+        opening = index == 0 and path in OPEN and flags[CUT]
         if opening and flags[APPROVED]:
             flags[UNSEEN] = 1
             await asyncio.sleep(60)
@@ -73,7 +73,7 @@ def disrupt(app, state, index):
             if opening and message["type"] == "http.response.start" and message["status"] == 200:
                 flags[APPROVED] = 1
                 await asyncio.sleep(60)
-            if index == 1 and path == OPEN and data.startswith(b"data: "):
+            if index == 1 and path in OPEN and data.startswith(b"data: "):
                 event = json.loads(data[6:])
                 if event["type"] == "done" and event["value"]["status"] == "interrupted":
                     times[1] = monotonic()
@@ -136,13 +136,21 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
     for m in members[:3]:
         m.prepare(0)
     if seconds == 60:
+        # The current menu no longer creates conversation-only drafts. Seed
+        # just that legacy choice on the draft saved by the real composer.
+        # Both initial submission and the retry go through the UI.
+        admitted.tab.evaluate("""workspace => {
+          const key = "galpi:unsent:" + workspace + ":context/";
+          const draft = JSON.parse(sessionStorage.getItem(key));
+          if (!draft.text || draft.files.length !== 1) throw Error("incomplete test draft");
+          sessionStorage.setItem(key, JSON.stringify({...draft, searchMode:"conversation"}));
+        }""", admitted.workspace)
+        admitted.tab.reload()
+        scope = admitted.tab.get_by_role("button", name="자료 범위 제한 해제", exact=True)
+        expect(scope).to_have_text("이 대화만")
         # In a common workspace the selected provider and storage route can
         # differ. Reloading picks the selected provider as the new default.
         admitted.tab.get_by_label("대화 모델", exact=True).select_option("solar")
-        # Keep a narrower scope on the accepted but unacknowledged question.
-        scope = admitted.tab.locator(".composer-scope")
-        scope.locator(".scope-trigger").click()
-        scope.get_by_role("button", name="이 대화만", exact=True).click()
     pending.message.fill("actor3 신규 질문")
     revoked.send()
     expect(article(revoked)).to_have_text(answer(0, 0), timeout=15000)
@@ -205,7 +213,7 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
     admitted.send()
     wait(lambda: flags[APPROVED] and rows(admitted)[0][2] == "completed")
     if seconds == 60:
-        assert admitted.sends[0][0] == OPEN and admitted.sends[0][2]["model"] == "solar"
+        assert admitted.sends[0][0] in OPEN and admitted.sends[0][2]["model"] == "solar"
         assert admitted.sends[0][2]["conversation_only"] is True
     pending.send()
     wait(lambda: flags[UNSEEN])
@@ -219,6 +227,7 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
     flags[FLUSH] = 1
     terminate()
     print("outage start", seconds, flush=True)
+    running.expect_health(False)
     wait(lambda: times[1], timeout=25)
     for m in (admitted, pending):
         expect(m.tab.get_by_text("접수 여부를 확인하지 못했습니다", exact=False)).to_be_visible(timeout=6000)
@@ -240,6 +249,8 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
     expect(running.message).to_have_value(DRAFT)
     switch(writer, replica)
     promoted = monotonic()
+    running.expect_health(True)
+    print("PASS DB outage and promotion, live 200, ready 503/200", flush=True)
     expect(running.resume).to_be_enabled(timeout=15000)
     assert article(running).inner_text() == SAVED
     assert not running.tab.evaluate("window.unsavedShown")
@@ -264,7 +275,7 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
             m.tab.reload()
             expect(m.message).to_have_value(m.sends[0][2]["text"], timeout=10000)
         expect(admitted.tab.get_by_label("대화 모델", exact=True)).to_have_value("solar")
-        expect(scope.locator(".scope-trigger")).to_contain_text("이 대화만")
+        expect(scope).to_have_text("이 대화만")
         assert [len(m.sends) for m in (admitted, pending)] == attempts
     for m in (admitted, pending):
         m.send()
@@ -275,7 +286,7 @@ def run(stack, browser, host, account, state, seconds, writer, replica, launch, 
     assert all(all(r == m.sends[0] for r in m.sends) for m in (admitted, pending))
     assert rows(admitted) == original and len(rows(pending)) == 1
     if seconds == 60:
-        expect(scope.locator(".scope-trigger")).not_to_contain_text("이 대화만")
+        expect(scope).to_have_count(0)
     assert calls[:] == [1, 1, 1, 1]
     assert all(len(m.sends) == 1 for m in (running, revoked))
     admitted.snapshot(0)

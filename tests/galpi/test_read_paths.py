@@ -8,7 +8,7 @@ import pytest
 from galpi import shared
 from galpi.web_assets import entry_hints, precompress
 from galpi.website import _versioned_assets
-from tests.galpi.test_accounts import browsers, register
+from tests.galpi.test_accounts import EMAIL, browsers, register
 from tests.galpi.test_website import LUNA, SOLAR, site
 from tests.galpi.test_workspace_io import store
 
@@ -205,20 +205,21 @@ def test_first_load_hints_session_and_rechecks_model_grants(browsers, monkeypatc
     assert "no-store" in home.headers["cache-control"]
     assert "link" not in c.get("/model-assessment/reference/").headers
     uid = c.headers["x-galpi-workspace"]
-    original = c.web.models.for_workspace
+    original = c.web.models.open_grants
     checked = []
 
-    def track(db, user):
-        checked.append(user)
-        return original(db, user)
+    def track(email, selection):
+        checked.append((email, selection))
+        return original(email, selection)
 
-    monkeypatch.setattr(c.web.models, "for_workspace", track)
+    monkeypatch.setattr(c.web.models, "open_grants", track)
     assert c.get(SOLAR+"/chats").is_success
-    assert checked == [uid]
+    assert checked == [(EMAIL, None)]
     with c.web.db() as db:
         db.execute("INSERT INTO settings VALUES(?,?)", ("work.models."+uid, "luna"))
     assert c.get(SOLAR+"/chats").status_code == 401
     assert c.get(LUNA+"/chats").is_success
+    assert checked[1:] == [(EMAIL, "luna"), (EMAIL, "luna")]
     assert c.delete("/work/session").status_code == 204
     assert "link" not in c.get("/").headers
     assert c.get(LUNA+"/chats").status_code == 401

@@ -1,5 +1,6 @@
 from . import runs
 from .first_send import Opening
+from .chat_capacity import ChatCapacity
 from .postgres import StorageUnavailable
 from .chat_timing import ChatTiming, active_timing
 from .compaction import context_settings
@@ -8,7 +9,7 @@ from .embeddings import EmbeddingError
 import asyncio
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from pathlib import Path
 from typing import Annotated, Any
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
@@ -41,6 +42,7 @@ def conversation_title(text):
 def create_app(root=None, provider=None, *, direct_chat=False):
     preview_file = os.getenv("CHATNEXT_PREVIEW_EXAMPLES")
     direct_chat = direct_chat and not preview_file
+    capacity = ChatCapacity.configured() if direct_chat else None
     upload_limit = MAX_UPLOAD if direct_chat else DEFAULT_UPLOAD_LIMIT
     if preview_file and not (root or os.getenv("CHATNEXT_DATA")):
         raise ValueError("preview_requires_separate_data_directory")
@@ -82,7 +84,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
         days = int(getattr(app.state, "retention_days", os.getenv("CHATNEXT_RETENTION_DAYS", "90")))
         if days < 1:
             raise ValueError("positive_retention_required")
-        store.prune(days, transient=bool(preview))
+        node = getattr(app.state, "node", None)
 
         async def expire():
             while True:
@@ -91,6 +93,20 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                     await asyncio.to_thread(store.prune, days, transient=bool(preview))
                 except (ConnectionError, TimeoutError):
                     continue
+
+        @asynccontextmanager
+        async def maintenance():
+            await asyncio.to_thread(store.prune, days, transient=bool(preview))
+            task = asyncio.create_task(expire())
+            try:
+                yield
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+        # A hosted site elects a single scheduler for both stores. Standalone
+        # API clients and replay fixtures still run maintenance locally.
+        app.state.maintenance = maintenance
 
         async def monitor():
             watch = runs.PeerWatch() if direct_chat else None
@@ -107,23 +123,29 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                         stop_active(rid)
 
         runs.heartbeat(store, worker)
-        maintenance = asyncio.create_task(expire())
-        watcher = asyncio.create_task(monitor())
-        meter = getattr(store, "model_usage", None)
-        usage_recovery = asyncio.create_task(meter.recover()) if meter is not None else None
-        from . import scan_jobs
-        scans = asyncio.create_task(scan_jobs.run(store)) if hasattr(app.state,"work") else None
-        try:
-            yield
-        finally:
-            tasks = [maintenance, watcher] + [job for _, job in active.values()]
-            if usage_recovery:
-                tasks.append(usage_recovery)
-            if scans:
-                tasks.append(scans)
-            for job in tasks:
-                job.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+        async def drain():
+            # A disconnected browser can leave an accepted generation running.
+            pending = [job for _, job in active.values()]
+            if pending and node and node.grace:
+                await asyncio.wait(pending, timeout=node.grace)
+
+        app.state.drain_generations = drain
+        async with maintenance() if node is None else nullcontext():
+            watcher = asyncio.create_task(monitor())
+            meter = getattr(store, "model_usage", None)
+            tasks: list[asyncio.Task[object]] = [watcher]
+            if meter is not None:
+                tasks.append(asyncio.create_task(meter.recover()))
+            if hasattr(app.state, "work") and (node is None or node.worker):
+                from . import scan_jobs
+                tasks.append(asyncio.create_task(scan_jobs.run(store, limits=node.documents if node else None)))
+            try:
+                yield
+            finally:
+                tasks.extend(job for _, job in active.values())
+                for job in tasks:
+                    job.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
 
     app = FastAPI(title="Chat Next", lifespan=lifespan, docs_url=None, redoc_url=None,
                   openapi_url=None if preview else "/openapi.json")
@@ -603,18 +625,24 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             # Account-only first send. A rejected turn rolls back the chat too.
             create = cid == "new" and common and not preview
             if create:
-                if p.parent or p.target or getattr(p, "retry_of", None):
+                if p.parent is not None or p.target or getattr(p, "retry_of", None):
                     raise HTTPException(409, "refresh_chat")
                 if opening:
                     accepted = opening.existing(db, o, one)
                     if accepted is not None:
                         return accepted
+                parent, title = None, "새 대화"
+            else:
+                c = one(db, "chats", cid, o)
+                parent = one(db, "turns", p.parent, o) if p.parent and c["head"] == p.parent else None
+                if c["head"] != p.parent or (parent and parent["status"] == "running"):
+                    raise HTTPException(409, "refresh_chat")
+                title = c["title"]
+            if capacity is not None:
+                capacity.check(db, store, o, policy)
+            if create:
                 cid = uid("C")
-                db.execute("insert into chats values(?,?,?,null,?)", (cid, o, "새 대화", now()))
-            c = one(db, "chats", cid, o)
-            parent = one(db, "turns", p.parent, o) if p.parent and c["head"] == p.parent else None
-            if c["head"] != p.parent or (parent and parent["status"] == "running"):
-                raise HTTPException(409, "refresh_chat")
+                db.execute("insert into chats values(?,?,?,null,?)", (cid, o, title, now()))
             turn_store, key, epoch, workspace = admit_sources(
                 db, store, app.state, o, p, parent, policy,
                 one=one, invalidate=invalidate, direct_chat=direct_chat, checked=checked, verified=verified)
@@ -623,7 +651,6 @@ def create_app(root=None, provider=None, *, direct_chat=False):
                 admit(db, turn_store, o, p, cid, workspace, policy)
             # Replace only the provisional title of an interrupted opening.
             # A later cancellation must not rename an established conversation.
-            title = c["title"]
             if title in ("", "새 대화") or (
                 parent and parent["status"] == "cancelled"
                 and title == conversation_title(parent["question"])
