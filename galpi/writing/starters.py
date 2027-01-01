@@ -45,7 +45,8 @@ _REPORT_V23 = "b73b18aed17d4c59458821b00e1ea17b5453c5a5e8ff6db9dd7fdf2d5396984d"
 _REPORT_V24 = "2b6f3565b55d7858f088b3d4d326a1408976c3aa5a10aa8b2f88049c25513558"
 _REPORT_V25 = "aab9dd99f60c0656c19912276068279afc3b315111c6fa78fcfb6f2f51d38517"
 _REPORT_V26 = "93ed4aa041e5eaa177bd5479d75a377bbab3d82696cc82b0ea0c447e9c992208"
-_REPORT_UPGRADE = "galpi.skills.report.v27"
+_REPORT_V27 = "afaff47c61de0f1a443258bc04405e2a0cba1bab7a1cfc7af2743211560a44c4"
+_REPORT_UPGRADE = "galpi.skills.report.v28"
 
 
 def _upgrade_public(db, source, previous_pins):
@@ -147,7 +148,8 @@ def ensure(db, home):
     if _claim(db, _PRESS_UPGRADE):
         _upgrade_public(db, "press-release", (_PRESS_V10,))
     if _claim(db, _REPORT_UPGRADE):
-        _upgrade_public(db, "policy-report", (_REPORT_V22, _REPORT_V23, _REPORT_V24, _REPORT_V25, _REPORT_V26))
+        _upgrade_public(db, "policy-report", (_REPORT_V22, _REPORT_V23, _REPORT_V24,
+                                              _REPORT_V25, _REPORT_V26, _REPORT_V27))
     if _claim(db, SEEN+home):
         picks = _value(db, SELECTION)
         for key, (pin, _, _) in eligible(db).items():
