@@ -169,7 +169,8 @@ def _skill(db, item, result):
         # Only the declared reference is compared. No connector lookup or credentials.
         ref = (("필수" if connection["required"] else "선택") + " · " + connection["purpose"]
                + " · " + connection["id"]) if connection else ""
-        return {"한/글 서식": {"press":"보도자료","public-report":"보고서","spoken":"말씀자료"}.get(meta.get("documentStyle") or "", ""),
+        return {"공유용 서식": (meta.get("sharedForm") or {}).get("id",""),
+                "한/글 서식": {"press":"보도자료","public-report":"보고서","spoken":"말씀자료"}.get(meta.get("documentStyle") or "", ""),
                 "출력 형식": meta.get("outputType", ""), "태그": " · ".join(meta.get("tags", [])), "자료원": ref}
 
     before, after = metadata(old), metadata(new)

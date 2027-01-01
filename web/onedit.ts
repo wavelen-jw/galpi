@@ -67,7 +67,7 @@ export type StaleDraft=Pick<DeskItem,"slot"|"source"|"version"> & {expired:boole
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
 export type TemplateFile = { frontOnly?:boolean; layoutMap?:import("./layoutProposal").LayoutMap; bindings?:Record<string,import("./layoutProposal").LayoutMap>; id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
-export type Source = { reading?:boolean; readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
+export type Source = { sharedForm?:boolean; reading?:boolean; readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:Ref[]; receipts?:Turn["receipts"]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;
 export type WritingSpec = {key:string; sha256:string} | {reference:string};
 export type ModelSelection =
@@ -991,17 +991,17 @@ export class Editor {
         return;
       }
     } else {
-      const template=choice.template, reading=choice.reading, from=(template||reading) ? choice.from : undefined;
-      const fill=!!from && (template?.method==="document" || template?.method==="document-grid");
+      const template=choice.template, reading=choice.reading, shared=choice.sharedForm, from=(template||reading||shared) ? choice.from : undefined;
+      const fill=!!from && (!!shared || template?.method==="document" || template?.method==="document-grid");
       const resume=choice.resume;
       const plan = await this.call<OpenPlan>("plan", { binding, kind: "open",
-        ...(reading ? {reading:true,title:choice.name} : resume?.version ? {resume:{slot:resume.slot, version:resume.version}} : {source:choice.id}),
+        ...(shared ? {sharedForm:true,title:choice.name} : reading ? {reading:true,title:choice.name} : resume?.version ? {resume:{slot:resume.slot, version:resume.version}} : {source:choice.id}),
         ...(choice.readonly ? {readonly:true} : {}),
         ...(template ? {template:template.handle, workspace:template.workspace} : {}),
-        ...(fill ? {fill:true,layoutMap:template.layoutMap} : {}),
+        ...(fill && template ? {fill:true,layoutMap:template.layoutMap} : {}),
         ...(from ? {turn:from.id, hash:await hash(new TextEncoder().encode(from.answer).buffer)} : {}),
       });
-      if (!!plan.reading!==!!reading || plan.template!==template?.handle || !!plan.mapping!==fill) throw Error("editor_template_gone");
+      if (!!plan.reading!==!!reading || plan.template!==(shared?"shared-form":template?.handle) || !!plan.mapping!==fill) throw Error("editor_template_gone");
       if (savedCopy && (!plan.versionBase || plan.destination.hostVersion!==savedCopy.hostVersion ||
           plan.file.sha256!==savedCopy.sha256 || plan.name!==savedCopy.name))
         throw Error("STALE_DOCUMENT");
@@ -1043,7 +1043,7 @@ export class Editor {
         preview: { previewDigest, expiresAt: plan.expiresAt },
       });
       this.review = { kind: "open", plan, bytes, grant, binding, turn:from?.id ?? plan.recovered?.turn ?? undefined };
-      if (choice.openDirect && !template && !resume?.version) {
+      if (choice.openDirect && !template && !shared && !resume?.version) {
         await this.commit(this.review);
         if (choice.change && this.source===choice.id && !this.operation) await this.findChange(choice.change);
       }

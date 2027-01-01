@@ -71,6 +71,8 @@ class Connection(Payload):
 
 
 class Save(Payload):
+    sharedFormExclude: list[int] = Field(default_factory=list, max_length=48)
+    sharedFormId: str = Field(default="", pattern=r"^(?:[a-f0-9]{64})?$")
     key: str = Field(default="", max_length=64)
     sha256: str = Field(default="", max_length=64)
     title: str = Field(min_length=1, max_length=80)
@@ -271,6 +273,7 @@ def _summary(row, owned) -> dict:
                 automatic=bool(row["automatic"] and (owned or added)),
                 removed=bool(row["removed"]), updatedEdition=bool(accepted and not added),
                 **({"documentStyle": meta["documentStyle"]} if meta.get("documentStyle") in ("press","public-report","spoken") else {}),
+                **({"sharedForm": meta["sharedForm"]} if meta.get("sharedForm") else {}),
                 tags=meta.get("tags", []), outputType=meta.get("outputType", ""),
                 **({"connection": meta["connection"]} if meta.get("connection") else {}),
                 attached=bool(row["attached"]),
@@ -318,6 +321,8 @@ def _content(db, item):
 def _detail(db, owner, item):
     content = _content(db, item)
     emails = []
+    if item["owned"] and db.execute("SELECT 1 FROM settings WHERE name=?", ("studio.layout."+item["key"],)).fetchone():
+        item["hasLayout"] = True
     if item["owned"] and item["audience"] == "people":
         emails = [r[0] for r in db.execute("""SELECT u.email FROM galpi_accounts u
             JOIN galpi_skill_people a ON a.account=u.workspace WHERE a.skill=? ORDER BY u.email""", (item["key"],))]
@@ -406,7 +411,7 @@ def _log_global_share(db, owner, item, *, revoke=False):
                                 "skill", item["key"], item["sha256"], item["title"], scope="전체 회원")
 
 
-def _save(db, owner, data, *, copy_from=None):
+def _save(db, owner, data, *, copy_from=None, store=None):
     if bool(data.key) != bool(data.sha256) or "\\u0000" in data.model_dump_json():
         raise HTTPException(422, "editor_writing_selection")
     old = []
@@ -418,6 +423,8 @@ def _save(db, owner, data, *, copy_from=None):
             raise HTTPException(403, "editor_skill_access")
         old = _assets(db, prior)
     people = _people(db, owner, data)
+    from ..onedit import skill_form
+    shared = skill_form.save(store, db, owner, key, prior, data.sharedFormId, data.sharedFormExclude)
     from .stages import from_prompt
     from_prompt(data.prompt, data.documentStyle)
     cost = guide_cost(data.prompt, bool(data.attachments))
@@ -433,12 +440,16 @@ def _save(db, owner, data, *, copy_from=None):
     # Keep the recipient's previous pin as a review marker only. Visibility
     # is still checked from the current audience before returning any fields.
     db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (key,))
-    if data.documentStyle or data.tags or data.outputType or data.connection:
+    if shared or data.documentStyle or data.tags or data.outputType or data.connection:
         meta = data.model_dump(include={"documentStyle", "tags", "outputType", "connection"}, exclude_none=True)
+        if shared:
+            meta["sharedForm"] = shared
         meta["tags"] = list(dict.fromkeys(data.tags))
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (_MARKET+key, dump(meta)))
     elif data.key:
         db.execute("DELETE FROM settings WHERE name=?", (_MARKET+key,))
+    if prior and prior.get("sharedForm") != shared:
+        skill_form.prune(db, key)
     if people:
         db.executemany("INSERT INTO galpi_skill_people VALUES(?,?)", [(key, account) for account in people])
     if copy_from:
@@ -475,7 +486,7 @@ def copy_material(db, a):
     return material
 
 
-def _action(db, owner, name, d):
+def _action(db, owner, name, d, store=None):
     if not db.in_transaction:
         db.execute("BEGIN" if name in ("personal-get", "personal-list") else "BEGIN IMMEDIATE")
     if name == "personal-list":
@@ -488,7 +499,7 @@ def _action(db, owner, name, d):
             result["canShareAll"] = rule == "open" and tool_market_store.allow_global_sharing(db)
         return result
     if name == "personal-save":
-        return _save(db, owner, Save.model_validate(d))
+        return _save(db, owner, Save.model_validate(d), store=store)
     if name == "personal-get":
         return _detail(db, owner, _read(db, owner, Key.model_validate(d).key))
     model = {"personal-add": Add, "personal-automatic": Automatic}.get(name, Pin)
@@ -525,9 +536,9 @@ def _action(db, owner, name, d):
     return {"ok": True}
 
 
-def action(db, owner, name, d):
+def action(db, owner, name, d, *, store=None):
     try:
-        return _action(db, owner, name, d)
+        return _action(db, owner, name, d, store)
     except ValidationError:
         raise HTTPException(422, "editor_input") from None
 
@@ -754,4 +765,6 @@ def bind(db, owner, spec, query, selection, *, original="", matches=None, includ
                  selection=selection, deliveredSha256=digest(guide.encode()))
     if style:
         proof.update(style=style, singlePass=plan.single_pass if plan else True)
+    if item.get("sharedForm"):
+        proof["sharedForm"] = True
     return guide, proof

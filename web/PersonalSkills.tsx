@@ -4,6 +4,7 @@ import type {Doc} from "./chatTypes";
 import {workspaceTitle} from "./workspace";
 import {explain, hostApi, type HostAccess} from "./onedit";
 import {Icon, Modal} from "./ui";
+import {hostResponse} from "./editorHost";
 import {MarketEditor, normalizedMarket, useMarketSources, validMarket, type MarketFields} from "./MarketFields";
 import type {WritingChoice, WritingFiles} from "./WritingSkills";
 
@@ -13,15 +14,18 @@ export const MAX_MATERIALS = 16;
 type Audience = keyof typeof audiences;
 export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
 export type Fields = {title:string; description:string; prompt:string};
+type SharedForm={id:string;sha256:string;fields:number;bytes:number};
+type FormReview={blankCrops?:number[];reviewPictures?:number[];includeLead?:boolean;fitPlacement?:boolean;excluded?:number[];blankVectors?:number[];overLimitPixels?:number[];meta:SharedForm;fixed:string;images:string[];fields:string[];properties:Record<string,string>[]};
 export type PersonalSummary = MarketFields & {
   command?:string; short?:string;
+  hasLayout?:boolean;sharedForm?:SharedForm;
   removed?:boolean;viaMarket?:boolean; automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
 export type PersonalCatalog = {
   items:PersonalSummary[]; teams:{id:string;title:string}[]; canShare:boolean; directPolicy?:"open"|"org"|"market"; canShareAll?:boolean;
 };
-export type Skill = PersonalSummary & Fields & {attachments:Attachment[]; emails:string[]; team:string; sharingPaused?:boolean};
+export type Skill = PersonalSummary & Fields & {attachments:Attachment[]; emails:string[]; team:string; sharingPaused?:boolean;sharedFormExclude?:number[]};
 const version = ({key,sha256}:PersonalSummary)=>({key,sha256});
 
 export function skillChoice(item:PersonalSummary):WritingChoice {
@@ -34,7 +38,7 @@ export type MaterialFiles = Pick<WritingFiles,"library"|"spaces"|"pending"|"perm
 export function saveSkill(auth:HostAccess, fields:Fields & MarketFields, attachments:Attachment[], existing?:Skill, emails:string[]=[], studioRevision?:string) {
   const audience=existing?.audience ?? "private";
   const payload={
-    studioRevision, ...normalizedMarket(fields), ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
+    studioRevision, sharedFormId:existing?.sharedForm?.id, sharedFormExclude:existing?.sharedForm?existing.sharedFormExclude:undefined, ...normalizedMarket(fields), ...(existing?.key?version(existing):{}), title:fields.title, description:fields.description, prompt:fields.prompt, audience,
     team:audience==="workspace"?existing?.team:"", emails:audience==="people"?emails:[],
     attachments:attachments.map(({id,source,role,share})=>({id,source,role,share:audience!=="private" && share})),
   };
@@ -119,12 +123,35 @@ export function skillUseLabel(key:string,activeSkill?:string) {
   return activeSkill===key?"적용 중":activeSkill?"이 스킬로 교체":"이번 요청에 사용";
 }
 
+function FormPicture({image,index,close}:{image:Blob;index:number;close:()=>void}) {
+  const [src,setSrc]=useState<string>();
+  const [zoom,setZoom]=useState(false);
+  useEffect(()=>{
+    const url=URL.createObjectURL(image);
+    setSrc(url);
+    return ()=>URL.revokeObjectURL(url);
+  },[image]);
+  return <Modal title={"공유 그림 "+(index+1)+" 전체 확인"} close={close} variant="form-picture">
+    <div className="panel-body">
+      <p>문서에 보이지 않는 가장자리도 공유됩니다. 서명·얼굴·연락처가 있으면 닫고 포함을 해제하세요.</p>
+      <button type="button" className="secondary" onClick={()=>setZoom(!zoom)}>{zoom?"화면에 맞춤":"원래 크기"}</button>
+      <div className="picture-viewport" tabIndex={0}>
+        {src && <img src={src} alt={"공유 그림 "+(index+1)+" 전체"} className={zoom?"actual":""}/>}
+      </div>
+    </div>
+  </Modal>;
+}
+
 export function PersonalSkill({auth,library,activeSkill,selected,files,back,close,pick,studio}:{
   activeSkill?:string;
   auth:HostAccess; library:PersonalCatalog; selected:PersonalSummary; studio?:(s:Skill)=>void; files:WritingFiles;
   back:()=>void; close:()=>void; pick:(choice:WritingChoice)=>void;
 }) {
   const [skill,set]=useState<Skill>();
+  const [formReview,setFormReview]=useState<FormReview>();
+  const [batch,setBatch]=useState<number[]>();
+  const [picture,showPicture]=useState<{image:Blob;index:number}>();
+  const [previousForm,setPreviousForm]=useState<SharedForm>();
   const [edit,editing]=useState(false);
   const catalog=useMarketSources(auth,files.studio?.model,files.workspace,!!skill?.connection && !edit);
   const source=catalog.items.find(s=>s.id===skill?.connection?.id);
@@ -134,6 +161,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
   const [notice,notify]=useState("");
   const [dirty,touched]=useState(false);
   const load=(next:Skill)=>{
+    setFormReview(undefined);setBatch(undefined);showPicture(undefined);setPreviousForm(next.sharedForm);
     set(next);addresses(next.emails.join(", "));editing(false);touched(false);
   };
   useEffect(()=>{
@@ -164,8 +192,20 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
     });
   }
   const recipients=[...new Set(emails.toLowerCase().split(/[\s,;]+/).filter(Boolean))];
+  async function previewForm(item:Skill,exclude?:number[]){
+    const checked=await hostApi<FormReview>(auth,"template-share-review",{...version(item),exclude:exclude??[]});
+    setFormReview(checked);setBatch(undefined);
+    if(exclude!==undefined){
+      // A previous consent must never cover a different set of pictures.
+      update({sharedForm:undefined,sharedFormExclude:undefined});
+      notify("그림 선택을 변경했습니다. 공유하려면 사본을 확인하고 다시 포함해 주세요.");
+    }else if(item.sharedForm && item.sharedForm.id!==checked.meta.id){
+      notify("새 사본 포함에 동의하기 전에는 기존에 선택한 사본을 유지합니다.");
+    }
+  }
   function save(item:Skill) {
     void run(async()=>{
+      if(item.sharedForm && item.audience!=="private" && !confirm("공유용 HWPX 사본과 입력 위치를 "+target+"에 함께 공유할까요? 이미 작성한 문서는 회수할 수 없습니다."))return;
       const next=await saveSkill(auth,item,item.attachments,item,recipients);
       load(next);notify("저장했습니다.");
     });
@@ -180,10 +220,11 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
     skill?.audience==="workspace"?(team?`${team.title} 구성원`:"업무공간 미선택"):"온AI 전체 회원";
   const unavailable=skill?.attachments.some(a=>a.available===false);
   const blocked=skill && blockedFiles(files,skill.attachments);
-  const ready=skill && !paused && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
+  const ready=skill && !batch && !paused && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
     && (skill.audience!=="workspace" || !!team);
   return <Modal title={edit?"스킬 수정":skill?.owned?"내 스킬":"공유 스킬"}
       variant="writing-panel" close={()=>leave(close)}>
+    {picture && <FormPicture {...picture} close={()=>showPicture(undefined)}/>}
     <div className="panel-body" key={String(edit)}>
       <button className="writing-back" disabled={busy} onClick={()=>leave(back)}><Icon name="arrow" size={15}/>스킬 목록</button>
       {!skill && !error && <p role="status">스킬을 불러오는 중…</p>}
@@ -217,12 +258,83 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
             </select>
           </label>}
         </>}
+        {library.canShare && (skill.hasLayout||previousForm) && <section className="shared-form-review">
+          <h4>공유용 HWPX</h4>
+          <small>개인 원본은 비공개입니다. 입력 위치의 이전 값과 미리보기를 지운 별도 사본을 준비합니다. 고정 문구와 그림, 항목명에 남은 개인정보는 자동으로 모두 가릴 수 없으니 직접 확인하세요.</small>
+          {previousForm && !batch && <button type="button" className="secondary" onClick={()=>void run(async()=>{
+            setFormReview(await hostApi<FormReview>(auth,"template-share-current",version(skill)));
+          })}>기존 공유용 사본 확인</button>}
+          {skill.hasLayout && !batch && <button type="button" className="secondary"
+            onClick={()=>void run(()=>previewForm(skill))}>공유용 서식 검토</button>}
+          {formReview && <>
+            <p>입력 위치 {formReview.meta.fields}곳 · {formReview.fields.join(" · ")}</p>
+            {!!formReview.properties.length && <p>지정 문구 · {formReview.properties.flatMap(p=>Object.values(p)).join(" · ")}</p>}
+            {formReview.fitPlacement && <small>사본에서 큰 그림의 표시 크기와 표 배치를 조정합니다. 빈 중복 머리말에 가려진 그림도 보일 수 있으니 포함할 그림을 확인하세요.</small>}
+            {formReview.includeLead && <small>따로 연결하지 않은 부제와 보도시점은 본문 앞에 넣습니다.</small>}
+            <b>공유되는 고정 문구와 그림</b>
+            <p className="skill-text">{formReview.fixed||"고정 문구 없음"}</p>
+            {formReview.excluded && !!formReview.images.length && <small>
+              머리말·배경을 포함해 사본에 남는 그림을 눌러 날짜·연락처·서명을 확인하세요. 제외한 그림은 사본에서 빈칸으로 남습니다.
+            </small>}
+            {formReview.overLimitPixels && <p className="doc-warning" role="alert">
+              온편집에서 열려면 그림 한 장은 500만 화소, 전체는 800만 화소 이하여야 합니다.
+              현재 합계 {formReview.overLimitPixels.reduce((a,b)=>a+b,0).toLocaleString()}화소입니다.
+              큰 그림을 제외하거나 크기를 줄인 서식을 등록하세요.
+            </p>}
+            {!!formReview.blankVectors?.length && <p className="doc-warning">WMF·EMF 그림 {formReview.blankVectors.length}개를 빈자리로 바꿨습니다.</p>}
+            {formReview.excluded && formReview.images.length>1 && <div className="studio-line">
+              {batch ? <>
+                <small>필요한 그림만 다시 선택한 뒤 반영하세요. 현재 선택한 그림 {formReview.images.length-batch.length}개</small>
+                <button type="button" className="secondary" onClick={()=>void run(()=>previewForm(skill,batch))}>그림 선택 반영</button>
+                <button type="button" className="secondary" onClick={()=>setBatch(undefined)}>선택 취소</button>
+              </> : <button type="button" className="secondary" onClick={()=>{
+                setBatch(formReview.images.map((_,i)=>i));
+              }}>그림 모두 제외</button>}
+            </div>}
+            <div className="form-pictures">{formReview.images.map((src,i)=>{
+              const excluded=batch??formReview.excluded;
+              const vector=formReview.blankVectors?.includes(i);
+              const blank=formReview.blankCrops?.includes(i)||formReview.reviewPictures?.includes(i);
+              const hidden=!!vector||!!blank||excluded?.includes(i);
+              return <div key={i}>
+                <button type="button" disabled={hidden || (!!batch && formReview.excluded?.includes(i))} aria-label={"그림 "+(i+1)+" 크게 보기"}
+                  onClick={()=>void run(async()=>{
+                    const response=await hostResponse(auth,"template-share-picture",{
+                      ...version(skill),formId:formReview.meta.id,index:i,exclude:formReview.excluded??null
+                    });
+                    showPicture({index:i,image:await response.blob()});
+                  })}>
+                  <img src={src} alt={hidden?"제외된 그림 자리":"공유 그림 "+(i+1)}/>
+                </button>
+                {vector && <small>그림 {i+1} · 벡터 그림 제외</small>}
+                {blank&&!vector&&<small>그림 {i+1} · 표시 범위를 확인할 수 없어 제외</small>}
+                {excluded && !vector && !blank && <label><input type="checkbox" checked={!hidden}
+                  onChange={()=>{
+                    const next=hidden?excluded.filter(n=>n!==i):[...excluded,i];
+                    if(batch)setBatch(next);
+                    else void run(()=>previewForm(skill,next));
+                  }}/>
+                  그림 {i+1} 포함{formReview.overLimitPixels && " · "+formReview.overLimitPixels[i].toLocaleString()+"화소"}</label>}
+              </div>;
+            })}</div>
+          </>}
+          {(formReview||previousForm) && <label>
+            <input type="checkbox" disabled={!!batch||!!formReview?.overLimitPixels} checked={!!skill.sharedForm && skill.sharedForm.id===(formReview?.meta??previousForm)?.id}
+              onChange={e=>update({sharedForm:e.target.checked?(formReview?.meta??previousForm):undefined,
+                sharedFormExclude:e.target.checked?formReview?.excluded:undefined})}/>
+            공유용 서식 사본 포함 · {(formReview?.meta??previousForm)?.fields}곳
+          </label>}
+          {formReview && skill.sharedForm && formReview.meta.id!==skill.sharedForm.id &&
+            <button type="button" className="secondary" onClick={()=>update({sharedForm:undefined})}>기존 공유용 사본 제외</button>}
+          {skill.sharedForm && <small>현재 포함된 사본 {skill.sharedForm.id.slice(0,8)} · 이 판본을 직접 공유하거나 마켓에 게시할 때 함께 제공됩니다. 기존 게시본은 별도로 변경하세요.</small>}
+        </section>}
         <SkillMaterials files={files} attachments={skill.attachments} sharing={sharing}
           run={run} update={attachments=>update({attachments})}/>
         {sharing && <div className="writing-need" aria-live="polite" style={{overflowWrap:"anywhere"}}>
           <b>직접 공유 · {target}</b>
           이름·사용 시점·지침·업무 분류{skill.connection?"·자료원 참조":""}를 전달합니다.<br/>
-          {sharedFiles.length?`함께 공유할 자료 ${sharedFiles.length}개 · ${sharedFiles.map(a=>a.name).join(", ")}`:"함께 공유할 자료 없음"}<br/>
+          {sharedFiles.length?`공유할 참고 자료 ${sharedFiles.length}개 · ${sharedFiles.map(a=>a.name).join(", ")}`:"공유할 참고 자료 없음"}<br/>
+          {skill.sharedForm && <>공유용 HWPX 사본과 입력 위치 {skill.sharedForm.fields}곳<br/></>}
           개인 대화와 메모리는 제외됩니다. 수신자가 복제한 사본은 회수할 수 없습니다.
         </div>}
       </fieldset> : <div className="skill-details">
@@ -243,6 +355,8 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
               onClick={catalog.retry}>다시 확인</button></small> :
             <small>현재 계정과 모델에서는 이 자료원을 이용할 수 없습니다.{!skill.connection.required && " 조회 없이 사용할 수 있습니다."}</small>}
         </section>}
+        {skill.sharedForm && <p>공유용 HWPX · 입력 위치 {skill.sharedForm.fields}곳 · {skill.sharedForm.id.slice(0,8)}
+          {!skill.owned && " · 작성 후 ‘공유 서식으로 작성’을 누르세요. 지침을 복제할 때 서식은 제외됩니다."}</p>}
         <h4>지침</h4><Suspense fallback={<p>지침을 불러오는 중…</p>}><SkillPreview text={skill.prompt}/></Suspense>
         {!!skill.attachments.length && <><h4>참고 자료</h4>{skill.attachments.map(a=>
           <p key={a.id}>{a.name} · {roles[a.role]}{a.available===false && " · 사용 불가"}{skill.owned&&sharing && (a.share?" · 공유":" · 나만 사용")}</p>)}</>}

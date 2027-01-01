@@ -5,7 +5,7 @@ import {Modal} from "./ui";
 import guide from "../docs/SKILL-HWPX-GUIDE.md?raw";
 import "./skillFormHelp.css";
 const chapters=guide.split(/<a id="step\d+"><\/a>/).slice(1);
-const steps=["파일 등록","위치 연결","직접 표시","원고 시험","저장·재사용","동료 공유"];
+const steps=["파일 등록","위치 연결","서식 검사","원고 시험","저장·재사용","동료 공유"];
 export function SkillFormHelp({initial,close}:{initial:number;close:()=>void}){
   const [step,select]=useState(initial);
   return <Modal title="한글 서식 사용법" variant="skill-form-help" closeLabel="사용법 닫기" close={close}>

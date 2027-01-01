@@ -200,6 +200,7 @@ def market_panel():
 <h3>버전 검수</h3>
 <p id="market-review-summary"></p>
 <div id="market-review-warnings" class="bad"></div>
+<section id="market-form-review" hidden></section>
 <section id="market-comparison" hidden>
 <h3>게시본과 신청본 비교</h3>
 <p id="market-compare-summary"></p>
@@ -483,6 +484,8 @@ MARKET_SCRIPT = r"""
     get('review-instructions').lastElementChild.textContent = get('review-text').textContent = '';
     get('review-summary').textContent = '';
     get('review-warnings').replaceChildren();
+    get('form-review').replaceChildren();
+    get('form-review').hidden = true;
     get('comparison').hidden = true;
     get('compare-summary').textContent = '';
     get('compare-fields').replaceChildren();
@@ -596,6 +599,20 @@ MARKET_SCRIPT = r"""
     get('review-content').hidden = false;
     get('review-summary').textContent = result.summary;
     get('review-warnings').replaceChildren(...result.warnings.map(text=>node('div',text)));
+    const holder = get('form-review');
+    holder.hidden = !result.sharedForm;
+    holder.replaceChildren();
+    if (result.sharedForm) {
+      const form = result.sharedForm;
+      holder.append(node('h3','공유용 HWPX 사본'), node('p','입력 위치 · '+form.fields.join(' / ')),
+        node('p',form.properties.flatMap(p=>Object.values(p)).join(' · ')),node('pre',form.fixed||'고정 문구 없음','review-text'));
+      for (const src of form.images) {
+        const image = document.createElement('img');
+        image.alt = '공유 그림';
+        image.src = src;
+        holder.append(image);
+      }
+    }
     compare(result.comparison);
     get('review-instructions').hidden = !result.instructions;
     get('review-title').textContent = item.kind==='skill'?'공개 지침':'버전 변경 내용';

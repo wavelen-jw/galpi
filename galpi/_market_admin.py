@@ -59,6 +59,8 @@ def _submitted(registry, db, rows):
             files = attachments.get(key, [])
             item["materials"] = [skill_material(a) for a in files]
             item["permissions"] = ["작성 지침"]
+            if source["shared_form"]:
+                item["permissions"].append("공유용 HWPX 사본과 입력 위치")
             if len(files) != len((row["review"] or row)["assets"]) or not all(f["available"] for f in files):
                 item["available"] = False
         else:

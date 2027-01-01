@@ -1557,7 +1557,7 @@ def check_skill_wizard(page, solar, models, out):
                 btn(studio,"한글 서식 사용법").click()
                 help_dialog = page.locator("dialog.skill-form-help")
                 for i in range(1, 7):
-                    expect(help_dialog.locator("h3")).to_contain_text(f"{i}.")
+                    expect(help_dialog.locator("h3[aria-live]")).to_contain_text(f"{i}.")
                     assert help_dialog.evaluate("e => e.scrollWidth <= e.clientWidth + 1")
                     if i == 1:
                         page.screenshot(path=out/f"{width}-form-guide.png")
@@ -2522,6 +2522,11 @@ def run(root, browser):
             return page
 
         p = visit()
+        if dest := os.getenv("CHECK_STUDIO_SHARING"):
+            from scripts.galpi_studio_sharing_browser import verify
+            verify(p, visit, invite_code, luna, Path(dest), save_doc)
+            assert not issues, issues
+            return
         if institution:
             institution.check(p)
             close_profile(p)

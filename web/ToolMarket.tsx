@@ -29,6 +29,7 @@ export type MarketItem={
   removed?:boolean;updatedEdition?:boolean;automatic?:boolean;
   questions?:string[];suggestions?:string[];requiresLogin?:boolean;authLabel?:string;blocked?:boolean;
   members?:(Reference|null)[];shareUsers?:string[];shareOrgs?:string[];shareRevision?:number;
+  sharedForm?:{id:string;fields:number};
   assetChoices?:{id:string;name:string;selected:boolean}[];
 };
 type Catalog={total?:number;offset?:number;pageSize?:number;criteria?:string;detail?:MarketItem;marketDuty?:string;reviewRequired?:string[];toolBundles?:boolean;bundleAccounts?:Record<string,string>;bundleOrgs?:string[];items:MarketItem[];fields:string[];org:string;approval:boolean;approvalAll:boolean;admin:boolean;
@@ -194,7 +195,7 @@ function Publish({catalog,item,submit,busy}:FormProps){
   const narrow=scope==="org"&&(live.scope==="all"||live.org!==catalog.org);
   return <form className="tm-stack" onSubmit={e=>{
     e.preventDefault();
-    if(!busy&&checked&&scope&&field&&example.trim()&&!invalid)submit({action:"market.publish",scope,approval,confirmedOrg:catalog.org,field,tags,...(item.kind==="skill"?{assets}:{}),example:example.trim(),confirm:true});
+    if(!busy&&checked&&scope&&field&&example.trim()&&!invalid)submit({action:"market.publish",scope,approval,confirmedOrg:catalog.org,field,tags,...(item.kind==="skill"?{assets,sharedFormId:item.sharedForm?.id}:{}),example:example.trim(),confirm:true});
   }}>
     <ReviewStatus item={item} publish/>
     <dl className="tm-facts">
@@ -207,7 +208,11 @@ function Publish({catalog,item,submit,busy}:FormProps){
       {item.assetChoices?.length?item.assetChoices.map(asset=>
         <label key={asset.id}><input type="checkbox" aria-label={asset.name+" 포함"} checked={assets.includes(asset.id)}
           onChange={e=>{check(false);setAssets(e.target.checked?[...assets,asset.id]:assets.filter(id=>id!==asset.id));}}/>{asset.name}</label>):
-        <small>연결된 자료가 없습니다.</small>}
+        <small>연결된 참고 자료가 없습니다.</small>}
+      {item.sharedForm && <label>
+        <input type="checkbox" required/>공유용 HWPX 사본과 입력 위치 {item.sharedForm.fields}곳을 함께 게시합니다.
+        이 판본에서 제외하려면 스킬 수정에서 ‘공유용 서식 사본 포함’을 해제하고 다시 저장하세요.
+      </label>}
     </fieldset>}
     {item.kind==="bundle"&&<div className="tm-full">{item.description}
       {item.questions?.map((q,i)=><p key={i}>질문 {i+1} · {q}</p>)}

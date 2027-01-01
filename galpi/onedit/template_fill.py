@@ -506,12 +506,20 @@ def render(raw, answer, *, labels=False, slots=None, properties=None, clear_othe
 def build(store, db, session, plan):
     from . import templates, review
     method = templates.validate(db, session, plan)
+    text = review.answer(store, db, session, plan["turn"])
+    check(digest(text.encode()) == plan["hash"], "editor_changed", 409)
+    if plan.get("sharedForm"):
+        from . import skill_form
+        raw, mapping = skill_form.read(db, plan["sharedForm"]["key"], method)
+        return render(raw, text, **mapping)
     source = record(db, session.owner, plan["source"])
     check(source["hash"] == plan["originalHash"])
     raw = (store.file_dir / source["hash"]).read_bytes()
-    text = review.answer(store, db, session, plan["turn"])
-    check(digest(raw) == source["hash"] and digest(text.encode()) == plan["hash"], "editor_changed", 409)
-    return render(raw, text, labels=method == "document-grid", slots=plan.get("slots"), properties=plan.get("properties"))
+    check(digest(raw) == source["hash"], "editor_changed", 409)
+    from .layout_map import scoped
+    return render(scoped(raw, plan.get("through"), plan.get("flattenField", False)), text,
+                  labels=method == "document-grid", fit_placement=plan.get("fitPlacement", False),
+                  slots=plan.get("slots"), properties=plan.get("properties"), clear_other=plan.get("clearOtherText", False))
 
 
 def download(store, db, session, data):

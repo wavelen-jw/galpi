@@ -22,7 +22,7 @@ CREATE TRIGGER IF NOT EXISTS galpi_scope_template AFTER INSERT ON galpi_work_fil
     BEGIN DELETE FROM galpi_templates WHERE source=new.source AND workspace<>new.workspace; END;
 """
 
-LIST = """SELECT t.handle,s.id,s.name,s.version,t.method,t.workspace
+LIST = """SELECT t.handle,s.id,s.name,s.version,t.method,t.workspace,s.status AS extraction
           FROM galpi_templates t JOIN sources s ON s.id=t.source
           LEFT JOIN galpi_work_files f ON f.source=t.source
           WHERE s.owner=? AND (f.source IS NULL OR (f.workspace<>'' AND f.workspace=t.workspace))"""
@@ -73,6 +73,8 @@ def press_layout(db, source):
 
 def describe(db, row):
     pin=dict(row)
+    if pin.pop("extraction") == "failed":
+        pin["frontOnly"] = True
     if pin["method"]=="press-release":
         layout=press_layout(db,pin["id"])
         if layout:
@@ -108,7 +110,8 @@ def action(store, db, owner, name, data):
     db.execute("BEGIN IMMEDIATE")
     file=record(db,owner,ident(data["source"]))
     check(linked(db,file["id"]) in ("",scope),"different_work_scope")
-    check(Path(file["name"]).suffix.casefold()==".hwpx" and file["status"] in ("extracted","partial"),
+    check(Path(file["name"]).suffix.casefold()==".hwpx" and (
+          file["status"] in ("extracted","partial") or (method=="document" and front_only(file))),
           "editor_template",422)
     # Do not trust an extension, or open untrusted content here. Onedit's own
     # checked-open and the API's immutable file hash remain required at use time.
@@ -132,15 +135,22 @@ def validate(db, session, plan):
     pin=plan.get("template")
     if not pin:
         return
-    # Constant LIST query; template and workspace keys are bound.
-    # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
-    row=db.execute(LIST+" AND t.source=? AND t.handle=?",(session.owner,plan["source"],pin)).fetchone()
-    check(row and row["workspace"]==plan["scope"],"editor_template_gone",409)
+    if plan.get("sharedForm"):
+        from . import skill_form
+        method = skill_form.authorize(db, session, plan)
+    else:
+        # Constant LIST query; template and workspace keys are bound.
+        # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
+        row=db.execute(LIST+" AND t.source=? AND t.handle=?",(session.owner,plan["source"],pin)).fetchone()
+        check(row and row["workspace"]==plan["scope"],"editor_template_gone",409)
+        if row["extraction"] == "failed":
+            check(row["method"] == "document" and type(plan.get("through")) is int, "editor_template", 422)
+        method = row["method"]
     turn=db.execute("""SELECT c.head,t.workspace FROM active_chats c LEFT JOIN turns t
         ON t.id=c.head AND t.owner=c.owner WHERE c.owner=? AND c.id=?""",
         (session.owner,session.chat)).fetchone()
     check(turn and (not turn["head"] or turn["workspace"]==plan["scope"]),"different_work_scope")
-    return row["method"]
+    return method
 
 
 def front_only(file):

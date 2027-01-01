@@ -109,7 +109,7 @@ def test_plugin_upgrade_matches_fresh_install_and_preserves_members(pg_session, 
         DROP FUNCTION protect_market_owner(),on_block_windows_delete(),on_block_windows_revoke(),
             on_skill_vectors_delete(),on_skill_vectors_revoke() CASCADE;
         DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins,
-            galpi_skill_additions,galpi_skill_assets,galpi_skill_passages,galpi_skill_people,
+            galpi_skill_forms,galpi_skill_additions,galpi_skill_assets,galpi_skill_passages,galpi_skill_people,
             galpi_writing_skills,galpi_skill_vectors,galpi_block_windows,preview_quota,galpi_model_usage,
             galpi_connector_history,galpi_connectors,galpi_connector_results,galpi_connector_citations,
             galpi_plugins,galpi_plugin_versions,galpi_plugin_installs,galpi_plugin_data,

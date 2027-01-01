@@ -79,12 +79,14 @@ export function DocumentActions({ restore, turn, originals, latest, docs: d, dis
   }
   if (turn.receipts?.some(r=>r.documentMode==="edit")) return <small>선택 영역 수정안 · 반영 여부는 작업본에서 확인</small>;
   const pending=d.desk.find(item=>item.version && item.turn===turn.id);
-  const card = !!pending || !!saved || active || d.composed === turn.id || report || press ||
+  const card = !!pending || !!saved || active || d.composed === turn.id || report || press || writing?.sharedForm ||
     turn.receipts?.some(r=>r.documentMode==="compose") || methods.some(singleDocument);
   const preferred = card && !pending && !saved && !active ? templates.find(f=>f.layoutMap) : undefined;
   const copies = templates.filter(f=>f!==preferred && (f.method!=="press-release" || press)).map(f=><button key={f.handle} className="to-document template-open" disabled={disabled}
     onClick={()=>d.openTemplate(f,turn)}>{f.layoutMap?"스킬 서식으로 작성":f.method==="document-grid"?"표 빈칸과 표시 채우기":f.method==="document"?"서식에 채우기":"사본 열기"} · {f.name} v{f.version}</button>);
   const format = !active && <>
+    {writing?.sharedForm && <button className="to-document template-open" disabled={disabled}
+      onClick={()=>void d.open({sharedForm:true,id:turn.id,name:title,from:turn})}>공유 서식으로 작성</button>}
     {copies.length>1 ? <details className="template-picker">
       <summary>내 한/글 서식 · {copies.length}개</summary>
       {copies}

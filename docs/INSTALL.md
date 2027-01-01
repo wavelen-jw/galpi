@@ -162,6 +162,8 @@ REVOKE INSERT, UPDATE, DELETE ON galpi_work01._galpi_primary, galpi_guest01._gal
 
 사용량 명령은 저장소 표식과 DB를 대조하고 남아 있는 회원 대화의 모델 호출을 한 번만 집계합니다. `galpi_model_usage`가 이미 있으면 재집계하지 않습니다. 기존 Solar 원장과 미정산 예약은 보존합니다. `galpi_solar_budget_upgrade.sql`은 [개발·평가 전용](#검증)입니다.
 
+스킬의 공유용 HWPX 사본은 회원 스키마의 `galpi_skill_forms`에 보관합니다. 기존 설치에서는 백업 후 위 마켓 갱신을 실행하고, 웹 실행 계정이 분리된 경우 해당 테이블의 SELECT·INSERT·DELETE 권한을 부여하세요. 기존 스킬에는 사본이 자동으로 추가되지 않습니다.
+
 개인 스킬 다음에 [첨부 구간 색인](SKILL-SHARED-INDEX.md)을 적용합니다. 이전 스킬 색인이 있어도 두 번째 SQL을 실행해 `galpi_block_windows`를 준비하세요. 자료를 다시 올릴 필요는 없습니다. 각 SQL은 별도로 커밋하므로 오류가 나면 기동을 보류하고 실패한 단계와 앞서 완료한 변경을 확인합니다.
 
 ### 3. 게스트 저장소 분리

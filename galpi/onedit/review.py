@@ -118,6 +118,14 @@ def plan(store, db, s, data, plugins=None):
         if not title:
             chat=db.execute("SELECT title FROM active_chats WHERE id=? AND owner=?",(s.chat,s.owner)).fetchone()
             title=(_suggestion(chat[0]) if chat and chat[0] and chat[0]!="새 대화" else "") or "새 문서"
+    elif data.get("sharedForm") is True:
+        from .skill_form import plan_open
+        raw, out["mapping"] = plan_open(store, db, s, data, p)
+        title = _suggestion(data["title"]) or "공유 서식 사본"
+        out["file"] = p["file"] = dict(format="hwpx", scope="edit", sha256=digest(raw),
+                                         byteLength=len(raw), destination=dest)
+        out["template"] = p["template"]
+        out["expiresAt"] = p["expiresAt"] = ms()+180_000
     elif data.get("reading") is True:
         from .reading import build
         exact(data, "sessionId binding kind reading turn hash title")
@@ -154,6 +162,8 @@ def plan(store, db, s, data, plugins=None):
             from ..workspace import label
             check(ext=="hwpx" and type(data.get("workspace")) is str, "editor_template",422)
             p.update(template=ident(data["template"]),scope=label(data["workspace"]),turn=None)
+            if data.get("fill") is True and isinstance(data.get("layoutMap"), dict):
+                p["through"] = data["layoutMap"].get("through")
             method = templates.validate(db,s,p)
             if "turn" in data:
                 p["turn"]=ident(data["turn"])
@@ -168,6 +178,9 @@ def plan(store, db, s, data, plugins=None):
                     layout = data["layoutMap"]
                     validate(store, db, s.owner, layout)
                     check(layout["handle"] == p["template"] and layout["sha256"] == row["hash"])
+                    p["flattenField"] = layout.get("flattenField", False)
+                    p["fitPlacement"] = layout.get("fitPlacement", False)
+                    p["clearOtherText"] = layout.get("clearOtherText", False)
                     p["slots"] = layout["slots"]
                     p["properties"] = layout.get("properties", {})
                 raw, out["mapping"] = build(store, db, s, p)
@@ -194,7 +207,7 @@ def plan(store, db, s, data, plugins=None):
         if db.execute("SELECT 1 FROM sources WHERE owner=? AND name=?",(s.owner,name)).fetchone():
             name=f"{title} - {op[2:9]}.hwpx"
         p['name']=name
-    if p.get("reading"):
+    if p.get("reading") or p.get("sharedForm"):
         p["file"]["fileName"] = p["name"]
     out['name']=p['name']
     s.clear_form()
@@ -417,7 +430,7 @@ def review(store, db, s, data):
             elif d.get("head"):
                 from . import checkpoints
                 checkpoints.restore_check(db,s,d)
-            else:
+            elif not d.get("sharedForm"):
                 check(record(db,s.owner,d['source'])['hash']==d.get("originalHash", file['sha256']))
             check(expiry==d['expiresAt'])
             check(digest_value==fingerprint(['onedit-host',2,'1.0','checked-open-v1',

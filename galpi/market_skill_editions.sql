@@ -54,3 +54,11 @@ INSERT INTO galpi_market_skill_assets(skill,version,id,position,role,name,source
  JOIN galpi_skill_assets a ON a.skill=p.id AND a.id=ANY(m.assets)
  WHERE m.kind='skill' AND m.status<>'stopped'
  ON CONFLICT DO NOTHING;
+
+-- A private source is never an access path for recipients. One cleaned form
+-- may be referenced by both the editable copy and multiple approved editions.
+CREATE TABLE IF NOT EXISTS galpi_skill_forms (
+    skill text NOT NULL REFERENCES galpi_writing_skills(id) ON DELETE CASCADE,
+    id text NOT NULL, payload bytea NOT NULL, mapping text NOT NULL,
+    PRIMARY KEY (skill, id)
+);

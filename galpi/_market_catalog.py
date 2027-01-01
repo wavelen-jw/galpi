@@ -160,6 +160,10 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
                          ((s.get("direct") and a["published"]) or a["id"] in s.get("_marketAssets", [])))]
         item.update(materials=materials, conditions=["대화에 적용하면 지침과 허용한 자료만 사용합니다."],
                     permissions=["작성 지침", *(["공유 자료의 관련 구간"] if materials else [])])
+        if form := s.get("sharedForm"):
+            item["sharedForm"] = form
+            item["permissions"].append("공유용 HWPX 사본과 입력 위치 " + str(form["fields"]) + "곳")
+            item["conditions"].append("작성한 답변으로 서식 사본을 만들 수 있습니다. 지침을 복제할 때 서식은 제외됩니다.")
         if own:
             item["sharing"] = s["audience"] != "private" and (s["audience"] != "all" or global_share)
             item["assetChoices"] = [dict(id=a["id"], name=skill_material(a), selected=a["id"] in selected)

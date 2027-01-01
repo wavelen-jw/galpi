@@ -63,6 +63,8 @@ def publish(registry, db, uid, data, item, *, admin=False):
     review.log(db, uid, "게시 신청" if approval else "마켓 게시", dict(item, scope=scope, org=org))
     edition = tool_bundles.edition(db, uid, key, item["version"]) if kind == "bundle" else None
     if kind == "skill":
+        if (item.get("sharedForm") or {}).get("id") != data.get("sharedFormId"):
+            raise Problem("게시할 공유용 서식 사본을 확인하세요.", 409)
         skill_versions.capture(db,uid,key,item["version"],assets)
     if kind in ("plugin", "bundle", "skill") and approval:
         request: dict = dict(status=status, submitted=now(), version=item["version"], scope=scope, org=org,

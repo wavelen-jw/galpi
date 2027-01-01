@@ -200,7 +200,18 @@ def _skill(db, item, index, offset) -> dict:
             warnings.append(a["name"] + " · 첫 구간만 자동 점검했습니다. 뒷부분도 확인하세요.")
     if index is not None:
         raise Problem(STALE, 409)
-    return dict(instructions=prompt, files=files, warnings=warnings, canPreview=False,
+    import json
+    from .onedit import skill_form
+    form = json.loads(row.get("meta") or "{}").get("sharedForm")
+    details = {}
+    if form:
+        try:
+            raw, mapping = skill_form.read(db, key, form)
+            details["sharedForm"] = skill_form.review_copy(raw, mapping)
+        except HTTPException as exc:
+            raise Problem("공유용 서식 사본을 검사할 수 없습니다.", 409) from exc
+        warnings.append("공유용 HWPX의 고정 문구·그림·입력 위치에 공개할 수 없는 정보가 남지 않았는지 확인하세요.")
+    return dict(instructions=prompt, files=files, warnings=warnings, canPreview=False, **details,
                 summary="게시할 지침과 선택한 자료의 추출문입니다. 개인 대화와 제작 근거는 제외됩니다.")
 
 

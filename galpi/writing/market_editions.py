@@ -47,6 +47,8 @@ def prune(db, key):
     db.execute("""DELETE FROM galpi_market_skills e WHERE skill=? AND NOT EXISTS (
         SELECT 1 FROM galpi_market m WHERE m.kind='skill' AND m.source=e.skill AND m.status<>'stopped'
         AND (m.version=e.version OR m.skill_review->>'version'=e.version))""", (key,))
+    from ..onedit import skill_form
+    skill_form.prune(db, key)
     for material in {a[0] for a in removed if a[0]}:
         release(db, material)
 
@@ -60,7 +62,7 @@ _REQUESTS = """SELECT source,owner,coalesce(skill_review->>'version',version) AS
 
 def submitted(db):
     skills = {r["skill"]: dict(r) for r in db.execute("WITH requests AS (" + _REQUESTS + """)
-        SELECT s.skill,s.title,s.description,l.title AS live_name,ARRAY['작성 지침'] AS live_permissions
+        SELECT s.skill,s.title,s.description,s.meta::jsonb->'sharedForm' AS shared_form,l.title AS live_name,ARRAY['작성 지침'] AS live_permissions
         FROM requests m JOIN galpi_market_skills s ON s.skill=m.source AND s.version=m.version AND s.owner=m.owner
         LEFT JOIN galpi_market_skills l ON l.skill=s.skill AND l.version=m.live_version AND l.owner=m.owner""")}
     attachments: dict[str, list] = {}

@@ -16,6 +16,7 @@
 --   galpi_work01.galpi_market_update_reads TO galpi_web;
 -- GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_market_skills,
 --   galpi_work01.galpi_market_skill_assets TO galpi_web;
+-- GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_skill_forms TO galpi_web;
 -- GRANT SELECT ON galpi_work01.galpi_market_skill_files TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;

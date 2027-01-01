@@ -14,3 +14,7 @@
 .form-result.comparing.enlarged{overflow-x:auto;grid-template-columns:repeat(2,minmax(480px,1fr))}
 .form-result.comparing .form-findings{grid-column:1/-1}
 @media(max-width:680px){.form-result.comparing{gap:6px;font-size:12px}.form-result.comparing.enlarged{grid-template-columns:repeat(2,minmax(100%,1fr))}.form-result.comparing .form-findings{font-size:14px}}
+
+.position-review .form-links button[aria-pressed=true] { background:var(--brand,#245aeb); color:white; border-color:transparent; }
+.position-review .form-check { min-width:0; }
+.position-review .form-findings { min-width:0; }

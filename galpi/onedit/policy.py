@@ -266,6 +266,9 @@ class Session:
                     if self.draft.get("head"):
                         from . import checkpoints
                         checkpoints.restore_check(db,self,self.draft)
+                    elif self.draft.get("sharedForm"):
+                        from . import templates
+                        templates.validate(db, self, self.draft)
                     elif self.draft['source']:
                         if self.draft.get('template'):
                             from . import templates
@@ -310,6 +313,7 @@ class Session:
                       edition(captured)==edition(b) and captured['mutationRevision']<=b['mutationRevision'])
                 self.active.update(source=row['id'],name=row['name'],base=row['id'])
                 self.active.pop("template",None)
+                self.active.pop("sharedForm",None)
                 self.active.pop("location",None)
                 self.active.pop("head",None)
                 if 'slot' in self.active:

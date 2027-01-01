@@ -466,7 +466,8 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
       </div>
       <div className="studio-test" ref={trialPanel} tabIndex={-1}>
         <button type="button" className="studio-help-open" aria-haspopup="dialog" onClick={()=>showHelp(true)}>한글 서식 사용법</button>
-        <TemplateShelf key={JSON.stringify([account,files.workspace])} auth={auth} files={files} locked={locked}
+        {original?.sharedForm&&<p>기존 공유용 사본은 유지됩니다. 새 위치와 문구를 공유하려면 저장 후 수정에서 공유용 서식을 다시 검토하세요.</p>}
+        <TemplateShelf press={market.documentStyle==="press"} key={JSON.stringify([account,files.workspace])} auth={auth} files={files} locked={locked}
           model={trialModel} mapping={layoutMap} editing={editing} review={reviewFile}
           choose={map=>{mapLayout(map);changed();}}
           open={trial.result?.answer?template=>void perform("loading",async()=>{

@@ -5,8 +5,8 @@ import {explain, hostApi, type HostAccess, type TemplateFile} from "./onedit";
 import type {WritingFiles} from "./WritingSkills";
 
 // Pins are private workspace resources. Never serialize handles in a shared skill.
-export function TemplateShelf({auth,files,locked,open,model,mapping,choose,editing,review}:{
-  model:string; mapping?:LayoutMap; choose:(value?:LayoutMap)=>void;
+export function TemplateShelf({press=false,auth,files,locked,open,model,mapping,choose,editing,review}:{
+  press?:boolean; model:string; mapping?:LayoutMap; choose:(value?:LayoutMap)=>void;
   editing?:string; review:(handle?:string)=>void;
   auth:HostAccess; files:WritingFiles; locked:boolean; open?:(file:TemplateFile)=>void;
 }){
@@ -49,7 +49,7 @@ export function TemplateShelf({auth,files,locked,open,model,mapping,choose,editi
     </div>}
     <details><summary>직접 표시한 양식 사용법</summary><p>한/글에서 문단이나 표 셀에 {"{{제목}}, {{본문}}, {{전체}}"}를 넣으세요. 답변의 ‘항목명: 값’과 장 제목도 {"{{항목명}}"}으로 연결합니다.</p>
     <p>본문이 여러 문단이면 표시만 한 문단에 따로 두세요.</p></details>
-    <p>서식은 이 업무공간에서 나만 사용하며, 등록할 때 모델에 보내지 않습니다.</p>
+    <p>원본은 나만 볼 수 있고 등록할 때 AI에 보내지 않습니다. 저장 후 스킬 수정에서 검토한 사본만 공유할 수 있습니다.</p>
     <fieldset disabled={busy || locked} className="skill-form">
       <details><summary>기존 표의 단순 빈칸 채우기 옵션</summary><label className="template-grid"><input type="checkbox" checked={grid} onChange={e=>setGrid(e.target.checked)}/>
         등록할 서식의 표 빈칸도 채우기</label>
@@ -73,7 +73,7 @@ export function TemplateShelf({auth,files,locked,open,model,mapping,choose,editi
         {open && <button type="button" className="secondary" onClick={()=>open({...f,layoutMap:mapping?.handle===f.handle?mapping:undefined})}>시험 결과 채우기</button>}
         <button type="button" className="secondary" disabled={mapping?.handle===f.handle} onClick={()=>void change(()=>hostApi(auth,"template-remove",{handle:f.handle}))}>등록 해제</button>
       </div>)}</>}
-      {file && <PositionReview key={file.handle} auth={auth} file={file} model={model} locked={locked}
+      {file && <PositionReview press={press} key={file.handle} auth={auth} file={file} model={model} locked={locked}
         current={mapping?.handle===file.handle?mapping:undefined} close={()=>review()}
         confirm={map=>{choose(map);review();}}/>}
       {editing && !file && <button type="button" onClick={()=>review()}>목록으로 돌아가기</button>}

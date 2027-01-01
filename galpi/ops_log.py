@@ -31,7 +31,7 @@ reused bytes count pages failed peers pending queued awaitingAck receiving parke
 recoveryPending hidden dirty durationMs version assetStatus retry""".split())
 FIELDS.update(("formatCalls","formatHttp","usageReports","missingUsage","totalTokens"))
 EDITOR_ACTIONS = frozenset("""
-template-scan templates template-add template-remove template-preview template-open
+template-scan template-check template-share-review template-share-current template-share-picture templates template-add template-remove template-preview template-open
 personal-save personal-list personal-get personal-copy personal-delete studio-load studio-checkpoint
 studio-excerpt studio-history native-plugins writing-skills session workspace-drafts-discard
 workspace-drafts resume-list list bind-chat checkpoint-start checkpoint-place reading-open

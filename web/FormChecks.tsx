@@ -51,7 +51,7 @@ const adjustments={labTrim:"비운 문단 정리",labArt:"그림과 앞 표 함�
 type Adjustment=keyof typeof adjustments;
 const suggestions:Record<string,Adjustment>={smallPicture:"labArt",blank:"labTrim",overlap:"labFlow"};
 
-export function FormChecks({option,trialIndex,range,locations,assign,auth,mapping,report,fields,locate,locked,clear,fix}:{option?:(key:Adjustment,on:boolean)=>void;trialIndex?:{current:number};auth:HostAccess;mapping:LayoutMap;report:FormReport;fields:LayoutMap["slots"];clear:()=>void;range?:()=>void;assign:(id:string,name:string)=>void;fix?:()=>void}&Actions){
+export function FormChecks({option,trialIndex,range,locations,assign,auth,mapping,report,fields,locate,locked,clear,fix}:{option?:(key:Adjustment,on:boolean)=>void;trialIndex?:{current:number};auth:HostAccess;mapping:LayoutMap;report:FormReport;fields:LayoutMap["slots"];clear?:()=>void;range?:()=>void;assign:(id:string,name:string)=>void;fix?:()=>void}&Actions){
   const [compare,toggle]=useState(false);
   const [sourcePage,sourceGo]=useState(0);
   const [selected,pick]=useState(trialIndex?.current??0);
@@ -126,7 +126,7 @@ export function FormChecks({option,trialIndex,range,locations,assign,auth,mappin
           {ids.map(id=><button key={id} type="button" disabled={locked} onClick={()=>locate(id)}>{review.sensitive.includes(id)?"우선 확인 ":""}{locations.get(id)??"위치 확인"}</button>)}
         </div>}
         <p>개체 안 문구 {review.objects}곳 · 보호 문구 {review.protected}곳 · 그림 {review.images}개</p>
-        {(ids.length>0||review.objects>0)&&<button type="button" className="secondary" disabled={locked} onClick={clear}>남은 문구 비우기·재검사</button>}
+        {clear&&(ids.length>0||review.objects>0)&&<button type="button" className="secondary" disabled={locked} onClick={clear}>남은 문구 비우기·재검사</button>}
         <small>그림 속 글자와 개인정보는 직접 확인하세요. 보호 문구는 원본의 별도 사본에서 삭제해야 합니다.</small>
       </div>
     </div>

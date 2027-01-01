@@ -89,15 +89,17 @@ def _publish(db, owner, data, store):
     if layout is not None:
         from ..onedit.layout_map import validate
         validate(store, db, owner, layout)
-    result = personal.action(db, owner, "personal-save", fields)
+    result = personal.action(db, owner, "personal-save", fields, store=store)
     # Private index only. The market edition and shared/copy paths never receive a file grant.
     skill_key = result["key"]
     if not isinstance(skill_key, str):
         raise ValueError("Invalid saved skill key")
     name = "studio.layout." + skill_key
     if layout is None:
+        result.pop("hasLayout", None)
         db.execute("DELETE FROM settings WHERE name=?", (name,))
     else:
+        result["hasLayout"] = True
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (name, dump(layout)))
     if key == "new":
         db.execute("DELETE FROM settings WHERE name=?", (_name(owner, key),))

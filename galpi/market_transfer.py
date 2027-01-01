@@ -21,7 +21,12 @@ def _skill(db, key, version, previous, successor):
         raise Problem("원본 소유자가 변경되었습니다.", 409)
     db.execute("UPDATE galpi_skill_assets SET skill=?,published=0 WHERE skill=?", (private,key))
     db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (key,))
-    for prefix in ("galpi.skill.market.", "studio.work."+old+"."):
+    from .onedit import skill_form
+    if skill_form.enabled(db):
+        db.execute("""INSERT INTO galpi_skill_forms SELECT ?,id,payload,mapping FROM galpi_skill_forms
+                       WHERE skill=? AND id=(SELECT value::jsonb->'sharedForm'->>'id'
+                       FROM settings WHERE name=?)""", (private,key,"galpi.skill.market."+key))
+    for prefix in ("galpi.skill.market.", "studio.work."+old+".", "studio.layout."):
         db.execute("UPDATE settings SET name=? WHERE name=?", (prefix+private, prefix+key))
     db.execute("DELETE FROM settings WHERE name=?", ("galpi.skill.manual."+key+"."+old,))
     # Handover must not opt either party into automatic selection.
@@ -33,6 +38,7 @@ def _skill(db, key, version, previous, successor):
         (new,edition["title"],edition["description"],edition["prompt"],version,edition["cost"],edition["updated"],key))
     if edition["meta"]:
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", ("galpi.skill.market."+key,edition["meta"]))
+    skill_form.prune(db,key)
     for asset in files:
         material = personal.copy_material(db, asset)
         # Asset IDs are unique across drafts. Preserve the old author's IDs in

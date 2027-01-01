@@ -5,6 +5,7 @@ import json
 import logging
 import secrets
 from importlib import import_module
+from threading import BoundedSemaphore
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -19,6 +20,18 @@ from ..writing import personal as personal_skills
 from .assets import Config, FrameBoundary, body, payload
 from .. import ops_diagnostics
 from .policy import HostRejection, Policy, TTL, binding, check, edition, exact, ident, ms, record, sha, validate_access
+
+# Bound concurrent archive expansion independently of the editor and chat sessions.
+_FORM_WORK = BoundedSemaphore(1)
+
+
+def _form_work(operation, *args):
+    check(_FORM_WORK.acquire(blocking=False), "editor_template_busy", 429)
+    try:
+        return operation(*args)
+    finally:
+        _FORM_WORK.release()
+
 
 # Only a source-to-chat relationship. Versions, bytes, hashes, ACL and blocks remain in sources.
 LINKS = """
@@ -125,6 +138,15 @@ class Bridge(Policy):
             raise HTTPException(422,'editor_input') from None
 
     def action(self,db,owner,name,d,plugins=None,*,login=None):
+        if name == "template-share-picture":
+            from .skill_form import picture
+            return picture(self.store, db, owner, d)
+        if name == "template-share-current":
+            from .skill_form import current
+            return current(db, owner, d)
+        if name == "template-share-review":
+            from .skill_form import prepare_owned
+            return prepare_owned(self.store, db, owner, d)[2]
         if name == "template-scan":
             from .layout_map import inspect
             return inspect(self.store, db, owner, d.get("handle"))
@@ -141,7 +163,7 @@ class Bridge(Policy):
             from ..writing import notebook
             return notebook.action(db, owner, name, d, store=self.store)
         if name.startswith("personal-"):
-            return personal_skills.action(db, owner, name, d)
+            return personal_skills.action(db, owner, name, d, store=self.store)
         if name == "native-plugins":
             exact(d, "")
             from ..native_plugins import registered
@@ -575,7 +597,11 @@ def install(app):
                 emit("editor.saved", data={"version":result.get("version"), "bytes":len(raw)})
                 return result
             limit = forms.MAX_BYTES if action in ('form-window','form-plan','review') else 65_536
-            d=await payload(request,1_048_576 if action == "studio-checkpoint" else limit)
+            d=await payload(request,1_048_576 if action in ("studio-checkpoint","template-check") else limit)
+            if action == "template-check":
+                from .skill_form import check_form
+                result = await asyncio.to_thread(_form_work, check_form, bridge, owner, d)
+                return JSONResponse(result, headers={"Cache-Control":"private, no-store"})
             if action == "template-preview":
                 from .layout_preview import preview
                 result = await asyncio.to_thread(preview, bridge, owner, d)
@@ -583,14 +609,22 @@ def install(app):
             if action == "weekly-compile":
                 from .weekly import compile_weekly
                 return await asyncio.to_thread(compile_weekly, bridge, owner, d, request.scope.get("galpi.session", ""))
-            with bridge.store.db() as db:
-                if bridge.distributed:
-                    bridge.models=getattr(app.state,"turn_models",None)
-                result = bridge.action(db,owner,action,d,getattr(app.state,'plugins',None),login=request.scope.get('galpi.session'))
-                if action == "session":
-                    bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
+            def dispatch():
+                with bridge.store.db() as db:
                     if bridge.distributed:
-                        bridge.sessions.pop(result["sessionId"])
+                        bridge.models=getattr(app.state,"turn_models",None)
+                    result = bridge.action(db,owner,action,d,getattr(app.state,'plugins',None),login=request.scope.get('galpi.session'))
+                    if action == "session":
+                        bridge.sessions[result["sessionId"]].web_session = request.scope.get("galpi.session", "")
+                        if bridge.distributed:
+                            bridge.sessions.pop(result["sessionId"])
+                return result
+
+            if action in ("template-share-picture", "template-share-review", "template-share-current") or (
+                    action == "personal-save" and d.get("sharedFormId")):
+                result = await asyncio.to_thread(_form_work, dispatch)
+            else:
+                result = dispatch()
             if action in ("personal-save", "personal-copy", "studio-checkpoint"):
                 from ..writing.passage_index import schedule
                 if action == "studio-checkpoint":
