@@ -1,0 +1,97 @@
+# One isolated Docker host. See README.md before starting a project.
+x-service: &service
+  pull_policy: never
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  logging:
+    driver: local
+    options: {max-size: "10m", max-file: "3"}
+
+x-env: &env
+  GALPI_HOME: /data/galpi
+  GALPI_CLOSED_MODE: "1"
+  GALPI_CONNECTORS_MODE: closed
+  GALPI_TOOL_BUNDLES: "0"
+  GALPI_REPORT_WORKER: "0"
+  GALPI_LIVE_SHARED: "1"
+  GALPI_PG_POOL: "4"
+  GALPI_PG_PROCESSES: "12"
+  GALPI_PG_BUDGET: ${GALPI_POOL_BUDGET:?reserve at least 96 ordinary slots}
+  GALPI_DRAIN_FILE: /tmp/galpi-draining
+  GALPI_SHUTDOWN_GRACE: "15"
+  WEB_CONCURRENCY: "1"
+  FORWARDED_ALLOW_IPS: "127.0.0.1,${GALPI_GATEWAY_IP:?reserved gateway container IPv4 required}"
+
+x-app: &app
+  <<: *service
+  image: ${GALPI_IMAGE:?load the local Galpi image}
+  user: "10001:10001"
+  env_file:
+    - path: ${GALPI_RUNTIME_ENV:?private absolute runtime env file required}
+      format: raw
+  networks: [closed]
+  volumes: [data:/data]
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,mode=1777,size=512m
+  stop_grace_period: 120s
+  pre_stop:
+    - command: ["/bin/sh", "-ec", "touch /tmp/galpi-draining && sleep 6"]
+  healthcheck:
+    test:
+      - CMD
+      - python
+      - -IS
+      - -c
+      - "import http.client as h; c=h.HTTPConnection('127.0.0.1',8000,timeout=3); c.request('HEAD','/health/ready'); exit_code=c.getresponse().status; raise SystemExit(int(exit_code!=200))"
+    interval: 10s
+    timeout: 5s
+    retries: 3
+    start_period: 60s
+    start_interval: 2s
+
+services:
+  web-a: &web
+    <<: *app
+    environment: {<<: *env, GALPI_ROLE: web}
+  web-b: *web
+  worker-a: &worker
+    <<: *app
+    environment: {<<: *env, GALPI_ROLE: worker, GALPI_WORKER_SLOTS: "1"}
+  worker-b: *worker
+  scheduler-a: &scheduler
+    <<: *app
+    environment: {<<: *env, GALPI_ROLE: scheduler}
+  scheduler-b: *scheduler
+
+  gateway:
+    <<: *service
+    image: ${GALPI_PROXY_IMAGE:?load the local HAProxy image}
+    user: "99:99"
+    networks:
+      closed:
+        ipv4_address: ${GALPI_GATEWAY_IP:?reserved gateway container IPv4 required}
+    volumes:
+      - type: bind
+        source: ./haproxy.cfg
+        target: /usr/local/etc/haproxy/haproxy.cfg
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/_gateway_ready"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+
+networks:
+  closed:
+    external: true
+    name: ${GALPI_NETWORK:?dedicated internal network required}
+
+volumes:
+  data:
+    external: true
+    name: ${GALPI_VOLUME:?preinitialized data volume required}

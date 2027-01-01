@@ -511,6 +511,8 @@ python scripts/stage_onedit.py --offline --version 2.0.2
 
 ### 웹 서버 이미지 만들기
 
+기존 단일 서버 명령은 유지됩니다. 폐쇄망에 이미지를 반입하거나 한 호스트에 역할을 나눠 실행할 때는 [Docker Compose와 오프라인 반입 절차](../deploy/compose/README.md)를 사용하세요. 빌드 인자로 웹 빌드에 사용한 온편집 버전을 명시합니다.
+
 위 절차로 생성한 깨끗한 `dist/`와 동일한 버전의 `.onedit/releases/` 키트를 사용합니다. 공개판 2.0.2 예시는 다음과 같습니다.
 
 ```bash

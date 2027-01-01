@@ -1,0 +1,46 @@
+# Optional single-host Link. Only the two web containers can reach the socket.
+x-link-web: &link-web
+  depends_on:
+    link: {condition: service_healthy}
+  environment:
+    GALPI_LINK_PRIVATE: /bridge/private.json
+    GALPI_LINK_RUNTIME: /bridge
+    GALPI_LINK_PEERS: ""
+  command: ["python", "/app/link-web.py"]
+  volumes:
+    - type: volume
+      source: link-bridge
+      target: /bridge
+      read_only: true
+      volume: {nocopy: true}
+    - type: bind
+      source: ./link-web.py
+      target: /app/link-web.py
+      read_only: true
+      bind: {create_host_path: false}
+
+services:
+  web-a: *link-web
+  web-b: *link-web
+  link:
+    image: ${GALPI_LINK_IMAGE:?load the matching local Link image}
+    pull_policy: never
+    network_mode: none
+    user: "10001:10001"
+    read_only: true
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 90s
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,mode=1777,size=256m
+    volumes:
+      - link-data:/data
+      - link-bridge:/bridge
+
+volumes:
+  link-data:
+    external: true
+    name: ${GALPI_LINK_VOLUME:?dedicated Link volume required}
+  link-bridge: {}

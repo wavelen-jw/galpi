@@ -1,0 +1,48 @@
+# Optional single PostgreSQL 16 + pgvector service, isolated on the existing bridge.
+# Supply a dedicated local volume. Only consent to initialization for a fresh install.
+services:
+  db:
+    image: ${GALPI_DB_IMAGE:?load an approved PostgreSQL 16 pgvector image}
+    pull_policy: never
+    restart: unless-stopped
+    networks: [closed]
+    env_file:
+      - path: ${GALPI_DB_ENV:?private absolute PostgreSQL env file required}
+        format: raw
+    environment:
+      PGDATA: /var/lib/postgresql/data
+      POSTGRES_INITDB_ARGS: --data-checksums --auth-host=scram-sha-256
+      GALPI_DB_BOOTSTRAP: ${GALPI_DB_BOOTSTRAP:-0}
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -s "$$PGDATA/PG_VERSION" ]; then
+          test "$$(cat "$$PGDATA/PG_VERSION")" = 16
+        else
+          test "$$GALPI_DB_BOOTSTRAP" = 1 || { echo "uninitialized PG16 volume" >&2; exit 1; }
+          test -z "$$(ls -A "$$PGDATA")"
+          test -z "$${POSTGRES_HOST_AUTH_METHOD:-}"
+        fi
+        exec docker-entrypoint.sh postgres -c max_connections=140
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:rw,nosuid,nodev,size=16m
+      - /tmp:rw,nosuid,nodev,size=64m
+    shm_size: 256m
+    stop_grace_period: 120s
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 10s
+      timeout: 4s
+      retries: 3
+      start_period: 60s
+      start_interval: 2s
+
+volumes:
+  db-data:
+    external: true
+    name: ${GALPI_DB_VOLUME:?dedicated PostgreSQL volume name required}

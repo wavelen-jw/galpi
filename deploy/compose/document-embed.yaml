@@ -1,0 +1,32 @@
+# Apply only after the isolated CPU test. Remove lexical from the runtime file.
+x-embedding: &embedding
+  environment:
+    ASTRA_NEMOTRON_DIR: /models/nemotron
+    CHATNEXT_EMBED_DEVICE: cpu
+    PYTHONPATH: /opt/embed
+    HF_HUB_OFFLINE: "1"
+    TRANSFORMERS_OFFLINE: "1"
+    HF_HOME: /tmp/hf
+    USER: galpi
+    TORCHINDUCTOR_CACHE_DIR: /tmp/torch-inductor
+    OMP_NUM_THREADS: "1"
+    OPENBLAS_NUM_THREADS: "1"
+  volumes:
+    - type: bind
+      source: ${GALPI_EMBED_RUNTIME:?approved absolute CPU Python packages directory required}
+      target: /opt/embed
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: ${GALPI_EMBED_WEIGHTS:?approved absolute Nemotron directory required}
+      target: /models/nemotron
+      read_only: true
+      bind: {create_host_path: false}
+
+services:
+  web-a: *embedding
+  web-b: *embedding
+  worker-a: *embedding
+  worker-b: *embedding
+  scheduler-a: *embedding
+  scheduler-b: *embedding

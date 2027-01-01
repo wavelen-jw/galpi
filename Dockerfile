@@ -18,7 +18,8 @@ RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/boot
 RUN --network=none chmod ug-s /usr/bin/chage /usr/bin/expiry /usr/sbin/unix_chkpwd \
     /usr/lib/dbus-1.0/dbus-daemon-launch-helper /usr/bin/chfn /usr/bin/chsh \
     /usr/bin/gpasswd /usr/bin/mount /usr/bin/newgrp /usr/bin/passwd /usr/bin/su /usr/bin/umount
-ARG ONEDIT_VERSION=2.1.0
+ARG ONEDIT_VERSION=2.2.24
+LABEL io.galpi.onedit.version=$ONEDIT_VERSION
 COPY galpi/ galpi/
 COPY docs/examples/ docs/examples/
 COPY dist/ dist/
@@ -26,10 +27,14 @@ COPY .onedit/releases/${ONEDIT_VERSION}/ .onedit/releases/${ONEDIT_VERSION}/
 RUN ln -s "releases/$ONEDIT_VERSION" .onedit/current \
  && cmp dist/onedit.json .onedit/current/release.json \
  && chmod -R a+rX /app
+COPY --chmod=0444 LICENSE.md /app/LICENSE.md
 COPY scripts/image_guard.py /tmp/image_guard.py
 RUN --network=none python -I /tmp/image_guard.py && rm /tmp/image_guard.py
 USER 10001:10001
 RUN --network=none python -I -S -c "import runpy; runpy.run_path('galpi/backend/pdf_guard.py')['restrict_network']()"
 RUN --network=none python -c "import galpi.standalone, galpi.website; from galpi.plugin_examples import example; example('html'); example('zip')"
 EXPOSE 8000
+# Readiness is independent of the elected scheduler. Never restart a healthy standby.
+HEALTHCHECK --start-period=60s --interval=10s --timeout=5s --retries=3 \
+  CMD ["python","-ISc","from http.client import HTTPConnection; c=HTTPConnection('127.0.0.1',8000,timeout=3); c.request('HEAD','/health/ready'); raise SystemExit(int(c.getresponse().status != 200))"]
 CMD ["python","-m","uvicorn","galpi.standalone:create_site","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","30","--no-access-log"]

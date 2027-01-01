@@ -1,0 +1,60 @@
+rule_files: [galpi.rules.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'probe_success{job="galpi-leader",instance="a"}'
+        values: '1x5 0x5 1x5 0x5'
+      - series: 'probe_success{job="galpi-leader",instance="b"}'
+        values: '0x11 1x11'
+      - series: 'probe_success{job="galpi-ready",component="worker",instance="a"}'
+        values: '1x23'
+      - series: 'probe_success{job="galpi-ready",component="scheduler",instance="a"}'
+        values: '1x23'
+      - series: 'probe_success{job="galpi-ready",component="scheduler",instance="b"}'
+        values: '1x23'
+      - series: 'probe_success{job="galpi-ready",component="web",instance="a"}'
+        values: '1x5 0x5 1x11'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GalpiSchedulerCount
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: GalpiSchedulerCount
+        exp_alerts: &bad
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "갈피 정기 작업 담당 응답 수 이상. 감시 경로와 DB 잠금 확인"}
+      - eval_time: 4m
+        alertname: GalpiSchedulerCount
+        exp_alerts: *bad
+      - eval_time: 5m
+        alertname: GalpiSchedulerCount
+        exp_alerts: []
+      - eval_time: 2m30s
+        alertname: GalpiRoleUnavailable
+        exp_alerts:
+          - exp_labels: {component: web, severity: critical}
+            exp_annotations: {summary: "갈피 웹 준비 응답 없음. 감시 경로와 DB 및 저장소 확인"}
+      - eval_time: 5m
+        alertname: GalpiRoleUnavailable
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: GalpiSingleReplica
+        exp_alerts:
+          - exp_labels: {component: worker, severity: warning}
+            exp_annotations: {summary: "갈피 준비 서버가 한 대만 남음"}
+  - interval: 15s
+    input_series: []
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: GalpiSchedulerCount
+        exp_alerts: *bad
+      - eval_time: 1m
+        alertname: GalpiRoleUnavailable
+        exp_alerts:
+          - exp_labels: {component: web, severity: critical}
+            exp_annotations: {summary: "갈피 웹 준비 응답 없음. 감시 경로와 DB 및 저장소 확인"}
+          - exp_labels: {component: worker, severity: critical}
+            exp_annotations: {summary: "갈피 문서 작업자 준비 응답 없음. 감시 경로와 DB 및 저장소 확인"}
+          - exp_labels: {component: scheduler, severity: critical}
+            exp_annotations: {summary: "갈피 정기 작업 후보 준비 응답 없음. 감시 경로와 DB 및 저장소 확인"}
