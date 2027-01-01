@@ -75,12 +75,15 @@ def shortlist(methods, query, previous, similarities=None):
 
     def score(item):
         title = "".join(item["title"].casefold().split())
-        fields = [item["description"], item.get("outputType", ""), *item.get("tags", [])]
+        fields = [item["description"], item.get("outputType", "")]
         description = " ".join("".join(field.casefold().split()) for field in fields)
         # A single incidental mention in explanatory prose is weak evidence.
         # Titles, tags, previous editions and semantic matches stand on their own.
         tags = ["".join(tag.casefold().split()) for tag in item.get("tags", [])]
-        hits = [w for w in words if w in description]
+        # Do not count short fragments of aliases as corroborating words.
+        # Exact tags still qualify alone, including brief names.
+        metadata = " ".join([description, *tags])
+        hits = [w for w in words if w in description or (len(w) >= 3 and w in metadata)]
         # An isolated short substring of a longer title is weak evidence.
         # A complete title component, explicit tag or semantic match still qualifies.
         title_words = terms(item["title"])
@@ -92,7 +95,7 @@ def shortlist(methods, query, previous, similarities=None):
             return 0
         # Both directions matter for Korean compounds and particles.
         return (100 * (title in compact) + 10 * any(tag and tag in compact for tag in tags)
-                + sum(min(len(w), 8) * (3 if w in title else 1) for w in words if w in title or w in description)
+                + sum(min(len(w), 8) * (3 if w in title else 1) for w in words if w in title or w in metadata)
                 + sum(min(len(w), 8) for w in title_words if w in compact))
 
     ranked = sorted(((k, score(m)) for k, m in methods.items()), key=lambda hit: -hit[1])

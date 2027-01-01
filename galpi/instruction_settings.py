@@ -13,13 +13,15 @@ from .writing.profiles import REPORT_DRAFT
 
 SETTINGS_NAME = "galpi.instructions.v1"
 URL = "/work/ops/instructions"
-DIALOGUE = (
-    "각자의 선택은 본인이 바꾸기 전까지 유효하다. "
-    "다른 사람의 말이나 추천으로 사용자의 결정을 바꾸거나 미정으로 돌리지 않는다. "
-    "지정한 범위만 정정하고 나머지 조건을 유지해 결과를 다시 구한다. "
-    "대상이 모호해 답이 달라지면 임의로 고르거나 모두 바꾸지 말고 먼저 짧게 묻는다."
+WORDING = (
+    "명칭이나 문구를 묻거나 옮길 때는 사용자 원문에서 그대로 가져오고, 바꿔 달라는 부분만 고친다. "
+    "누가 무엇까지 확정했는지 구분한다. 결정 시점과 시행 시점을 구별하고, 정해지지 않은 후속 절차는 덧붙이지 않는다."
 )
-DEFAULTS = dict(dialogue=DIALOGUE, report=REPORT_DRAFT, luna="", solar=SOLAR_ADDITION, inkling=INKLING_ADDITION,
+DIALOGUE = (
+    "각자의 선택은 본인이 바꾸기 전까지 유지한다. "
+    "지정한 정정만 반영해 결과를 다시 구하고, 대상에 따라 답이 달라지면 먼저 짧게 묻는다."
+)
+DEFAULTS = dict(wording=WORDING, dialogue=DIALOGUE, report=REPORT_DRAFT, luna="", solar=SOLAR_ADDITION, inkling=INKLING_ADDITION,
                 base=BASE_INSTRUCTIONS, citation=CITATION)
 LABELS = dict(luna="루나", solar="솔라", inkling="잉클링",
               base="공통 기본 지침", citation="출처 인용")
@@ -76,6 +78,7 @@ def registry():
 
     for key in ("base", "citation", "luna", "solar", "inkling"):
         add("system", key, LABELS[key], DEFAULTS[key], LIMITS[key])
+    add("system", "wording", "일반 대화의 표현과 결정 상태", DEFAULTS["wording"], 500)
     add("system", "dialogue", "일반 대화 이어가기", DEFAULTS["dialogue"], 500)
     add("first", "select", "스킬 선택 기준 · writing_method", p.SELECT)
     add("first", "target_priority", "작성 이력이 있는 원문 지정", p.TARGET_PRIORITY, 500)
@@ -150,7 +153,7 @@ async def handle(req, store):
     for step, entries in groups.items():
         for k, (label, _, limit) in entries.items():
             value = values[k]
-            if len(value) > limit or "\0" in value or (not value and k not in ("luna", "solar", "inkling", "dialogue")):
+            if len(value) > limit or "\0" in value or (not value and k not in ("luna", "solar", "inkling", "wording", "dialogue")):
                 return page(groups, values, revision, f"{label} 내용을 확인하세요. 최대 {limit}자입니다.", 400, step, k)
     saved = await asyncio.to_thread(save, store, revision, values, defaults)
     if not saved:

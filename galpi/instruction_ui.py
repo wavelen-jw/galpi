@@ -59,6 +59,8 @@ def _category(step, key):
 
 
 def _help(key, label, group, intro):
+    if key == "wording":
+        return "자동 일반 대화와 스킬 선택에 첫 질문부터 적용합니다. 스킬 집필·편집에는 보내지 않습니다. 비우면 적용하지 않습니다."
     if key == "dialogue":
         return "이전 답변이 포함된 일반 대화에서 선택과 정정을 해석하는 공통 기준입니다. 첫 질문과 스킬 집필·편집에는 보내지 않습니다. 비우면 적용하지 않습니다."
     if key in ("draft_press-release", "format_press-release"):

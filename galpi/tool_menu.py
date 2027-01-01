@@ -38,7 +38,7 @@ class ToolMenu:
         self.offered = set()
         self.enabled_this_round = False
 
-    def select(self, allowed, *, unread, last, complete_branch=False):
+    def select(self, allowed, *, unread, last):
         self.enabled_this_round = False
         visible, hidden = [], set()
         for tool in allowed:
@@ -58,11 +58,7 @@ class ToolMenu:
                 hidden.add(group)
         self.pending = [] if last else [k for k in _HELP if k in hidden]
         if self.pending:
-            config = self.config
-            if complete_branch and config.get("tool_sources", _HELP["sources"]) == _HELP["sources"]:
-                # Keep metadata reachable. The short description fits the existing menu reserve.
-                config = dict(config, tool_sources="sources는 이 대화만 조회 가능(본문 제공됨)")
-            visible.append(_request(self.pending, config))
+            visible.append(_request(self.pending, self.config))
         self.offered = {_name(t) for t in visible}
         return visible
 

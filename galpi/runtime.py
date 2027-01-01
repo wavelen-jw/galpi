@@ -37,10 +37,19 @@ _COMPLETE = (" All extracted text blocks of the current attachments are already 
              "Use the supplied passages and their refs directly.")
 
 
-def _complete_dialogue(store, items):
-    """Check the packed first request, including visible text from another model."""
+def _complete_dialogue(store, items, *, allow_tools=False):
+    """Verify the entire branch is still visible, even after a tool lookup."""
     from .core.solar_stream import clean_tool_text
     scope = getattr(store, "references", None)
+    if allow_tools and scope:
+        # Tool calls append their own items without replacing prior turns.
+        # Never truncate a later user message or treat compacted history as intact.
+        end = 2 * len(store.rows) + 1
+        tail = items[end:]
+        if tail and (tail[-1].get("type") != "function_call_output"
+                     or any(t.get("role") not in (None, "assistant") for t in tail)):
+            return False
+        items = items[:end]
     if (not scope or scope.documents or scope.history or scope.linked or store.files
             or not store.rows or len(items) != 2 * len(store.rows) + 1 or items[-1].get("role") != "user"):
         return False
@@ -440,6 +449,7 @@ class Run(engine.Run):
         return prepared.tools
 
     def __init__(self, *args, skills=()):
+        self.wording_guide = ""
         self.dialogue_guide = ""
         self.conditional_citations = False
         self.original_author_guide = None
@@ -517,6 +527,9 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide + self.instruction_suffix
             self.overhead += limits(self.provider.instructions) - limits(guide)
             self.conditional_citations = self.light_menu
+            if general and config["wording"]:
+                self.wording_guide = "\n" + config["wording"]
+                self.overhead += limits(self.wording_guide)
             if general and getattr(self.store, "rows", ()) and config["dialogue"]:
                 self.dialogue_guide = "\n" + config["dialogue"]
                 self.overhead += limits(self.dialogue_guide)
@@ -718,19 +731,16 @@ class Run(engine.Run):
         if self.access.plan:
             menu = [t for t in menu if t.get("name") != "prepare_collection"]
         from .reference_scope import address_requested, recall_requested, self_contained
-        complete_branch = False
-        if (not self.evidence.lookup_store and self.local_collections_only
-                and self_contained(self.store, self.params, items)):
+        local_text = (not self.evidence.lookup_store and self.local_collections_only
+                      and self_contained(self.store, self.params, items))
+        branch_text = (self.only_conversations and self.evidence.branch_only
+                       and not (self.params.target or self.params.correction or self.params.onedit)
+                       and self.access.tool_menu and "sources" not in self.access.tool_menu.opened
+                       and _complete_dialogue(self.store, items, allow_tools=True))
+        if (local_text or branch_text) and not address_requested(self.params.text):
+            # All searchable text survived packing. Hide every way of reopening
+            # it, including the indirect sources group in request_tools.
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
-        elif (self.only_conversations and self.evidence.branch_only
-              and not (self.params.target or self.params.correction or self.params.onedit)
-              and not address_requested(self.params.text)
-              and _complete_dialogue(self.store, items) and self.access.tool_menu
-              and "sources" not in self.access.tool_menu.opened):
-            # The sole searchable text is already in the request. Keep the sources
-            # group available, e.g. for a subsequent request for timestamps.
-            complete_branch = True
-            menu = [t for t in menu if t.get("name") != "search"]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
         reading = getattr(self.evidence, "reading", None)
@@ -755,7 +765,6 @@ class Run(engine.Run):
             if reading is None and items:
                 reading = Reading(items[-1], self.evidence.readable_files)
             menu = self.access.tool_menu.select(menu, unread=self.deferred_files or bool(reading and reading.summary()),
-                                                complete_branch=complete_branch,
                                                 last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu
 
@@ -807,11 +816,12 @@ class Run(engine.Run):
             guide = self.common_guide if self.evidence.refs else self.base_guide
             if self.evidence.deletion_confirmed:
                 guide += _DELETION_STATUS
-            # Check the packed messages on every attempt. Never carry this
-            # guidance into a selected method or a turn without visible history.
-            if (self.dialogue_guide and not (self.writing and (self.writing.returned or self.writing.delivered))
-                    and any(item.get("role") == "assistant" and item.get("content") for item in items)):
-                guide += self.dialogue_guide
+            # Re-evaluate after packing and tool calls. A selected author or
+            # editor receives its own instructions, never these chat defaults.
+            if not (self.writing and (self.writing.returned or self.writing.delivered)):
+                guide += self.wording_guide
+                if self.dialogue_guide and any(i.get("role") == "assistant" and i.get("content") for i in items):
+                    guide += self.dialogue_guide
             self.provider.instructions = guide + (self.instruction_suffix if self._use_model_guidance() else "")
         if caps.exact_count:
             return await super().measure(items, caps, bound)

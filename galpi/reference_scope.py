@@ -94,8 +94,14 @@ def recall_requested(text):
     return bool(_RECALL.search(intent(text)[0]))
 
 
+# A fully visible transcript still lacks timestamps and message identifiers.
+_METADATA = re.compile(r"언제|몇\s*시|시각|타임스탬프|메타데이터|(?:보낸|전송|작성|발언|대화|질문|답변)\s*(?:시간|일시|날짜|번호|ID)|"
+                       r"\b(?:when|timestamp|metadata|message id|what time)\b", re.I)
+
+
 def address_requested(text):
-    return bool(_ADDRESS.search(intent(text)[0]))
+    query = intent(text)[0]
+    return bool(_ADDRESS.search(query) or _METADATA.search(query))
 
 
 def plain_history(store, params, frames, *, branch_only=False):

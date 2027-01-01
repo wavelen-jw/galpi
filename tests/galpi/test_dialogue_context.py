@@ -19,6 +19,14 @@ def test_weak_description_hit_requires_corroboration():
     assert shortlist(methods, "다른 말", None, {"x": .9}) == methods
 
 
+def test_short_tag_fragment_cannot_corroborate_an_incidental_word():
+    methods = {"x": dict(title="소식지", description="우리 이웃의 이야기", tags=["생활수기", "기고"])}
+    assert not shortlist(methods, "우리 생활 일정을 정리해 줘", None)
+    for query in ("생활수기 부탁해", "기고 내용 써 줘", "이웃 이야기 써 줘"):
+        assert shortlist(methods, query, None) == methods
+    assert shortlist(methods, "우리 생활", "x") == methods
+
+
 def test_nearby_small_sources_share_one_budget():
     def attached(n):
         return Exchange("t", "원문", "요약", [
@@ -128,7 +136,7 @@ def test_complete_chat_hides_only_redundant_addresses(browsers, site):
     p.replies = ["바람", "바람", "선택한 이름은 바람", "확인"]
     tid = say(c, path, "luna", "모임 이름 하나 추천해줘", writing_mode="auto")
     say(c, path, "luna", "그 이름만 반복해", writing_mode="auto")
-    assert "search" not in menu[-1] and "request_tools" in menu[-1]
+    assert not {"search", "search_in", "read", "related"}.intersection(menu[-1])
     assert tid not in dump(p.inputs[-1])
     assert "모임 이름" in dump(p.inputs[-1]) and "바람" in dump(p.inputs[-1])
     say(c, path, "luna", "선택한 답변을 써줘", target=tid, writing_mode="auto")
@@ -181,7 +189,7 @@ def test_direct_compose_keeps_style_even_without_document_name(browsers, site):
     assert style in dump(p.inputs[0])
 
 
-def test_search_can_be_opened_after_plain_followup(browsers, site):
+def test_search_can_be_opened_for_original_after_plain_followup(browsers, site):
     from tests.galpi.test_website import _menus
     from tests.galpi.test_application import result
     c = browsers()
@@ -189,12 +197,14 @@ def test_search_can_be_opened_after_plain_followup(browsers, site):
     p = site.models[0]
     menu = _menus(p)
     path = _thread(c)
-    p.replies = ["확인", action("request_tools", "open", group="sources"),
+    p.replies = ["확인", "별하늘", action("request_tools", "open", group="sources"),
                  action("search", "check", query="별하늘"), "별하늘"]
-    say(c, path, "luna", "이름은 별하늘", writing_mode="auto")
+    tid = say(c, path, "luna", "이름은 별하늘", writing_mode="auto")
     say(c, path, "luna", "이름을 다시 알려줘", writing_mode="auto")
-    assert "search" not in menu[1] and "request_tools" in menu[1]
-    assert "search" in menu[2] and "별하늘" in dump(result(p, "check"))
+    assert "search" not in menu[1] and tid not in dump(p.inputs[1])
+    say(c, path, "luna", "그 이름을 처음 쓴 원문을 검색해 줘", writing_mode="auto")
+    assert "search" in menu[2] and "request_tools" in menu[2]
+    assert "search" in menu[3] and "별하늘" in dump(result(p, "check"))
 
 
 def test_temporary_facts_do_not_enable_writes_but_reads_still_work(browsers, site):
@@ -208,7 +218,7 @@ def test_temporary_facts_do_not_enable_writes_but_reads_still_work(browsers, sit
     say(c, path, "luna", "오늘 담당은 아침이야. 시간대만.", writing_mode="auto")
     say(c, path, "luna", "변경을 고민 중이야. 변경이 확정됐어?", writing_mode="auto")
     assert "search" not in menus[1]
-    assert "request_tools" in menus[1]
+    assert not {"read", "search_in", "related"}.intersection(menus[1])
     say(c, path, "luna", "그 발언 원문 찾아줘", target=c.get(path).json()["head"], writing_mode="auto")
     assert "search" in menus[-1]
 
@@ -280,12 +290,24 @@ def test_receipt_filters_superseded_refs_without_renumbering():
     assert packet["변경하지 않은 참조"] == ["S3"]
 
 
-def test_complete_branch_description_fits_reserve_and_respects_operator():
-    from galpi.tool_menu import ToolMenu, menu_reserve
-    from galpi.backend.runtime import limits
-    options = [dict(type="function", name=name) for name in ("read", "personal_memory", "search_web")]
-    for config in ({}, {"tool_sources": "관리자 안내"}):
-        menu = ToolMenu(config=config)
-        tool, = menu.select(options, unread=False, last=False, complete_branch=True)
-        assert limits(tool) <= menu_reserve(config)
-        assert config.get("tool_sources", "이 대화만") in tool["description"]
+def test_complete_branch_hides_source_group_but_preserves_other_tools_and_metadata(browsers, site):
+    from tests.galpi.test_writing_budget import trace
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    calls = trace(p)
+    path = _thread(c)
+    p.replies = ["월·화 모두 수업", "없음", "확인", "확인"]
+    tid = say(c, path, "luna", "월요일과 화요일에 수업이 있어.", writing_mode="auto")
+    say(c, path, "luna", "수업 취소를 검토 중이야. 확정된 취소는?", writing_mode="auto")
+    say(c, path, "luna", "앞으로 나를 별님으로 불러 줘.", writing_mode="auto")
+    for _, _, tools in calls[1:]:
+        assert not {"search", "search_in", "related", "read"}.intersection(t.get("name") for t in tools)
+        for t in tools:
+            if t.get("name") == "request_tools":
+                assert "sources" not in t["parameters"]["properties"]["group"]["enum"]
+    request = next(t for t in calls[-1][2] if t.get("name") == "request_tools")
+    assert "memory" in request["parameters"]["properties"]["group"]["enum"]
+    say(c, path, "luna", "첫 질문을 보낸 시각은?", writing_mode="auto")
+    assert any(t.get("name") == "search" for t in calls[-1][2])
+    assert tid in dump(p.inputs[-1])
