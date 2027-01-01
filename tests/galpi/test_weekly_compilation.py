@@ -359,7 +359,7 @@ def test_image_collection_reopens_distinct_assets_and_guides(tmp_path):
         keys.append(digest(raw))
         (tmp_path/keys[-1]).write_bytes(raw)
         originals.extend(weekly._content(raw)[1])
-    for mode, pages, sections in [(None,3,3),("index",4,4),("divider",6,4)]:
+    for mode, pages, sections in [(None,3,3),("index",4,4),("divider",6,6)]:
         guide = (mode, ["기관 가", "기관 나", "기관 다"]) if mode else None
         result = weekly.combine_sources(bridge,keys,collection=True,guide=guide)
         assert result.get("pages")==pages, result.get("error")

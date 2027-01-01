@@ -446,13 +446,15 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guid
         expected = [item for part in parts for item in part]
         count = len(parts)
         sections = 1
-        if preserve_sections:
-            sections = section_count
+        if preserve_sections or pictures:
             module=Path(__file__).with_name("append-checked-hwpx.mjs")
             (root/module.name).write_bytes(module.read_bytes())
+        if preserve_sections:
+            sections = section_count
             report=_worker(root,"weekly.mjs",str(count),"checked-sections")
         elif pictures:
-            divider = guide and guide[0] == "divider"
+            # 2.2.27 can reopen up to 128 HWPX sections. Pack only larger sets of guides.
+            divider = guide and guide[0] == "divider" and count > 128
             sections = count // 2 + 1 if divider else count
             report = _run(root, count, cover, collection=collection,
                           picture_mode="picture-dividers" if divider else "pictures")

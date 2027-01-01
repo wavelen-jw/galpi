@@ -94,13 +94,18 @@ function inspect(d, row) {
 }
 
 let current=0, reason="open", difference;
-function compile() {
+async function compile() {
   const count = Number(process.argv[2]);
   let dest;
+  const checked = pictures && !dividers && count >= 2;
+  const inputs = [];
+  let paper;
   const sectionSizes=[],positions=[];
   for (current=0;current<count;current++) {
     reason="open";
-    const doc=open(readFileSync(String(current)+".hwpx"));
+    const raw=readFileSync(String(current)+".hwpx");
+    const doc=open(raw);
+    let adjusted=false;
     if (doc.getSectionCount()!==1) throw Error();
     if (cover && current===0) {
       reason="cover";
@@ -112,6 +117,7 @@ function compile() {
       first.free();
       if (JSON.stringify(layout(doc))!==paper) {
         doc.setPageDef(0,paper);
+        adjusted=true;
         if (JSON.stringify(layout(doc))!==paper) throw Error();
       }
       // Measure with the very same paper as the combined download. No
@@ -135,6 +141,15 @@ function compile() {
     if (cover && current===0) row.cover=true;
     inspect(doc,row);
     for (let p=0;p<row.pages;p++) originals.push({source:current, localPage:p+1, ...page(doc,p)});
+    if (checked) {
+      reason="paper";
+      paper ??= JSON.stringify(layout(doc));
+      if (JSON.stringify(layout(doc))!==paper) throw Error();
+      reason="export";
+      inputs.push(adjusted ? doc.exportHwpx() : raw);
+      doc.free();
+      continue;
+    }
     if (separate && !pictures) { doc.free(); continue; }
     if (!dest) { dest=doc; continue; }
     reason="paper";
@@ -142,7 +157,7 @@ function compile() {
     reason="structure";
     const targetSection=dest.getSectionCount()-1;
     if (newSection) {
-      // The paragraph-only import does not remap source-local BinData IDs.
+      // Compact guides still keep every submission in an independent section.
       const request={sourceSection:0,sourceStart:0,sourceEnd:row.paragraphs,
         targetSection,insertBefore:dest.getParagraphCount(targetSection),count:1};
       dest.importParagraphBlock(doc,JSON.stringify({request,appendDocumentSections:1}));
@@ -165,8 +180,16 @@ function compile() {
   current=null;
   reason="export";
   if (separate && !pictures) dest=open(readFileSync("sections.hwpx"));
-  const output=dest.exportHwpx();
-  dest.free();
+  let output;
+  if (checked) {
+    reason="sections";
+    const {appendCheckedHwpx}=await import("./append-checked-hwpx.mjs");
+    output=(await appendCheckedHwpx(HwpDocument,inputs)).bytes;
+  } else {
+    output=dest.exportHwpx();
+    dest.free();
+  }
+  reason="reopen";
   const reopened=open(output);
   reason="pagination";
   if (reopened.pageCount()!==originals.length || reopened.getSectionCount()!==sectionSizes.length ||
@@ -277,7 +300,7 @@ try {
     }
     writeFileSync("result.hwpx",bytes);
     result={files,pages:pages.length,sha256:hash(bytes),mode:"sections"};
-  }else result=process.argv[3]==="guide"?guide():compile();
+  }else result=process.argv[3]==="guide"?guide():await compile();
 }
 catch { result={files,error:reason,failed:current,difference}; }
 writeFileSync("result.json",JSON.stringify(result));
