@@ -65,6 +65,13 @@ def _upgrade_public(db, source, previous_pins):
         AND m.status='public' AND m.scope='all' AND cardinality(m.assets)=0 AND m.skill_review IS NULL
         FOR UPDATE OF m,w""", (key, old, PUBLISHER, "@account-"+PUBLISHER)).fetchone():
         return
+    _replace_public(db, mapping, source, item, prompt, meta, description, pin)
+
+
+def _replace_public(db, mapping, source, item, prompt, meta, description, pin):
+    """Caller must lock the service's current, unencumbered public edition first."""
+    prev = mapping[source]
+    key, old = prev["key"], prev["sha256"]
     db.execute("""UPDATE galpi_writing_skills SET description=?,prompt=?,pin=?,cost=?,updated=? WHERE id=?""",
                (description, prompt, pin, personal.guide_cost(prompt, False), now(), key))
     db.execute("UPDATE settings SET value=? WHERE name=?", (dump(meta), "galpi.skill.market."+key))
@@ -74,6 +81,7 @@ def _upgrade_public(db, source, previous_pins):
     db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=? AND pin=?", (pin, key, old))
     prev["sha256"] = pin
     db.execute("UPDATE settings SET value=? WHERE name=?", (dump(mapping), MIGRATION))
+    db.execute("SELECT name FROM settings WHERE name=? FOR UPDATE", (SELECTION,))
     picks = _value(db, SELECTION)
     if picks.get(key) == old:
         db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",

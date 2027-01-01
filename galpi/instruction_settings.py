@@ -40,11 +40,14 @@ def load(store):
 def save(store, revision, values, defaults) -> str | Literal[False] | None:
     overrides = {k: v for k, v in values.items() if v != defaults[k]}
     version = uid()
-    updated = dump(dict(revision=version, overrides=overrides))
     with store.db() as db:
         row = db.execute("SELECT value FROM settings WHERE name=?", (SETTINGS_NAME,)).fetchone()
         if revision != (json.loads(row[0])["revision"] if row else ""):
             return False
+        if row:
+            # Preserve prior import settings not exposed in this editor.
+            overrides.update({k: v for k, v in json.loads(row[0])["overrides"].items() if k not in defaults})
+        updated = dump(dict(revision=version, overrides=overrides))
         if row:
             changed = db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
                                  (updated, SETTINGS_NAME, row[0]))
@@ -55,10 +58,10 @@ def save(store, revision, values, defaults) -> str | Literal[False] | None:
 
 
 STEPS = {
-    "system": ("전체 공통", "일반 자동 대화는 공통 지침을 사용합니다. 모델별 기본 문구는 스킬 집필 시 적용하고, 관리자가 변경한 문구는 일반 대화에도 적용합니다. 보도자료 단일 집필은 공통 지침을 사용합니다. 2차 편집은 공통 지침만 사용합니다. 간소화된 호출은 인용 근거가 있을 때만 출처 지침을 보냅니다."),
+    "system": ("전체 공통", "일반 자동 대화는 공통 지침을 사용합니다. 모델별 기본 문구는 스킬 집필 시 적용하고, 관리자가 변경한 문구는 일반 대화에도 적용합니다. 보도자료 집필은 공통 지침을 사용합니다. 2차 편집은 공통 지침만 사용합니다. 간소화된 호출은 인용 근거가 있을 때만 출처 지침을 보냅니다."),
     "first": ("의도분석", "자동 모드에서 일반 답변을 하거나 작성 스킬을 선택합니다. 도구가 필요하면 허용된 범위에서 요청 후 이어서 답합니다."),
-    "draft": ("1차 집필", "보도자료는 선택한 모델이 서식까지 한 번에 작성합니다. 서로 다른 스킬을 함께 쓰면 집필과 서식을 한 번에 적용합니다. 파일 합치기는 첫 쪽 요약만 한 번 작성합니다."),
-    "layout": ("2차 서식 적용", "Gemma 4 31B가 사용자 요청 원문과 1차 원고에 편집 공통 지침과 선택한 서식을 적용합니다. 이전 대화와 원자료는 다시 보내지 않습니다. 저장된 스킬의 편집 지침은 해당 버전을 따릅니다."),
+    "draft": ("1차 집필", "스킬별 작성 방식은 해당 스킬 탭에서 설정합니다. 서로 다른 스킬을 함께 쓰면 집필과 서식을 한 번에 적용합니다. 파일 합치기는 첫 쪽 요약만 한 번 작성합니다."),
+    "layout": ("2차 편집", "Gemma 4 31B가 사용자 요청 원문과 1차 원고에 편집 공통 지침과 선택한 서식을 적용합니다. 이전 대화와 원자료는 다시 보내지 않습니다. 저장된 스킬의 편집 지침은 해당 버전을 따릅니다."),
     "edit": ("부분 수정·후속", "부분 수정은 2차 서식 적용을 건너뜁니다. 이전 보고서 관련 지침은 해당 원문을 참조할 때만 사용합니다."),
 }
 
@@ -90,7 +93,7 @@ def registry():
     for key, text in _HELP.items():
         add("first", "tool_" + key, "추가 도구 안내 · " + key, text, 500)
     add("draft", "intent_compose", "온편집 일반 작성", INTENT["compose"])
-    add("layout", "finish", "스킬 미지정 서식 적용 지침", p.FINISH, 3000)
+    add("layout", "finish", "스킬 미지정 편집 원칙", p.FINISH, 3000)
     for item in catalog(operations_only=True):
         key, title = item["key"], item["title"]
         if item.get("operation") == "compile-hwpx":
@@ -110,28 +113,55 @@ def registry():
     return groups
 
 
-def page(groups, values, revision, message="", status=200, active="first", focus=""):
+async def handle(req, store, actor):
+    from . import instruction_skills
     from .instruction_ui import render
-    return HTMLResponse(render(groups, STEPS, values, revision, message, status, active, focus, URL),
-                        status_code=status)
+    from .writing import directory
 
-
-async def handle(req, store):
     if req.query_params.get("starters") == "1":
         from . import signup_skills
         return await signup_skills.handle(req, store, URL)
-    groups = await asyncio.to_thread(registry)
+    skills = await asyncio.to_thread(lambda: {i["key"]: i for i in directory.entries()})
+    scope = req.query_params.get("skill", "")
+    skill = skills.get(scope)
+    if len(req.query_params.getlist("skill")) > 1:
+        raise HTTPException(400)
+    if scope and not skill:
+        raise HTTPException(404)
+    shared = await asyncio.to_thread(registry)
+    groups = instruction_skills.schema(skill) if skill else shared
     item = req.query_params.get("item", "")
+    url = URL + ("?skill=" + scope if skill else "")
+    common, current = await asyncio.to_thread(load, store)
+    live = await asyncio.to_thread(instruction_skills.live_modes, store, skills)
+
+    def page(groups, values, revision, message="", status=200, active="first", focus="", locked=False):
+        connected = bool(getattr(store, "document_editor", None))
+        html = render(groups, STEPS, values, revision, message, status, active, focus, URL,
+                      skills, skill, shared, common, locked, connected, live)
+        return HTMLResponse(html, status_code=status)
+
     if req.method == "GET":
-        values, revision = await asyncio.to_thread(load, store)
+        values, revision = common, current
+        if skill:
+            publication = await asyncio.to_thread(instruction_skills.publication, store, skill, actor)
+            if not isinstance(publication, tuple):
+                return page(groups, {}, "", "수정 가능한 공개본이 없어 배포 기준 지침만 표시합니다. "
+                            "마켓의 공개 상태와 심사 여부를 확인하세요.", active="draft", locked=True)
+            values, revision = publication
         step = req.query_params.get("step")
+        active = step if step in groups else ("draft" if skill else "system")
+        if item:
+            active = next((k for k, fields in groups.items() if item in fields), active)
         return page(groups, values, revision, "저장했습니다." if revision and req.query_params.get("saved") == revision else "",
-                    active=step if step in groups else "first", focus=item)
+                    active=active, focus=item)
     if req.method != "POST":
         raise HTTPException(405)
     if req.headers.get("content-type", "").partition(";")[0] != "application/x-www-form-urlencoded":
         raise HTTPException(415)
     defaults = {k: v for fields in groups.values() for k, (_, v, _) in fields.items()}
+    if skill:
+        defaults["delivery"] = "single" if skill["singlePass"] else "two"
     body = bytearray()
     async for part in req.stream():
         if len(body) + len(part) > 2500000:
@@ -155,9 +185,23 @@ async def handle(req, store):
             value = values[k]
             if len(value) > limit or "\0" in value or (not value and k not in ("luna", "solar", "inkling", "wording", "dialogue")):
                 return page(groups, values, revision, f"{label} 내용을 확인하세요. 최대 {limit}자입니다.", 400, step, k)
-    saved = await asyncio.to_thread(save, store, revision, values, defaults)
-    if not saved:
-        return page(groups, values, revision, "다른 관리자가 먼저 저장했습니다. 입력 내용을 복사한 뒤 최신 설정을 다시 열어 주세요.", 409, fields["step"])
+    if skill:
+        if values["delivery"] not in ("single", "two"):
+            raise HTTPException(400)
+        try:
+            saved = await asyncio.to_thread(instruction_skills.publication, store, skill, actor, revision, values)
+        except HTTPException as exc:
+            if exc.detail == "missing_editor":
+                return page(groups, values, revision, "Gemma 4 편집 모델 연결 후 2차 편집을 선택하세요.",
+                            400, fields["step"], item)
+            if exc.status_code not in (409, 422):
+                raise
+            return page(groups, values, revision, "집필·편집·서식 전체가 제목을 포함해 4,000자 이내인지, "
+                        "단계 제목을 중복 입력했는지 확인하세요.", 400, fields["step"], item)
+    else:
+        saved = await asyncio.to_thread(save, store, revision, values, defaults)
+    if not isinstance(saved, str) or not saved:
+        return page(groups, values, revision, "다른 관리자가 먼저 저장했습니다. 입력 내용을 복사한 뒤 최신 설정을 다시 열어 주세요.", 409, fields["step"], item)
     step = fields["step"]
-    selection = "&item=" + item if item in groups[step] else ""
-    return RedirectResponse(URL + "?saved=" + saved + "&step=" + step + selection, status_code=303)
+    selection = "&item=" + item if item in groups[step] or (skill and item == "shape") else ""
+    return RedirectResponse(url + ("&" if skill else "?") + "saved=" + saved + "&step=" + step + selection, status_code=303)
