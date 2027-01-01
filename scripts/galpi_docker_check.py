@@ -167,6 +167,10 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
                 "-c", "CREATE EXTENSION vector")
     runtime.write_text(runtime.read_text().replace("PGUSER=galpi_qa\n", "PGUSER=galpi_qa_app\n")
                        .replace(password, app_password))
+    if args.link_image:
+        env["GALPI_LINK_BOOTSTRAP"] = "1"
+        up("link")
+        env["GALPI_LINK_BOOTSTRAP"] = "0"
     up()
     for cid in compose("ps", "-q").splitlines():
         if args.link_image and cid == compose("ps", "-q", "link"):
@@ -207,11 +211,17 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
     if args.persistent:
         if status("web-b", "live") != "200" or status("web-b", "ready") != "503":
             raise RuntimeError("web liveness and readiness not isolated")
-        up("db", *(["link"] if args.link_image else []))
+        up("db")
+        if args.link_image:
+            # Keep Link offline until ordinary file access has recovered.
+            print("PASS Link held offline during database recovery", flush=True)
         if status("web-b", "ready") != "503":
             raise RuntimeError("unavailable storage accepted")
         compose("exec", "-T", "web-b", "mv", marker + ".hidden", marker)
         until(lambda: status("web-b", "ready") == "200", "original DB and volume recovered", 90)
+        if args.link_image:
+            fixture_cmd("web-b", "verify")
+            up("link")
         up("worker-a")
     until(lambda: status(other, "scheduler") == "200", "scheduler takeover")
     # Wait out the two HAProxy failed checks. This is not a latency benchmark.

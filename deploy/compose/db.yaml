@@ -6,6 +6,11 @@ services:
     pull_policy: never
     restart: unless-stopped
     networks: [closed]
+    user: "999:999"
+    cap_drop: [ALL]
+    logging:
+      driver: local
+      options: {max-size: "10m", max-file: "3"}
     env_file:
       - path: ${GALPI_DB_ENV:?private absolute PostgreSQL env file required}
         format: raw
@@ -30,12 +35,16 @@ services:
     security_opt: [no-new-privileges:true]
     read_only: true
     tmpfs:
-      - /var/run/postgresql:rw,nosuid,nodev,size=16m
+      - /var/run/postgresql:rw,nosuid,nodev,size=16m,uid=999,gid=999,mode=0770
       - /tmp:rw,nosuid,nodev,size=64m
     shm_size: 256m
     stop_grace_period: 120s
     healthcheck:
-      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      test:
+        - CMD-SHELL
+        - |
+          pg_isready -q -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" &&
+          test "$$(psql -XAt -U "$$POSTGRES_USER" -d "$$POSTGRES_DB" -c 'SHOW transaction_read_only')" = off
       interval: 10s
       timeout: 4s
       retries: 3

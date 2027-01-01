@@ -1,6 +1,22 @@
-# Never apply on nodes where the isolated report preflight did not succeed.
+# Opt in only after the standalone report check. Recheck on each worker start.
+x-report: &report
+  environment: {GALPI_REPORT_WORKER: "0"}
+  healthcheck:
+    start_period: 180s
+  entrypoint:
+    - /bin/sh
+    - -ec
+    - |
+      if timeout -k 5s 90s python -m galpi.onedit.check_report; then
+        export GALPI_REPORT_WORKER=1
+      else
+        export GALPI_REPORT_WORKER=0
+        echo 'report_worker disabled, regular queues remain active' >&2
+      fi
+      exec "$@"
+    - report-guard
+  command: ["python","-m","uvicorn","galpi.standalone:create_site","--factory","--host","0.0.0.0","--port","8000","--timeout-graceful-shutdown","30","--no-access-log"]
+
 services:
-  worker-a:
-    environment: {GALPI_REPORT_WORKER: "1"}
-  worker-b:
-    environment: {GALPI_REPORT_WORKER: "1"}
+  worker-a: *report
+  worker-b: *report

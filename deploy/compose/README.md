@@ -2,6 +2,19 @@
 
 이 구성은 한 Linux Docker 호스트에 웹 2개, 문서 작업자 2개, 정기 작업 후보 2개와 HAProxy 1개를 둔다. 기존 단일 서버와 Kubernetes 구성은 독립적으로 사용할 수 있다. 호스트 전체 장애, DB 이중화, 볼륨 복제 및 공동편집 서버 장애는 별도 대응이 필요하다.
 
+## 준비망에서 DB와 프록시 이미지 갱신
+
+소스 루트에서 빈 디렉터리를 빌드 문맥으로 사용한다. 기반 이미지의 지문은 고정한다. 배포판 저장소의 보안 업데이트는 시점에 따라 달라지므로 매번 결과 이미지 ID를 기록하고 검사한다.
+
+```bash
+context=$(mktemp -d)
+docker build -f deploy/compose/db.Dockerfile -t galpi-db:review "$context"
+docker build -f deploy/compose/proxy.Dockerfile -t galpi-proxy:review "$context"
+rmdir "$context"
+```
+
+검증할 때 `scripts.galpi_docker_check`에 `--db galpi-db:review --proxy galpi-proxy:review`를 지정한다. 기존 설치의 이미지 참조는 자동으로 변경되지 않는다.
+
 ## 반입 범위
 
 - 준비망에서 갈피·온편집 개인 편집기와 HAProxy 이미지를 만든 뒤 tar, 검사기, 설치 절차, 승인 기록을 옮긴다. 아래 예는 갈피 2.8.11, 온편집 2.2.24, Linux amd64, Docker Engine 29와 Compose 2.40 기준이다. 동일한 CPU, 이미지 저장 방식과 Compose 기능(특히 pre_stop과 raw env_file)을 확인한다. Python 3.10 이상이 필요하다.

@@ -39,6 +39,9 @@ async function start() {
     // Never initialize over a broken restore or silently issue a fresh token.
     const resume = fs.existsSync(folder);
     if (resume && !fs.existsSync(config)) throw new Error('Incomplete Link volume');
+    if (!resume && process.env.GALPI_LINK_BOOTSTRAP !== '1') {
+        throw new Error('Explicit initialization required');
+    }
     if (!resume && fs.readdirSync('/data').length) throw new Error('Expected a new Link volume');
     for (const dir of ['/bridge', '/data']) {
         const stat = fs.lstatSync(dir);
