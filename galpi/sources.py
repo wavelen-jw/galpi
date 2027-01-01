@@ -340,13 +340,18 @@ class Library(Sources):
             from .recall import project
             records = project(self, db, row, provider, frames)
             event = getattr(self.store, "memory_event", None)
+            scope = getattr(self.store, "references", None)
+            if getattr(scope, "no_past", False) and not scope.documents:
+                return records
             if event and self.personal and self.store.auto_memory and not getattr(self.store.references, "fresh", False):
                 from .personal import change_status, no_topic
                 from .recurrence import stated
+                from .reference_scope import recall_requested
                 # Keep the result of a withheld action, not its text or arguments.
                 if not no_topic(self, row["question"]) and (
                         event.immediate and "forget" in event.actions
-                        or self.store.retry_change or stated(row["question"])):
+                        or self.store.retry_change or stated(row["question"])
+                        or (scope and recall_requested(row["question"]) and not (scope.documents or scope.history))):
                     if (self.system_status and not self.store.retry_change and event.immediate
                             and event.actions == ["forget"]):
                         self.deletion_confirmed = True

@@ -265,7 +265,7 @@ class ThreadView:
         from dataclasses import replace
         scope = self.references
         if (not self.common or self.thread_only or self.input_limit or not self.auto_tools
-                or not scope or scope.fresh or self.attachment_search or (scope.history and scope.documents)):
+                or not scope or scope.fresh or scope.no_past or self.attachment_search or (scope.history and scope.documents)):
             return self
         view = copy(self)
         view.references = replace(scope, documents=True, history=True)

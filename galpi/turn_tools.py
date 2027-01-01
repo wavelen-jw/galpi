@@ -148,7 +148,9 @@ def prepare_tools(*, store, owner, row, params, evidence, model, config, limit, 
         custom = any(s.name in collections for s in evidence.skills)
     tracking = personal and getattr(store, "auto_memory", True)
     if tracking and light and getattr(store, "common", False):
-        tracking = recurrence.offer_change(row["question"])
+        tracking = (recurrence.offer_change(row["question"]) or
+                    (not getattr(getattr(store, "references", None), "no_past", False) and
+                     recurrence.stated(row["question"])))
     writing = option = None
     if (not web and mode == "auto" and not params.correction
             and (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):
