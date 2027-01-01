@@ -1,11 +1,11 @@
 """Build one test-only offline ZIP from the current local commit. Never deploy or push."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import shutil
 import subprocess
 import sys
@@ -13,21 +13,17 @@ import tarfile
 import tempfile
 import zipfile
 
+if __package__:
+    from .galpi_docker_bundle import archive_file, checksum, digest
+else:
+    from galpi_docker_bundle import archive_file, checksum, digest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
-
-
-def digest(stream):
-    return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def checksum(path):
-    with path.open("rb") as stream:
-        return digest(stream)
 
 
 def select_kit(kit, pins):
@@ -51,11 +47,14 @@ def make_zip(folder, path):
         for name, sha in files.items():
             out.write(f"{sha}  {name}\n")
     files[sums.name] = checksum(sums)
-    with zipfile.ZipFile(path, "x") as archive:
+    with archive_file(path, "xb") as raw, zipfile.ZipFile(raw, "w") as archive:
         for name in files:
             mode = zipfile.ZIP_STORED if name.endswith(".tar") else zipfile.ZIP_DEFLATED
-            archive.write(folder / name, name, compress_type=mode)
-    with zipfile.ZipFile(path) as archive:
+            meta = zipfile.ZipInfo.from_file(folder / name, name)
+            meta.compress_type = mode
+            with archive_file(folder / name) as src, archive.open(meta, "w") as dest:
+                shutil.copyfileobj(src, dest, 1024**2)
+    with archive_file(path) as raw, zipfile.ZipFile(raw) as archive:
         require(archive.namelist() == list(files), "unexpected ZIP contents")
         for name, sha in files.items():
             with archive.open(name) as stream:
@@ -163,14 +162,14 @@ def package(args, tmp, rev):
         "unexpected image provenance")
     for path in (checker, "LICENSE.md", "deploy/compose/README.md"):
         shutil.copyfile(src / path, transfer / Path(path).name)
-    with tarfile.open(bundle, "r:") as archive:
+    with archive_file(bundle) as raw, tarfile.open(fileobj=raw, mode="r:") as archive:
         for key in manifest["images"]:
             print("Inventory", key, flush=True)
             saved = src / (key + ".tar")
-            with archive.extractfile(saved.name) as image_tar, saved.open("xb") as out:
-                shutil.copyfileobj(image_tar, out)
+            with archive.extractfile(saved.name) as image_tar, archive_file(saved, "xb") as out:
+                shutil.copyfileobj(image_tar, out, 1024**2)
             report = evidence / (key + ".cdx.json")
-            run("syft", "scan", "docker-archive:" + saved.name, "--quiet", "--parallelism", "2",
+            run("syft", "scan", "docker-archive:" + saved.name, "--quiet", "--parallelism", "1",
                 "-o", "cyclonedx-json=" + str(report))
             require(json.loads(report.read_bytes()).get("components"), "empty SBOM")
             if args.trivy_cache:
@@ -200,6 +199,10 @@ def main():
     for key in ("proxy-image", "db-image"):
         parser.add_argument("--" + key, required=True)
     args = parser.parse_args()
+    def stop(signum, frame):
+        raise SystemExit(128 + signum)
+
+    signal.signal(signal.SIGTERM, stop)
     os.umask(0o077)
     rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     subprocess.run(["git", "diff", "--quiet", rev, "--"], cwd=ROOT, check=True)

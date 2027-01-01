@@ -48,3 +48,21 @@ def test_do_not_export_symlinks(tmp_path, name):
     (source / "private").symlink_to(tmp_path if name == "folder" else tmp_path / name)
     with pytest.raises(ValueError, match="unsafe"):
         make_zip(source, tmp_path / "package.zip")
+
+
+def test_archive_windows_keep_zip_contents(tmp_path, monkeypatch):
+    from scripts import galpi_docker_bundle as bundle
+    if not hasattr(bundle.os, "posix_fadvise"):
+        pytest.skip("Linux cache hints")
+    calls = []
+    monkeypatch.setattr(bundle.ArchiveStream, "WINDOW", 65536)
+    monkeypatch.setattr(bundle.os, "posix_fadvise", lambda *args: calls.append(args))
+    source = tmp_path / "transfer"
+    source.mkdir()
+    payload = b"compressed layers" * 200000
+    (source / "images.tar").write_bytes(payload)
+    out = tmp_path / "test.zip"
+    assert make_zip(source, out) == sha256(out.read_bytes()).hexdigest()
+    with zipfile.ZipFile(out) as archive:
+        assert archive.read("images.tar") == payload
+    assert any(start > 0 for _, start, *_ in calls)

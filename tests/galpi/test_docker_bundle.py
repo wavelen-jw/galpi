@@ -275,3 +275,14 @@ def test_reject_different_image_already_present_on_host(tmp_path):
     save(path, image_id=PROXY)
     with pytest.raises(ValueError, match="archive image ID mismatch"):
         bundle.check_untagged(path, APP)
+
+
+def test_verify_reads_in_place(local, tmp_path, monkeypatch, capsys):
+    source = make(tmp_path)
+    local.clear()
+    capsys.readouterr()
+    monkeypatch.setattr(bundle.tempfile, "TemporaryDirectory",
+                        lambda *a, **kw: pytest.fail("verify should not unpack files"))
+    bundle.verify(source, bundle.checksum(source))
+    assert json.loads(capsys.readouterr().out)["images"]["galpi"] == APP
+    assert local == []

@@ -1,5 +1,6 @@
 """Transfer local images and selected deployment files. No registry or Compose access."""
 import argparse
+from contextlib import contextmanager, suppress
 import hashlib
 import json
 import os
@@ -60,6 +61,54 @@ def unique_fields(pairs):
     return result
 
 
+class ArchiveStream:
+    """Hint that completed windows of large sequential local transfers can be reclaimed."""
+
+    WINDOW = 32 * 1024**2
+
+    def __init__(self, stream):
+        self.stream = stream
+        self.start = 0
+
+    def __getattr__(self, name):
+        return getattr(self.stream, name)
+
+    def release(self, final=False):
+        if not hasattr(os, "posix_fadvise") or not hasattr(os, "POSIX_FADV_DONTNEED"):
+            return
+        pos = self.stream.tell()
+        if pos < self.start:
+            self.start = 0
+        if pos - self.start < (1024**2 if final else self.WINDOW):
+            return
+        fd = self.stream.fileno()
+        if self.stream.writable():
+            self.stream.flush()
+            os.fsync(fd)
+        # This is optional on filesystems without support. Never skip verification.
+        with suppress(OSError):
+            os.posix_fadvise(fd, self.start, pos - self.start, os.POSIX_FADV_DONTNEED)
+        self.start = pos
+
+    def read(self, size=-1):
+        data = self.stream.read(size)
+        self.release()
+        return data
+
+    def write(self, data):
+        count = self.stream.write(data)
+        self.release()
+        return count
+
+
+@contextmanager
+def archive_file(path, mode="rb"):
+    with path.open(mode) as stream:
+        window = ArchiveStream(stream)
+        yield window
+        window.release(final=True)
+
+
 def digest(stream):
     sha = hashlib.sha256()
     for block in iter(lambda: stream.read(1024 * 1024), b""):
@@ -68,7 +117,7 @@ def digest(stream):
 
 
 def checksum(path):
-    with path.open("rb") as stream:
+    with archive_file(path) as stream:
         return digest(stream)
 
 
@@ -86,10 +135,10 @@ def inspect(reference, revision):
     return image_id
 
 
-def check_untagged(path, expected_id):
+def check_untagged(path, expected_id, *, stream=None):
     # Save by full ID. Refuse tags in both Docker and OCI metadata before loading
     # anything, so docker load cannot silently move an existing deployment tag.
-    with tarfile.open(path, "r:") as archive:
+    with tarfile.open(path, "r:", fileobj=stream) as archive:
         seen = set()
         identities = set()
         for member in archive:
@@ -140,39 +189,49 @@ def pack(image, proxy_image, revision, output, *, db_image=None, link_image=None
                     "invalid deployment file: " + name)
             shutil.copyfile(path, stage / name)
         ids = {}
+        hashes = {name: checksum(stage / name) for name in files}
         for name, reference in references.items():
             image_id = inspect(reference, revision if name == "galpi" else None)
             ids[name] = image_id
             path = stage / (name + ".tar")
             docker("save", "--output", str(path), image_id)
             check_untagged(path, image_id)
-        manifest = dict(format=FORMAT, revision=revision, images=ids,
-                        sha256={n: checksum(stage / n) for n in sorted(members)})
+            hashes[path.name] = checksum(path)
+        manifest = dict(format=FORMAT, revision=revision, images=ids, sha256=hashes)
         if profiles:
             manifest["profiles"] = sorted(profiles)
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         bundle = stage / "bundle.tar"
-        with tarfile.open(bundle, "w") as tar:
+        with archive_file(bundle, "xb") as out, tarfile.open(
+                fileobj=out, mode="w", copybufsize=1024**2) as tar:
             for name in sorted(members | {"manifest.json"}):
-                tar.add(stage / name, arcname=name, recursive=False)
+                with archive_file(stage / name) as source:
+                    tar.addfile(tar.gettarinfo(stage / name, arcname=name), source)
+                (stage / name).unlink()
         # Publish the complete bundle without replacing any existing file.
         os.link(bundle, output)
         print("SHA256=" + checksum(bundle))
 
 
-def unpack(bundle, sha256, stage):
+def unpack(bundle, sha256, stage=None):
     require(re.fullmatch("[0-9a-f]{64}", sha256), "expected an externally approved SHA-256")
-    with bundle.open("rb") as stream:
+    with archive_file(bundle) as stream:
         require(digest(stream) == sha256, "bundle checksum mismatch")
         stream.seek(0)
         with tarfile.open(fileobj=stream, mode="r:") as tar:
-            for entry in tar:
-                require(entry.name in MEMBERS and entry.isreg() and not entry.issparse(), "invalid bundle member")
-                require(entry.name in ARCHIVES or entry.size <= 2**20, "oversize deployment file")
-                with (stage / entry.name).open("xb") as dest:
-                    shutil.copyfileobj(tar.extractfile(entry), dest, 1024 * 1024)
-    require((stage / "manifest.json").is_file(), "missing bundle manifest")
-    manifest = json.loads((stage / "manifest.json").read_bytes(), object_pairs_hook=unique_fields)
+            return inspect_members(tar, stage)
+
+
+def inspect_members(tar, stage):
+    entries = {}
+    for entry in tar:
+        require(entry.name in MEMBERS and entry.isreg() and not entry.issparse(), "invalid bundle member")
+        require(entry.name in ARCHIVES or entry.size <= 2**20, "oversize deployment file")
+        require(entry.name not in entries, "duplicate member")
+        entries[entry.name] = entry
+    require("manifest.json" in entries, "missing bundle manifest")
+    with tar.extractfile(entries["manifest.json"]) as source:
+        manifest = json.load(source, object_pairs_hook=unique_fields)
     require(isinstance(manifest, dict), "invalid bundle manifest")
     profiles = manifest.get("profiles", [])
     require(isinstance(profiles, list) and all(isinstance(p, str) and p in PROFILE_FILES for p in profiles)
@@ -185,26 +244,40 @@ def unpack(bundle, sha256, stage):
             "invalid bundle manifest")
     files, images = layout(profiles)
     members = set(files) | {name + ".tar" for name in images}
-    require({p.name for p in stage.iterdir()} == members | {"manifest.json"}, "unexpected or missing bundle member")
+    require(set(entries) == members | {"manifest.json"}, "unexpected or missing bundle member")
     require(isinstance(manifest["images"], dict) and set(manifest["images"]) == set(images) and all(
         isinstance(value, str) and re.fullmatch("sha256:[0-9a-f]{64}", value) for value in manifest["images"].values()
     ), "invalid bundle image IDs")
-    require(manifest["sha256"] == {n: checksum(stage / n) for n in members},
-            "bundle member checksum mismatch")
-    for name, image_id in manifest["images"].items():
-        check_untagged(stage / (name + ".tar"), image_id)
+    # Verification reads in place. Only loading needs a temporary Docker archive.
+    hashes = {}
+    for name, entry in entries.items():
+        with tar.extractfile(entry) as source:
+            if stage is not None:
+                with archive_file(stage / name, "xb") as dest:
+                    shutil.copyfileobj(source, dest, 1024**2)
+                if name != "manifest.json":
+                    hashes[name] = checksum(stage / name)
+            elif name != "manifest.json":
+                hashes[name] = digest(source)
+        if name in ARCHIVES:
+            expected = manifest["images"][name[:-4]]
+            if stage is not None:
+                check_untagged(stage / name, expected)
+            else:
+                with tar.extractfile(entry) as source:
+                    check_untagged(None, expected, stream=source)
+    require(manifest["sha256"] == hashes, "bundle member checksum mismatch")
     return manifest
 
 
 def verify(bundle, sha256, dest=None):
-    if dest is not None:
-        require(not os.path.lexists(dest), "destination exists")
-    with tempfile.TemporaryDirectory(dir=dest.parent if dest else None) as tmp:
+    if dest is None:
+        print(json.dumps(unpack(bundle, sha256), indent=2))
+        return
+    require(not os.path.lexists(dest), "destination exists")
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
         stage = Path(tmp)
         manifest = unpack(bundle, sha256, stage)
-        if dest is None:
-            print(json.dumps(manifest, indent=2))
-            return
         tags = {}
         for name, image_id in manifest["images"].items():
             tag = name + "-offline:" + image_id.removeprefix("sha256:")
