@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient
 from playwright.sync_api import sync_playwright
 import uvicorn
 
-from galpi.backend.preview import new_access_codes
 from scripts.galpi_pg_failover_check import clone, pair, control
 from tests.core.test_app import Recorder
 from tests.galpi.ha_lab import server
