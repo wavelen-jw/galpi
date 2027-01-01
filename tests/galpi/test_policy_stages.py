@@ -70,7 +70,10 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
         assert correction in str(requests[-2])
         assert writing.POLICY_SHAPE not in str(requests[-2]) and writing.POLICY_SHAPE in requests[-1][-1]["content"]
         assert correction not in str(requests[-1])
-        for marker in ("※로 결정 대상과 현재 상태", "금지·허용·의무와 예외"):
+        for marker in (
+            "※로 결정 대상과 현재 상태", "금지·허용·의무와 예외",
+            "표만 읽어도 원고와 같은 판단", "적용 대상과 제약의 강도",
+        ):
             assert marker not in str(requests[:-1]) and marker not in writing.REPORT_SHAPE
             assert requests[-1][-1]["content"].count(marker) == 1
         assert "별도의 결정·승인·결재 요청 문구를 작성하지 않는다" in requests[-1][-1]["content"]
