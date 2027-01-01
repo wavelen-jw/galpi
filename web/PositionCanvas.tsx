@@ -184,7 +184,11 @@ export function PositionCanvas({inline,cut,assign,auth,scan,name,slots,suggested
                 starts.add(k);
                 // Keep badges in the paper margin. Interior cells expose the
                 // role on focus or hover instead of covering the adjacent cell.
-                const margin=inline&&line.x>active.width*.24&&line.x+line.w<active.width*.76;
+                const interior=inline&&line.x>active.width*.24&&line.x+line.w<active.width*.76;
+                // Short centred labels may start inside the compact zone even in the first column.
+                const leading=interior&&first&&protectedIds?.has(k)&&line.x<active.width*.5&&
+                  !active.lines.some(other=>other.x<line.x&&other.y<line.y+line.h&&other.y+other.h>line.y);
+                const margin=interior&&!leading;
                 return <button type="button" key={i} data-position={k} aria-pressed={k===id}
                   data-role={inline&&first?(protectedIds?.has(k)?"보호":slots[k]||undefined):undefined}
                   data-side={inline?(line.x+line.w/2<active.width/2?"left":"right"):line.x>active.width*.28?"left":"right"} className={"pc-line "+(margin?"compact-badge ":"")+(protectedIds?.has(k)?"protected ":"")+(line.blank?"pc-empty ":"")+(edited(k)?"changed":slots[k]?.trim()||covered.has(k)?"linked":"fixed")}

@@ -158,7 +158,7 @@ export function Draft({mapping,changeMapping,packet,rescope,local,url,names,file
     <div className="bar"><strong>직접 입력</strong>
       <small>{names.length-missing.length} / {names.length}개 작성</small></div>
     {packet?.failed&&<p className="warn">제출 영역 분리를 확인하지 못했습니다. 전체 원본에서 위치와 포함 내용을 확인하세요.</p>}
-    {packet?.blocks&&<details className="send-list">
+    {correct&&packet?.blocks&&<details className="send-list">
       <summary>{packet.whole?"전체 문서":"제출용 문서"} · {packet.start+1}~{packet.stop}번 블록 · 범위 확인</summary>
       <small>표와 문단을 원본 순서로 표시합니다. 예시와 참고자료는 자동 전송하지 않습니다.</small>
       <ol className="packet-blocks">{packet.blocks.map((b,i)=><li key={i}>
@@ -187,8 +187,8 @@ export function Draft({mapping,changeMapping,packet,rescope,local,url,names,file
           onChange={e=>{(paste?setManuscript:write)(e.target.value);reset();}}/></label>
       {!paste&&<>
         <label>작성 방식
-          <select disabled={!!busy} value={mode} onChange={e=>choose(e.target.value)}>
-            <option value="report">보고서 · 집필 후 편집</option><option value="grid">정형 서식 · 항목 채우기</option>
+          <select aria-label="작성 방식" disabled={!!busy} value={mode} onChange={e=>choose(e.target.value)}>
+            <option value="report">보고서형 (문장 다듬기)</option><option value="grid">양식형 (항목 그대로 채우기)</option>
           </select>
         </label>
         {(packet||guide)&&<label>작성방법 · AI에 보낼 조건
@@ -250,7 +250,7 @@ export function Draft({mapping,changeMapping,packet,rescope,local,url,names,file
     {notes.length>0&&<details className="field-caution"><summary>서식 확인 사항 {notes.length}건</summary>{notes.map((n,i)=><p key={i}>{n}</p>)}</details>}
     <div className="bar correct"><b>작성할 항목</b>
       {correct&&<button className="secondary" disabled={!!busy} onClick={correct}>위치 수정</button>}</div>
-    {mapping&&!editing&&Object.values(mapping.slots).includes("비우기")&&
+    {correct&&mapping&&!editing&&Object.values(mapping.slots).includes("비우기")&&
       <small>‘비우기’로 지정된 원문은 사본에서 빠집니다. 필요한 소제목이나 안내문은 ‘위치 수정’에서 그대로 두세요.</small>}
     {mapping&&!editing&&<FieldReview map={mapping} local={local} values={values} update={v=>change("전체",v)}
       disabled={!!busy} remap={changeMapping}/>}

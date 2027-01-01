@@ -369,3 +369,22 @@ def test_collection_library_roles_and_team_summary(manager, browsers):
     assert info["collectionInfo"]["applied"] is None
     hit = manager.post(LUNA+"/account/library/page",json={"query":target["name"],"hancom":True}).json()
     assert next(d for d in hit["docs"] if d["id"]==head)["collectionRoles"]==["template"]
+
+
+def test_archive_only_changes_owners_list(manager, browsers):
+    other = browsers()
+    register(other, SECOND)
+    board = start(manager).json()
+    job = JOBS + "/" + board["id"]
+    archive = job + "/archive"
+    initial = manager.get(JOBS).json()
+    assert other.post(archive, json={"archived": True}).status_code == 404
+    assert manager.post(archive, json={"archived": "false"}).status_code == 422
+    for _ in range(2):
+        assert manager.post(archive, json={"archived": True}).is_success
+    assert manager.get(JOBS).json() == [dict(initial[0], archived=True)]
+    assert manager.get(job).json() == board
+    assert other.get(JOBS).json() == []
+    assert other.post(archive, json={"archived": False}).status_code == 404
+    assert manager.post(archive, json={"archived": False}).is_success
+    assert manager.get(JOBS).json() == initial

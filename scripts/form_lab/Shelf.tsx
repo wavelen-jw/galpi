@@ -54,7 +54,7 @@ export function Publish({review,write}:{review:(name:string)=>Promise<Review>;wr
         <h3>그대로 남는 문구와 그림 {data.images.length}개</h3>
         <div className="fixed-copy">{[data.fixed,...data.settings.map(s=>Object.values(s).flat().join(" "))].filter(Boolean).join("\n")||"고정 문구 없음"}
           {data.images.map((src,i)=><img key={i} src={src} alt={"유지할 그림 "+(i+1)}/>)}</div>
-        <p><label><input type="checkbox" checked={ok} onChange={e=>confirm(e.target.checked)}/> {data.images.length?"그림 속 정보까지 확인했고":"남는 문구를 확인했고"} 이 내용을 공유해도 됩니다.</label></p>
+        <p><label className="share-consent"><input type="checkbox" checked={ok} onChange={e=>confirm(e.target.checked)}/> {data.images.length?"그림 속 정보까지 확인했고":"남는 문구를 확인했고"} 이 내용을 공유해도 됩니다.</label></p>
         <p>저장한 서식은 내 서식에서 동료에게 공유할 수 있습니다. 이미 전달한 사본은 회수할 수 없습니다.</p>
         {ok&&<p className="distribution-tip"><b>여러 기관의 답변을 받으려면</b> ‘문서 취합 요청’에서 대상과 기한을 정하고 취합을 시작한 뒤 작성 링크를 전달하세요.</p>}
         {ok&&<div className="actions"><SaveButton item={item}/><button className="secondary" onClick={()=>collect(item.file)}>문서 취합 요청</button><Share item={item}/>

@@ -1,3 +1,4 @@
+import {Modal} from "./ui";
 import {useEffect,useRef,useState} from "react";
 import {parseCSV,splitContacts,type Person} from "../scripts/form_lab/contacts";
 import type {TeamClient} from "./Teams";
@@ -61,11 +62,16 @@ export function Contacts({client,mailbox,apply,existing,pending}:Props){
     catch{fail(rows.length?"최근 담당자는 이 화면을 닫을 때까지만 표시됩니다.":"탭의 최근 기록을 삭제하지 못했습니다. 공용 PC에서는 탭을 닫아 주세요.");}
   }
   const selected=people.filter(p=>(!group||group===p.group)&&[p.name,p.email,p.dept].join(" ").toLowerCase().includes(term.toLowerCase()));
+  const [review,preview]=useState<Person[]>();
   function confirmRows(){
     const byMail=new Map(selected.filter(p=>!existing.has(p.email.toLowerCase())).map(p=>[p.email.toLowerCase(),p]));
     const rows=[...byMail.values()];
     if(!rows.length)return fail("추가할 주소가 없습니다. 중복과 검색 조건을 확인하세요.");
-    if(!confirm(rows.length+"명 추가 · 중복 "+(selected.length-rows.length)+"명 제외\n"+rows.map(p=>p.name+" "+p.email).join("\n")+"\n명단만 추가하며 메일은 발송하지 않습니다."))return;
+    preview(rows);
+  }
+  function add(rows:Person[]){
+    preview(undefined);
+    const byMail=new Set(rows.map(r=>r.email.toLowerCase()));
     apply(rows.map(p=>({name:p.dept||p.name,email:p.email})));
     fail("");save([...rows,...recent.filter(p=>!byMail.has(p.email.toLowerCase()))].slice(0,50));set([]);text("");
   }
@@ -86,6 +92,17 @@ export function Contacts({client,mailbox,apply,existing,pending}:Props){
     stage(parsed.people);text("");
   }
   return <section className="contact-entry">
+    {review&&<Modal title="수신자를 명단에 추가할까요?" variant="organize form-decision" close={()=>preview(undefined)}>
+      <div className="panel-body">
+        <p>{review.length}명 추가 · 중복 {selected.length-review.length}명 제외</p>
+        <ul className="contact-review">{review.map(row=><li key={row.email}>{row.name} {row.dept} · {row.email}</li>)}</ul>
+        <p>명단에만 추가하며 메일은 발송하지 않습니다.</p>
+        <div className="organize-actions">
+          <button type="button" data-initial-focus onClick={()=>preview(undefined)}>취소</button>
+          <button type="button" className="primary" onClick={()=>add(review)}>명단에 추가</button>
+        </div>
+      </div>
+    </Modal>}
     <b>담당자 이메일</b>
     <div className="address-input">
       {selected.slice(0,50).map(p=><span className="contact-chip" key={p.email}>

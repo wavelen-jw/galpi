@@ -114,13 +114,14 @@ def summaries(db, user):
         targets[row["collection"]].append(row)
     result = []
     for row in db.execute(
-        """SELECT c.id,c.title,c.deadline,c.request_id,z.closed,r.state,r.version AS expected_version,
+        """SELECT c.id,c.title,c.deadline,c.request_id,z.closed,a.name AS archived,r.state,r.version AS expected_version,
                   r.generation AS expected_generation,r.requested AS expected_time,
                   m.job IS NOT NULL AND m.success IS NULL AS mail_pending,
                   json_extract(p.lines,'$[0].headline') AS headline,
                   json_extract(p.lines,'$[0].checkedTotals') AS checked_totals,
                   p.version,p.generation,p.requested,p.pages,p.manifest
            FROM hwpx_collections c LEFT JOIN collection_report_runs r ON r.job=c.id
+           LEFT JOIN settings a ON a.name=('collection.archive.' || c.id) AND a.value=c.manager
            LEFT JOIN collection_mail m ON m.job=c.id
            LEFT JOIN collection_closures z ON z.job=c.id
            LEFT JOIN collection_reports p ON p.job=c.id AND p.version=(
@@ -135,6 +136,8 @@ def summaries(db, user):
         summary = dict(id=row["id"], title=row["title"], deadline=row["deadline"],
                        total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
                        reportStatus=status, reportCount=len(items), mailPending=bool(row["mail_pending"]))
+        if row["archived"]:
+            summary["archived"] = True
         if row["closed"]:
             summary["closed"] = row["closed"]
         if row["request_id"].startswith("chat-"):

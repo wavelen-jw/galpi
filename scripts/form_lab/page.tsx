@@ -203,6 +203,13 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       if(await recovery.canLeave()&&leaveDialog.current?.open)exit();
     }finally{setClosing(false);}
   }
+  async function backToDraft(){
+    if(busy||reply?.link)return;
+    if(!reply&&!map){exit();return;}
+    if(await decide("원고로 돌아갈까요?","확정하지 않은 위치 수정은 사라집니다.","원고로 돌아가기")){
+      edit(false);window.scrollTo(0,0);
+    }
+  }
   if(sent)return <main className="lab-start">
     <section className="intro submission-finished"><h1>접수가 확인됐습니다</h1>
       <ReceiptNote text={savedNote}/>
@@ -213,8 +220,8 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       </div>
     </section>
   </main>;
-  return <><Topbar writer={!!reply} step={editing?1:reply?1:2} home={leave} back={!busy?()=>edit(true):undefined}
-    next={map&&!busy?()=>{if(window.confirm("확정하지 않은 위치 수정은 버리고 원고로 돌아갈까요?"))edit(false);}:undefined}/>
+  return <><Topbar writer={!!reply} step={editing?1:reply?1:2} home={leave} back={!busy&&!reply?.link?()=>edit(true):undefined}
+    next={editing&&map&&!busy&&!reply?.link?backToDraft:undefined}/>
   <main className="work" inert={sending} spellCheck={false}>
     <dialog ref={leaveDialog}><h2>{reply?"작성을 종료할까요?":"다른 서식을 열까요?"}</h2>
       <p>{reply?.link&&!sent?closing?"저장 상태를 확인하고 있습니다.":recovery.message||"기존 초안은 유지됩니다.":"저장하지 않은 연결과 입력한 원고가 사라집니다."}</p>
@@ -225,6 +232,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     <div className="file-line">
       <strong title={source.name}>{source.name}</strong>
       {reply?.label&&<b>{reply.label}</b>}
+      {editing&&reply&&!reply.link&&<button className="secondary" disabled={busy} onClick={backToDraft}>원고로 돌아가기</button>}
       {reply&&!reply.example&&!reply.link&&!host.trial&&!editing&&<button className="secondary" disabled={busy} onClick={saveDraft}>초안 저장</button>}
       {savedNote&&<span role="status">{savedNote}</span>}
       <small className="local-badge">{reply?"이 PC에서 작성 · AI 전송은 선택":"이 PC에서 처리 중"}</small>
@@ -306,18 +314,18 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     {source.applied&&<small>범위 밖의 선택 그림도 사본 끝에 추가합니다. 그림 속 개인정보를 확인하세요.</small>}
     <div className="template-shelf skill-studio"><div className="skill-form">
     <PositionReview key={String(press)} auth={auth} file={file} model="" press={press} current={map}
-      pictureSelection={pictures.length>0} locked={busy} confirm={accept} close={()=>reply||map?edit(false):exit()}/>
+      pictureSelection={pictures.length>0} locked={busy} confirm={accept} close={backToDraft}/>
     </div></div></>}
     {(!editing||reply)&&<div className="fill-grid" inert={recovery.busy} style={editing||previous||recovery.checking||recovery.blocked?{display:"none"}:undefined}><section className="entry">
       <div className="form-scroll">
       {!!map?.through&&<div className="warn scope-note">
         <b>작성 범위 · 첫 구역 {map.through}번째 문단까지</b>
         <p>범위 뒤에 있는 본문과 표는 사본에 들어가지 않습니다. 선택한 그림은 별도로 붙을 수 있습니다.</p>
-        {source.frontOnly?<small>전체 문서를 읽을 수 없어 앞부분만 사용합니다.</small>:
+        {source.frontOnly?<small>전체 문서를 읽을 수 없어 앞부분만 사용합니다.</small>:!reply?.link&&
           <button type="button" className="secondary" disabled={busy} onClick={()=>edit(true)}>작성 범위 확인·변경</button>}
       </div>}
-      {reply&&local?<Draft mapping={map} changeMapping={accept} packet={source.packet} rescope={rescope} names={names} local={local} url={"/write/"+host.model} values={values} files={reply.refs}
-        editing={editing} notes={reply.plan?.review??[]} unmapped={!map} locked={wait} correct={()=>edit(true)}
+      {reply&&local?<Draft mapping={map} changeMapping={reply.link?undefined:accept} packet={source.packet} rescope={rescope} names={names} local={local} url={"/write/"+host.model} values={values} files={reply.refs}
+        editing={editing} notes={reply.plan?.review??[]} unmapped={!map} locked={wait} correct={reply.link?undefined:()=>edit(true)}
         apply={next=>{setValues(next);mark(true);fill(undefined);}}/>:<>
       <div className="bar"><strong>시험 입력</strong><small>{names.length-missing.length} / {names.length}개 입력</small></div>
       <progress max={names.length||1} value={names.length-missing.length}/>

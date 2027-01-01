@@ -324,7 +324,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
   }
 
   const openingAt=useRef(0);
-  async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string,space?:string) {
+  async function startEditor(choice:Choice|"blank",standalone:boolean,resumeChat?:string,space?:string,onShown?:()=>void) {
     setFailedOpen(undefined);
     openingAt.current=performance.now();
     setSolo(false);
@@ -348,6 +348,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
             setStandby(null);
             resetDocumentIntent();
             reveal();
+            onShown?.();
             await initialize(frame,choice);
             return;
           }
@@ -364,6 +365,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
       resetDocumentIntent();
       reveal();
       setEditor(fresh);
+      onShown?.();
     } catch (err) {
       opening.current=false;
       start(false);

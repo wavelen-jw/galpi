@@ -1037,6 +1037,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     setMobileOpen(false);setDesk({draft,ids,workspace:demo!.workspace});
   }:undefined;
   const directory=teams?.openPanel?teams:undefined;
+  const formUploads=useRef(new WeakMap<File,string>());
   const [form,setForm]=useState<FormStart|undefined>(startForm);
   const pins=useAgentPins(directory);
   const openForm=(file?:File,refs?:File[],accept?:(file:File)=>void,author=false)=>{
@@ -2807,10 +2808,14 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       insert={text=>{I(old=>old?old+"\n"+text:text);setDesk(undefined);}} close={()=>setDesk(undefined)}/>}
     {form&&directory&&form.account===demo.workspace&&<FormAgent initial={form} client={directory} model={model}
       close={()=>setForm(undefined)} editor={async file=>{
-        if(!work.importLocal)throw Error();
-        const id=await work.importLocal(file,"");
-        setForm(undefined);showCollections(false);
-        await work.openWorkspace({id,name:file.name,openDirect:true},undefined,"");
+        if(!work.enabled||work.starting||work.editor?.working||!work.importLocal)throw Error();
+        const id=formUploads.current.get(file)??await work.importLocal(file,"");
+        formUploads.current.set(file,id);
+        let shown=false;
+        await work.openWorkspace({id,name:file.name,openDirect:true},undefined,"",()=>{
+          shown=true;setForm(undefined);showCollections(false);
+        });
+        if(!shown)throw Error();
       }} collect={file=>{
         if(collectionDraft.file.current&&!confirm("기존 취합 요청 초안을 새 서식으로 바꿀까요?"))return;
         collectionDraft.file.save({choice:"manual",manual:file,text:"",openAi:false,requestId:""});

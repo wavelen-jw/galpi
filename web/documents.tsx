@@ -322,11 +322,11 @@ export function useDocuments(o: Options) {
     if(shared||e)return switchToPersonal(shared,choice);
     return open(choice);
   });
-  async function openWorkspace(choice: Choice | "blank", resumeChat?:string,space?:string) {
+  async function openWorkspace(choice: Choice | "blank", resumeChat?:string,space?:string,onShown?:()=>void) {
     if (starting || opening.current || e?.working) return;
     if (choice!=="blank" && !("answer" in choice) && !choice.resume && e?.connected && e.source===choice.id) {
       setSolo(false);
-      return reveal();
+      reveal();onShown?.();return;
     }
     if(o.common && !shared && choice!=="blank" && !("answer" in choice) && choice.openDirect &&
        !choice.resume && !choice.template && /\.hwpx$/i.test(choice.name)){
@@ -354,7 +354,7 @@ export function useDocuments(o: Options) {
        !choice.resume&&!choice.template&&choice.id===shared.savedSource)return switchToPersonal(shared,choice);
     if ((e||shared) && !await departure()) return;
     o.issue("");
-    return startEditor(choice,true,resumeChat,space);
+    return startEditor(choice,true,resumeChat,space,onShown);
   }
   async function reopenSaved(file:{id:string;name:string}) {
     if (!e || e.source!==file.id || e.review || e.operation || e.pendingSave || e.working) return;
