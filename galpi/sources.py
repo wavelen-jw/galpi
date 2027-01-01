@@ -51,6 +51,7 @@ class Library(Sources):
         self.used_memories: set[str] = set()
         self.linked_origins = set()
         self.lookup_store = None
+        self.branch_only = False
         self.lookup_sources: set[str] = set()
 
     def cite(self, source, location, title):
@@ -76,7 +77,12 @@ class Library(Sources):
         probe = copy(self)
         probe.store = view
         with view.db() as db:
-            kinds = Sources.collections(probe, db)
+            # If the current view already has the branch, probe for additional
+            # conversations using the same ACLs. Never fetch their contents.
+            branch = ([r["id"] for r in view.rows] if set(current) == {"conversations"}
+                      and len(view.rows) <= 16 else [])
+            kinds = Sources.collections(probe, db, outside=branch)
+            self.branch_only = bool(branch and not kinds)
         self.lookup_store = view
         return {k: BUILTINS[k] for k in kinds} | current
 

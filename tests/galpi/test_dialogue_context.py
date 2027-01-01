@@ -97,3 +97,101 @@ def test_staged_confirmation_waits_for_commit():
     assert asyncio.run(deliver("completed")) == ["delta", "done"]
     for status in ("failed", "cancelled", "incomplete"):
         assert asyncio.run(deliver(status)) == ["done"]
+
+
+def test_new_length_is_not_an_edit_of_existing_text():
+    from galpi.writing.stages import local_edit
+
+    for request in ("공연 인사말을 네 문장만.", "새 소식지 2문단만 써줘", "두 문장만 작성해 줘."):
+        assert not local_edit(request)
+    for request in ("첫 문장만", "기존 두 문장만 새로 써 줘", "문장 한 개만 고쳐 줘", "세 문장만 삭제",
+                    "선택한 문단만 더 짧게 다듬어", "마지막 두 문장만", "제목만", "첫 문장만 바꿔 줘"):
+        assert local_edit(request)
+
+
+def test_short_fragment_of_skill_name_is_not_a_title():
+    for label, fragment in (("보고서", "보고"), ("분리수거", "분리")):
+        methods = {"x": dict(title=label, description="정책 개선")}
+        assert not shortlist(methods, f"이거 {fragment} 결과 알려줘", None)
+        assert shortlist(methods, f"{label} 작성해", None) == methods
+        assert shortlist(methods, fragment, "x") == methods
+        assert shortlist(methods, fragment, None, {"x": .95}) == methods
+
+
+def test_complete_chat_hides_only_redundant_addresses(browsers, site):
+    from tests.galpi.test_website import _menus
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menu = _menus(p)
+    path = _thread(c)
+    p.replies = ["바람", "바람", "선택한 이름은 바람", "확인"]
+    tid = say(c, path, "luna", "모임 이름 하나 추천해줘", writing_mode="auto")
+    say(c, path, "luna", "그 이름만 반복해", writing_mode="auto")
+    assert "search" not in menu[-1] and "request_tools" in menu[-1]
+    assert tid not in dump(p.inputs[-1])
+    assert "모임 이름" in dump(p.inputs[-1]) and "바람" in dump(p.inputs[-1])
+    say(c, path, "luna", "선택한 답변을 써줘", target=tid, writing_mode="auto")
+    assert tid in dump(p.inputs[-1]) and "search" in menu[-1]
+    say(c, _thread(c), "luna", "어떤 이름이었지?", writing_mode="auto")
+    assert "search" in menu[-1]
+
+
+def test_other_authorized_chat_keeps_search_on_followup(browsers, site):
+    from tests.galpi.test_website import _menus
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menu = _menus(p)
+    p.replies = ["별", "안녕", "확인"]
+    say(c, _thread(c), "luna", "소설 이름은 별", writing_mode="auto")
+    path = _thread(c)
+    say(c, path, "luna", "안녕", writing_mode="auto")
+    say(c, path, "luna", "소설 이름이 뭐지?", writing_mode="auto")
+    assert "search" in menu[-1]
+
+
+def test_memory_scope_filters_only_unsolicited_document_styles(browsers, site):
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    p.replies = ["민들레", "소개", "확인"]
+    style = "월간 회의록에는 늘 발언자별 소제목을 붙여 주세요."
+    general = "항상 정중하게 말해 주세요."
+    for text in [style, general]:
+        assert c.put(LUNA + "/memories/new", json=dict(body=text, scope="global", confirmed=True)).is_success
+    path = _thread(c)
+    say(c, path, "luna", "꽃 이름 하나 말해줘", writing_mode="auto")
+    assert general in dump(p.inputs[-1]) and style not in dump(p.inputs[-1])
+    say(c, path, "luna", "회의록 정리해줘", writing_mode="auto")
+    assert style in dump(p.inputs[-1])
+    say(c, _thread(c), "luna", "내 선호를 알려줘", writing_mode="auto")
+    assert style in dump(p.inputs[-1])
+
+
+def test_direct_compose_keeps_style_even_without_document_name(browsers, site):
+    from tests.galpi.test_policy_stages import selected
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    style = "보고서에는 늘 제목을 짧게 씁니다."
+    assert c.put(LUNA + "/memories/new", json=dict(body=style, scope="global", confirmed=True)).is_success
+    p.replies = ["공원 벤치에 그늘이 필요합니다.", "## 공원 이용 개선\n\n○ 그늘 조성"]
+    say(c, _thread(c), "luna", "공원 그늘을 늘릴 방법을 써줘", onedit=selected())
+    assert style in dump(p.inputs[0])
+
+
+def test_search_can_be_opened_after_plain_followup(browsers, site):
+    from tests.galpi.test_website import _menus
+    from tests.galpi.test_application import result
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menu = _menus(p)
+    path = _thread(c)
+    p.replies = ["확인", action("request_tools", "open", group="sources"),
+                 action("search", "check", query="별하늘"), "별하늘"]
+    say(c, path, "luna", "이름은 별하늘", writing_mode="auto")
+    say(c, path, "luna", "이름을 다시 알려줘", writing_mode="auto")
+    assert "search" not in menu[1] and "request_tools" in menu[1]
+    assert "search" in menu[2] and "별하늘" in dump(result(p, "check"))

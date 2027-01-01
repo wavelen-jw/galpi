@@ -87,6 +87,20 @@ def no_topic(ev, query):
     return not getattr(ev, 'current_files', ()) and bool(_COURTESY.fullmatch(query.strip()))
 
 
+# Only an explicit document topic qualifies a saved global default here.
+# A general voice, locale or form of address must still reach every task.
+_DOCUMENT_TOPIC = re.compile(
+    r"^(?:[가-힣A-Za-z0-9]+\s+){0,2}?[가-힣]{0,12}?(보고서|회의록|계획서|제안서|공문|안내문|일지|[가-힣]+자료)"
+    r"(?:에는|에서는|에만|은|는)\s")
+
+
+def _unrelated_style(memory, context):
+    if memory["kind"] != "preference" or memory["scope"].casefold() != "global" or memory.get("matchingWork"):
+        return False
+    topic = _DOCUMENT_TOPIC.match(memory["body"].strip())
+    return bool(topic and topic[1] not in context)
+
+
 def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=None):
     """Include complete memories only. Search can still reach every eligible original."""
     started = time.monotonic()
@@ -192,6 +206,14 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
     candidates = styles[:1] + matches[:1] + styles[1:] + matches[1:]
     from .reference_scope import recall_requested
     show_records = recall_requested(query)
+    # Filtering only affects unsolicited disclosure. Search and explicit
+    # management retain the full permission-checked memory collection.
+    if (getattr(evidence.store, "common", False) and not show_records
+            and not getattr(evidence.store, "composing", False)
+            and not getattr(evidence.store, "explicit_target", False) and not getattr(evidence, "current_files", ())
+            and not getattr(evidence.store, "files", ()) and not evidence.workspace):
+        context = " ".join([row["question"], *(f.question for f in frames if f.addressable)])
+        candidates = [m for m in candidates if not _unrelated_style(m, context)]
     supplied = 0
     for m in candidates:
         data = dict(memory=m["body"], record=m["id"], kind=m["kind"], scope=m["scope"] or "current_branch",

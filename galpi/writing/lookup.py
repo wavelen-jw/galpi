@@ -81,15 +81,19 @@ def shortlist(methods, query, previous, similarities=None):
         # Titles, tags, previous editions and semantic matches stand on their own.
         tags = ["".join(tag.casefold().split()) for tag in item.get("tags", [])]
         hits = [w for w in words if w in description]
-        if (title not in compact and not any(w in title for w in words)
-                and not any(w in compact for w in terms(item["title"]))
+        # An isolated short substring of a longer title is weak evidence.
+        # A complete title component, explicit tag or semantic match still qualifies.
+        title_words = terms(item["title"])
+        title_hit = any(w in title and (len(w) >= 3 or w in title_words) for w in words)
+        if (title not in compact and not title_hit
+                and not any(w in compact for w in title_words)
                 and not any(tag and tag in compact for tag in tags)
                 and len(hits) < 2 and not any(len(w) >= 4 for w in hits)):
             return 0
         # Both directions matter for Korean compounds and particles.
         return (100 * (title in compact) + 10 * any(tag and tag in compact for tag in tags)
                 + sum(min(len(w), 8) * (3 if w in title else 1) for w in words if w in title or w in description)
-                + sum(min(len(w), 8) for w in terms(item["title"]) if w in compact))
+                + sum(min(len(w), 8) for w in title_words if w in compact))
 
     ranked = sorted(((k, score(m)) for k, m in methods.items()), key=lambda hit: -hit[1])
     # Keep the reviewed set stable for follow-ups and corrections. Never

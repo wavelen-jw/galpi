@@ -675,6 +675,9 @@ class Run(engine.Run):
                 frames[-1] = document_frame(frames[-1], context, config=self.config, lookup=bool(self.writing and self.writing.methods))
         if self.writing and self.writing.methods:
             self.writing.annotate(frames, document=bool(context))
+        if self.light_menu:
+            from .reference_scope import plain_history
+            plain_history(self.store, self.params, frames)
         self.context_seconds += time.monotonic() - start
         return frames
 
@@ -703,6 +706,12 @@ class Run(engine.Run):
         if (not self.evidence.lookup_store and self.local_collections_only
                 and self_contained(self.store, self.params, items)):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
+        elif (self.only_conversations and self.evidence.branch_only and self_contained(self.store, self.params, items)
+              and _complete_dialogue(self.store, items) and self.access.tool_menu
+              and "sources" not in self.access.tool_menu.opened):
+            # The sole searchable text is already in the request. Keep the sources
+            # group available, e.g. for a subsequent request for timestamps.
+            menu = [t for t in menu if t.get("name") != "search"]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
         reading = getattr(self.evidence, "reading", None)

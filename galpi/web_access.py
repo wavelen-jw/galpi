@@ -114,6 +114,7 @@ class ThreadView:
         self.common = bool(self.destinations)
         if self.common and params.auto_tools and not params.web:
             self.visible_policies = ("0/web=0", "1/web=0")
+        self.composing = bool(params.onedit and params.onedit.get("mode") == "compose")
         self.explicit_target = bool(params.target or params.correction or
                                     params.onedit and params.onedit.get("mode") in ("edit", "ask", "form", "working"))
         self.blocked = shared.blocked(db, owner, self.destinations.get(provider.partition("/history=")[0]))

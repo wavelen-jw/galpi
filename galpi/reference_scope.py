@@ -93,6 +93,20 @@ def recall_requested(text):
     return bool(_RECALL.search(intent(text)[0]))
 
 
+def plain_history(store, params, frames):
+    """Omit only redundant addresses in a short, fully visible conversation."""
+    scope = getattr(store, "references", None)
+    if (not scope or scope.history or scope.documents or scope.linked or store.files or params.target
+            or params.correction or params.onedit or recall_requested(params.text)
+            or len(frames) > 17 or frames[-1].records or len(frames) != len(store.rows) + 1):
+        return
+    prior = frames[:-1]
+    if all(row["access"] == "raw" and not json.loads(row["refs"]) and f.records == [{"turn": f.source}]
+           and not f.shortened and not f.media and f.answer for f, row in zip(prior, store.rows)):
+        for frame in prior:
+            frame.records.clear()
+
+
 def self_contained(store, params, items):
     scope = getattr(store, "references", None)
     if (not scope or scope.documents or scope.history or scope.linked or store.files

@@ -158,10 +158,10 @@ class Sources(Evidence):
                     return f"S{i}"
         return super().cite(source, location, title)
 
-    def collections(self, db):
+    def collections(self, db, *, outside=()):
         """Never advertise empty archives as alternate editions of an accessible text."""
         kinds = []
-        if (self.head or self.history) and self.history_records(db, exists=True).fetchone() is not None:
+        if (self.head or self.history) and self.history_records(db, exists=True, outside=outside).fetchone() is not None:
             kinds.append("conversations")
         if db.execute("select 1 from sources where owner=? and approved=1 limit 1",
                       (self.owner,)).fetchone():
@@ -331,7 +331,7 @@ class Sources(Evidence):
         return value
 
     def history_records(self, db, source=None, *, outline=False, containing=None, user_before=None,
-                        recall_before=None, with_answers=True, exists=False, visible_ids=None, proof=False):
+                        recall_before=None, with_answers=True, exists=False, visible_ids=None, proof=False, outside=()):
         # Match the visible-answer policies of this turn, including older
         # text-only personal chats. No execution items are read here.
         policies = (self.policy_id, *getattr(self.store, "visible_policies", ()))
@@ -410,6 +410,9 @@ class Sources(Evidence):
             ) select id from lineage)"""
             args.extend((self.owner, self.head, self.owner))
         if exists:
+            if outside:
+                sql += " AND id NOT IN (SELECT value FROM json_each(?))"
+                args.append(dump(outside))
             # Fixed access predicates; variable IDs and filters are bound.
             # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
             return db.execute(sql + " LIMIT 1", args)
