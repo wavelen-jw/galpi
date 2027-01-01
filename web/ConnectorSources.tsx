@@ -26,7 +26,7 @@ type Props = {automaticControls?:ReactNode;features?:string[];uploadOriginal?:(f
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
 const maxPicks = 20;
-const noteFileHelp = "민감(S)·공개(O) 등급의 녹취록은 화자와 시각을 포함해 TXT·MD·DOCX 파일로 저장한 뒤 대화에 직접 첨부할 수 있습니다.";
+const noteFileHelp = "첨부 가능한 녹취록은 화자와 시각을 포함해 TXT·MD·DOCX 파일로 저장한 뒤 대화에 직접 첨부할 수 있습니다.";
 type Request = (Binding & {action:"credential"|"disconnect"})|{action:"list";tokens?:string[];question?:string} | (Binding & (
   {action:"aggregate";values:Values;group:Group}|
   {action:"search";query:string;cursor?:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}|

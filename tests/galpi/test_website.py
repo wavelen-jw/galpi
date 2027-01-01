@@ -756,3 +756,12 @@ def test_sidebar_scroll_and_cross_device_refresh(site):
     assert not refreshed["append"]
     assert [r["id"] for r in refreshed["chats"]] == [newer]+ids[::-1]
     assert site.get(url, headers={"X-Sidebar-Pages":"-1"}).status_code == 400
+
+
+def test_provisional_title_marks_omissions_without_splitting_amounts():
+    assert api.conversation_title("가" * 50) == "가" * 50
+    assert api.conversation_title("가" * 51) == "가" * 50 + "…"
+    prefix = "가" * 45 + " "
+    assert api.conversation_title(prefix + "1,200만원") == prefix + "1,200만원"
+    assert api.conversation_title(prefix + "1,200만원 기준") == prefix + "1,200만원…"
+    assert api.conversation_title(prefix + "보고자료를 작성해줘") == prefix.rstrip() + "…"

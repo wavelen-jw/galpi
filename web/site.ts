@@ -6,6 +6,14 @@ export type Model = string;
 export type ModelInfo = { id: Model; name: string; service: string; web: boolean; webFirst: boolean };
 
 // Presentation only. Model identifiers and available choices come from the account catalog.
+export function chatModelHint(id:string) {
+  switch(id){
+    case "solar": return "요약과 짧은 초안 작성";
+    case "inkling": return "긴 자료 검토와 세부 비교";
+    case "luna": return "여러 조건을 반영한 문서 작성";
+    default: return "대화 모델 선택";
+  }
+}
 export function chatModelLabel(model?:ModelInfo) {
   switch(model?.id){
     case "solar": return "간결하게 - 솔라 4.5 미니";

@@ -37,7 +37,7 @@ import { useDocuments, useDocumentActions, Documents, SelectionCard } from "./do
 import {useChatTools} from "./useChatTools";
 import { useSkillShortcuts,marketSkill } from "./WritingSkills";
 import { explain, memoPayload, type WorkingEdit } from "./onedit";
-import { apiFor, hosted, chatModelLabel, preferredModel, type Model } from "./site";
+import { apiFor, hosted, chatModelHint, chatModelLabel, preferredModel, type Model } from "./site";
 import { ChatScope, Decisions, workspaceTitle, type Space, type Decision } from "./workspace";
 import { SERVICE_NAME, SERVICE_SHORT_NAME } from "./serviceName";
 import { DocumentDivider } from "./DocumentDivider";
@@ -148,8 +148,10 @@ function saveBlob(blob: Blob, name: string) {
     a = document.createElement("a");
   a.href = url;
   a.download = name;
+  document.body.append(a);
   a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 const weeklyRequest="첨부한 문서 전체를 바탕으로 합친 문서의 첫 쪽에 넣을 요약을 한 쪽으로 작성해 줘.";
 
@@ -336,6 +338,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   useEffect(()=>setRewrite(undefined),[chat?.id]);
   const [editingMemory,setEditingMemory]=useState<Memory|"new"|null>(null);
   const materialNotice=demo?.enabled?"공개 체험에서는 가상 자료만 사용하세요.":
+    !demo?.closedAttachmentsApproved?"온AI 베타 인터넷 시범 환경에서는 가상 자료만 사용하세요.":
     `${SERVICE_NAME} 베타는 행정망 서비스입니다. 민감(S)·공개(O) 등급의 업무자료를 첨부할 수 있습니다.`;
   const [evidence, setEvidence] = useState("");
   const [connectorEvidence,setConnectorEvidence] = useState<ConnectorEvidence>();
@@ -2474,8 +2477,8 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       </div> : <div className="composer-area">
         {hosted&&me&&demo.workspace&&!demo.enabled&&demo.showPrivacyNotice&&
           <div className="privacy-first" role="status">
-            {offline?"문서 전용으로 이용 중입니다. 내부 AI 연결 전에는 자동 기억을 생성하지 않습니다. 개인화 설정은 프로필에서 확인하세요.":
-              "기억 활용과 이전 대화 검색, 자동 기억 생성, AI 모델 개선 참여는 기본으로 켜집니다. 프로필 › 개인화에서 언제든 끌 수 있습니다."}
+            <span>{offline?"문서 전용으로 이용 중입니다. 내부 AI 연결 전에는 자동 기억을 생성하지 않습니다. 개인화 설정은 프로필에서 확인하세요.":
+              `AI 모델 개선 참여가 ${demo?.modelImprovement===false?"꺼져":"켜져"} 있습니다. 기억 활용과 모델 개선 참여는 프로필 › 개인화에서 변경할 수 있습니다.`}</span>
             <button disabled={noticeBusy} onClick={async()=>{
               setNoticeBusy(true);
               try {
@@ -2710,11 +2713,11 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                   disabled={blocked} title={work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성 스킬 선택":"이번 요청의 작성법 선택"} onClick={work.pickSkill}>
                   <Icon name="book" size={16}/><span>작성법</span>{!work.canSwitchToSkill&&<small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>}
                 </button>}
-              {offline ? <span className="model" title={OFFLINE_NOTICE}>{currentModel}</span> : hosted ? <><label className="model work-model" title={chat?.head?"이 대화에서 쓰던 모델 · 변경하면 다음 답변부터 적용됩니다.":"다음 답변에 사용할 모델"}>
+              {offline ? <span className="model" title={OFFLINE_NOTICE}>{currentModel}</span> : hosted ? <><label className="model work-model" title={chatModelHint(model)+" · 다음 답변부터 적용됩니다."}>
                 <span aria-hidden="true">{modelOption(model)}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
                   onChange={e => changeModel(e.currentTarget.value)}>
-                  {catalog.map(m => <option key={m.id} value={m.id} disabled={m.id===pricePause?.id}>{modelOption(m.id)}</option>)}
+                  {catalog.map(m => <option key={m.id} title={chatModelHint(m.id)} value={m.id} disabled={m.id===pricePause?.id}>{modelOption(m.id)}</option>)}
                 </select><Icon name="down" size={14}/>
               </label>
               </> : <span className="model" title={currentModel}>
@@ -2977,7 +2980,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
           {hosted && demo?.accountLogin && <>
             <label className="personal-switch">
               <span><b>모두를 위한 AI 모델 개선</b>
-                <small>끄면 이후 대화를 모델 개선 대상에서 제외합니다. 자동 기억과 서비스 운영 기록에는 영향을 주지 않습니다.</small>
+                <small>끄면 이후 대화를 모델 개선 대상에서 제외합니다. 자동 기억과 서비스 운영 기록에는 영향을 주지 않습니다. 첨부파일과 공동문서 원문은 참여 여부와 관계없이 제외됩니다.</small>
               </span>
               <input type="checkbox" role="switch" aria-label="모두를 위한 AI 모델 개선"
                 checked={demo.modelImprovement !== false} disabled={blocked}

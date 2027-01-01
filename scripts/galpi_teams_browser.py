@@ -592,7 +592,32 @@ def run(kit, host, code, site, browser):
         expect(form.locator(".lab-brand")).to_have_text("서식 관리")
         btn(form, "서식 채우기").click()
         btn(form, "사업 계획 예시로 체험 →").click()
-        field = form.locator(".field :is(textarea,input)").first
+        fields = form.locator(".field :is(textarea,input)")
+        field = fields.first
+        field.wait_for()
+        viewport = page.viewport_size
+        for width, height in ((1280, 712), (375, 812)):
+            page.set_viewport_size({"width": width, "height": height})
+            expect(btn(form, "HWPX 사본 저장")).to_be_disabled()
+            for state in ("empty", "last", "filled"):
+                if state == "last":
+                    fields.last.click()
+                elif state == "filled":
+                    field.fill("가상 시험")
+                    expect(btn(form, "온편집에서 바로 다듬기")).to_be_enabled(timeout=20000)
+                # A partially clipped scroll child alone is not an overlap.
+                # Check the clipping boundary, visible actions and focused control.
+                assert form.locator(".fill-grid").evaluate("""(grid, state) => {
+                    const box = selector => grid.querySelector(selector).getBoundingClientRect();
+                    const scroll = box('.form-scroll'), footer = box('.save-row');
+                    const focus = document.activeElement.getBoundingClientRect();
+                    return scroll.bottom < footer.top && footer.bottom <= innerHeight &&
+                        footer.left >= 0 && footer.right <= innerWidth &&
+                        (state === 'empty' || (focus.top >= scroll.top && focus.bottom <= scroll.bottom));
+                }""", state), (width, height, state)
+            field.fill("")
+            expect(btn(form, "HWPX 사본 저장")).to_be_disabled()
+        page.set_viewport_size(viewport)
         field.fill("가상 시험")
         btn(rail, "문서함").click()
         btn(page.get_by_role("dialog", name="작성 화면을 닫을까요?", exact=True), "취소").click()

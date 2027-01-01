@@ -14,7 +14,7 @@
 .actions .doc-card { width:min(calc(100% - 5px),380px); margin:7px 0 0 5px; box-shadow:var(--shade); }
 .doc-line { width:100%; margin-bottom:8px; }
 .doc-line:hover:not(:disabled), .actions .doc-card:hover:not(:disabled) { background:var(--well); }
-.doc-line span, .doc-card span:not(.doc-icon) { flex:1; min-width:0; line-height:1.52; overflow-wrap:anywhere; }
+.doc-line span, .doc-card span:not(.doc-icon) { word-break:keep-all; flex:1; min-width:0; line-height:1.52; overflow-wrap:anywhere; }
 .doc-line small, .doc-card small { display:block; line-height:1.65; }
 .doc-icon { display:grid; place-items:center; border-radius:10px; width:38px; height:44px; flex:none; background:var(--tint); color:var(--strong); }
 .doc-line.new-doc { background:var(--tint); border:0; color:var(--strong); margin-bottom:24px; }

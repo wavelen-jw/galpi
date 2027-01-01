@@ -220,9 +220,10 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       </div>
     </section>
   </main>;
+  const filling=!editing&&!previous&&!recovery.checking&&!recovery.blocked;
   return <><Topbar writer={!!reply} step={editing?1:reply?1:2} home={leave} back={!busy&&!reply?.link?()=>edit(true):undefined}
     next={editing&&map&&!busy&&!reply?.link?backToDraft:undefined}/>
-  <main className="work" inert={sending} spellCheck={false}>
+  <main className={filling?"work filling":"work"} inert={sending} spellCheck={false}>
     <dialog ref={leaveDialog}><h2>{reply?"작성을 종료할까요?":"다른 서식을 열까요?"}</h2>
       <p>{reply?.link&&!sent?closing?"저장 상태를 확인하고 있습니다.":recovery.message||"기존 초안은 유지됩니다.":"저장하지 않은 연결과 입력한 원고가 사라집니다."}</p>
       <div className="actions"><button className="secondary" onClick={()=>leaveDialog.current?.close()}>계속 작성</button>
@@ -316,7 +317,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
     <PositionReview key={String(press)} auth={auth} file={file} model="" press={press} current={map}
       pictureSelection={pictures.length>0} locked={busy} confirm={accept} close={backToDraft}/>
     </div></div></>}
-    {(!editing||reply)&&<div className="fill-grid" inert={recovery.busy} style={editing||previous||recovery.checking||recovery.blocked?{display:"none"}:undefined}><section className="entry">
+    {(!editing||reply)&&<div className="fill-grid" inert={recovery.busy} style={filling?undefined:{display:"none"}}><section className="entry">
       <div className="form-scroll">
       {!!map?.through&&<div className="warn scope-note">
         <b>작성 범위 · 첫 구역 {map.through}번째 문단까지</b>

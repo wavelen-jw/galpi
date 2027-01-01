@@ -32,7 +32,7 @@ SITE = "https://galpi.test"
 EDITOR = "https://edit.galpi.test"
 EMAIL = "member@example.org"
 DOC = "# 독서 모임\n\n토요일 오후 두 시에 책방에서 만납니다.\n\n참여 신청은 금요일까지 받습니다."
-WORK_NOTE = "온AI 베타는 행정망 서비스입니다. 민감(S)·공개(O) 등급의 업무자료를 첨부할 수 있습니다. 이용 안내"
+WORK_NOTE = "온AI 베타 인터넷 시범 환경에서는 가상 자료만 사용하세요. 이용 안내"
 
 
 def btn(p, name):
@@ -1535,6 +1535,8 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(btn(page, title)).to_be_visible()
     btn(page, "스킬 만들기").click()
     studio.get_by_label("초안 모델").select_option("solar")
+    if not studio.get_by_label("시험 모델").is_visible():
+        studio.locator("summary").filter(has_text="시험 설정").click()
     studio.get_by_label("시험 모델").select_option("solar")
     studio.get_by_label("기존 스킬 추가").select_option(published_key("policy-report"))
     expect(studio.get_by_role("button", name="보고서 제외")).to_be_visible()
@@ -1901,6 +1903,8 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
 
     # A different test model can hand a completed answer to the actual editor.
     btn(page, "만들기에서 편집").click()
+    if not studio.get_by_label("시험 모델").is_visible():
+        studio.locator("summary").filter(has_text="시험 설정").click()
     studio.get_by_label("시험 모델").select_option("luna")
     studio.locator(".studio-setup > summary").filter(has_text="초안 자료").click()
     select = studio.locator(".studio-materials select[aria-label='자료 선택']")

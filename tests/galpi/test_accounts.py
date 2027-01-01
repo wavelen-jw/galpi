@@ -695,7 +695,7 @@ def test_operator_trial_entry(browsers):
     from galpi import trial_entry
     c, other = browsers(), browsers()
     path = trial_entry.PATH
-    assert c.get(path).headers["cache-control"] == "private, no-store"
+    assert c.get(path).headers["cache-control"] == "private, no-store, no-transform"
     assert c.get(path+".js").status_code == 200
     with c.web.accounts.db() as db:
         token, end = trial_entry.issue(db)

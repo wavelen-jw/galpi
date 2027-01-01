@@ -589,7 +589,9 @@ export function useDocuments(o: Options) {
       const x = await e.export("download");
       let delivered=false;
       try {
-        const filename=e.source && e.unsaved ? e.name.replace(/(?:\.hwpx?)?$/i," (수정본).hwpx") : e.name;
+        const stem=e.name.trim().replace(/[\\/:*?"<>|]/g,"_").replace(/(?:\.hwpx?)+$/i,"").trim();
+        const filename=(stem && stem!=="download" ? stem : "새 문서")+
+          (e.source && e.unsaved ? " (수정본)" : "")+".hwpx";
         o.download(new Blob([x.bytes], { type: "application/hwp+zip" }), filename);
         delivered=true;
         e.message = !e.unsaved && e.source && !e.state?.source?.conversionRequired
@@ -1088,7 +1090,7 @@ export function SelectionCard({
       </p>}
       {d.needsGrant && (
         <button className="grant" onClick={settings}>
-          사용이 차단된 파일입니다. 자료 설정 열기
+          {d.current ? "사용이 차단된 파일입니다." : "문서의 AI 사용 권한을 확인 중입니다."} 자료 설정 열기
         </button>
       )}
     </div>

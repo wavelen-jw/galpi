@@ -1,5 +1,7 @@
 /* Composer and shared action feedback */
-.privacy-first{display:flex;gap:10px;align-items:center;background:var(--well);color:var(--ink);font-size:13px;line-height:1.55;border-radius:12px;padding:10px 14px;margin:6px auto;max-width:760px;word-break:keep-all}
+.privacy-first span{min-width:0;flex:1 1 180px;overflow-wrap:anywhere}
+.answer-check{display:block;margin:6px 0;color:var(--muted);line-height:1.5;word-break:keep-all}
+.privacy-first{display:flex;flex-wrap:wrap;min-width:0;box-sizing:border-box;gap:10px;align-items:center;background:var(--well);color:var(--ink);font-size:13px;line-height:1.55;border-radius:12px;padding:10px 14px;margin:6px auto;max-width:760px;word-break:keep-all}
 .privacy-first button{flex:none;font-weight:650}
 .action-toast{position:fixed;left:50%;bottom:42px;transform:translateX(-50%);padding:10px 18px;background:#142c4c;color:white;z-index:90;border-radius:14px;font-size:14px;pointer-events:none}
 .panel button:disabled,.file-entry button:disabled{opacity:.52;cursor:not-allowed}
@@ -127,3 +129,4 @@
   .work-model select option{padding:10px 12px;border-radius:8px;background:var(--canvas);color:var(--ink)}
   .work-model select option:is(:hover,:focus-visible,:checked){background:var(--tint);color:var(--strong)}
 }
+.skill-options{min-width:0;max-width:100%}.skill-options summary{cursor:pointer;font-size:14px;font-weight:600;padding:6px 0}.skill-options[open] label{display:block;margin-top:8px}

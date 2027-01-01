@@ -221,6 +221,11 @@ class Site:
                     headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
                     headers.setdefault("X-Content-Type-Options", "nosniff")
                     headers.setdefault("Referrer-Policy", "no-referrer")
+                    if headers.get("content-type", "").lower().startswith("text/html"):
+                        # Keep intermediary analytics scripts out of HTML, including editor frames.
+                        policy = headers.get("Cache-Control", "private, no-store")
+                        if "no-transform" not in policy.lower():
+                            headers["Cache-Control"] = policy + ", no-transform"
                     if message["status"] >= 400:
                         headers.setdefault("Cache-Control", "private, no-store")
                     if scope.get("scheme") == "https":

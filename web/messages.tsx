@@ -421,6 +421,8 @@ function Message(p: Props) {
         </button>}
         {p.documentActions}
       </div> : <div className="earlier-actions" aria-hidden="true"/>}
+      {p.latest && !p.readOnly && t.status==="completed" && t.answer &&
+        <small className="answer-check">AI가 작성한 내용은 보고·결재 전에 원문과 대조해 주세요.</small>}
       {combined && p.combined && <Combined parts={p.combined} open={p.openSource} show={setCombined}/>}
       {draftOpen && !p.readOnly && t.initialDraft && <InitialDraft final={t.status==="completed"?display:undefined} text={t.initialDraft} refs={t.refs}
         source={p.source} save={p.save} blocked={p.blocked} restoreDraft={p.restoreDraft} close={()=>openDraft(false)}/>}

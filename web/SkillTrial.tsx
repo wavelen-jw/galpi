@@ -11,7 +11,7 @@ import {Body} from "./messages";
 import type {HostAccess} from "./onedit";
 import {roles, type Attachment, type Fields, type MaterialFiles, type Skill} from "./PersonalSkills";
 import type {SelectedTurn} from "./SkillSources";
-import type {ModelInfo} from "./site";
+import {chatModelLabel,type ModelInfo} from "./site";
 import {StudioCitation} from "./StudioHistory";
 import {Icon} from "./ui";
 import {workspaceTitle} from "./workspace";
@@ -155,10 +155,15 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
     <fieldset className="skill-form" disabled={disabled}>
       <div className="trial-row">
         <h3>시험 실행</h3>
+        <details className="skill-options">
+          <summary>시험 설정 · {chatModelLabel(current)||"모델 선택"}</summary>
         <select aria-label="시험 모델" disabled={!models.length} value={current?.id??""} onChange={e=>setModel(e.target.value)}>
           {!current && <option disabled value="">{models.length?"모델 선택":"AI 연결 대기"}</option>}
-          {models.map(m=><option key={m.id} value={m.id}>{m.name} · {m.service}</option>)}
+          {models.map(m=><option key={m.id} value={m.id}>{chatModelLabel(m)}</option>)}
         </select>
+        <label><input type="checkbox" checked={compare} onChange={e=>change({compare:e.target.checked})}/>
+          적용 전후 비교 · 같은 입력으로 두 번 실행</label>
+        </details>
       </div>
       <div className="trial-row">
         <b>시험 질문</b>
@@ -229,8 +234,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
         원대화·채택 답변·개인 기억은 자동으로 보내지 않습니다. 올린 파일은 업무공간에 남습니다.</small>
       <small>일반 대화에서는 허용한 검색과 개인화가 적용되어 결과가 달라질 수 있습니다.</small>
       <div className="trial-row">
-        <label><input type="checkbox" checked={compare} onChange={e=>change({compare:e.target.checked})}/>
-          적용 전후 비교 · 같은 입력으로 두 번 실행</label>
+        {compare && <small>적용 전후 비교 · 두 번 실행</small>}
         <button type="button" className="primary" onClick={()=>void execute()}
           disabled={!current || !question.trim() || !prompt || prompt.length>4000 || blocked || materialsBlocked
             || !!connection && (!connection.purpose || (connection.required && !source))}>
@@ -252,7 +256,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
     {error && <span role="alert">{error}</span>}
     {result && <>
       <div className="trial-row" ref={results}>
-        <b>시험 결과 · {models.find(m=>m.id===result.model)?.name??result.model}</b>
+        <b>시험 결과 · {chatModelLabel(models.find(m=>m.id===result.model))||"이전 모델"}</b>
         <button type="button" className="secondary trial-wide" aria-pressed={wide} onClick={()=>{
           widen(!wide);
           requestAnimationFrame(()=>results.current?.scrollIntoView({block:"start"}));

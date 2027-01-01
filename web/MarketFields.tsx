@@ -70,7 +70,8 @@ export function MarketEditor({auth,value,onChange,model,workspace=""}:{
       </label>
     </div>
     <small role={!validMarket({tags,outputType})?"alert":undefined}>업무 태그는 24자 이내로 8개까지 입력할 수 있습니다.</small>
-    {(catalog.enabled || connection) && <>
+    {(catalog.enabled || connection) && <details className="skill-options" open={!!connection || undefined}>
+      <summary>자료원 연결 · {source?.name ?? (connection ? "연결 확인 필요" : "선택 사항")}</summary>
       <label>연결할 자료원
         <select value={connection?.id??""} disabled={catalog.loading || !connection && !catalog.items.length}
           onChange={e=>change({connection:e.target.value?{id:e.target.value,purpose:"",required:false}:undefined})}>
@@ -78,7 +79,7 @@ export function MarketEditor({auth,value,onChange,model,workspace=""}:{
           {connection && !source && <option value={connection.id} disabled>
             {catalog.loading?"목록 확인 중…":"현재 이용할 수 없는 자료원"}
           </option>}
-          {catalog.items.map(s=><option key={s.id} value={s.id}>{s.name} · {s.host}</option>)}
+          {catalog.items.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </label>
       {catalog.error ? <small role="alert">자료원 목록을 불러올 수 없습니다. <button type="button"
@@ -94,6 +95,6 @@ export function MarketEditor({auth,value,onChange,model,workspace=""}:{
           onChange={e=>change({connection:{...connection,required:e.target.checked}})}/>이 자료원에서 조회한 결과가 있어야 사용</label>
         <small>공유하면 조회 목적과 필수 여부도 공개됩니다. 각 사용자가 본인 권한으로 직접 검색합니다.</small>
       </>}
-    </>}
+    </details>}
   </section>;
 }

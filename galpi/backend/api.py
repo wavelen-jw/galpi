@@ -33,10 +33,12 @@ def conversation_title(text):
         if number and title[50] in "0123456789,./-원억만조%":
             end = re.match(r"[\d,./-원억만조%]+", title[50:])
             if end and end.end()<=20:
-                return title[:50+end.end()]
+                return title[:50+end.end()] + ("…" if 50+end.end() < len(title) else "")
             if number.start():
-                return title[:number.start()].rstrip()
-    return title[:50]
+                return title[:number.start()].rstrip() + "…"
+        boundary = title.rfind(" ", 32, 51)
+        return title[:boundary if boundary >= 0 else 50].rstrip() + "…"
+    return title
 
 
 def create_app(root=None, provider=None, *, direct_chat=False):

@@ -44,7 +44,8 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 .work .template-shelf.skill-studio,.work .template-shelf .skill-form{padding:0;margin:0;border:0;width:100%;overflow:visible;background:none}
 .work .visual-review{padding:0;background:none;border:0}
 .map-loading,.empty-copy{display:grid;place-items:center;min-height:55vh;color:var(--sub);font-size:16px}
-.inline-map .pc-layout,.fill-grid{display:grid;gap:18px;grid-template-columns:minmax(0,1fr) 350px;height:max(595px,calc(100dvh - 162px))}
+.inline-map .pc-layout,.fill-grid{display:grid;gap:18px}
+.inline-map .pc-layout{grid-template-columns:minmax(0,1fr) 350px;height:max(595px,calc(100dvh - 162px))}
 .inline-map .pc-view,.inline-map .pc-side,.fill-grid .entry,.copy-view{border:1px solid var(--line);border-radius:16px;overflow:hidden;background:white;min-width:0;box-shadow:0 4px 14px #15295206}
 .map-tools{padding:11px 15px;flex-wrap:wrap;gap:7px}
 .map-tools b{margin-right:auto;font-size:14px}
@@ -84,8 +85,12 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 .inline-map .pc-footer .primary{flex:1}
 .inline-map .quick-map{font-size:13px}
 .inline-map .quick-map button:hover{background:#d4e6ff}
-.fill-grid{grid-template-columns:minmax(350px,36%) minmax(0,1fr)}
-.fill-grid .entry{overflow:auto;padding:18px 20px 0}
+/* Let wrapped file controls and warnings consume their actual height. */
+#root:has(>main.filling){display:grid;height:100dvh;grid-template-rows:auto minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+main.filling{display:flex;flex-direction:column;min-height:0;margin-block:0}
+main.filling>:not(.fill-grid){flex-shrink:0}
+.fill-grid{flex:1 0 0px;min-height:360px;grid-template-columns:minmax(350px,36%) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.fill-grid:has(.delivery-actions){min-height:440px}
 .fill-grid .entry>.bar{font-size:18px}
 .fill-grid .entry>.bar small,.copy-view .pc-bar b{color:#05775b}
 .entry progress{height:6px;border:0;width:100%;accent-color:#058267}
@@ -97,7 +102,7 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 .work .entry textarea{resize:vertical;font-size:15px}
 .entry .tip,.copy-summary{font-size:13px;background:#f5f8fc;padding:10px 14px;border-radius:10px}
 .copy-summary p{margin:5px 0}
-.save-row{position:sticky;bottom:0;background:#fff;display:grid;grid-template-columns:1fr 1.15fr;gap:8px;padding-block:14px;border-top:1px solid var(--line);margin-top:18px}
+.save-row{background:#fff;display:grid;grid-template-columns:1fr 1.15fr;gap:8px;padding:14px 18px;border-top:1px solid var(--line)}
 .save-row button{font-weight:650;font-size:14px}
 .save-row .primary{grid-column:1/-1}
 .save-copy{background:#058264;color:white;border-radius:10px}
@@ -118,10 +123,10 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 .inline-map .pc-line[data-role].protected::after{left:auto;right:calc(100% + 6px);color:#425d7d;background:#e3ecf6}
 .inline-map .pc-line[data-role="비우기"]{background:#f0f3f780;outline:1px dashed #8797ac}
 .inline-map .pc-line[data-role="비우기"]:hover{outline:2px solid #6443de}
-.fill-grid .entry{display:flex;flex-direction:column;height:auto;min-height:0;padding:0;overflow:hidden}
-.fill-grid .form-scroll{flex:1;overflow:auto;padding:18px 20px 12px;scroll-padding-block:15px}
+.fill-grid .entry{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;height:auto;min-height:0;padding:0}
+.fill-grid .form-scroll{overflow:auto;margin-bottom:8px;padding:18px 20px 12px;scroll-padding-block:16px}
 .fill-grid .form-scroll>.bar small{color:#05775b}
-.fill-grid .save-row{position:static;padding:14px 18px;margin:0}
+.fill-grid .save-row button:disabled{opacity:1;background:#edf1f7;color:#546580;border-color:var(--line)}
 .fill-grid .entry p{margin:6px 0}
 .form-scroll>.bar{font-size:18px}
 .fill-grid .field{margin:12px 0}
@@ -143,7 +148,8 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
   .inline-map .pc-layout,.fill-grid{height:auto;grid-template-columns:100%}
   .inline-map .pc-view,.copy-view{height:72vh}
   .inline-map .pc-side{max-height:80vh}
-  .fill-grid .entry{max-height:80vh}
+  .fill-grid{grid-template-rows:100% auto}
+  .fill-grid .copy-view{margin-bottom:20px}
   .lab-start .intro{padding-inline:5px}
 }
 @media(max-width:540px){

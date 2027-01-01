@@ -38,7 +38,7 @@ def test_live_cache_reuses_verified_shell_and_fonts(panel_host, monkeypatch):
     page = client.get(root)
     assert page.status_code == 200 and b"<body>shared</body>" in page.content
     assert page.content.count(b"/galpi-frame.js") == 1
-    assert page.headers["cache-control"] == "no-store"
+    assert page.headers["cache-control"] == "no-store, no-transform"
 
     query = "?rhwp-sha256=" + digest(font)
     res = client.get(root + key + query)

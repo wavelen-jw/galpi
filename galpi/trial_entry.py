@@ -56,9 +56,12 @@ async def handle(site, req, current):
     if req.method == "GET":
         if req.url.path.endswith(".js"):
             return Response(SCRIPT, media_type="text/javascript")
-        return HTMLResponse("""<!doctype html><html lang="ko"><meta charset="utf-8">
+        icon = next((path for path in site.versioned_assets
+                     if path.startswith("/work/assets/favicon-") and path.endswith(".svg")), "")
+        link = f'<link rel="icon" href="{icon}">' if icon else ""
+        return HTMLResponse(f"""<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>온AI 베타 · 테스트 전용</title><meta name="robots" content="noindex,nofollow">
+{link}<title>온AI 베타 · 테스트 전용</title><meta name="robots" content="noindex,nofollow">
 <main><h1>온AI 베타</h1><p role="status">테스트 계정을 확인하고 있습니다.</p></main>
 <script src="/work/test-entry.js"></script></html>""")
     if req.url.path != PATH:

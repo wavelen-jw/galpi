@@ -10,7 +10,7 @@ import {initial, parseDraft, sections, validReport, ruleText, type Draft} from "
 import {selectedPart, SkillReview, type TurnPin} from "./SkillReview";
 import {SkillSources, type SelectedTurn} from "./SkillSources";
 import {SkillTrial, blankTrial, type Trial, type TrialAnswer} from "./SkillTrial";
-import type {ModelInfo} from "./site";
+import {chatModelLabel,type ModelInfo} from "./site";
 import {StudioHistory} from "./StudioHistory";
 import {studioRun, getStudioData} from "./studioRun";
 import {Icon, Modal} from "./ui";
@@ -274,7 +274,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
             <div className="studio-line">
               <select aria-label="초안 모델" value={model} disabled={!models.length} onChange={e=>{choose(e.target.value);changed();}}>
                 {!models.length && <option value="">AI 연결 대기</option>}
-                {models.map(m=><option key={m.id} value={m.id}>{m.name}</option>)}
+                {models.map(m=><option key={m.id} value={m.id}>{chatModelLabel(m)}</option>)}
               </select>
               <button className="primary" disabled={!canGenerate} onClick={generate}>AI 초안 작성</button>
             </div>
@@ -295,7 +295,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
               setExpand(false);
               setMarket(metadata(skill));changed();
             })}><b>{s.title} 지침으로 시작</b>
-              <small>{s.documentStyle==="public-report"?"집필 후 Gemma 4 편집 · 초안의 구성과 서식을 정돈합니다":"선택 모델로 한 번에 집필"}</small>
+              <small>{s.documentStyle==="public-report"?"초안 작성 후 자동 편집 · 초안의 구성과 서식을 정돈합니다":"선택 모델로 한 번에 집필"}</small>
             </button>)}
           </div>}
           <label>한/글 서식
@@ -315,7 +315,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
             </select>
           </label>
           {market.documentStyle && <div className="studio-flow">
-            <b>{staged?"선택 모델로 집필 → Gemma 4로 편집":"선택 모델로 한 번에 집필"}</b>
+            <b>{staged?"선택 모델로 초안 작성 → 자동 편집":"선택 모델로 한 번에 집필"}</b>
             {market.documentStyle==="spoken"&&<small>발언 시간에 맞춰 분량을 안내하고 완성된 원고의 예상 낭독 시간을 표시합니다. 온편집 본문은 18pt입니다.</small>}
             {market.documentStyle==="public-report"&&<small>부분 수정은 지정한 범위만 고칩니다.</small>}
           </div>}
