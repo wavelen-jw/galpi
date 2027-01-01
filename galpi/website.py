@@ -374,14 +374,7 @@ class Site:
                 response = (RedirectResponse("/model-assessment/") if path == "/model-assessment" else
                             await self.static.get_response("model-assessment/index.html", scope))
             elif path in {"/about", "/about/"}:
-                if req.method not in ("GET", "HEAD"):
-                    raise HTTPException(405)
-                response = (RedirectResponse("/about/") if path == "/about" else
-                            await self.static.get_response("about/index.html", scope))
-                if path == "/about/" and req.query_params.get("download") == "html":
-                    # Preserve the script-free file through HTML-rewriting proxies.
-                    response.headers["Content-Type"] = "application/octet-stream"
-                    response.headers["Content-Disposition"] = 'attachment; filename="galpi-guide.html"'
+                response = await self.about_response(req, scope, path)
             elif path in {"/work", "/work/"} or path in {f"/work/{m}/" for m in self.models.allowed}:
                 # Existing bookmarks all lead to the same application.
                 response = RedirectResponse("/?model=" + path.split("/")[2] if path.count("/") == 3 else "/")
@@ -824,6 +817,17 @@ class Site:
                 account = self.work.state.account_profile(owner)
         if models:
             return dict(profile=account, models=models)
+
+    async def about_response(self, req, scope, path):
+        if req.method not in ("GET", "HEAD"):
+            raise HTTPException(405)
+        response = (RedirectResponse("/about/") if path == "/about" else
+                    await self.static.get_response("about/index.html", scope))
+        if path == "/about/" and req.query_params.get("download") == "html":
+            # Preserve the script-free file through HTML-rewriting proxies.
+            response.headers["Content-Type"] = "application/octet-stream"
+            response.headers["Content-Disposition"] = 'attachment; filename="galpi-guide.html"'
+        return response
 
     async def session_response(self, name, browser, grant, archive_name, expiry, account_token, *, startup=False):
         details, device, renew = {}, None, False
