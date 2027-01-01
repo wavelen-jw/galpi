@@ -11,7 +11,7 @@ python3 -m scripts.galpi_docker_link --kit "${KIT:?}" --version 2.2.24 \
   --base "${GALPI_IMAGE:?}" --image "${GALPI_LINK_IMAGE:?}"
 ```
 
-빌드 도구는 저장소에서 해당 버전의 서버와 런타임 목록 지문을 확인하고 압축을 푼 뒤 내부 파일을 다시 검사한다. Docker 빌드도 웹의 SDK 지문과 개인 편집기 버전을 확인한다. 같은 호스트의 기존 갈피 이미지를 기반으로 Node 실행 환경을 재사용한다. Link 이미지와 구성 파일은 동일 반입본으로 관리한다.
+빌드 도구는 저장소에서 해당 버전의 서버와 런타임 목록 지문을 확인하고 압축을 푼 뒤 내부 파일을 다시 검사한다. Docker 빌드도 웹의 SDK 지문과 개인 편집기 버전을 확인한다. 갈피 이미지에서 버전과 지문만 읽는다. 빌드 전에 link.Dockerfile이 지정한 Node 기반 이미지를 같은 호스트에 준비한다. 실행 이미지에는 갈피 앱과 문서 처리기를 복사하지 않는다. Link 이미지와 구성 파일은 동일 반입본으로 관리한다.
 
 ## 반입 후 실행
 
@@ -31,7 +31,11 @@ dc_link() {
   docker compose -p galpi --env-file "$PWD/images.env" \
     -f "$PWD/release/compose.yaml" -f "$PWD/release/link.yaml" "$@"
 }
+export GALPI_LINK_BOOTSTRAP=0
 dc_link config --quiet
+# 새로 만든 빈 볼륨에서만 다음 한 줄 실행. 기존 설치와 복원에서는 생략한다.
+GALPI_LINK_BOOTSTRAP=1 dc_link up -d --no-build --pull never --wait link
+# 초기화 허용을 해제한 상태로 다시 기동한다.
 dc_link up -d --no-build --pull never --wait link
 dc_link up -d --no-build --pull never --wait
 dc_link exec -T link node serve.mjs --probe

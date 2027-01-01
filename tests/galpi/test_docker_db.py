@@ -16,8 +16,9 @@ def archive(path, kind, extra=None):
     with tarfile.open(path, "w:") as tar:
         for relative in sorted(db.REQUIRED[kind]):
             member = tarfile.TarInfo("./" + relative)
-            member.size = 4
-            tar.addfile(member, BytesIO(b"test"))
+            data = b"a" * 32 if relative.endswith(".galpi-volume") else b"test"
+            member.size = len(data)
+            tar.addfile(member, BytesIO(data))
         if extra:
             tar.addfile(extra)
     return sha256(path.read_bytes()).hexdigest()
@@ -86,3 +87,35 @@ def test_quiescence_and_local_volume_only(monkeypatch):
         db.volume_names("data", "data", None)
     with pytest.raises(ValueError):
         db.volume_names("db", "/absolute/path", None)
+
+
+@pytest.mark.parametrize("corrupt", [False, True])
+def test_file_bytes_match_object_name_before_restore(tmp_path, corrupt):
+    name = "galpi/work/files/" + sha256(b"original").hexdigest()
+    path = tmp_path / "data.tar"
+    archive(path, "data")
+    with tarfile.open(path, "a") as tar:
+        member = tarfile.TarInfo(name)
+        member.size = 8
+        tar.addfile(member, BytesIO(b"modified" if corrupt else b"original"))
+    with path.open("rb") as stream:
+        if corrupt:
+            with pytest.raises(ValueError, match="damaged attachment"):
+                db.inspect_archive(stream, "data")
+        else:
+            assert db.inspect_archive(stream, "data") == sha256(path.read_bytes()).hexdigest()
+
+
+def test_legacy_checksum_warning_is_sanitized(monkeypatch, capsys):
+    result = db.subprocess.CompletedProcess([], 0, b"", b"private\nWARNING: PostgreSQL page checksums disabled\n")
+    monkeypatch.setattr(db.subprocess, "run", lambda *args, **kw: result)
+    db.helper("image", "volume", "/bin/sh", "-ec", db.STOPPED)
+    assert capsys.readouterr().err == "WARNING: PostgreSQL page checksums disabled\n"
+
+
+def test_invalid_marker_before_restore(tmp_path):
+    path = tmp_path / "data.tar"
+    archive(path, "data")
+    path.write_bytes(path.read_bytes().replace(b"a" * 32, b"x" * 32))
+    with path.open("rb") as stream, pytest.raises(ValueError, match="invalid volume marker"):
+        db.inspect_archive(stream, "data")

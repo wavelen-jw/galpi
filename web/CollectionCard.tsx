@@ -1,3 +1,4 @@
+import {reportDelay,type ReportNotice} from "./collectionReportState";
 import {useEffect,useMemo,useState} from "react";
 import {Icon,useAction} from "./ui";
 import {request,type TeamClient} from "./Teams";
@@ -11,7 +12,7 @@ type Brief={
   change:{time:number;headline?:string;added:string[];changed:string[];removed:string[]}|null;
 };
 type Job={brief?:Brief;briefFailed?:boolean;headline?:string;closed?:number;requestId?:string;id:string;title:string;deadline:string;applied:number;total:number;
-  attention:number;reportStatus:string;reportCount:number;mailPending:boolean};
+  attention:number;reportNotice?:ReportNotice;reportStatus:string;reportCount:number;mailPending:boolean};
 export type CollectionEntry={text:string;files:Doc[];plan:CollectionPlan;job?:string;report?:boolean};
 export type CollectionCards={jobs?:Map<string,Job>;failed:boolean;retry:()=>void;open:(entry:CollectionEntry)=>void};
 
@@ -132,7 +133,7 @@ export function CollectionCard({cards,plan,turn,files,disabled}:{
       {job?.closed&&<small>취합 마감 · 확정본 보관 중</small>}
       {job?.reportStatus==="failed"&&<small>보고서 갱신 실패 · 현황에서 원인을 확인하세요.</small>}
       {job?.reportStatus==="review"&&<small>보고서 검토 필요 · 현황에서 변경안을 확인하세요.</small>}
-      {job?.reportStatus==="pending"&&<small>보고서를 갱신하고 있습니다.</small>}
+      {job?.reportStatus==="pending"&&<small>{reportDelay(job.reportNotice)||"보고서를 갱신하고 있습니다."}</small>}
       {!job&&cards.jobs&&<small>{plan.mail?"보낸 요청 메일을 고르고 취합을 시작하세요.":
         "내용을 확인하고 시작하면 기관별 작성 링크를 만듭니다."}
         {plan.report&&" AI 전송 동의는 시작 후 확인 창에서 받습니다."}</small>}

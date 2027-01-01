@@ -58,10 +58,14 @@ services:
   web-b: *web
   worker-a: &worker
     <<: *app
+    # A stopped web address can be reassigned while the proxy still probes it.
+    # Background roles expose readiness only to their own Docker healthcheck.
+    command: &background ["python","-m","uvicorn","galpi.standalone:create_site","--factory","--host","127.0.0.1","--port","8000","--timeout-graceful-shutdown","30","--no-access-log"]
     environment: {<<: *env, GALPI_ROLE: worker, GALPI_WORKER_SLOTS: "1"}
   worker-b: *worker
   scheduler-a: &scheduler
     <<: *app
+    command: *background
     environment: {<<: *env, GALPI_ROLE: scheduler}
   scheduler-b: *scheduler
 

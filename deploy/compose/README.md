@@ -2,6 +2,31 @@
 
 이 구성은 한 Linux Docker 호스트에 웹 2개, 문서 작업자 2개, 정기 작업 후보 2개와 HAProxy 1개를 둔다. 기존 단일 서버와 Kubernetes 구성은 독립적으로 사용할 수 있다. 호스트 전체 장애, DB 이중화, 볼륨 복제 및 공동편집 서버 장애는 별도 대응이 필요하다.
 
+## 버전별 Trivy 검사 비교
+
+패키지 생성과 독립적으로 `python3 scripts/trivy_compare.py 이전검사폴더 현재검사폴더`를 실행한다.
+각 폴더에는 전체 패키지 목록을 포함한 Trivy JSON v2 보고서가 필요하다.
+앱·DB·Link·프록시의 이미지 검사 결과는 각각 `app.json`, `db.json`, `link.json`, `proxy.json`으로 둔다.
+같은 구성의 npm 잠금 파일과 Python 고정 목록을 모아 개발 의존성까지 검사한 파일시스템 결과는 `deps.json`으로 둔다.
+동일한 검사 옵션과 취약점 DB로 양쪽을 비교하고 이미지 ID와 DB 갱신 시각을 함께 기록한다.
+이미지 태그나 설치 버전 변경만으로 같은 패키지의 동일 경고를 신규로 집계하지 않는다.
+종료 코드 1은 심각·높음 신규 항목, 심각으로 상향 또는 수정 버전 추가를 뜻한다.
+2는 보고서 누락이나 검사 범위 축소 등 비교 오류다. 0이어도 기존 경고와 패키지 버전 변동을 검토한다.
+경고가 사라졌다면 구성 요소 제거와 보안 수정 여부를 구분한다.
+
+## 준비망에서 DB와 프록시 이미지 갱신
+
+소스 루트에서 빈 디렉터리를 빌드 문맥으로 사용한다. 기반 이미지의 지문은 고정한다. 배포판 저장소의 보안 업데이트는 시점에 따라 달라지므로 매번 결과 이미지 ID를 기록하고 검사한다.
+
+```bash
+context=$(mktemp -d)
+docker build -f deploy/compose/db.Dockerfile -t galpi-db:review "$context"
+docker build -f deploy/compose/proxy.Dockerfile -t galpi-proxy:review "$context"
+rmdir "$context"
+```
+
+검증할 때 `scripts.galpi_docker_check`에 `--db galpi-db:review --proxy galpi-proxy:review`를 지정한다. 기존 설치의 이미지 참조는 자동으로 변경되지 않는다.
+
 ## 반입 범위
 
 - 준비망에서 갈피·온편집 개인 편집기와 HAProxy 이미지를 만든 뒤 tar, 검사기, 설치 절차, 승인 기록을 옮긴다. 아래 예는 갈피 2.8.11, 온편집 2.2.24, Linux amd64, Docker Engine 29와 Compose 2.40 기준이다. 동일한 CPU, 이미지 저장 방식과 Compose 기능(특히 pre_stop과 raw env_file)을 확인한다. Python 3.10 이상이 필요하다.
@@ -110,6 +135,10 @@ dc config --quiet
 dc up -d --no-build --pull never --wait
 dc ps
 ```
+
+문서 작업자와 정기 작업 후보는 자기 컨테이너의 127.0.0.1에서만 상태 확인 요청을 받는다. 웹이 중단된 직후 Docker가 그 주소를 다른 컨테이너에 할당하면 HAProxy가 이전 주소를 계속 확인할 수 있다. 작업자가 같은 포트에서 외부의 준비 상태 요청에 성공을 반환하면 사용자 요청도 그 주소로 전달된다. 작업자 점검은 해당 컨테이너 내부에서 실행한다. 기존 설치에서는 기본 Compose와 선택한 조판 구성을 함께 갱신한 후 작업자와 정기 작업 후보를 한 대씩 교체한다.
+
+격리된 개발 시험은 `python -m scripts.galpi_docker_check`의 이미지 지정 옵션과 함께 `--persistent --chrome --reuse-web-ip`를 사용한다. 임시 내부망에서 중단한 웹 주소를 작업자에게 넘겨 로컬 준비 상태와 외부 연결 거부를 구분하고 기존 세션을 연속 네 번 확인한다. 첫 실패 시 검증을 중단한다. 배포 환경의 주소를 고정할 필요는 없다.
 
 전체 환경과 비밀값이 출력되는 config 출력은 보관하지 않는다. 모든 역할의 /health/ready가 정상이고 scheduler 두 곳 중 정확히 한 곳에서만 /health/scheduler가 200이어야 한다. 대기 후보는 503이다. DB·저장소 불통 시 준비 점검이 실패한다. unhealthy 표시 자체로 Compose가 컨테이너를 재시작하지는 않는다. HAProxy는 준비된 웹에만 전달하며 요청을 자동 재전송하지 않는다. 급작스러운 중단은 연결 오류가 발생할 수 있다. 로그인, 세션, 업로드, 다운로드 해시, 익명 접근 거부, 내부 AI 비활성 상태와 외부 통신 차단을 확인한다.
 

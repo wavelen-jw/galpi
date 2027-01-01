@@ -8,6 +8,7 @@ from pathlib import Path, PurePosixPath
 import re
 import secrets
 import subprocess
+import sys
 import tarfile
 
 FORMAT = "galpi-cold-pg16-v1"
@@ -26,6 +27,13 @@ export LC_ALL=C
 test "$(cat /volume/PG_VERSION)" = 16
 test ! -e /volume/postmaster.pid
 pg_controldata /volume | grep -Eq '^Database cluster state: +shut down$'
+# Older installations may have disabled checksums. Check every enabled cluster.
+version=$(pg_controldata /volume | awk '/^Data page checksum version:/ {print $NF}')
+case "$version" in
+  0) echo "WARNING: PostgreSQL page checksums disabled" >&2 ;;
+  1) pg_checksums --check -D /volume ;;
+  *) exit 1 ;;
+esac
 """
 
 
@@ -39,6 +47,8 @@ def docker(*args, stdin=None, stdout=subprocess.PIPE):
     proc = subprocess.run(["docker", *args], stdin=stdin, stdout=stdout,
                           stderr=subprocess.PIPE, timeout=7200)
     require(proc.returncode == 0, f"Docker {args[0]} failed. Check detached volumes and PG16 state.")
+    if STOPPED in args and b"WARNING: PostgreSQL page checksums disabled" in proc.stderr.splitlines():
+        print("WARNING: PostgreSQL page checksums disabled", file=sys.stderr)
     return (proc.stdout or b"").decode().strip()
 
 
@@ -101,6 +111,19 @@ def inspect_archive(stream, kind, expected=None):
                     and (entry.isdir() or entry.isreg()) and not entry.issparse()
                     and not entry.mode & 0o6000, "invalid or unsupported volume entry")
             seen.add(path)
+            if kind == "data" and len(path.parts) == 4 and path.parts[:3] in (
+                    ("galpi", "work", "files"), ("galpi", "preview", "files")):
+                if path.name == ".galpi-volume":
+                    require(entry.isreg() and entry.size == 32 and
+                            re.fullmatch(rb"[0-9a-f]{32}", archive.extractfile(entry).read(33)),
+                            "invalid volume marker")
+                elif re.fullmatch("[0-9a-f]{64}", path.name):
+                    require(entry.isreg(), "invalid attachment type")
+                    with archive.extractfile(entry) as src:
+                        content = sha256()
+                        for block in iter(lambda: src.read(1024**2), b""):
+                            content.update(block)
+                    require(content.hexdigest() == path.name, "damaged attachment")
             if entry.isreg() and entry.size:
                 files.add(str(path))
     require(REQUIRED[kind] <= files, "volume incomplete or wrong role")

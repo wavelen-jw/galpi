@@ -91,9 +91,19 @@ OPENBLAS_NUM_THREADS=1
     shutil.copyfile(ROOT / "scripts/galpi_docker_fixture.py", fixture)
     fixture.chmod(0o644)
     override = folder / "test.json"
-    override.write_text(json.dumps({"services": {role: {
+    services = {role: {
         "mem_limit": "512m", "volumes": [str(fixture) + ":/app/scripts/galpi_docker_fixture.py:ro"]
-    } for role in APPS}}))
+    } for role in APPS}
+
+    def configure(*, swap=False):
+        # Only this disposable /24. After the crash, give the old web address
+        # to a healthy worker while HAProxy still has the previous DNS answer.
+        if args.reuse_web_ip:
+            for name, last in (("web-a", 241 if swap else 240), ("worker-a", 240 if swap else 241)):
+                services[name]["networks"] = {"closed": {"ipv4_address": subnet + str(last)}}
+        override.write_text(json.dumps({"services": services}))
+
+    configure()
     env = {k: os.environ[k] for k in ("HOME", "PATH", "XDG_RUNTIME_DIR") if k in os.environ}
     env.update(GALPI_NETWORK=network, GALPI_VOLUME=volume, GALPI_RUNTIME_ENV=str(runtime),
                GALPI_POOL_BUDGET="96", GALPI_GATEWAY_IP=gateway,
@@ -167,6 +177,10 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
                 "-c", "CREATE EXTENSION vector")
     runtime.write_text(runtime.read_text().replace("PGUSER=galpi_qa\n", "PGUSER=galpi_qa_app\n")
                        .replace(password, app_password))
+    if args.link_image:
+        env["GALPI_LINK_BOOTSTRAP"] = "1"
+        up("link")
+        env["GALPI_LINK_BOOTSTRAP"] = "0"
     up()
     for cid in compose("ps", "-q").splitlines():
         if args.link_image and cid == compose("ps", "-q", "link"):
@@ -181,6 +195,14 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
     print("PASS internal networks only, no default IPv4 route")
     until(lambda: sorted(status(s, "scheduler") for s in APPS[-2:]) == ["200", "503"],
           "one elected scheduler")
+    if args.report_monitor:
+        # Only this synthetic schema, before any user or report has been created.
+        result = compose("exec", "-T", "web-b", "/bin/sh", "-c",
+                         'python -m galpi.report_worker status || test "$?" = 1')
+        if json.loads(result) != dict(online=False, heartbeatAgeSeconds=None,
+                                      pending=0, leased=0, oldestSeconds=0):
+            raise RuntimeError("unexpected report worker or pending jobs")
+        print("PASS report monitor detects disabled queue without blocking web", flush=True)
     fixture_cmd("web-a", "seed")
     fixture_cmd("web-b", "verify")
     fixture_cmd("web-b", "verify", "gateway")
@@ -204,20 +226,51 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
     if args.link_image:
         failed.append("link")
     compose("kill", "-s", "SIGKILL", *failed)
+    if args.reuse_web_ip:
+        configure(swap=True)
     if args.persistent:
         if status("web-b", "live") != "200" or status("web-b", "ready") != "503":
             raise RuntimeError("web liveness and readiness not isolated")
-        up("db", *(["link"] if args.link_image else []))
+        up("db")
+        if args.link_image:
+            # Keep Link offline until ordinary file access has recovered.
+            print("PASS Link held offline during database recovery", flush=True)
         if status("web-b", "ready") != "503":
             raise RuntimeError("unavailable storage accepted")
         compose("exec", "-T", "web-b", "mv", marker + ".hidden", marker)
         until(lambda: status("web-b", "ready") == "200", "original DB and volume recovered", 90)
+        if args.link_image:
+            fixture_cmd("web-b", "verify")
+            up("link")
         up("worker-a")
     until(lambda: status(other, "scheduler") == "200", "scheduler takeover")
-    # Wait out the two HAProxy failed checks. This is not a latency benchmark.
-    time.sleep(5)
+    # A recovered web process may still be outside HAProxy's rotation. Probe
+    # the proxy itself without replaying any authenticated or mutating request.
+    if args.persistent:
+        def gateway_ready():
+            return compose("exec", "-T", "gateway", "sh", "-c",
+                           "wget -q -O /dev/null http://127.0.0.1:8080/_gateway_ready && echo ready || echo waiting") == "ready"
+
+        until(gateway_ready, "proxy has a ready backend after recovery", 30)
+    else:
+        # If the other web stayed ready, the proxy never loses its last server.
+        time.sleep(5)
     if set(compose("ps", "--status", "running", "--services").split()) & {"web-a", leader}:
         raise RuntimeError("failed nodes returned before takeover verification")
+    if args.reuse_web_ip:
+        address = command("inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}",
+                          compose("ps", "-q", "worker-a"))
+        if address != subnet + "240":
+            raise RuntimeError("web address reuse not exercised")
+        # A failed TCP check is expected only on the external worker interface.
+        # Its own readiness and the surviving web must still be healthy.
+        if status("worker-a", "ready") != "200":
+            raise RuntimeError("worker lost local readiness")
+        compose("exec", "-T", "web-b", "python", "-ISc",
+                "import socket, errno; s=socket.socket(); s.settimeout(3); "
+                f"raise SystemExit(s.connect_ex(('{address}',8000)) != errno.ECONNREFUSED)")
+        print("PASS old web address refuses proxy traffic, worker ready locally", flush=True)
+        fixture_cmd("web-b", "sessions", "gateway")
     fixture_cmd("web-b", "verify", "gateway")
     if args.chrome:
         check()
@@ -313,10 +366,15 @@ def main():
     parser.add_argument("--link-image")
     parser.add_argument("--restore", action="store_true")
     parser.add_argument("--chrome", action="store_true")
+    parser.add_argument("--report-monitor", action="store_true")
+    parser.add_argument("--reuse-web-ip", action="store_true",
+                        help="assign the stopped web address to a worker after compound failure")
     parser.add_argument("--compose", type=Path)
     args = parser.parse_args()
     if args.link_image and not (args.persistent and args.chrome):
         parser.error("Link requires --persistent --chrome")
+    if args.reuse_web_ip and not args.persistent:
+        parser.error("--reuse-web-ip requires --persistent")
     if args.restore and not args.persistent:
         parser.error("--restore requires --persistent")
     if command("context", "show") != "default" or os.getenv("DOCKER_HOST"):

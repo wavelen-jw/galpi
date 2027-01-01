@@ -229,7 +229,7 @@ def test_report_purpose_stays_in_authorship_and_preserves_the_shared_layout():
     obj = Lookup.for_model(LUNA)
     menu = obj.offer(None, {}, None)
     item = obj.methods["policy-report"]
-    assert item["title"] == "보고서" and item["version"] == 22
+    assert item["title"] == "보고서" and item["version"] == 24
     manual, proof = writing.builtin(item, "manual")
     automatic = obj.read({"method": item["key"]})
     assert proof["sharedSha256"] == digest(item["shared"].encode()) == digest(SOURCE_RULES.encode())

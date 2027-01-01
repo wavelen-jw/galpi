@@ -11,6 +11,7 @@ import {WeeklyReports} from "./WeeklyReports";
 import {WeeklyComparison} from "./WeeklyComparison";
 import {collectionDrafts} from "./collectionDraft";
 import {Back,Create} from "./CollectionCreate";
+import {reportDelay,type ReportNotice} from "./collectionReportState";
 import {Closing} from "./CollectionClosing";
 import {Dispatch} from "./CollectionDispatch";
 import type {CollectionEntry} from "./CollectionCard";
@@ -42,7 +43,7 @@ const when=(s:Submission)=>hhmm.format(s.time*1000);
 const url=(t:Target)=>t.doc&&t.token?location.origin+"/#join="+t.doc+"."+t.token:"";
 const pending=(t:Target)=>t.review?t.history.find(s=>s.id===t.review):undefined;
 
-type Job=Summary & {archived?:boolean;closed?:number;reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
+type Job=Summary & {archived?:boolean;closed?:number;reportNotice?:ReportNotice;reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
 type Start="hwpx"|"previous"|Provider;
 type Entry="status"|"yesterday"|"analysis"|"review"|"waiting"|"remind"|"compare"|"closing"|"board"|"report"|"attention"|"created"|"settings";
 const reportHint={waiting:"첫 제출 대기",pending:"보고서 갱신 중",failed:"보고서 갱신 실패",review:"보고서 검토 필요",ready:"한 쪽 보고서 열기"};
@@ -248,7 +249,7 @@ export function Collections(props:Props){
           {job.reportStatus==="ready"&&job.applied>0&&job.reportCount===job.applied?
             <button className="primary" disabled={loading} onClick={()=>void visit(job.id,"report")}><Icon name="report" size={16}/>한 쪽 보고서 열기</button>:
             <button className="secondary" disabled={loading} onClick={()=>void visit(job.id,"board")}>
-              {job.reportStatus==="ready"?"보고서 갱신 중":job.reportStatus?reportHint[job.reportStatus]:"현황 보기"}<Icon name="right" size={16}/>
+              {job.reportStatus==="ready"?"보고서 갱신 중":job.reportStatus?reportDelay(job.reportNotice)||reportHint[job.reportStatus]:"현황 보기"}<Icon name="right" size={16}/>
             </button>}
         </div>)}
         <WorksAccount mailbox={mailbox} busy={loading}/>

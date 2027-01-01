@@ -24,13 +24,27 @@ def test_editor_needs_no_external_files(mode):
     assert cmd[-4:] == ["python", "-", "--inside", mode]
 
 
+def test_background_listeners_are_container_local():
+    services = yaml.safe_load((COMPOSE / "compose.yaml").read_text())["services"]
+    for role in ("worker-a", "worker-b", "scheduler-a", "scheduler-b"):
+        command = services[role]["command"]
+        assert command[command.index("--host") + 1] == "127.0.0.1"
+        assert "127.0.0.1" in services[role]["healthcheck"]["test"][-1]
+    for role in ("web-a", "web-b"):
+        assert "command" not in services[role]
+    for worker in overlay("report").values():
+        assert worker["command"] == services["worker-a"]["command"]
+
+
 def test_report_explicit_worker_only(capsys, monkeypatch):
     from galpi.onedit import check_report
 
-    assert overlay("report") == {
-        "worker-a": {"environment": {"GALPI_REPORT_WORKER": "1"}},
-        "worker-b": {"environment": {"GALPI_REPORT_WORKER": "1"}},
-    }
+    workers = overlay("report")
+    assert set(workers) == {"worker-a", "worker-b"}
+    for worker in workers.values():
+        assert worker["environment"]["GALPI_REPORT_WORKER"] == "0"
+        assert "galpi.onedit.check_report" in worker["entrypoint"][2]
+        assert "galpi.standalone:create_site" in worker["command"]
     monkeypatch.setattr(check_report, "check", lambda: "sandbox")
     with pytest.raises(SystemExit) as stopped:
         document.inside("report")
@@ -69,3 +83,16 @@ def test_no_implicit_directory(path, monkeypatch):
     monkeypatch.setenv("GALPI_OCR_RUNTIME", path)
     with pytest.raises(ValueError, match="GALPI_OCR_RUNTIME"):
         document.command("galpi:qa", "ocr")
+
+
+@pytest.mark.parametrize("code,expected", [(0, "1"), (1, "0"), (124, "0")])
+def test_report_gate_preserves_other_work(tmp_path, code, expected):
+    import subprocess
+    wrapper = tmp_path / "timeout"
+    wrapper.write_text(f"#!/bin/sh\nexit {code}\n")
+    wrapper.chmod(0o700)
+    args = overlay("report")["worker-a"]["entrypoint"]
+    result = subprocess.check_output(
+        [*args, "/bin/sh", "-c", 'echo "$GALPI_REPORT_WORKER/$GALPI_ROLE"'],
+        env={"PATH": str(tmp_path), "GALPI_ROLE": "worker"}, text=True)
+    assert result.strip() == expected + "/worker"
