@@ -4,6 +4,7 @@
 
 ## 2.8.12
 
+- `f59a4ba6e2e7` `fix: 주간업무보고 예시 구분 기호를 표준 공백과 가운뎃점으로 정리`
 - `b8a5bbdf37ee` `fix: 공개 SDK와 온편집 2.2.26의 공동편집 및 표 정렬 옵션 타입 호환`
 - `4ed49a223cf8` `공동편집 초대·사본 저장과 문서 취합 개선 및 온편집 2.2.26 연동`
 - `57f1be03d31d` `test(docker): stage public bind files for private checkouts without changing source modes`
