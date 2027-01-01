@@ -442,7 +442,11 @@ export class Editor {
       if (this.closed || !this.connected) return;
       if(matching)this.clearSavedMatch(matching);
       this.interrupted=this.retryable(error);
-      if (this.connectionLost(error)) {
+      // A denied preload has no work to save. Retire it and authenticate
+      // afresh on open without retrying renewal in the background.
+      const deniedPreload=!this.chat && ((error as {code?:string})?.code || (error as Error)?.message)==="editor_denied";
+      if (deniedPreload || this.connectionLost(error)) {
+        window.clearInterval(this.clock);
         this.connected = false;
         this.invalid = explain(error);
       } else if (!this.invalid) {

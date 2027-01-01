@@ -898,3 +898,7 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .file-drawer .version-metadata {display:block;clear:both;overflow-wrap:anywhere}
 .file-drawer .version-help {display:block;margin:12px 0;line-height:1.6;color:var(--sub)}
 .compare-draft .revision-text {white-space:pre-wrap}
+
+.panel.form-decision,.panel.collection-copy{border:1px solid #e2e8f0;border-radius:16px;outline:none;box-shadow:0 18px 56px rgba(15,23,42,.18)}
+.panel.form-decision::backdrop,.panel.collection-copy::backdrop{background:rgba(15,23,42,.45)}
+.form-decision [role=alert]{padding:12px 16px;background:#842c25;color:white;border-radius:12px;line-height:1.6;box-shadow:0 3px 12px #0002}

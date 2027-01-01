@@ -71,7 +71,7 @@ export function FieldReview({map,local,values,disabled,update,remap}:Props){
   return <>
     <details className="field-check">
       <summary>입력 위치 {mapped.length}곳{count?" · 확인 권장 "+count+"곳":""}</summary>
-      <small>인식한 위치와 원문 앞부분을 확인하세요. 맞지 않으면 ‘위치 수정’에서 바꿀 수 있습니다.</small>
+      <small>인식한 위치와 원문 앞부분을 확인하세요.{remap&&" 맞지 않으면 ‘위치 수정’에서 바꿀 수 있습니다."}</small>
       {mapped.map(item=><p key={item.id}><b>{map.slots[item.id]}</b> · {item.location}
         {uncertain(item)&&<mark>위치 확인</mark>}<small>{item.sample||"빈칸"}</small></p>)}
     </details>

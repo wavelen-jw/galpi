@@ -38,6 +38,10 @@ class Start(BaseModel):
     deadline: date
 
 
+class Archive(BaseModel):
+    archived: bool = Field(strict=True)
+
+
 class Replace(BaseModel):
     previous: str | None = Field(max_length=64)
 
@@ -412,6 +416,19 @@ def install(app, routes, user_auth):
         with store.db() as db:
             db.execute("BEGIN")
             return collection_report.summaries(db, user)
+
+    @routes.post("/teams/collections/{job}/archive")
+    def archive(job: str, data: Archive, user: Annotated[str, user_auth]):
+        # Only the manager's list changes. Grants, deadlines and submissions stay intact.
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            managed(db, user, job)
+            key = "collection.archive." + job
+            if data.archived:
+                db.execute("INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO NOTHING", (key, user))
+            else:
+                db.execute("DELETE FROM settings WHERE name=? AND value=?", (key, user))
+        return dict(archived=data.archived)
 
     @routes.get("/teams/collections/{job}/roster")
     def previous(job: str, user: Annotated[str, user_auth]):

@@ -490,7 +490,7 @@ export function PositionReview({finishLabel,pictureSelection,press,auth,file,mod
       </>}}/>}
     {visual&&!scan&&scanning&&<div role="status" className="map-loading">서식의 표와 문단을 확인하고 있습니다…</div>}
     {(!visual||!scan&&!scanning)&&<>
-    {lab&&scan&&!front&&<button type="button" className="secondary" onClick={()=>{setList(false);window.scrollTo(0,0);}}>← 문서에서 칸 지정</button>}
+    {lab&&scan&&!front&&<button type="button" className="secondary back-to-canvas" onClick={()=>{setList(false);window.scrollTo(0,0);}}>← 문서에서 칸 지정</button>}
     {large&&!full&&!pictureSelection&&<div className="doc-warning"><b>표가 많거나 긴 문서입니다. 앞부분만 선택하면 더 빠르게 확인할 수 있습니다.</b>
       <button type="button" disabled={fixed} onClick={()=>scope(true)}>사용 범위 정하기</button>
       <button type="button" disabled={fixed} onClick={()=>approve(true)}>전체 검사 허용</button></div>}

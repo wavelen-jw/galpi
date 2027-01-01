@@ -41,7 +41,7 @@ const when=(s:Submission)=>hhmm.format(s.time*1000);
 const url=(t:Target)=>t.doc&&t.token?location.origin+"/#join="+t.doc+"."+t.token:"";
 const pending=(t:Target)=>t.review?t.history.find(s=>s.id===t.review):undefined;
 
-type Job=Summary & {closed?:number;reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
+type Job=Summary & {archived?:boolean;closed?:number;reportStatus:Report["status"]|null;reportCount:number;attention:number;mailPending:boolean;headline?:string};
 type Start="hwpx"|"previous"|Provider;
 type Entry="status"|"yesterday"|"analysis"|"review"|"waiting"|"remind"|"compare"|"closing"|"board"|"report"|"attention"|"created"|"settings";
 const reportHint={waiting:"첫 제출 대기",pending:"보고서 갱신 중",failed:"보고서 갱신 실패",review:"보고서 검토 필요",ready:"한 쪽 보고서 열기"};
@@ -115,6 +115,21 @@ export function Collections(props:Props){
   const [connecting,resume]=useState<string>();
   const attached=entry&&chatStep!=="form"?[]:props.composer?.files??[];
   const savedFile=props.drafts.file.current;
+  const [archiving,askArchive]=useState<Job>();
+  const [archived,showArchive]=useState(false);
+  const activeJobs=jobs?.filter(j=>!j.archived);
+  const archivedCount=jobs?.filter(j=>j.archived).length??0;
+  async function archive(job:Job){
+    if(loading)return;
+    lock(true);
+    try{
+      await request(props.client,"/collections/"+job.id+"/archive","POST",{archived:!job.archived});
+      list(old=>old?.map(j=>j.id===job.id?{...j,archived:!job.archived}:j));
+      if(job.archived&&archivedCount===1)showArchive(false);
+      reload(n=>n+1);
+    }catch(e){fail(message(e));}
+    finally{lock(false);askArchive(undefined);}
+  }
   const [copying,copy]=useState<{id:string;title:string}>();
   const [includeAddresses,addresses]=useState(false);
   async function duplicate(){
@@ -155,6 +170,15 @@ export function Collections(props:Props){
     <button onClick={()=>confirmDiscard(undefined)}>취소</button> <button className="danger" onClick={clearDraft}>작성 내용 지우기</button></div></Modal>;
   return <Modal title={weekly&&!screen?"주간업무보고":"문서 취합"} variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {discardDialog}
+    {archiving&&<Modal title={archiving.archived?"취합 요청을 복원할까요?":"취합 요청을 보관할까요?"} variant="organize form-decision" close={()=>{if(!loading)askArchive(undefined);}}>
+      <div className="panel-body"><strong>{archiving.title}</strong>
+        <p>{archiving.archived?"내 취합 업무 목록에 다시 표시합니다.":"내 취합 업무에서 보관함으로 옮깁니다. 언제든 복원할 수 있습니다."}</p>
+        <p>제출 링크와 제출 이력, 기존 일정은 유지됩니다. 제출을 중지하려면 별도로 마감하세요.</p>
+        <div className="organize-actions">
+          <button data-initial-focus disabled={loading} onClick={()=>askArchive(undefined)}>취소</button>
+          <button className="primary" disabled={loading} onClick={()=>void archive(archiving)}>{archiving.archived?"목록에 복원":"보관함으로 이동"}</button>
+        </div>
+      </div></Modal>}
     {copying&&<Modal variant="collection-copy" title="새 요청으로 복제할까요?" close={()=>{if(!loading)copy(undefined);}}>
       <div className="panel-body">
         <strong>{copying.title}</strong>
@@ -172,8 +196,8 @@ export function Collections(props:Props){
         visit={id=>void visit(id,"board")} create={(day,reuse)=>{startWeek(day);create(reuse?"previous":"hwpx");}}/>
         {error&&<div role="alert">{error}</div>}</>:
       <div className="panel-body collection-jobs">
-        {jobs?.some(j=>!j.closed)&&<div className="collection-resume">
-          <b>제출 진행 {jobs.filter(j=>!j.closed&&(!j.total||j.applied<j.total)).length}건 · 제출 완료 {jobs.filter(j=>!j.closed&&j.total>0&&j.applied===j.total).length}건</b>
+        {!archived&&activeJobs?.some(j=>!j.closed)&&<div className="collection-resume">
+          <b>제출 진행 {activeJobs.filter(j=>!j.closed&&(!j.total||j.applied<j.total)).length}건 · 제출 완료 {activeJobs.filter(j=>!j.closed&&j.total>0&&j.applied===j.total).length}건</b>
           <button className="collection-more" onClick={()=>document.querySelector(".collection-task:not([data-closed])")?.scrollIntoView({block:"start"})}>업무 이어보기 ↓</button>
         </div>}
         <h3>{savedFile||props.drafts.mail.current?"취합 요청":jobs?.length?"새 취합 시작":"어떻게 시작할까요?"}</h3>
@@ -199,8 +223,11 @@ export function Collections(props:Props){
           <div className="collection-empty">
             <b>제출 현황과 한 쪽 보고서를 한곳에서 확인하세요.</b>
             <p>제출할 때마다 자동 집계됩니다. AI 분석도 선택할 수 있습니다.</p>
-          </div>:jobs&&<h3>내 취합 업무</h3>}
-        {jobs?.map(job=><div className="collection-task" data-closed={job.closed||undefined} role="group" aria-label={job.title} key={job.id}>
+          </div> :jobs&&<div className="collection-archive-head"><h3>{archived?"보관함":"내 취합 업무"}</h3>
+          {(archivedCount>0||archived)&&<button className="secondary" disabled={loading} onClick={()=>showArchive(!archived)}>{archived?"내 취합 업무로 돌아가기":"보관함 "+archivedCount}</button>}
+        </div>}
+        {jobs?.length&&!archived&&!activeJobs?.length?<p>진행 목록이 비어 있습니다. 보관함에서 요청을 다시 볼 수 있습니다.</p>:null}
+        {jobs?.filter(job=>!!job.archived===archived).map(job=><div className="collection-task" data-closed={job.closed||undefined} role="group" aria-label={job.title} key={job.id}>
           <div>
             <button className="collection-job" disabled={loading} onClick={()=>void visit(job.id,"board")}>
               <span><strong>{job.closed?"[마감] ":""}{job.title}</strong>
@@ -212,6 +239,7 @@ export function Collections(props:Props){
             {!job.closed&&(job.mailPending?<span className="collection-first-check">회신 확인 전</span>:job.attention>0&&<button className="collection-attention" disabled={loading}
               onClick={()=>void visit(job.id,"attention")}>미반영·보완 {job.attention}곳</button>)}
           </div>
+          <button className="collection-more" disabled={loading} onClick={()=>{fail("");askArchive(job);}}>{job.archived?"복원":"보관"}</button>
           <button className="secondary" disabled={loading} onClick={()=>{addresses(false);copy(job);}}>복제</button>
           {job.reportStatus==="ready"&&job.applied>0&&job.reportCount===job.applied?
             <button className="primary" disabled={loading} onClick={()=>void visit(job.id,"report")}><Icon name="report" size={16}/>한 쪽 보고서 열기</button>:
@@ -585,7 +613,7 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
         <strong>{t.name}<small>{latest?when(latest):""}{t.protected?" · 암호 필요":""}{candidates?" · 후보 "+candidates:""}</small></strong>
         <span>{statusLabel(t.status)}{t.revising?" · 수정 중":""}</span>
         <div>{url(t)&&!board.closed&&<a href={url(t)} target="_blank" rel="noopener noreferrer">제출 화면</a>} {link(t)}
-        <button className="collection-more" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세</button></div>
+        <button className="collection-more target-detail" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세</button></div>
         <div>{used?"v"+used.number:"대기"}<details><summary>더보기</summary>
           {used&&<button className="secondary" onClick={()=>save(submitted(t,used)).catch(()=>fail("원본을 받지 못했습니다."))}>원본 저장</button>}
           {used&&<button className="secondary" onClick={()=>view(submitted(t,used))}>제출본 열기</button>}
@@ -603,7 +631,7 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
         {statusLabel(t.status)}{t.status==="review"?(used&&" · 이전본 반영 중"):(t.revising&&" · 수정 중")}
       </span>
       <span className="collection-when">{latest?when(latest):"—"}</span>
-      <div>{primary(t)}<button className="collection-more" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세<Icon name="right" size={14}/></button></div>
+      <div>{primary(t)}<button className="collection-more target-detail" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세<Icon name="right" size={14}/></button></div>
     </div>;})}
     </>}
     {board.weekly&&<div ref={results}>{outputs}</div>}
@@ -629,7 +657,7 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
             <label>새 암호 <input type="password" name="linkPassword" autoComplete="new-password" minLength={6} maxLength={64} required placeholder="6~64자"/></label>
             <button className="secondary" disabled={busy}>암호 설정 후 새 링크 발급</button>
           </form>
-          {current.token&&<button className="collection-more" disabled={busy} onClick={()=>void change(current,"stop")}>링크 사용 중지</button>}
+          {current.token&&<button className="collection-more stop-link" disabled={busy} onClick={()=>void change(current,"stop")}>링크 사용 중지</button>}
         </details>}
         {alerts}
         <h3>제출 이력 <small>한국시간</small></h3>

@@ -98,6 +98,11 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
   return <Modal title="주소록·수신처 그룹" close={close} variant="collection directory">
     <div className="panel-body roster-picker">
       {!source&&<>
+      {!works?.available&&<div className="directory-empty">
+        <b>네이버웍스 주소록 미연결</b>
+        <p>기관 관리자에게 연결 설정을 문의하세요. 요청서에서 이메일을 직접 입력하거나 주소록 CSV를 가져올 수 있습니다.</p>
+      </div>}
+      {works?.available&&works.allowContacts===false&&<small>기관에서 네이버웍스 개인 주소록 연결을 허용하지 않았습니다.</small>}
       {!!current.length&&<button className="secondary" disabled={busy} onClick={()=>display(current,"현재 명단")}>현재 명단으로 그룹 만들기</button>}
       {!!saved.length&&<>
         <b>내 수신처 그룹</b>
@@ -113,11 +118,6 @@ export function Directory({client,mailbox,excluded,current,close,apply}:Props){
         {works.features.includes("directory")&&<button className="secondary" disabled={busy||!term.trim()} onClick={()=>void lookup("directory")}>기관 구성원 검색</button>}
         {works.features.includes("organization")&&<button className="secondary" disabled={busy||!term.trim()} onClick={()=>void lookup("organization")}>조직 검색</button>}
       </div>}
-      {!works?.available&&<div className="directory-empty">
-        <b>네이버웍스 주소록 미연결</b>
-        <p>현재 환경에서는 네이버웍스 주소록을 사용할 수 없습니다. 요청서에서 이메일을 입력하거나 주소록 CSV를 가져오세요.</p>
-      </div>}
-      {works?.available&&works.allowContacts===false&&<small>기관에서 개인 주소록 연결을 허용하지 않았습니다.</small>}
       {works?.available&&works.allowContacts!==false&&<>
         <b>네이버웍스 주소록</b>
         <DirectorySearch client={client} mailbox={mailbox} display={rows=>display(rows,"기관 주소록")}/>

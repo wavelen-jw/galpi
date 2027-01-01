@@ -1,3 +1,4 @@
+import {host} from "./member";
 import {changes,type Preview} from "./browser/pageReview";
 import {useEffect,useRef,useState} from "react";
 import {LocalForms} from "./browser/client";
@@ -18,7 +19,7 @@ export function Topbar({step,back,home,next,writer,switchMode}:{switchMode?:()=>
     <dialog ref={guide}><h2>한글 서식 채우기</h2>
       <p><a href="/?forms=collect" target="_blank" rel="noopener">문서 취합</a> · <a href="/?forms=fill" target="_blank" rel="noopener">서식 채우기</a> · <a href="/?forms=manage" target="_blank" rel="noopener">서식 관리</a></p>
       <p><b>문서 취합</b><br/>빈 서식 확인 후 ‘문서 취합 요청’을 누르세요. 받은 링크에서 ‘서식 채우기로 작성’을 누르거나 ‘취합 작성 링크로 열기’에 주소를 붙여 넣습니다. 작성 후 ‘이 사본 제출’을 눌러야 담당자에게 전달됩니다.</p>
-      <p><b>받은 서식으로 답변하기</b><br/>일반 HWP·HWPX와 근거자료를 함께 넣으세요. 보낼 글자를 확인하고 ‘AI로 초안 작성’을 누르면 새 사본이 만들어집니다. 기존 답변이 있으면 ‘완성 원고 넣기’로 옮기세요. 항목별로 고치고 위치가 어긋난 경우에만 ‘위치 수정’을 여세요.</p>
+      <p><b>받은 서식으로 답변하기</b><br/>일반 HWP·HWPX와 근거자료를 함께 넣으세요. 보낼 글자를 확인하고 ‘AI로 초안 작성’을 누르면 새 사본이 만들어집니다. 기존 답변이 있으면 ‘완성 원고 넣기’로 옮기세요. 항목별로 고치세요.{!host.invitation&&" 위치가 어긋난 경우에만 ‘위치 수정’을 여세요."}</p>
       <p>갈피가 서식의 글자·문단 모양을 따라 값을 배치합니다. 새로 입력하는 내용에는 기울임을 쓰지 않습니다. 글머리표가 있는 항목은 둘째 줄부터 내용 시작점에 맞춥니다. 글머리표 뒤의 빨간 예시문을 대신하는 작성값은 검정으로 넣고, 보도시점 등의 강조색은 유지합니다. 미리보기에서 원본을 대조한 뒤 온편집에서 쪽 나눔, 문구와 배치를 다듬고 최종본을 저장하세요.</p>
       <h3>서식 만들기·배포</h3><p><b>1&#12288;서식 올리기</b><br/>HWPX를 선택하거나 예시 서식으로 시작하세요. 내 파일은 PC에서 처리합니다.</p>
       <p><b>2&#12288;칸 지정</b><br/>문서에서 글자나 빈칸을 눌러 제목, 본문 또는 직접 입력한 항목을 연결하세요. ‘비우기’는 사본에서 내용을 지우고 ‘그대로 두기’는 원문을 유지합니다. 보호를 끄면 표 머리글도 바꿀 수 있습니다.</p>
