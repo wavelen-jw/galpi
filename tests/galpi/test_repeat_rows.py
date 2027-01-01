@@ -60,7 +60,11 @@ def test_invalid_or_ambiguous_input_does_not_leave_stale_or_partial_rows(text):
 
 def test_only_explicit_non_overlapping_binding():
     raw, pid = example()
-    head = next(layout_map.targets(parts(raw)[1], 0))[1]["id"]
+    targets = {''.join(p.itertext()): item["id"] for p, item in layout_map.targets(parts(raw)[1], 0)}
+    head = targets["지 역"]
+    # The independent paragraph before the table may be bound alongside the repeat.
+    template_fill.render(raw, BASE, slots={pid: "전체", targets["고정 문단"]: "제목"},
+                         properties={pid: {"tableRows": "repeat"}})
     for key, slots in [(head, {head: "전체"}), (pid, {pid: "전체", head: "제목"}), (pid, {pid: "본문"})]:
         with pytest.raises(HTTPException) as err:
             template_fill.render(raw, BASE, slots=slots, properties={key: {"tableRows": "repeat"}})

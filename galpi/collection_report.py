@@ -140,7 +140,8 @@ def summaries(db, user):
                        reportStatus=status, reportCount=len(items), mailPending=bool(row["mail_pending"]))
         if status == "pending":
             heartbeat = heartbeat or report_worker.signal(db)
-            summary["reportNotice"] = report_worker.notice(heartbeat, run["requested"])
+            if notice := report_worker.notice(heartbeat, run["requested"]):
+                summary["reportNotice"] = notice
         if row["archived"]:
             summary["archived"] = True
         if row["closed"]:

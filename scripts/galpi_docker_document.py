@@ -8,6 +8,27 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 
+def check_previews(bridge, hwpx_key):
+    from io import BytesIO
+    from PIL import Image
+    from galpi.backend.store import digest
+    from galpi.card_preview import render
+
+    pdf = BytesIO()
+    Image.new("RGB", (320, 180), "blue").save(pdf, "PDF")
+    key = digest(pdf.getvalue())
+    (bridge.store.file_dir / key).write_bytes(pdf.getvalue())
+    for kind, source in (("pdf", key), ("hwpx", hwpx_key)):
+        result = render(bridge.store, bridge.assets, source, kind)
+        if not result:
+            raise RuntimeError(f"missing {kind} preview")
+        with Image.open(BytesIO(result), formats=["WEBP"]) as preview:
+            preview.load()
+            if preview.width != 480 or not 0 < preview.height <= 240:
+                raise RuntimeError(f"invalid {kind} preview")
+    print("PASS isolated PDF and HWPX previews")
+
+
 def compile_sample():
     from galpi.backend.store import digest
     from galpi.collection_compile import compile_ordered
@@ -41,6 +62,7 @@ writeFileSync('result.json','{}');
             (directory / key).write_bytes(data)
             items.append({"hash": key})
         bridge = SimpleNamespace(assets=assets, store=SimpleNamespace(file_dir=directory))
+        check_previews(bridge, items[0]["hash"])
         result = compile_ordered(bridge, items)
         if result.get("error") or result.get("pages") != 2 or len(result["files"]) != 2:
             raise RuntimeError("compile verification failed")

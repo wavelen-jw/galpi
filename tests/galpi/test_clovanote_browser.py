@@ -21,8 +21,15 @@ def button(node, text):
 def test_clovanote_user_journey(notes_lab, tmp_path):
     from playwright.sync_api import sync_playwright, expect
 
+    from tests.galpi.test_tool_market import market, publish
+
     member, portal, model = notes_lab
     client = member()
+    # The synthetic institution must list its source before it appears in the market.
+    source, = [card for card in market(client, ops=True)["items"]
+               if card["kind"] == "connector" and card["name"] == "클로바노트"]
+    publish(client, source, ops=True, scope="all", example="내 회의 녹취록을 조회합니다.")
+    assert not portal.calls
     # Only the synthetic test host receives these requests, including the OAuth callback.
     shutil.copyfile(ROOT / "dist/index.html", tmp_path / "dist/index.html")
     shutil.copytree(ROOT / "dist/assets", tmp_path / "dist/assets")
@@ -69,10 +76,12 @@ def test_clovanote_user_journey(notes_lab, tmp_path):
         try:
             page.goto(HOST)
             page.get_by_role("combobox", name="대화 모델").select_option("luna")
-            button(page, "첨부").click()
-            button(page, "자료원 검색").click()
+            button(page, "업무도구").click()
+            page.get_by_role("searchbox", name="업무도구 검색").fill("클로바노트")
+            button(page.locator(".tm-grid"), "클로바노트").click()
+            button(page, "자료 조회").click()
             dialog = page.locator(".connector-sources")
-            dialog.get_by_role("combobox", name="자료원", exact=True).select_option(label="클로바노트")
+            expect(dialog.locator("select[aria-label=자료원] option:checked")).to_have_text("클로바노트")
             with context.expect_page() as login:
                 button(dialog, "기관 계정으로 연결").click()
             login.value.get_by_role("link", name="내 노트 읽기 승인").click(timeout=7500)

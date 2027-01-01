@@ -90,13 +90,24 @@ function appendRows() {
       }
     }
   }
+  // Inserting content can expand a new cell. Only the engine's pre-export
+  // height may differ from its donor. Every original cell stays unchanged.
+  const cells = cellCount + 2*rows.length;
+  for (let c=cellCount; c<cells; ++c) {
+    const donor = JSON.parse(props[cellCount-2+c%2]);
+    const current = doc.getCellProperties(...table,c);
+    const next = JSON.parse(current);
+    if (!Number.isSafeInteger(next.height) || !Number.isSafeInteger(donor.height) ||
+        next.height <= 0 || next.height < donor.height ||
+        JSON.stringify({...donor,height:next.height}) !== JSON.stringify(next))
+      throw Error("New cell formatting changed");
+    props.push(current);
+  }
   return checked => {
-    const cells = cellCount + 2*rows.length;
     const dims = JSON.parse(checked.getTableDimensions(...table));
     if (dims.rowCount!==rowCount+rows.length || dims.cellCount!==cells || dims.colCount!==2) throw Error("Rows");
     for (let c=0; c<cells; ++c) {
-      const donor = c<cellCount ? c : cellCount-2+c%2;
-      if (checked.getCellProperties(...table,c)!==props[donor]) throw Error("Cell formatting changed");
+      if (checked.getCellProperties(...table,c)!==props[c]) throw Error("Cell formatting changed");
       if (c<cellCount) continue;
       const length = c%2 ? rows[Math.floor(c/2)-rowCount] : 1;
       if (checked.getCellParagraphCount(...table,c)!==length) throw Error("Cell paragraphs");

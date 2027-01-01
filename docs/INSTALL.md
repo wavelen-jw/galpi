@@ -527,6 +527,6 @@ docker build --pull --no-cache --build-arg ONEDIT_VERSION=2.0.2 -t galpi:web .
 
 ### 문서 변환과 컨테이너 권한 검증
 
-- Linux PDF 추출은 `util-linux`의 prlimit과 `libseccomp2`가 필요합니다. Ubuntu와 Debian에서는 `sudo apt-get install libseccomp2 util-linux poppler-utils`로 준비하세요. 변환 자식에서 권한 상승을 방지하고 새 네트워크 소켓과 연결을 차단합니다. 필터가 설치되지 않으면 제한 없이 변환을 재시도하지 않습니다. 입력은 표준 입력으로 전달합니다. 이 제한은 웹 프로세스, 별도 OCR 모델과 Chromium에 적용되지 않습니다.
+- Linux PDF 추출과 PDF·HWPX 카드 변환에는 `util-linux`의 prlimit, `libseccomp2`와 Landlock ABI 3 이상이 필요합니다. Docker에서는 호스트 커널과 컨테이너 정책도 Landlock을 지원해야 합니다. Ubuntu와 Debian에서는 `sudo apt-get install libseccomp2 util-linux poppler-utils`로 준비하세요. 변환 자식에서 권한 상승을 방지하고 새 네트워크 소켓과 연결을 차단합니다. 필터가 설치되지 않으면 제한 없이 변환을 재시도하지 않습니다. 문서와 결과는 미리 열린 입출력으로 전달합니다. 변환기는 시스템 실행 도구, 라이브러리, 글꼴 등 허용한 경로만 읽을 수 있습니다. 제한을 적용할 수 없으면 해당 변환은 실패합니다. 설치 후 실제 PDF 추출과 PDF·HWPX 카드 생성을 확인하세요. 이 제한은 웹 프로세스, HWPX의 선행 Node 변환, 별도 OCR 모델과 Chromium에 적용되지 않습니다.
 - 이미지 빌드는 계정·마운트 관리용 특수 권한을 제거하고 Chromium 샌드박스 도우미만 유지합니다. `scripts/image_guard.py`는 최종 파일을 검사해 예상 외 권한이나 기존 비해당 판정의 전제였던 프로그램이 추가되면 빌드를 중지합니다. 자세한 기준은 [자동검사 안내](../ci/README.md)에 있습니다.
 - 실행 환경에서는 불필요한 capability를 제거하고 권한 상승을 차단하세요. 호스트의 PID·네트워크·X 소켓을 공유하지 않고 작업용 볼륨과 임시 디렉터리만 쓰기 가능하게 제한합니다. Chromium을 쓰는 취합 환경은 비관리자 네임스페이스와 샌드박스가 실제로 동작하는지 별도 시험해야 합니다. 네임스페이스가 금지된 환경은 관리자가 호환성을 확인하기 전까지 해당 취합 기능의 배포를 보류하세요. 샌드박스를 끄거나 특권 모드를 사용하지 마세요.

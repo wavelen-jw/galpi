@@ -357,12 +357,14 @@ def test_report_queue_notice_is_reversible(manager, project, job):
     assert manager.get(path.rsplit("/", 1)[0]).json()[0]["reportNotice"] == "unavailable"
     monitor.pulse(store)
     assert status()["notice"] is None
+    assert "reportNotice" not in manager.get(path.rsplit("/", 1)[0]).json()[0]
     with store.db() as db:
         db.execute("UPDATE collection_report_runs SET requested=? WHERE job=?", (stamp-310, key))
         metrics = monitor.metrics(db)
         assert metrics["online"] and metrics["oldestSeconds"] >= 310
         assert metrics["pending"] == 1 and metrics["leased"] == 0
     assert status()["notice"] == "delayed"
+    assert manager.get(path.rsplit("/", 1)[0]).json()[0]["reportNotice"] == "delayed"
     with store.db() as db:
         db.execute("UPDATE settings SET value=? WHERE name=?", (str(stamp-20), monitor.KEY))
     assert status()["notice"] == "unavailable"

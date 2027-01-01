@@ -151,5 +151,6 @@ def test_entry_dashboard_separates_timeouts_from_successful_tail(browsers, monke
     summary = c.get("/work/ops/data").json()
     assert summary["entries"] == [[2, 2, 3500, 5750, 1, 1, 1]]
     assert len(summary["longEntries"]) == 3
-    page = c.get("/work/ops").text
+    page = c.get("/work/ops?view=live").text
+    assert "공동편집 입장" in page
     assert "편집기 준비" in page and "저장소 재사용" in page and "시간 초과" in page
