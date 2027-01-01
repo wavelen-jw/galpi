@@ -2,6 +2,16 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.0
+
+- `28553074ef3c` `Adapt PLUGIN HWPX help to current Studio, personal templates and sharing limits`
+- `cae259a82032` `Review OnAI beta capacity and verify process-local collaboration channel routing`
+- `e9a34dfd0796` `Integrate public source analysis with scoped approvals and lookup limits`
+- `39b53dd05a87` `Integrate private change receipts and preserve scoped memory reads`
+- `668adc6ee0bb` `Verify the distinct public and report v32 layout instructions`
+- `46eec929746a` `Integrate QUALITY dialogue, approved report v32 and per-skill instruction editor`
+- `255289db0eef` `Integrate ROBUST converter isolation, runtime and recovery checks`
+
 ## 2.8.13
 
 - `dbb3f125ef34` `온편집 공통 취합 모듈로 그림과 기관별 구분지 구역을 독립 보존`
