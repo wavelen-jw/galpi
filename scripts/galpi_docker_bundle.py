@@ -1,4 +1,4 @@
-"""Transfer two local images and fixed deployment files. No registry or Compose access."""
+"""Transfer local images and selected deployment files. No registry or Compose access."""
 import argparse
 import hashlib
 import json
@@ -17,14 +17,47 @@ FILES = {
     **{name: "deploy/compose/" + name for name in ("compose.yaml", "README.md", "haproxy.cfg")},
 }
 IMAGES = {"galpi": "GALPI_IMAGE", "galpi-proxy": "GALPI_PROXY_IMAGE"}
-ARCHIVES = {name + ".tar" for name in IMAGES}
-MEMBERS = set(FILES) | ARCHIVES | {"manifest.json"}
+PROFILE_IMAGES = {
+    "db": {"galpi-db": "GALPI_DB_IMAGE"},
+    "link": {"galpi-link": "GALPI_LINK_IMAGE"},
+    "documents": {},
+}
+PROFILE_FILES = {
+    "db": ("deploy/compose/db.yaml", "deploy/compose/DB.md", "scripts/galpi_docker_db.py"),
+    "link": ("deploy/compose/link.yaml", "deploy/compose/link-web.py", "deploy/compose/link.md"),
+    "documents": (
+        "deploy/compose/document-embed.yaml", "deploy/compose/document-ocr.yaml",
+        "deploy/compose/document-report.yaml", "deploy/compose/document.md",
+        "scripts/galpi_docker_document.py", "docs/ocr-models.sha256",
+    ),
+}
+BIND_FILES = {"haproxy.cfg", "link-web.py", "ocr-models.sha256"}
 FORMAT = "galpi-docker-v1"
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def layout(profiles):
+    # All paths and variable names come from this checker, never from the archive.
+    files, images = FILES.copy(), IMAGES.copy()
+    for profile in profiles:
+        files.update({Path(path).name: path for path in PROFILE_FILES[profile]})
+        images.update(PROFILE_IMAGES[profile])
+    return files, images
+
+
+ALL_FILES, ALL_IMAGES = layout(PROFILE_FILES)
+ARCHIVES = {name + ".tar" for name in ALL_IMAGES}
+MEMBERS = set(ALL_FILES) | ARCHIVES | {"manifest.json"}
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "duplicate bundle manifest field")
+    return result
 
 
 def digest(stream):
@@ -88,28 +121,39 @@ def check_untagged(path, expected_id):
         require(expected_id in identities, "archive image ID mismatch")
 
 
-def pack(image, proxy_image, revision, output):
+def pack(image, proxy_image, revision, output, *, db_image=None, link_image=None, documents=False):
     require(re.fullmatch(r"[0-9a-f]{40}", revision), "expected a full Git revision")
     require(not os.path.lexists(output), "output exists")
+    references = {"galpi": image, "galpi-proxy": proxy_image}
+    profiles = ["documents"] if documents else []
+    for profile, reference in (("db", db_image), ("link", link_image)):
+        if reference is not None:
+            profiles.append(profile)
+            references["galpi-" + profile] = reference
+    files, images = layout(profiles)
+    members = set(files) | {name + ".tar" for name in images}
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp)
+        for name, source in files.items():
+            path = ROOT / source
+            require(path.is_file() and path.resolve() == path.absolute() and path.stat().st_size <= 2**20,
+                    "invalid deployment file: " + name)
+            shutil.copyfile(path, stage / name)
         ids = {}
-        for name, reference in (("galpi", image), ("galpi-proxy", proxy_image)):
+        for name, reference in references.items():
             image_id = inspect(reference, revision if name == "galpi" else None)
             ids[name] = image_id
             path = stage / (name + ".tar")
             docker("save", "--output", str(path), image_id)
             check_untagged(path, image_id)
-        for name, source in FILES.items():
-            path = ROOT / source
-            require(path.is_file() and path.resolve() == path.absolute(), "invalid deployment file")
-            shutil.copyfile(path, stage / name)
         manifest = dict(format=FORMAT, revision=revision, images=ids,
-                        sha256={n: checksum(stage / n) for n in sorted(MEMBERS - {"manifest.json"})})
+                        sha256={n: checksum(stage / n) for n in sorted(members)})
+        if profiles:
+            manifest["profiles"] = sorted(profiles)
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         bundle = stage / "bundle.tar"
         with tarfile.open(bundle, "w") as tar:
-            for name in sorted(MEMBERS):
+            for name in sorted(members | {"manifest.json"}):
                 tar.add(stage / name, arcname=name, recursive=False)
         # Publish the complete bundle without replacing any existing file.
         os.link(bundle, output)
@@ -127,14 +171,25 @@ def unpack(bundle, sha256, stage):
                 require(entry.name in ARCHIVES or entry.size <= 2**20, "oversize deployment file")
                 with (stage / entry.name).open("xb") as dest:
                     shutil.copyfileobj(tar.extractfile(entry), dest, 1024 * 1024)
-    require({p.name for p in stage.iterdir()} == MEMBERS, "missing bundle member")
-    manifest = json.loads((stage / "manifest.json").read_bytes())
-    require(manifest["format"] == FORMAT and re.fullmatch("[0-9a-f]{40}", manifest["revision"]),
+    require((stage / "manifest.json").is_file(), "missing bundle manifest")
+    manifest = json.loads((stage / "manifest.json").read_bytes(), object_pairs_hook=unique_fields)
+    require(isinstance(manifest, dict), "invalid bundle manifest")
+    profiles = manifest.get("profiles", [])
+    require(isinstance(profiles, list) and all(isinstance(p, str) and p in PROFILE_FILES for p in profiles)
+            and profiles == sorted(set(profiles)), "invalid bundle profiles")
+    fields = {"format", "revision", "images", "sha256"}
+    if profiles:
+        fields.add("profiles")
+    require(set(manifest) == fields and manifest["format"] == FORMAT
+            and isinstance(manifest["revision"], str) and re.fullmatch("[0-9a-f]{40}", manifest["revision"]),
             "invalid bundle manifest")
-    require(set(manifest["images"]) == set(IMAGES) and all(
-        re.fullmatch("sha256:[0-9a-f]{64}", value) for value in manifest["images"].values()
+    files, images = layout(profiles)
+    members = set(files) | {name + ".tar" for name in images}
+    require({p.name for p in stage.iterdir()} == members | {"manifest.json"}, "unexpected or missing bundle member")
+    require(isinstance(manifest["images"], dict) and set(manifest["images"]) == set(images) and all(
+        isinstance(value, str) and re.fullmatch("sha256:[0-9a-f]{64}", value) for value in manifest["images"].values()
     ), "invalid bundle image IDs")
-    require(manifest["sha256"] == {n: checksum(stage / n) for n in MEMBERS - {"manifest.json"}},
+    require(manifest["sha256"] == {n: checksum(stage / n) for n in members},
             "bundle member checksum mismatch")
     for name, image_id in manifest["images"].items():
         check_untagged(stage / (name + ".tar"), image_id)
@@ -165,12 +220,12 @@ def verify(bundle, sha256, dest=None):
         for name, tag in tags.items():
             docker("tag", manifest["images"][name], tag)
         dest.mkdir(mode=0o700)
-        # The proxy reads this single non-secret bind mount as its unprivileged UID.
-        (stage / "haproxy.cfg").chmod(0o644)
+        # Only non-secret bind mounts must be readable by container service UIDs.
         for path in stage.iterdir():
+            path.chmod(0o644 if path.name in BIND_FILES else 0o600)
             path.rename(dest / path.name)
         for name, tag in tags.items():
-            print(IMAGES[name] + "=" + tag)
+            print(ALL_IMAGES[name] + "=" + tag)
 
 
 def main():
@@ -180,6 +235,9 @@ def main():
     create.set_defaults(action=pack)
     create.add_argument("--image", required=True)
     create.add_argument("--proxy-image", required=True)
+    create.add_argument("--db-image", help="include the local PostgreSQL image and its deployment files")
+    create.add_argument("--link-image", help="include the local Link image and its deployment files")
+    create.add_argument("--documents", action="store_true", help="include document overlays, without model weights")
     create.add_argument("--revision", required=True)
     create.add_argument("--output", type=Path, required=True)
     for action in ("verify", "load"):

@@ -1,0 +1,6 @@
+# Never apply on nodes where the isolated report preflight did not succeed.
+services:
+  worker-a:
+    environment: {GALPI_REPORT_WORKER: "1"}
+  worker-b:
+    environment: {GALPI_REPORT_WORKER: "1"}

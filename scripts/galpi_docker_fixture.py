@@ -94,7 +94,7 @@ def seed(target, state):
     return state
 
 
-def verify(target, state):
+def verify(target, state, checkpoint=False):
     headers = state["headers"]
     info = json.loads(request(target, "session", "/work/session", headers)[0])
     require(info["workspace"] == headers["X-Galpi-Workspace"] and info["email"] == EMAIL
@@ -103,7 +103,27 @@ def verify(target, state):
     request(target, "saved chat", chat, headers)
     request(target, "AI disabled", chat + "/send", headers, post={}, expected=403)
     files = json.loads(request(target, "files", API + "/files", headers)[0])
-    require([row["id"] for row in files] == [state["file"]], "one original file")
+    ids = [row["id"] for row in files]
+    require(ids.count(state["file"]) == 1, "one original upload")
+    ids.remove(state["file"])
+    if checkpoint or "document" in state:
+        editions = sorted((row["version"], row["id"]) for row in files if row["id"] in ids)
+        require([v for v, _ in editions] == [1, 2] and len(set(ids)) == 2,
+                f"expected v1 and v2, found {len(ids)} editions")
+        document = []
+        for version, sid in editions:
+            saved, _ = request(target, "saved version", API + "/files/" + sid + "/download", headers)
+            require(saved.startswith(b"PK"), "saved HWPX")
+            document.append([version, sid, hashlib.sha256(saved).hexdigest()])
+        require(document[0][2] != document[1][2], "unchanged edit")
+        if checkpoint:
+            require("document" not in state, "repeated checkpoint")
+            state["document"] = document
+            STATE.write_text(json.dumps(state))
+        require(document == state["document"], "saved version ID or checksum mismatch")
+        print("PASS saved HWPX v1 and v2, distinct SHA-256")
+    else:
+        require(not ids, "unexpected files")
     path = API + "/files/" + state["file"] + "/download"
     download, _ = request(target, "download", path, headers)
     require(hashlib.sha256(download).digest() == hashlib.sha256(DATA).digest(), "file checksum")
@@ -114,7 +134,7 @@ def verify(target, state):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "seed", "verify"))
+    parser.add_argument("action", choices=("init", "seed", "checkpoint", "verify"))
     parser.add_argument("target", choices=("local", "gateway"), default="local", nargs="?")
     args = parser.parse_args()
     guard(args.action)
@@ -125,7 +145,7 @@ def main():
     state = json.loads(STATE.read_text())
     if args.action == "seed":
         state = seed(args.target, state)
-    verify(args.target, state)
+    verify(args.target, state, args.action == 'checkpoint')
 
 
 if __name__ == "__main__":

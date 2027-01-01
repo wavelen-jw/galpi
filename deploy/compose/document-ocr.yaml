@@ -1,0 +1,24 @@
+# Mount only an approved, container-compatible OCR virtualenv and its pinned weights.
+x-ocr: &ocr
+  environment:
+    GALPI_OCR_DEVICE: cpu
+    GALPI_OCR_PYTHON: /opt/ocr/bin/python
+    GALPI_OCR_MODEL: /models/ocr/ko.onnx
+    GALPI_OCR_THREADS: "1"
+  volumes:
+    - type: bind
+      source: ${GALPI_OCR_RUNTIME:?approved absolute OCR virtualenv directory required}
+      target: /opt/ocr
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: ${GALPI_OCR_WEIGHTS:?approved absolute OCR weights directory required}
+      target: /models/ocr
+      read_only: true
+      bind: {create_host_path: false}
+
+services:
+  web-a: *ocr
+  web-b: *ocr
+  worker-a: *ocr
+  worker-b: *ocr

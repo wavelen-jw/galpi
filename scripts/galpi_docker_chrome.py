@@ -16,7 +16,7 @@ from scripts.qa_tools import qa_tool
 def browser_check(stack, folder, gateway, compose):
     cert, key = folder / "cert.pem", folder / "key.pem"
     subprocess.run([qa_tool("openssl"), "req", "-newkey", "rsa:2048", "-x509", "-days", "1",
-                    "-nodes", "-subj", "/CN=galpi.test", "-addext", "subjectAltName=DNS:galpi.test",
+                    "-nodes", "-subj", "/CN=galpi.test", "-addext", "subjectAltName=DNS:galpi.test,DNS:editor.galpi.test",
                     "-keyout", str(key), "-out", str(cert)], stderr=subprocess.DEVNULL, check=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
@@ -44,7 +44,8 @@ def browser_check(stack, folder, gateway, compose):
     pw = stack.enter_context(sync_playwright())
     browser = pw.chromium.launch(channel="chrome", chromium_sandbox=True, args=[
         "--no-proxy-server", "--disable-background-networking", "--disable-extensions",
-        f"--host-resolver-rules=MAP galpi.test 127.0.0.1:{server.server_address[1]}, MAP * ~NOTFOUND"])
+        f"--host-resolver-rules=MAP galpi.test 127.0.0.1:{server.server_address[1]}, "
+        f"MAP editor.galpi.test 127.0.0.1:{server.server_address[1]}, MAP * ~NOTFOUND"])
     stack.callback(browser.close)
     context = browser.new_context(ignore_https_errors=True, service_workers="block")
     stack.callback(context.close)
@@ -76,4 +77,54 @@ def browser_check(stack, folder, gateway, compose):
         page.keyboard.press("Escape")
         print("PASS Chrome", browser.version, "offline mode, input, single original download", flush=True)
 
-    return check
+    invite = ""
+
+    def collaboration(phase):
+        from scripts.galpi_panel_browser import btn, text, title
+        nonlocal invite
+        step = "create"
+        try:
+            if phase == "create":
+                btn(page, "공동편집").click()
+                btn(page, "새 문서").click()
+                page.get_by_placeholder("예시  1월 업무계획").fill("Docker협업")
+                btn(page, "공동편집 링크 만들기").click()
+                invite = page.get_by_label("공동편집 초대 링크").input_value()
+                if not invite.startswith((origin + "/#join=", origin + "/work/#join=")):
+                    raise ValueError("unexpected invitation")
+                step = "owner sync"
+                btn(page, "문서 열기").click()
+                status = page.locator(".shared-pane .editor-status")
+                expect(status).to_contain_text("동기화됨", timeout=30000)
+            step = "invite"
+            guest = browser.new_page(ignore_https_errors=True, service_workers="block")
+            guest.goto(invite)
+            guest.get_by_label("이름", exact=True).fill("도커")
+            btn(guest, "참여하기").click()
+            step = "guest sync"
+            expect(guest.get_by_role("status")).to_have_text("동기화됨", timeout=25000)
+            frame = guest.frame_locator("iframe")
+            step = "content"
+            if phase == "create":
+                title(guest, frame)
+                guest.keyboard.type("DockerPair")
+                frame = page.frame_locator(".shared-pane iframe")
+            for _ in range(120):
+                if "DockerPair" in text(frame):
+                    break
+                guest.wait_for_timeout(100)
+            else:
+                raise AssertionError("missing edit")
+            if phase == "create":
+                step = "save"
+                page.bring_to_front()
+                btn(page, "버전 저장").click()
+                expect(status).to_contain_text("v2", timeout=20000)
+                page.goto("about:blank")
+            guest.close()
+        except Exception as exc:
+            # Invitation fragments and cookies must never appear in tracebacks.
+            raise RuntimeError(f"Link {phase} {step} failed ({type(exc).__name__})") from None
+        print("PASS Chrome shared document", phase, flush=True)
+
+    return check, collaboration

@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import sys
 import signal
 import subprocess
 import tempfile
@@ -34,7 +35,7 @@ def until(test, name, timeout=60):
 def rehearsal(args, stack, folder):
     run = "galpiqa" + secrets.token_hex(6)
     network, volume, db = run + "-net", run + "-data", run + "-db"
-    for image in (args.image, args.proxy, args.db, args.previous):
+    for image in (args.image, args.proxy, args.db, args.previous, args.link_image):
         if image:
             command("image", "inspect", "--format", "{{.Id}}", "--", image)
     if args.previous and command("image", "inspect", "-f", "{{.Id}}", args.previous) == command(
@@ -47,10 +48,16 @@ def rehearsal(args, stack, folder):
     stack.callback(command, "network", "rm", network)
     if command("network", "inspect", "-f", "{{.Internal}}", network) != "true":
         raise RuntimeError("external network refused")
-    command("volume", "create", "--label", label, volume)
-    if command("volume", "inspect", "-f", '{{index .Labels "org.galpi.rehearsal"}}', volume) != run:
-        raise RuntimeError("refusing existing volume")
-    stack.callback(command, "volume", "rm", volume)
+    volumes = stack.enter_context(ExitStack())
+
+    def fresh(name):
+        command("volume", "create", "--label", label, name)
+        if command("volume", "inspect", "-f", '{{index .Labels "org.galpi.rehearsal"}}', name) != run:
+            raise RuntimeError("refusing existing volume")
+        volumes.callback(command, "volume", "rm", name)
+        return name
+
+    fresh(volume)
     password = secrets.token_hex(24)
     app_password = secrets.token_hex(24)
     runtime = folder / "runtime.env"
@@ -69,12 +76,6 @@ OPENBLAS_NUM_THREADS=1
 """)
     pg = folder / "db.env"
     pg.write_text("POSTGRES_USER=galpi_qa\nPOSTGRES_DB=galpi_qa\nPOSTGRES_PASSWORD=" + password + "\nQA_PASSWORD=" + app_password + "\n")
-    command("run", "-d", "--pull=never", "--network", network, "--network-alias", "db",
-            "--name", db, "--label", label, "--env-file", str(pg), "--memory=512m",
-            "--tmpfs", "/var/lib/postgresql/data:size=256m", args.db)
-    stack.callback(command, "rm", "-fv", db)
-    until(lambda: command("exec", db, "pg_isready", "-h", "127.0.0.1", "-U", "galpi_qa",
-                          check=False).endswith("accepting connections"), "new PostgreSQL")
     fixture = folder / "fixture.py"
     shutil.copyfile(ROOT / "scripts/galpi_docker_fixture.py", fixture)
     fixture.chmod(0o644)
@@ -88,8 +89,17 @@ OPENBLAS_NUM_THREADS=1
                GALPI_IMAGE=args.previous or args.image, GALPI_PROXY_IMAGE=args.proxy,
                COMPOSE_DISABLE_ENV_FILE="1")
 
+    overlays = []
+    if args.persistent:
+        env.update(GALPI_DB_VOLUME=fresh(run + "-pg"), GALPI_DB_ENV=str(pg),
+                   GALPI_DB_IMAGE=args.db, GALPI_DB_BOOTSTRAP="1")
+        overlays += ["-f", str(args.compose.resolve().with_name("db.yaml"))]
+    if args.link_image:
+        env.update(GALPI_LINK_VOLUME=fresh(run + "-link"), GALPI_LINK_IMAGE=args.link_image)
+        overlays += ["-f", str(args.compose.resolve().with_name("link.yaml"))]
+
     def compose(*cmd, check=True):
-        return command("compose", "-p", run, "-f", str(args.compose.resolve()), "-f", str(override),
+        return command("compose", "-p", run, "-f", str(args.compose.resolve()), *overlays, "-f", str(override),
                        *cmd, env=env, check=check)
 
     def fixture_cmd(service, task, target="local"):
@@ -111,9 +121,25 @@ OPENBLAS_NUM_THREADS=1
         if ids:
             command("rm", "-fv", *ids)
 
+        transient = command("volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + run)
+        if transient:
+            command("volume", "rm", *transient.split())
+
     compose("config", "--quiet")
     stack.callback(cleanup_project)
-    print(compose("run", "--rm", "-T", "--no-deps", "--pull", "never", "web-a",
+    if args.persistent:
+        up("db")
+        env["GALPI_DB_BOOTSTRAP"] = "0"
+        up("db")
+        db = compose("ps", "-q", "db")
+    else:
+        command("run", "-d", "--pull=never", "--network", network, "--network-alias", "db",
+                "--name", db, "--label", label, "--env-file", str(pg), "--memory=512m",
+                "--tmpfs", "/var/lib/postgresql/data:size=256m", args.db)
+        stack.callback(command, "rm", "-fv", db)
+        until(lambda: command("exec", db, "pg_isready", "-h", "127.0.0.1", "-U", "galpi_qa",
+                              check=False).endswith("accepting connections"), "new PostgreSQL")
+    print(compose("run", "--rm", "-T", "--no-deps", "--pull", "never", "worker-a",
                   "python", "-m", "scripts.galpi_docker_fixture", "init"), flush=True)
     # Only the initializer owns schemas. Account creation and writes use the runtime grants.
     subprocess.run(["docker", "exec", "-i", db, "psql", "-X", "-v", "ON_ERROR_STOP=1",
@@ -125,10 +151,17 @@ GRANT USAGE ON SCHEMA galpi_qa_work, galpi_qa_preview TO galpi_qa_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA galpi_qa_work, galpi_qa_preview TO galpi_qa_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview TO galpi_qa_app;
 """, text=True, check=True, capture_output=True, timeout=15)
+    if args.persistent:
+        command("exec", db, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "galpi_qa",
+                "-c", "CREATE EXTENSION vector")
     runtime.write_text(runtime.read_text().replace("PGUSER=galpi_qa\n", "PGUSER=galpi_qa_app\n")
                        .replace(password, app_password))
     up()
     for cid in compose("ps", "-q").splitlines():
+        if args.link_image and cid == compose("ps", "-q", "link"):
+            if command("inspect", "-f", "{{.HostConfig.NetworkMode}}", cid) != "none":
+                raise RuntimeError("Link must not have network access")
+            continue
         if command("inspect", "-f", "{{range $k,$v := .NetworkSettings.Networks}}{{$k}}{{end}}", cid) != network:
             raise RuntimeError("unexpected network")
     compose("exec", "-T", "web-a", "python", "-ISc",
@@ -142,11 +175,33 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
     fixture_cmd("web-b", "verify", "gateway")
     if args.chrome:
         from scripts.galpi_docker_chrome import browser_check
-        check = browser_check(stack, folder, gateway, compose)
+        check, collaboration = browser_check(stack, folder, gateway, compose)
         check()
+    if args.link_image:
+        collaboration("create")
+        fixture_cmd("web-b", "checkpoint")
     leader = next(s for s in APPS[-2:] if status(s, "scheduler") == "200")
     other = next(s for s in APPS[-2:] if s != leader)
-    compose("kill", "-s", "SIGKILL", "web-a", leader)
+    if args.persistent:
+        # Hide only the test mount identity, never the files, on this ephemeral volume.
+        marker = "/data/galpi/work/files/.galpi-volume"
+        compose("exec", "-T", "web-b", "mv", marker, marker + ".hidden")
+        until(lambda: status("web-b", "ready") == "503", "missing file volume rejected")
+    failed = ["web-a", leader]
+    if args.persistent:
+        failed.extend(["db", "worker-a"])
+    if args.link_image:
+        failed.append("link")
+    compose("kill", "-s", "SIGKILL", *failed)
+    if args.persistent:
+        if status("web-b", "live") != "200" or status("web-b", "ready") != "503":
+            raise RuntimeError("web liveness and readiness not isolated")
+        up("db", *(["link"] if args.link_image else []))
+        if status("web-b", "ready") != "503":
+            raise RuntimeError("unavailable storage accepted")
+        compose("exec", "-T", "web-b", "mv", marker + ".hidden", marker)
+        until(lambda: status("web-b", "ready") == "200", "original DB and volume recovered", 90)
+        up("worker-a")
     until(lambda: status(other, "scheduler") == "200", "scheduler takeover")
     # Wait out the two HAProxy failed checks. This is not a latency benchmark.
     time.sleep(5)
@@ -155,7 +210,11 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
     fixture_cmd("web-b", "verify", "gateway")
     if args.chrome:
         check()
+    if args.link_image:
+        collaboration("reopen")
     up("web-a", leader)
+    until(lambda: sorted(status(s, "scheduler") for s in APPS[-2:]) == ["200", "503"],
+          "one elected scheduler after rejoin")
     fixture_cmd("web-a", "verify")
     if args.previous:
         for phase, image in (("update", args.image), ("rollback", args.previous)):
@@ -173,15 +232,53 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
             if args.chrome:
                 check()
             print("PASS", phase, flush=True)
-    compose("down", "--timeout", "15")
+    if args.restore:
+        # Stop all writers before the database. Do not reuse the old socket volume.
+        compose("stop", "--timeout", "30", "gateway", *APPS)
+    compose("down", "--timeout", "30")
+    if args.restore and args.link_image:
+        cleanup_project()
+    if args.restore:
+        tool = args.compose.resolve().with_name("galpi_docker_db.py")
+        if not tool.exists():
+            tool = ROOT / "scripts" / "galpi_docker_db.py"
+        options = {"--db-volume": "GALPI_DB_VOLUME", "--data-volume": "GALPI_VOLUME"}
+        if args.link_image:
+            options["--link-volume"] = "GALPI_LINK_VOLUME"
+
+        def backup(action, *flags):
+            names = [arg for flag, key in options.items() for arg in (flag, env[key])]
+            return subprocess.check_output([sys.executable, str(tool), action,
+                                            "--image", args.db, *names, *flags], text=True, env=env)
+
+        dest = str(folder / "snapshot")
+        result = backup("snapshot", "--out", dest)
+        sha = next(line[7:] for line in result.splitlines() if line.startswith("SHA256="))
+        for key in options.values():
+            env[key] += "-recovered"
+        backup("restore", "--source", dest, "--sha256", sha)
+        for key in options.values():
+            volumes.callback(command, "volume", "rm", env[key])
+        volume = env["GALPI_VOLUME"]
+        print("PASS offline restore to new database, file and configured Link volumes", flush=True)
+    if args.persistent:
+        up("db")
+        proof = compose("exec", "-T", "db", "psql", "-XAt", "-U", "galpi_qa", "-c",
+                        "SELECT '[1,2]'::vector <-> '[1,2]'::vector")
+        if proof != "0":
+            raise RuntimeError("vector extension lost")
     up()
     fixture_cmd("web-b", "verify", "gateway")
     if args.chrome:
         check()
-    print("PASS complete recreation on original volume", flush=True)
+    if args.link_image:
+        collaboration("restored")
+    print("PASS complete recreation", "on restored volumes" if args.restore else "on original volume", flush=True)
     # No Compose role settings or command override. Check the image healthcheck and
     # the original single-process path with the same DB, session and file volume.
     compose("down", "--timeout", "15")
+    if args.persistent:
+        up("db")
     solo = run + "-solo"
     command("run", "-d", "--pull=never", "--name", solo, "--network", network,
             "--label", label, "--env-file", str(runtime), "-e", "GALPI_CLOSED_MODE=1",
@@ -201,9 +298,16 @@ def main():
     parser.add_argument("--proxy", required=True)
     parser.add_argument("--db", default="pgvector/pgvector:pg16")
     parser.add_argument("--previous")
+    parser.add_argument("--persistent", action="store_true")
+    parser.add_argument("--link-image")
+    parser.add_argument("--restore", action="store_true")
     parser.add_argument("--chrome", action="store_true")
     parser.add_argument("--compose", type=Path, default=ROOT / "deploy/compose/compose.yaml")
     args = parser.parse_args()
+    if args.link_image and not (args.persistent and args.chrome):
+        parser.error("Link requires --persistent --chrome")
+    if args.restore and not args.persistent:
+        parser.error("--restore requires --persistent")
     if command("context", "show") != "default" or os.getenv("DOCKER_HOST"):
         raise RuntimeError("use a local default Docker engine only")
     def terminate(signum, frame):

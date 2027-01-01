@@ -5,10 +5,28 @@
 ## 반입 범위
 
 - 준비망에서 갈피·온편집 개인 편집기와 HAProxy 이미지를 만든 뒤 tar, 검사기, 설치 절차, 승인 기록을 옮긴다. 아래 예는 갈피 2.8.10, 온편집 2.2.23, Linux amd64, Docker Engine 29와 Compose 2.40 기준이다. 동일한 CPU, 이미지 저장 방식과 Compose 기능(특히 pre_stop과 raw env_file)을 확인한다. Python 3.10 이상이 필요하다.
-- 대상 호스트의 Docker와 Compose, Python, 전용 DB(PostgreSQL 16과 필요한 확장), 저장소와 HTTPS 종단은 선행 조건이다. 사내 DNS·인증서·내부 모델·공동편집 Link 서버·OCR 및 임베딩 모델은 별도로 승인한다. 앱 이미지에 기존 DB나 사용자 파일, 업무 설정, 비밀값을 넣지 않는다.
+- 대상 호스트에 Docker와 Compose, Python, 저장소와 HTTPS 종단이 필요하다. 별도 DB 또는 선택 구성의 PostgreSQL 16을 사용한다. 사내 DNS·인증서·내부 모델·공동편집 Link 서버·OCR 및 임베딩 모델은 별도로 승인한다. 앱 이미지에 기존 DB나 사용자 파일, 업무 설정, 비밀값을 넣지 않는다.
 - 전용 내부망과 외부 통신 차단 정책을 먼저 구성한다. 아래 예는 그 망에 연결된 DB와 HTTPS 프록시만 사용한다. 앱에서 외부 네트워크를 추가하면 격리 조건이 달라진다. 호스트의 DNS 전달·방화벽·레지스트리 정책도 따로 점검한다.
 
 ## 1. 준비망
+
+### 버전별 시험용 ZIP 자동 생성
+
+기존 개발·단일 서버 실행 절차와 분리했다. 버전 변경을 커밋한 뒤 같은 명령을 실행하면 로컬 HEAD만 추출해 웹과 이미지를 새로 빌드한다. 작업트리의 dist, .onedit, 설정과 데이터는 가져오지 않는다. 추적 파일이 변경됐거나 버전·키트 지문이 맞지 않으면 중단한다. ZIP 파일명은 갈피 버전, 온편집 버전과 커밋을 포함한다. 동일 이름의 결과를 덮어쓰지 않는다. 별도 자동 배포나 Git 훅은 없다.
+
+준비 환경은 Python 3.12, Node 22와 npm 10, Git, Docker, Gitleaks, Syft를 사용한다. KIT는 승인한 단일 온편집 키트 디렉터리, FORMS는 검증된 서식용 Pyodide 파일 디렉터리다. NPM_CACHE에는 잠금 파일에 맞는 패키지를 미리 준비한다. PROXY_ID와 DB_ID는 로컬에서 확인한 HAProxy와 pgvector PostgreSQL 16의 전체 이미지 ID를 쓴다. 준비망의 Docker 빌드는 캐시가 없으면 기반 이미지 및 apt와 pip 저장소 접근이 필요하다. 준비망 접근 권한과 반입 대상의 망 차단은 별개다.
+
+```bash
+.venv/bin/python scripts/qa_memory.py .venv/bin/python -m scripts.galpi_docker_release \
+  --kit "$KIT" --forms "$FORMS" --npm-cache "$NPM_CACHE" \
+  --proxy-image "$PROXY_ID" --db-image "$DB_ID" --output output/docker-test
+```
+
+생성기는 이미지 권한 검사, HWPX 취합, 앱·웹·Docker 도구와 증빙의 비밀값 검사, 네 이미지의 구성품 목록 생성, tar와 ZIP 재검증을 수행한다. 승인된 Trivy DB가 있으면 --trivy-cache 경로로 높음·심각 등급 보고서를 추가한다. 결과를 검토해 반입 여부를 따로 결정한다. 생략 시 build.json에 NOT_RUN을 남긴다. 시험 후 정리는 이번에 생성한 고유 태그와 사본만 대상으로 한다.
+
+ZIP과 별도 경로로 전달받은 신뢰할 수 있는 SHA-256을 먼저 대조한다. 새 전용 디렉터리에 풀고 sha256sum -c SHA256SUMS로 구성품을 대조한 뒤 2단계를 따른다. 단순히 매체에 동봉된 해시만으로 출처를 판단할 수 없다. 적재 뒤 추가 구성을 사용할 때는 release의 DB.md, link.md, document.md를 따른다. 모델·기관 설정·DB 백업은 ZIP에 포함하지 않는다.
+
+### 기존 두 이미지 수동 생성
 
 깨끗한 전용 작업트리에서 설치 안내에 따라 버전이 일치하는 온편집 키트와 서식 런타임을 준비하고 웹을 빌드한다. dist와 .onedit은 Git 커밋에 포함되지 않으므로 별도로 출처를 검사한다. 실제 반입본은 패키지 갱신과 이미지 검사를 마친 승인본을 쓴다.
 
@@ -44,13 +62,13 @@ python3 galpi_docker_bundle.py load --bundle "$BUNDLE" --sha256 "$BUNDLE_SHA" \
   --dest release > images.env
 ```
 
-verify는 Docker 없이 외부 해시, 구성 파일과 이미지별 해시, 파일 종류와 태그를 확인한다. load는 다시 검증한 뒤 이미지 ID와 갈피 커밋을 대조하고 로컬 전용 태그 두 개를 images.env에 쓴다. 기존 release 경로를 덮어쓰지 않는다. 실패하면 기동하지 말고 남은 이미지·디스크 공간을 확인한다. Docker의 이미지 적재는 트랜잭션이 아니다. 작업 중 임시 파일과 이미지 저장 공간을 별도로 확보한다.
+verify는 Docker 없이 외부 해시, 구성 파일과 이미지별 해시, 파일 종류와 태그를 확인한다. load는 다시 검증한 뒤 이미지 ID와 갈피 커밋을 대조하고 이미지별 로컬 전용 태그를 images.env에 쓴다. 기존 release 경로를 덮어쓰지 않는다. 실패하면 기동하지 말고 남은 이미지·디스크 공간을 확인한다. Docker의 이미지 적재는 트랜잭션이 아니다. 작업 중 임시 파일과 이미지 저장 공간을 별도로 확보한다.
 
 ## 3. 기존 데이터 연결 또는 신규 초기화
 
 - 전용 내부 브리지와 초기화된 외부 볼륨을 준비한다. 아래 주소는 예시이며 실제 망과 겹치지 않게 정한다. 다른 프로젝트의 볼륨을 재사용하지 않는다. DB와 신뢰할 HTTPS 프록시도 같은 망에 연결한다. 호스트 포트를 발행하지 않는다. 프록시는 두 HTTPS Origin의 원래 Host를 유지하며 gateway:8080으로 전달하고 WebSocket과 스트리밍을 허용한다. 이 경로는 TLS 종료 뒤의 전용 HTTP 구간이다. 접근 통제된 신뢰망에서만 사용한다.
 - runtime.env는 절대 경로의 별도 파일로, 권한은 0600이다. 따옴표 없이 한 줄에 한 KEY=value를 쓴다. GALPI_ONEDIT_HOST_ORIGIN과 GALPI_ONEDIT_EDITOR_ORIGIN은 서로 다른 HTTPS 주소다. PGHOST, PGDATABASE, PGUSER 및 DB 인증을 준비한다. 실제 접속에는 전용 저권한 계정과 보호된 패스워드 파일을 사용한다. 파일 기반 비밀값이나 CA는 별도 읽기 전용 마운트가 필요하다. DB 초기화 계정은 앱에 주지 않는다.
-- CHATNEXT_EMBEDDING=lexical은 키워드 검색용이다. 초기에는 외부 API 키·검색 URL과 내부 모델 설정을 모두 제외하고 GALPI_REPORT_WORKER=0으로 둔다. 크로미엄 샌드박스와 한글 문서 취합을 해당 환경에서 확인한 뒤 조판을 활성화한다. 내부 인증과 메일 전달을 검증하기 전 일반 사용자에게 개방하지 않는다.
+- CHATNEXT_EMBEDDING=lexical은 키워드 검색용이다. 초기에는 외부 API 키·검색 URL과 내부 모델 설정을 모두 제외하고 GALPI_REPORT_WORKER=0으로 둔다. 기본 Compose는 조판을 끈다. Chromium 보호 환경과 한글 문서 취합을 해당 환경에서 확인한 뒤 document-report.yaml로 작업자의 조판을 활성화한다. 내부 인증과 메일 전달을 검증하기 전 일반 사용자에게 개방하지 않는다.
 - 업무도구 묶음은 꺼져 있고, DB 풀 4 × 저장소 2 × 신구 최대 12개 프로세스로 일반 연결 96개를 예약한다. 전용 세션 잠금과 관리 연결은 별도로 남긴다. DB 승격 시 세션 잠금과 이전 주 DB의 격리 절차를 먼저 확인한다.
 
 ```bash
@@ -86,7 +104,7 @@ init_galpi galpi.pg_primary /data/galpi/preview --initialize galpi_guest01
 # 매번 네트워크, 볼륨, 이미지 ID와 환경 파일을 대조한 후 실행한다.
 test "$(docker network inspect -f '{{.Internal}}' "$GALPI_NETWORK")" = true
 docker volume inspect "$GALPI_VOLUME" >/dev/null
-unset GALPI_IMAGE GALPI_PROXY_IMAGE
+unset GALPI_IMAGE GALPI_PROXY_IMAGE GALPI_LINK_IMAGE GALPI_DB_IMAGE
 dc() { docker compose -p galpi --env-file "$PWD/images.env" -f "$PWD/release/compose.yaml" "$@"; }
 dc config --quiet
 dc up -d --no-build --pull never --wait
@@ -120,3 +138,22 @@ dc up -d --no-build --pull never --wait web-b worker-b scheduler-b
 ```
 
 검사는 새 내부 브리지, 임시 DB와 전용 볼륨에서만 합성 계정·파일을 생성한다. 모델을 호출하지 않는다. 시험용 초기화 코드는 실행 이미지에 포함되지 않는다. 기본 Docker 컨텍스트의 Linux 브리지 주소에 호스트가 직접 접근할 수 있어야 Chrome 검사도 가능하다.
+
+
+### 네 이미지 복합 장애와 정지 복구
+
+자동 생성한 ZIP에서 적재한 images.env와 release를 사용한다. 아래 명령은 소스 저장소에서 실행한다. 안내서의 설치용 볼륨이나 환경 파일은 참조하지 않는다.
+
+```bash
+(
+  set -a
+  . "$RECEIVED/images.env"
+  set +a
+  .venv/bin/python scripts/qa_memory.py .venv/bin/python -m scripts.galpi_docker_check \
+    --compose "$RECEIVED/release/compose.yaml" --image "$GALPI_IMAGE" \
+    --proxy "$GALPI_PROXY_IMAGE" --db "$GALPI_DB_IMAGE" --link-image "$GALPI_LINK_IMAGE" \
+    --persistent --restore --chrome
+)
+```
+
+실제 Chrome에서 소유자와 초대 사용자가 편집하고 v2를 저장한다. 첨부 볼륨 표식을 숨겨 준비 점검이 거부되는지 확인하고 웹 한 곳, 작업자 한 곳, 정기 작업 담당, DB와 Link를 강제 종료한다. DB와 Link를 재기동하고 원래 표식을 복원한 뒤 남은 웹을 통한 읽기, 저장본 두 버전의 ID와 해시, 초대 링크 재접속을 대조한다. 전체 정지 백업을 새 볼륨에 복원해 같은 검사를 반복하고 마지막으로 단일 서버 기본 명령으로 확인한다. 실제 디스크 손상, 연속 쓰기 중 무손실, DB 자동 승격이나 독립 호스트 장애를 입증하는 시험은 아니다.
