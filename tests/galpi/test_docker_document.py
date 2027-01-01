@@ -24,6 +24,18 @@ def test_editor_needs_no_external_files(mode):
     assert cmd[-4:] == ["python", "-", "--inside", mode]
 
 
+def test_background_listeners_are_container_local():
+    services = yaml.safe_load((COMPOSE / "compose.yaml").read_text())["services"]
+    for role in ("worker-a", "worker-b", "scheduler-a", "scheduler-b"):
+        command = services[role]["command"]
+        assert command[command.index("--host") + 1] == "127.0.0.1"
+        assert "127.0.0.1" in services[role]["healthcheck"]["test"][-1]
+    for role in ("web-a", "web-b"):
+        assert "command" not in services[role]
+    for worker in overlay("report").values():
+        assert worker["command"] == services["worker-a"]["command"]
+
+
 def test_report_explicit_worker_only(capsys, monkeypatch):
     from galpi.onedit import check_report
 

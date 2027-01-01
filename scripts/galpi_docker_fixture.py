@@ -94,11 +94,16 @@ def seed(target, state):
     return state
 
 
-def verify(target, state, checkpoint=False):
+def verify_session(target, state):
     headers = state["headers"]
     info = json.loads(request(target, "session", "/work/session", headers)[0])
     require(info["workspace"] == headers["X-Galpi-Workspace"] and info["email"] == EMAIL
             and info["models"] == ["offline"], "offline session")
+
+
+def verify(target, state, checkpoint=False):
+    verify_session(target, state)
+    headers = state["headers"]
     chat = API + "/chats/" + state["chat"]
     request(target, "saved chat", chat, headers)
     request(target, "AI disabled", chat + "/send", headers, post={}, expected=403)
@@ -134,7 +139,7 @@ def verify(target, state, checkpoint=False):
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "seed", "checkpoint", "verify"))
+    parser.add_argument("action", choices=("init", "seed", "checkpoint", "verify", "sessions"))
     parser.add_argument("target", choices=("local", "gateway"), default="local", nargs="?")
     args = parser.parse_args()
     guard(args.action)
@@ -143,6 +148,12 @@ def main():
     require(not STATE.is_symlink() and STATE.is_file() and not STATE.stat().st_mode & 0o077,
             "missing private fixture")
     state = json.loads(STATE.read_text())
+    if args.action == "sessions":
+        # Cover both round-robin positions. The first failure ends the test.
+        for _ in range(4):
+            verify_session(args.target, state)
+        print("PASS four session reads after web address reuse")
+        return
     if args.action == "seed":
         state = seed(args.target, state)
     verify(args.target, state, args.action == 'checkpoint')
