@@ -163,3 +163,26 @@ button.hub-line:hover {background:var(--well)}
   max-width:90vw; padding:10px 16px; border-radius:12px; pointer-events:none;
   background:var(--ink); color:var(--canvas); font-size:14px; box-shadow:0 4px 16px #0003;
 }
+
+/* Top-level tools share the file browser's second pane. Nested pickers stay modal. */
+.shell.browsing > dialog.tool-page {
+  position:absolute;inset:0 0 0 auto;margin:0;width:100%;max-width:none;
+  height:100%;max-height:none;border-radius:0;box-shadow:none;z-index:3;
+}
+.shell.browsing #chat-sidebar ~ dialog.tool-page {width:calc(100% - var(--sidebar-size))}
+.shell.browsing > .tool-page > .panel-inner {height:100%;max-height:none}
+.tool-page > .panel-inner > .panel-body {flex:1;min-height:0;overflow:auto}
+.tool-page.collection > .panel-inner > .panel-body {width:100%;max-width:1120px;margin-inline:auto}
+#chat-sidebar .return-editor {color:var(--brand);border:1px solid var(--line);margin-bottom:6px}
+.tool-page.tool-market {container-type:inline-size}
+@container (max-width:720px) {
+  .tool-page .tm-rows {grid-template-columns:minmax(0,1fr)}
+  .tool-page.tm-list > .panel-inner > .panel-head {flex-wrap:wrap;padding-block:12px}
+  .tool-page.tm-list .tm-search {order:10;flex-basis:100%;margin:4px 0 0}
+}
+@media(max-width:760px) {
+  .shell > dialog:is(.form-agent:not(.pick-template),.collection,.tool-market) {
+    width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0;
+  }
+  .shell > dialog:is(.collection,.tool-market) > .panel-inner {height:100%;max-height:none}
+}

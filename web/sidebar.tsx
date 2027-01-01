@@ -94,6 +94,8 @@ type Props = {
 
   works?:()=>void; forms?:()=>void; editDocument?:()=>void; coauthor?:()=>void; collections?:()=>void; weekly?:()=>void;
   market?:()=>void;
+  toolPage?:"forms"|"collections"|"market";
+  returnEditor?:()=>void;
   more:()=>void; trash?:()=>void;
   spaceDrop:React.RefObject<import("./FileLibrary").SpaceDrop|null>;
   allSpaces:()=>void; libraryActive?:boolean; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
@@ -496,6 +498,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
       <button className="icon-btn search-trigger" title={"대화 검색 ("+shortcut+" K)"} aria-label="대화 검색" onClick={p.search}>
         <Icon name="search" size={19}/></button>
     </div>
+    {p.returnEditor&&<button className="side-item return-editor" onClick={p.returnEditor}>
+      <Icon name="undo" size={18}/>편집으로 돌아가기</button>}
     {!hosted && p.demo.archive && <button className="side-item" disabled={p.blocked} onClick={p.archive?p.lock:p.unlock}>
       <Icon name="lock"/>{p.archive?"대화 목록 잠그기":"대화 보관함"}</button>}
     <nav aria-label="대화 목록" aria-busy={p.listBusy} {...dnd.container} onScroll={e=>{
@@ -509,16 +513,16 @@ const SidebarView = memo(function SidebarView(p: Props) {
     }}>
     {!p.demo.enabled && <QuickTools>
       {p.editDocument&&<button className="side-item" disabled={p.blocked} onClick={p.editDocument}>
-        <Icon name="editor" size={18}/>한글 문서 편집</button>}
+        <Icon name="editor" size={18}/>한글문서 편집</button>}
       {p.coauthor&&<button className="side-item" disabled={p.blocked} onClick={p.coauthor}>
         <Icon name="collaborate" size={18}/>공동편집</button>}
-      {p.forms&&<button className="side-item" disabled={p.blocked} onClick={p.forms}><Icon name="fillForm" size={18}/>서식 채우기</button>}
+      {p.forms&&<button aria-current={p.toolPage==="forms"?"page":undefined} className="side-item" disabled={p.blocked} onClick={p.forms}><Icon name="fillForm" size={18}/>서식 채우기</button>}
       {p.works&&<button className="side-item" disabled={p.blocked} onClick={p.works}>
         <Icon name="mail" size={18}/>네이버웍스</button>}
-      {p.collections&&<button className="side-item" disabled={p.blocked} onClick={p.collections}>
+      {p.collections&&<button aria-current={p.toolPage==="collections"?"page":undefined} className="side-item" disabled={p.blocked} onClick={p.collections}>
         <Icon name="collectFiles" size={18}/>문서 취합</button>}
       <button className="side-item library-trigger" aria-current={p.libraryActive?"page":undefined} onClick={()=>p.settings("library")}><Icon name="fileDrawer" size={18}/>문서함</button>
-      {p.market&&<button className="side-item" disabled={p.blocked} onClick={p.market}>
+      {p.market&&<button aria-current={p.toolPage==="market"?"page":undefined} className="side-item" disabled={p.blocked} onClick={p.market}>
         <Icon name="tiles" size={18}/>업무도구</button>}
       {p.weekly&&<button className="side-item weekly-shortcut" disabled={p.blocked} onClick={p.weekly}
         title="이번 주 할 일"><Icon name="clock" size={18}/>주간업무보고</button>}

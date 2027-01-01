@@ -1,7 +1,7 @@
 import {CollectionBatch} from "./CollectionBatch";
 import {IntakeControls} from "./FormIntake";
-import {useEffect,useRef,useState} from "react";
-import {Icon,Modal,useAction} from "./ui";
+import {useEffect,useRef,useState,useImperativeHandle} from "react";
+import {Icon,Modal,useAction,type LeaveTool} from "./ui";
 import {request,type PanelTarget,type TeamClient} from "./Teams";
 import {useReadOnlyDocument} from "./ReadOnlyDocument";
 import type {PlanActions} from "./WeeklyPlan";
@@ -32,7 +32,7 @@ const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",
 export type Target={emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {weekly?:{series:string;week:string;time:string;level?:PlanLevel};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
-export type Props={formAgent?:(file?:File,refs?:File[],accept?:(file:File)=>void,author?:boolean)=>void;weekly?:boolean;resumePlan?:import("./WeeklyTasks").PlanEntry;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
+export type Props={pageLeave?:React.Ref<LeaveTool>;formAgent?:(file?:File,refs?:File[],accept?:(file:File)=>void,author?:boolean)=>void;weekly?:boolean;resumePlan?:import("./WeeklyTasks").PlanEntry;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
   read:(path:string,method:string,body?:unknown,home?:undefined,signal?:AbortSignal)=>Promise<unknown>;download:(blob:Blob,name:string)=>void};
 
 const hhmm=new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",
@@ -168,7 +168,10 @@ export function Collections(props:Props){
   const discardDialog=discarding&&<Modal title="작성 중인 취합 요청을 지울까요?" close={()=>confirmDiscard(undefined)}>
     <div className="panel-body"><p>원본 파일과 기존 취합은 유지됩니다.</p>
     <button onClick={()=>confirmDiscard(undefined)}>취소</button> <button className="danger" onClick={clearDraft}>작성 내용 지우기</button></div></Modal>;
-  return <Modal title={weekly&&!screen?"주간업무보고":"문서 취합"} variant={"collection"+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
+  useImperativeHandle(props.pageLeave,()=>next=>{
+    if(!loading){props.close();next();}
+  });
+  return <Modal docked={!!props.pageLeave} title={weekly&&!screen?"주간업무보고":"문서 취합"} variant={"collection"+(props.pageLeave?" tool-page":"")+(screen?" is-board":creating?"":" is-jobs")} close={()=>{if(!loading)props.close();}}>
     {discardDialog}
     {archiving&&<Modal title={archiving.archived?"취합 요청을 복원할까요?":"취합 요청을 보관할까요?"} variant="organize form-decision" close={()=>{if(!loading)askArchive(undefined);}}>
       <div className="panel-body"><strong>{archiving.title}</strong>

@@ -22,7 +22,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "re
 import { createRoot } from "react-dom/client";
 import { createPortal, flushSync } from "react-dom";
 import {copyReport} from "./reportClipboard";
-import { Brand, ServiceLabel, WelcomeBook, Icon, Modal, Popover, useAction } from "./ui";
+import { Brand, ServiceLabel, WelcomeBook, Icon, Modal, Popover, useAction, type LeaveTool } from "./ui";
 import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
@@ -1037,6 +1037,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     setMobileOpen(false);setDesk({draft,ids,workspace:demo!.workspace});
   }:undefined;
   const directory=teams?.openPanel?teams:undefined;
+  const pageLeave=useRef<LeaveTool>(null);
   const formUploads=useRef(new WeakMap<File,string>());
   const [form,setForm]=useState<FormStart|undefined>(startForm);
   const pins=useAgentPins(directory);
@@ -1054,7 +1055,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     else setForm({account:demo.workspace,manage:route==="manage"||route==="cases",cases:route==="cases"});
   },[directory,demo?.workspace]);
   const tools=useChatTools({
-    demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,showInstalled:!!adding,canPickSkill,blocked,store:draftStore,bundleChat,
+    mobile,demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,showInstalled:!!adding,canPickSkill,blocked,store:draftStore,bundleChat,
     input,setInput:I,fail:E,work,openCollections:directory?agent=>{
       if(agent==="form-fill"){openForm();return;}
       setMobileOpen(false);showSettings(null);showCollections(agent==="weekly-report"?"weekly":true);
@@ -2298,6 +2299,17 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       aria-label="대화 목록" title="대화 목록" aria-controls="chat-sidebar" aria-expanded={sidebar}
       onClick={() => { if (mobile) setMobileOpen(true); else setCollapsed(false); }}><Icon name="panel" size={21}/></button>;
   const docked=settings==="library"&&!picking&&!mobile;
+  const toolPage=tools.marketPage?"market":!mobile&&directory?(
+    collections===true?"collections":!collections&&form&&form.account===demo.workspace&&!form.guest&&!form.invitation?"forms":undefined
+  ):undefined;
+  // Cover the work panes without unmounting the editor or changing its split/fold state.
+  // Opening a different document still goes through the editor's normal departure checks.
+  const browsing=docked||!!toolPage;
+  function switchPage(next:()=>void){
+    if(toolPage==="forms"||toolPage==="collections"){pageLeave.current?.(next);return;}
+    if(toolPage==="market")tools.leaveMarket();
+    next();
+  }
   function openHub(space?:string,all=false){
     setHubMode(all?"spaces":space?"space":"recent");
     setHubSpace(space??"");
@@ -2307,22 +2319,24 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const startWeekly=directory&&pins.includes("weekly-report")?()=>{
     setMobileOpen(false);showSettings(null);showCollections("weekly");
   }:undefined;
-  return <div className={docked?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
-    {hosted && directChat && !demo.enabled && !studio && !work.visible && !settings && !(mobile&&sidebar) &&
+  return <div className={browsing?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
+    {hosted && directChat && !demo.enabled && !studio && !browsing && !work.visible && !settings && !(mobile&&sidebar) &&
       <HomeShortcut ready={empty && !!me && !signingIn && !navigating}/>}
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
     {sidebar && <Sidebar draftLabels={pendingLabels}
-      market={canConsult?()=>{if(mobile)setMobileOpen(false);tools.openMarket();}:undefined}
-      documents={documents} visit={(doc,pin)=>{if(pin===undefined)showSettings(null);return visitDocument(doc,pin);}}
+      toolPage={toolPage}
+      returnEditor={browsing&&work.visible?()=>switchPage(()=>showSettings(null)):undefined}
+      market={canConsult?()=>{if(toolPage!=="market")switchPage(()=>{setMobileOpen(false);showSettings(null);tools.openMarket();});}:undefined}
+      documents={documents} visit={(doc,pin)=>{if(pin!==undefined)return visitDocument(doc,pin);switchPage(()=>{showSettings(null);void visitDocument(doc);});}}
 
-      forms={directory&&pins.includes("form-fill")?()=>openForm():undefined}
-      collections={pins.includes("collection")?openCollections:undefined}
-      weekly={startWeekly}
+      forms={directory&&pins.includes("form-fill")?()=>{if(toolPage!=="forms")switchPage(()=>openForm());}:undefined}
+      collections={pins.includes("collection")&&openCollections?()=>{if(toolPage!=="collections")switchPage(openCollections);}:undefined}
+      weekly={startWeekly?()=>switchPage(startWeekly):undefined}
       works={openWorks?()=>openWorks({feature:""},selected):undefined}
-      editDocument={work.enabled&&!work.blocked&&!web?()=>{setMobileOpen(false);showSettings(null);work.choose("open");}:undefined}
-      coauthor={teams?.openPanel?()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}:undefined}
-      demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={docked||studio?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
-      archive={archiveItems} logout={logout} search={()=>setSearchOpen(true)}
+      editDocument={work.enabled&&!work.blocked&&!web?()=>switchPage(()=>{setMobileOpen(false);showSettings(null);work.choose("open");}):undefined}
+      coauthor={teams?.openPanel?()=>switchPage(()=>{setMobileOpen(false);showSettings(null);showCoauthor(true);}):undefined}
+      demo={demo} me={me} list={list} activeSpace={docked?hubSpace:undefined} visible={browsing||studio?undefined:acceptedChat ?? visible?.id} navigationBlocked={navigationBlocked} blocked={blocked || sidebarBusy} listBusy={sidebarBusy} listError={sidebarError}
+      archive={archiveItems} logout={()=>switchPage(logout)} search={()=>switchPage(()=>setSearchOpen(true))}
       navigation={navigation} more={moreChats} listState={listState} reload={fetchList}
       change={change=>void changeSidebar(change)} remove={removeChat}
       dark={dark} theme={switchTheme}
@@ -2332,14 +2346,16 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         returnToEntry();
       })}
       show={async item => { if (await work.departure()) showExample(item); }}
-      spaceDrop={spaceDrop} openSpace={openHub} allSpaces={()=>openHub(undefined,true)} libraryActive={docked&&!hubSpace&&hubMode!=="spaces"}
-      load={openChat} start={startChat} settings={(page,invites)=>page==="library"&&!invites?openHub():openSettings(page,invites)} close={closeSidebar} trash={directChat?openTrash:undefined}
+      spaceDrop={spaceDrop} openSpace={space=>switchPage(()=>openHub(space))} allSpaces={()=>switchPage(()=>openHub(undefined,true))} libraryActive={docked&&!hubSpace&&hubMode!=="spaces"}
+      load={chat=>switchPage(()=>void openChat(chat))} start={project=>switchPage(()=>void startChat(project))}
+      settings={(page,invites)=>switchPage(()=>page==="library"&&!invites?openHub():openSettings(page,invites))}
+      close={closeSidebar} trash={directChat?()=>switchPage(openTrash):undefined}
       mobile={mobile}
     />}
     {alerts.open&&teams&&<AlertCenter alerts={alerts} invitations={invitations.count} client={teams} openTeam={link=>{
       alerts.show(false);openSettings("library",true);setSharedVersion(link);
     }}/>}
-    <div className="work-panes" inert={docked}>
+    <div className="work-panes" inert={browsing}>
     <main id="chat-workspace" className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
       aria-hidden={mobile && sidebar ? true : undefined}>
       <header className="topbar">
@@ -2356,7 +2372,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
           {example.turns.map((t,i) => <option key={t.id} value={t.id}>{i + 1}. {t.question.split("\n")[0].slice(0,72)}</option>)}
         </select>}
         <div className="top-actions">
-          {!docked&&alerts.button}
+          {!browsing&&alerts.button}
           {!!linkedFiles?.length&&<LinkedFiles key={focusChat} files={linkedFiles} blocked={navigationBlocked}
             open={d=>void visitDocument({...d,chat:focusChat})}/>}
           {!example&&tasks.length>0&&<TaskUpdates tasks={tasks} current={activeChat} load={openChat} blocked={navigationBlocked}/>}
@@ -2806,7 +2822,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     {desk&&teams&&worksMenu&&desk.workspace===demo.workspace&&<WorksDesk client={teams} menu={worksMenu}
       draft={desk.draft} docs={desk.ids.flatMap(id=>filesById.get(id)??[])} collections={openCollections}
       insert={text=>{I(old=>old?old+"\n"+text:text);setDesk(undefined);}} close={()=>setDesk(undefined)}/>}
-    {form&&directory&&form.account===demo.workspace&&<FormAgent initial={form} client={directory} model={model}
+    {form&&directory&&form.account===demo.workspace&&<FormAgent pageLeave={toolPage==="forms"?pageLeave:undefined} initial={form} client={directory} model={model}
       close={()=>setForm(undefined)} editor={async file=>{
         if(!work.enabled||work.starting||work.editor?.working||!work.importLocal)throw Error();
         const id=formUploads.current.get(file)??await work.importLocal(file,"");
@@ -2821,7 +2837,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         collectionDraft.file.save({choice:"manual",manual:file,text:"",openAi:false,requestId:""});
         setForm(undefined);showCollections(true);
       }}/>}
-    {collections && directory && <Collections formAgent={(file,refs,accept,author)=>openForm(file,refs,accept?f=>{accept(f);setForm(undefined);}:undefined,author)} key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
+    {collections && directory && <Collections pageLeave={toolPage==="collections"?pageLeave:undefined} formAgent={(file,refs,accept,author)=>openForm(file,refs,accept?f=>{accept(f);setForm(undefined);}:undefined,author)} key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
       planActions={{
         library:(space,level)=>{showCollections(false);openHub(space);fromPlan(level??"mine");},
         download:fileDownload,

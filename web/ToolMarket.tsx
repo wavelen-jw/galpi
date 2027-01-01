@@ -35,7 +35,7 @@ type Catalog={total?:number;offset?:number;pageSize?:number;criteria?:string;det
   bundleConnectors?:MarketItem[];notifications?:MarketNotice[];unread?:number};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin"|"operation"|"features">&{permissions?:string[]};
-type Props={account:string;model:string;workspace:string;close:()=>void;skills:boolean;
+type Props={docked?:boolean;account:string;model:string;workspace:string;close:()=>void;skills:boolean;
   automatic?:AutoSources;entry?:{bundle:string;plugin?:string};
   skillQuery?:string;collections?:(agent:"form-fill"|"collection"|"weekly-report")=>void;
   start:(question:string,bundle:string)=>void;
@@ -424,7 +424,7 @@ function Register({admin,skills,act}:{admin:boolean;skills:boolean;act:Props["on
 export function ToolMarket(props:Props){
   return <MarketSession key={JSON.stringify([props.account,props.model,props.workspace])} {...props}/>;
 }
-function MarketSession({automatic,account,model,workspace,skills,close,onAction,start,entry,skillQuery,collections}:Props){
+function MarketSession({docked,automatic,account,model,workspace,skills,close,onAction,start,entry,skillQuery,collections}:Props){
   const [catalog,load]=useState<Catalog>();
   const [tab,changeTab]=useState<typeof tabs[number]>("둘러보기");
   const [type,filter]=useState<Kind|"">(skillQuery===undefined?"":"skill");
@@ -573,7 +573,7 @@ function MarketSession({automatic,account,model,workspace,skills,close,onAction,
     }
     go(page==="detail"?origin.current:page==="manage"||page==="notifications"||page==="create"?"list":"detail");
   }
-  return <Modal title={headings[page]} variant={"tool-market tm-"+page}
+  return <Modal docked={docked} title={headings[page]} variant={"tool-market tm-"+page+(docked?" tool-page":"")}
     close={close} navigation={<>
       {page!=="list"&&<button className="icon-btn tm-back" aria-label="뒤로" disabled={busy} onClick={back}><Icon name="arrow"/></button>}
       {page==="detail"&&item?<span className="tm-crumb">업무도구<Icon name="right" size={15}/><b>{item.name}</b></span>:

@@ -7,7 +7,6 @@ button:focus-visible,summary:focus-visible,textarea:focus-visible{outline:3px so
 .lab-top button{font-weight:650;font-size:14px}
 .lab-top .lab-brand{font-size:20px;font-weight:800;letter-spacing:-.05em}
 .lab-top i{display:grid;place-items:center;background:var(--line);width:24px;height:24px;border-radius:50%;font-style:normal;font-size:13px}
-.lab-brand i{width:36px;height:36px;border-radius:11px;background:var(--ink);color:white;font-size:20px}
 .lab-top nav{gap:26px}
 .lab-top nav button{position:relative;padding:8px 15px;border-radius:28px;opacity:1;color:var(--sub)}
 .lab-top nav button+button:before{content:"›";position:absolute;left:-16px;color:#91a3b9;font-size:21px}

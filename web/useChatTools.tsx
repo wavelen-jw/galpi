@@ -30,6 +30,7 @@ type Options = {
   start: Market["start"];
   upload: (file:File)=>void;
   removedSkill: ()=>void;
+  mobile:boolean;
   openLibrary: ()=>void;
   openCollections?: Market["collections"];
 };
@@ -37,7 +38,7 @@ type Options = {
 // A plugin can follow a new conversation when opening a document. Connector
 // selections are short-lived grants and must never follow it or enter drafts.
 export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled,canPickSkill,blocked,store,bundleChat,
-  input,setInput,fail,work,start,upload,removedSkill,openLibrary,openCollections}:Options) {
+  input,setInput,fail,work,start,upload,removedSkill,openLibrary,openCollections,mobile}:Options) {
   const account=demo?.workspace??"";
   const bindingFor=(id?:string)=>JSON.stringify([demo?.workspace,id,workspace,model,canConsult]);
   const binding=bindingFor(chat);
@@ -139,6 +140,8 @@ export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled
   };
 
   const marketOpen=canConsult&&market?.binding===binding;
+  // The skill chooser and bundle detail still belong to their calling dialogs.
+  const marketPage=marketOpen&&!!account&&!market.entry&&market.skillQuery===undefined&&!mobile;
   const shortcuts=canConsult&&demo?.toolBundles&&bundleLink.id&&account&&<ChatBundle
     key={JSON.stringify([binding,bundleChat,bundleLink.id])}
     account={account} workspace={workspace} model={model} bundle={bundleLink.id}
@@ -163,7 +166,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled
       remove={token=>changeSources(selectedSources.filter(item=>item.token!==token))}/>}
   </>;
   const dialogs=<>
-    {marketOpen&&account&&<ToolMarket account={account} workspace={workspace} model={model} skills={canPickSkill}
+    {marketOpen&&account&&<ToolMarket docked={marketPage} account={account} workspace={workspace} model={model} skills={canPickSkill}
       automatic={automatic} skillQuery={market.skillQuery}
       collections={openCollections&&!blocked?agent=>{
         if(current()!==scope)return;
@@ -184,7 +187,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled
       openLibrary={()=>{if(current()===scope){setSourceDialog(undefined);openLibrary();}}}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
   </>;
-  return {plugins,bundleLink,bindDocument,openMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
+  return {plugins,bundleLink,bindDocument,openMarket,marketPage,leaveMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
     shortcuts,sources,dialogs,autoSources:automatic.draft,resetAutoSources:automatic.reset,
     restoreAutoSources:(space:string,groups?:SourceGroup[])=>automatic.restoreDraft(account,space,groups),
     automatic,autoSaving:automatic.saving,autoSaveFailed:automatic.saveFailed};

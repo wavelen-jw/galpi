@@ -1238,7 +1238,7 @@ function DocumentChooser({ d }: { d: Control }) {
   );
   return <aside className="onedit-pane editor-launch doc-library" aria-label="온편집">
     <header className="panel-head"><h2><Icon name="editor"/>온편집</h2>
-      <button aria-label="편집창 접기" title="편집창 접기" className="icon-btn" onClick={()=>d.show(false)}><Icon name="minimize"/></button>
+      <button aria-label="편집창 접기" title="편집창 접기 · 문서는 열린 상태로 유지됩니다" className="icon-btn" onClick={()=>d.show(false)}><Icon name="minimize"/></button>
     </header>
     {content}
   </aside>;
@@ -1742,7 +1742,7 @@ function DocumentControls({d,closeDisabled,shared=false}:{d:Control;closeDisable
       <Icon name={d.solo?"collapse":"expand"} size={17}/>
     </button>
     <button className={"icon-btn doc-close"+(shared?" joint-close":"")} aria-label="문서 닫기" disabled={closeDisabled}
-      title={closeDisabled?"진행 중인 작업이 끝나면 닫을 수 있습니다":shared?"나만 문서 닫기 · 다른 사람의 편집은 계속됩니다":"문서 닫기"}
+      title={closeDisabled?"진행 중인 작업이 끝나면 닫을 수 있습니다":shared?"나만 문서 닫기 · 다른 사람의 편집은 계속됩니다":"문서 닫기 · 편집을 종료합니다"}
       onClick={()=>void (shared?d.leaveTeam():d.departure())}>
       <Icon name="cross" size={17}/>
     </button>

@@ -116,7 +116,6 @@ main.work,body:has(.work) .lab-top>div{max-width:1320px}
 }
 @media(max-width:480px){
   .lab-top .lab-tools{gap:4px}
-  .lab-top .lab-brand i{display:none}
 }
 
 /* Decisions can be mounted on body, independently of the current step. */

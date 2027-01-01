@@ -102,6 +102,9 @@ export function WelcomeBook() {
   </div>;
 }
 
+// A page can defer sidebar navigation while it confirms unsaved input.
+export type LeaveTool = (next:()=>void)=>void;
+
 export function Modal({ docked=false, title, navigation, close, children, variant = "", closeLabel = "닫기" }: {
   docked?:boolean; title: string; navigation?: ReactNode; close: () => void; children: ReactNode; variant?: string; closeLabel?: string;
 }) {

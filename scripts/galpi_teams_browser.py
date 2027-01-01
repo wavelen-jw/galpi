@@ -566,11 +566,23 @@ def run(kit, host, code, site, browser):
         if not TEST_PG or set(sys.argv[2:]) != {"--open", "--form-handoff"}:
             raise ValueError("Run --open --form-handoff alone with isolated PostgreSQL")
         page = user("a")
-        btn(page, "서식 채우기").click()
+        rail = page.locator("#chat-sidebar")
+        for label in ("업무도구", "문서 취합", "서식 채우기"):
+            btn(rail, label).click()
+            expect(btn(rail, label)).to_have_attribute("aria-current", "page")
+            expect(page.locator("dialog.tool-page[open]:not(:modal)")).to_have_count(1)
+            expect(page.locator(".work-panes[inert]")).to_have_count(1)
         form = page.frame_locator('iframe[title="서식 채우기"]')
+        expect(form.locator(".lab-brand")).to_have_text("서식 채우기")
+        btn(form, "서식 관리").click()
+        expect(form.locator(".lab-brand")).to_have_text("서식 관리")
+        btn(form, "서식 채우기").click()
         btn(form, "사업 계획 예시로 체험 →").click()
         field = form.locator(".field :is(textarea,input)").first
         field.fill("가상 시험")
+        btn(rail, "문서함").click()
+        btn(page.get_by_role("dialog", name="작성 화면을 닫을까요?", exact=True), "취소").click()
+        expect(field).to_have_value("가상 시험")
         decision = page.get_by_role("dialog", name="온편집에서 다듬을까요?", exact=True)
         uploads = []
         page.on("request", lambda r: uploads.append(1)
@@ -590,6 +602,11 @@ def run(kit, host, code, site, browser):
         expect(page.locator(".form-agent")).to_have_count(0, timeout=30000)
         expect(page.locator('iframe[title="온편집"]:visible').first).to_be_visible(timeout=30000)
         page.get_by_text("서식 작성본.hwpx").first.wait_for(timeout=30000)
+        editor = page.locator('iframe[title="온편집"]:visible').first.element_handle().content_frame()
+        btn(rail, "업무도구").click()
+        btn(rail, "편집으로 돌아가기").click()
+        expect(page.locator('iframe[title="온편집"]:visible').first).to_be_visible()
+        assert not editor.is_detached()
         assert len(uploads) == 1
         page.screenshot(path=OUT / "form-handoff.png")
         print("PASS form handoff cancel, denied draft lookup, retry with one upload")
@@ -2108,7 +2125,7 @@ def run(kit, host, code, site, browser):
             if "--picker" in sys.argv:
                 draft=b.locator("textarea:visible").first
                 draft.fill("작성 중인 질문")
-                btn(b,"한글 문서 편집").click()
+                btn(b,"한글문서 편집").click()
                 picker=b.get_by_role("dialog",name="불러오기",exact=True)
                 for label in ("이 기기에서","문서함에서"):
                     expect(picker.get_by_text(label,exact=True)).to_be_visible()

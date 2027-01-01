@@ -90,7 +90,7 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
         else open(asFile({file,name:row.name}));
         return;
       }
-      const email=action==="share"?prompt("이 판본을 받을 동료의 갈피 이메일 주소"):"";
+      const email=action==="share"?prompt("이 판본을 받을 동료가 온AI에 가입한 이메일 주소"):"";
       if(action==="share"?!email:!confirm(action==="delete"?"이 판본과 공유를 삭제할까요?":"이 판본의 모든 공유를 해제할까요?"))return;
       await api(path,{action,email});await reload();
     }catch(e){fail((e as Error).message);}

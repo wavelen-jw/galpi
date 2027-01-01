@@ -537,8 +537,8 @@ function Lab(){
         writeForm(new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],example.name+".hwpx"));
       }}/>
       <details className="local-note"><summary>파일 처리와 개인정보 안내</summary>
-        <strong>내 파일은 PC에서 처리합니다.</strong> HWP는 온편집으로 HWPX 사본을 만들어 분석합니다. 변환 결과를 확인하세요. 계정 저장·취합·온편집으로 열기를 선택하면 해당 파일이 갈피에 저장됩니다.
-        <small>첫 사용 시 갈피에서 처리 도구 다운로드 · HWPX 최대 30MiB · 압축 해제 후 최대 64MiB · 작업을 마치기 전에 사본을 내려받으세요.</small>
+        <strong>내 파일은 PC에서 처리합니다.</strong> HWP는 온편집으로 HWPX 사본을 만들어 분석합니다. 변환 결과를 확인하세요. 계정 저장·취합·온편집으로 열기를 선택하면 해당 파일이 온AI에 저장됩니다.
+        <small>처음 사용할 때 처리 도구를 내려받습니다. · HWPX 최대 30MiB · 압축 해제 후 최대 64MiB · 작업을 마치기 전에 사본을 내려받으세요.</small>
       </details>
       </>}
       {opening==="local"&&<div className="opening"><span role="status">{progress||"이 기기에서 파일을 열고 있습니다."}</span>

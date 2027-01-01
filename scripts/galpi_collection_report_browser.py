@@ -1265,7 +1265,7 @@ def verify_collection_report(browser, host, code, site, out):
     # Independently reopen the file from disk in the standard editor.
     page.set_viewport_size({"width": 1640, "height": 1360})
     page.goto(host + "/", wait_until="domcontentloaded")
-    btn(page, "한글 문서 편집").click()
+    btn(page, "한글문서 편집").click()
     with page.expect_file_chooser() as choose:
         page.get_by_role("dialog", name="불러오기", exact=True).get_by_text("이 기기에서", exact=True).click()
     choose.value.set_files(final)
