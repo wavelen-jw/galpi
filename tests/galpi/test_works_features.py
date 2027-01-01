@@ -242,7 +242,7 @@ def test_desk(tools,lab,tmp_path):
                if (p/"node_modules/.bin/esbuild").is_file()),None)
     assert tool is not None
     sdk=root/".onedit/current/sdk/dist/index.js"
-    subprocess.run([str(tool),"--bundle","--loader=tsx","--format=esm","--jsx=automatic",
+    subprocess.run([str(tool),"--bundle","--loader=tsx","--loader:.md=text","--format=esm","--jsx=automatic",
         "--alias:onedit-ai-host-sdk="+str(sdk),"--alias:onedit-live-sdk="+str(sdk),
         '--define:process.env.NODE_ENV="production"',
         '--define:import.meta.env={"BASE_URL":"/work/","PROD":true}',

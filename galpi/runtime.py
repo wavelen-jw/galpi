@@ -761,7 +761,7 @@ class Run(engine.Run):
                     BOUNDARY + dump([{"turn": row["id"], "at": timestamp(row["created"])}]))
                 for row, question in zip(self.store.rows, items[::2])
             )
-        if branch_text and "sources" in self.access.tool_menu.opened and not timed:
+        if branch_text and self.access.tool_menu and "sources" in self.access.tool_menu.opened and not timed:
             branch_text = False
         if (local_text or branch_text) and not address_requested(self.params.text, timestamps_visible=timed):
             # All searchable text survived packing. Hide every way of reopening

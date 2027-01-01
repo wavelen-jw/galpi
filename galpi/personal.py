@@ -427,10 +427,6 @@ def stage(access, args):
             return {"error": "read_memory_before_changing"}
         access.changes[:] = [c for c in access.changes if c[:2] != (target, "forget")]
     kinds = (*KINDS, *ACCOUNT_KINDS) if account else KINDS
-    if account and getattr(ev.store, "retry_change", False):
-        with ev.store.db() as db:
-            access.guard(db)
-            return change_status(ev.store)
     if account and kind == "preference" and action in ("repeat", "save") and isinstance(quote, str) and recurrence.qualified(quote):
         kind = "work_method"
     recurring = account and action == "repeat"

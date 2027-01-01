@@ -383,8 +383,8 @@ def test_inline_message_time_requires_intact_raw_history():
     params = SimpleNamespace(text="첫 질문을 보낸 시각은?", target=None, correction=False, onedit=None)
     row = dict(id="T1", created=1000, access="raw", refs="[]", status="completed")
     store = SimpleNamespace(files={}, rows=[row], references=References(False, False, False))
-    for change in (dict(access="shared"), dict(status="incomplete"), dict(id="T2"), dict(refs='["S1"]')):
-        store.rows = [row | change]
+    for override in (dict(access="shared"), dict(status="incomplete"), dict(id="T2"), dict(refs='["S1"]')):
+        store.rows = [row | override]
         frame = Exchange("T1", "질문", "답변", records=[{"turn": "T1"}])
         plain_history(store, params, [frame, Exchange("T2", params.text, None)], branch_only=True)
         assert frame.records == [{"turn": "T1"}]

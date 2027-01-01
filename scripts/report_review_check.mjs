@@ -5,7 +5,7 @@ import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
 const result=await build({
   stdin:{contents:'export {Editor} from "./web/onedit"; export {creationProblem} from "./web/editorReview"; export {Review} from "./web/DocumentPanels"; export {publicReport} from "./web/publicReport";',resolveDir:process.cwd()},
-  platform:"node",format:"esm",loader:{".css":"empty"},jsx:"automatic",bundle:true,write:false,
+  platform:"node",format:"esm",loader:{".css":"empty",".md":"text"},jsx:"automatic",bundle:true,write:false,
   define:{"import.meta.url":JSON.stringify(import.meta.url),"import.meta.env":"{}","__ONEDIT_REPORT__":"true","__ONEDIT_FIT__":"true","__ONEDIT_210__":"true"},
   plugins:[{name:"offline",setup(builder){
     builder.onResolve({filter:/^onedit-.*-sdk$/},()=>({path:"data:text/javascript,export const methods={},OneditHostClient=null,openApprovalDigest=null;",external:true}));

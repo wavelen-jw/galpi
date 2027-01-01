@@ -93,7 +93,9 @@ def test_attachment_notice_matches_session(browsers, site, tmp_path, monkeypatch
                 expect(t.locator(".bottom-note")).to_have_text(expected + " 이용 안내")
                 expect(t.locator(".bottom-note [title]")).to_have_count(0)
                 t.get_by_role("button",name="문서함에서 선택",exact=True).click()
-                expect(t.locator(".settings.library .attach-notice")).to_have_text(expected)
+                expect(t.locator(".settings.library .attach-notice")).to_have_text(
+                    expected + " 공유받은 문서는 개인 대화에 직접 첨부할 수 없습니다."
+                )
                 expect(t.locator(".bottom-note")).to_have_text(expected + " 이용 안내")
                 t.close()
         finally:

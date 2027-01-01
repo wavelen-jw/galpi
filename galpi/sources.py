@@ -341,7 +341,7 @@ class Library(Sources):
             records = project(self, db, row, provider, frames)
             event = getattr(self.store, "memory_event", None)
             scope = getattr(self.store, "references", None)
-            if getattr(scope, "no_past", False) and not scope.documents:
+            if scope and getattr(scope, "no_past", False) and not scope.documents:
                 return records
             if event and self.personal and self.store.auto_memory and not getattr(self.store.references, "fresh", False):
                 from .personal import change_status, no_topic
