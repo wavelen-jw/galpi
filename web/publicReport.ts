@@ -26,7 +26,7 @@ type PageFit = {
 const fitReasons:Record<string,string> = {
   MIXED_SPACING:"문단마다 줄 간격이 다릅니다.",
   NON_PERCENT:"고정 간격 등 비율로 바꿀 수 없는 문단이 있습니다.",
-  COMPLEX_STRUCTURE:"다단이나 배치가 복잡한 표·개체 등이 있습니다.",
+  COMPLEX_STRUCTURE:"다단이나 배치가 복잡한 표·개체 등 자동 맞춤이 어려운 복합 구조가 있습니다.",
   EXPLICIT_BREAK:"기존 쪽 나눔이나 단 나눔이 있습니다.",
   LAYOUT_UNSAFE:"내용이 조판 영역을 벗어납니다.",
   REOPEN_MISMATCH:"저장 후 다시 열었을 때 배치가 달라집니다.",

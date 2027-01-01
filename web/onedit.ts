@@ -340,7 +340,7 @@ export class Editor {
   private async renew(matching?:Binding){
     const request = new AbortController();
     this.renewAbort=request;
-    const timer=window.setTimeout(()=>request.abort(),20000);
+    const timer=globalThis.setTimeout(()=>request.abort(),20000);
     try{
       const resumeBinding=this.session.checkpoints && this.state && !this.operation && !this.pendingSave &&
         !this.review && !this.state.readonly ? this.state.binding : undefined;
@@ -348,7 +348,7 @@ export class Editor {
       this.renewedAt=Date.now();
       return result;
     }finally{
-      window.clearTimeout(timer);
+      globalThis.clearTimeout(timer);
       if(this.renewAbort===request)this.renewAbort=undefined;
     }
   }

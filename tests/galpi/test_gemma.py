@@ -96,6 +96,7 @@ def test_member_editor_routes(site, monkeypatch, tmp_path, text_only):
                 assert [r.get("editorModel") for r in t["receipts"] if "usage" in r] == [None] * (1 + auto) + ["gemma"]
                 req = posts[-1]
                 guide = req["messages"][-1]["content"]
+                assert guide.count("표를 제외하라고 한 경우 항목과 수치를 본문이나 목록에 보존한다.") == 1
                 assert "명백히 확인되는 오류는 바로잡고" not in guide
                 for rule in ("세부 내역, 부수적인 설명 및 중요도가 낮은 정보는 생략할 수 있다.",
                              "허용과 금지, 확정과 검토, 원칙과 예외, 조건과 적용 범위를 명확히 구분한다.",

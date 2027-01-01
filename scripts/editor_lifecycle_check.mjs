@@ -99,6 +99,7 @@ async function fixture(t, {checkpoints=false}={}) {
     review:()=>({operationId:"op-"+seen("review").length,reviewId:"review-"+seen("review").length,expiresAt:Date.now()+60000}),
     approve:({reviewId})=>({reviewId}),
     discard:()=>({}),
+    renew:()=>({}),
     save:()=>saved,
     "checkpoint-start":()=>({slot:"draft",version:"first"}),
     checkpoint:({writeId,sha256})=>({version:"second",writeId,sha256}),
@@ -192,6 +193,8 @@ for (const conflict of [false,true]) {
     const {editor,host,seen} = await fixture(t,{checkpoints:true});
     host.save = ()=>denied("editor_save_conflict");
     await assert.rejects(editor.save(),/editor_save_conflict/);
+    assert.equal(seen("renew").length,1);
+    assert.deepEqual(seen("renew")[0].resumeBinding,editor.state.binding);
     assert.equal(editor.pendingSave,undefined);
     assert.equal(editor.canBackUp,true);
     assert.deepEqual(seen("releaseExport"),[{exportId:"export-1"}]);
