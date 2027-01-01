@@ -1,6 +1,7 @@
 """Revocable document links. Signed-in participants are scoped to one active room."""
 
 import asyncio
+from hashlib import sha256
 import json
 import re
 import secrets
@@ -41,30 +42,89 @@ def revoke(db, doc):
     db.execute("DELETE FROM settings WHERE name=?", ("galpi.guest." + doc,))
 
 
-def issue(db, team, doc, account, verifier):
+def valid(record):
+    # Finite records from the retired protocol must never become usable again.
+    expiry = record.get("expires", 0)
+    return bool(record.get("hash")) and (expiry is None or (
+        record.get("version") == 2 and type(expiry) is int and expiry > now()
+    ))
+
+
+def deadline(days=7, until=None):
+    if until is not None:
+        require(type(until) is int and now() < until <= now()+366*86400, 422)
+        return until
+    require(days in (0, 7, 30, 90), 422)
+    return now()+days*86400 if days else None
+
+
+def records(db, doc):
+    row = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.guest."+doc,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def option(root, role):
+    return root.get("viewer", {}) if role == "view" else root
+
+
+def manage(db, team, doc, account, role, *, remove=False, days=7, until=None, expected=None):
+    owner = member(db, team, account, ("owner",))
+    document(db, team, doc)
+    root = records(db, doc)
+    item = option(root, role)
+    require(valid(item) and item["grant"] == owner["grant_id"] and
+            (expected is None or expected == item.get("id","legacy")), 409)
+    if remove:
+        if role == "view":
+            del root["viewer"]
+        elif root.get("viewer"):
+            root = {"viewer":root["viewer"]}
+        else:
+            revoke(db, doc)
+            return {}
+    else:
+        expiry = deadline(days, until)
+        require(item.get("version")==2 and (expiry is None or expiry > (item["expires"] or 0)),422)
+        item.update(expires=expiry)
+    write(db, doc, root)
+    return {}
+
+
+def issue(db, team, doc, account, verifier, *, role="edit", days=7, until=None,
+          members=False, download=True):
     from . import weekly_routes
     owner = member(db, team, account, ("owner",))
     require(document(db, team, doc)["name"].lower().endswith(".hwpx"), 422)
     token = secrets.token_hex(32)
     # Only the collection manager can recover a link later. Rotating it in
     # either UI must replace both the manager's seed and the guest sessions.
-    weekly_routes.revoke(db, doc)
-    if db.execute("UPDATE hwpx_targets SET link_seed=? WHERE doc=? AND team=?", (token, doc, team)).rowcount:
+    root = records(db, doc)
+    target = db.execute("SELECT collection FROM hwpx_targets WHERE doc=? AND team=?", (doc,team)).fetchone()
+    if target:
+        require(role == "edit", 409)
+        weekly_routes.revoke(db, doc)
+        if db.execute("SELECT 1 FROM weekly_rounds WHERE job=?", (target[0],)).fetchone():
+            days, until = 0, None
+        db.execute("UPDATE hwpx_targets SET link_seed=? WHERE doc=? AND team=?", (token,doc,team))
         from .form_ops import target_event
         target_event(db, "issue", doc=doc)
         token = collection_token(doc, token)
     record = dict(
-        grant=owner["grant_id"],
-        hash=digest(token.encode()),
-        expires=None,
-        verifier=verifier,
-        sessions={},
+        grant=owner["grant_id"], id=secrets.token_hex(12), version=2, role=role,
+        hash=digest(token.encode()), expires=deadline(days, until), members=members,
+        download=download, verifier=verifier, sessions={},
     )
+    if role == "view":
+        root["viewer"] = record
+    else:
+        if root.get("viewer") and not target:
+            record["viewer"] = root["viewer"]
+        root = record
     db.execute(
         "INSERT OR REPLACE INTO settings VALUES (?,?)",
-        ("galpi.guest." + doc, json.dumps(record)),
+        ("galpi.guest." + doc, json.dumps(root)),
     )
-    return dict(doc=doc, token=token, expires=record["expires"])
+    return dict(doc=doc, token=token, expires=record["expires"], role=role, members=members, download=download)
 
 
 def read(db, doc, key):
@@ -76,9 +136,10 @@ def read(db, doc, key):
         (doc, "galpi.guest." + doc),
     ).fetchone()
     require(row, 410)
-    record = json.loads(row["value"])
+    root = json.loads(row["value"])
+    record = root if secrets.compare_digest(root.get("hash", ""), key) else root.get("viewer", {})
     require(
-        record.get("expires", 0) is None
+        valid(record)
         and record["grant"] == row["grant_id"]
         and secrets.compare_digest(record["hash"], key),
         410,
@@ -87,6 +148,11 @@ def read(db, doc, key):
 
 
 def write(db, doc, record):
+    if record.get("role") == "view":
+        root = records(db, doc)
+        require(root.get("viewer", {}).get("hash") == record["hash"], 410)
+        root["viewer"] = record
+        record = root
     db.execute(
         "UPDATE settings SET value=? WHERE name=?",
         (json.dumps(record), "galpi.guest." + doc),
@@ -121,7 +187,7 @@ def participants(db, doc):
         """SELECT a.grant_id, u.display_name, u.email FROM team_room_access a
            JOIN galpi_accounts u ON u.workspace=a.account JOIN team_rooms r ON r.room=a.room
            JOIN team_docs d ON d.id=r.doc
-           WHERE r.doc=? AND a.kind='participant'
+           WHERE r.doc=? AND a.kind IN ('participant','viewer')
            AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team=d.team
                            AND m.account=a.account AND m.joined=1)
            ORDER BY a.rowid""", (doc,)
@@ -137,7 +203,7 @@ def exclude_participant(db, doc, grant):
         """SELECT r.room,r.owner_key,s.identity,a.account FROM team_rooms r
            JOIN team_room_access a ON a.room=r.room
            LEFT JOIN team_seats s ON s.room=r.room AND s.grant_id=a.grant_id
-           WHERE r.doc=? AND a.grant_id=? AND a.kind='participant'""", (doc, grant)
+           WHERE r.doc=? AND a.grant_id=? AND a.kind IN ('participant','viewer')""", (doc, grant)
     ).fetchone()
     require(row)
     if row["account"]:
@@ -158,7 +224,7 @@ def targets(db, panel, account, doc=""):
            JOIN team_members owner ON owner.team=d.team AND owner.role='owner' AND owner.joined=1
            JOIN galpi_accounts u ON u.workspace=owner.account
            JOIN sources s ON s.id=d.head
-           WHERE a.account=? AND a.kind='participant' AND (?='' OR d.id=?)
+           WHERE a.account=? AND a.kind IN ('participant','viewer') AND (?='' OR d.id=?)
            AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team=d.team
                            AND m.account=a.account AND m.joined=1)
            ORDER BY a.rowid DESC""", (account, doc, doc)
@@ -173,7 +239,7 @@ def targets(db, panel, account, doc=""):
 
 
 def register(db, doc, key, login, user, room):
-    row, _ = read(db, doc, key)
+    row, rec = read(db, doc, key)
     require(identify(db, login) == user, 401)
     require(room and row["room"] == room, 409)
     direct = db.execute(
@@ -183,12 +249,16 @@ def register(db, doc, key, login, user, room):
         # In particular, a viewer cannot upgrade their assigned role with a link.
         return
     require(not direct or direct["role"] == "edit", 403)
+    viewing = rec.get("role") == "view"
     db.execute(
         """INSERT OR IGNORE INTO team_room_access(room,account,grant_id,kind)
-           VALUES(?,?,?,'participant')""", (room, user, secrets.token_hex(18))
+           VALUES(?,?,?,?)""", (room, user, secrets.token_hex(18), 'viewer' if viewing else 'participant')
     )
+    if not viewing:
+        db.execute("UPDATE team_room_access SET kind='participant',grant_id=? WHERE room=? AND account=? AND kind='viewer'",
+                   (secrets.token_hex(18),room,user))
     require(db.execute(
-        "SELECT 1 FROM team_room_access WHERE room=? AND account=? AND kind='participant'",
+        "SELECT 1 FROM team_room_access WHERE room=? AND account=? AND kind IN ('participant','viewer')",
         (room, user),
     ).fetchone(), 403)
 
@@ -220,7 +290,10 @@ async def entry(panel, req, login=""):
             user = identify(db, login) if login else None
             row, rec = read(db, doc, key)
             if "name" not in body and "account" not in body:
-                response = dict(password=bool(rec["verifier"]))
+                response = dict(password=bool(rec["verifier"]), members=rec.get("members",False),
+                                expires=rec["expires"],role=rec.get("role","edit"),download=rec.get("download",False))
+                if rec.get("members") and not user:
+                    return JSONResponse(response)
                 if not rec["verifier"] and panel.panel.get("origin"):
                     response["liveOrigin"] = panel.panel["origin"]
                 target = db.execute("""SELECT w.job FROM hwpx_targets t
@@ -237,6 +310,7 @@ async def entry(panel, req, login=""):
                 if user:
                     response["account"] = user
                 return JSONResponse(response)
+            require(user or not rec.get("members"), 403)
             from .form_links import gate
             gate(db,doc,user,panel.store,editor=True)
         require(body.get("account") == user and (user or "account" not in body), 409)
@@ -265,17 +339,22 @@ async def entry(panel, req, login=""):
                 register(db, doc, key, login, user, room["room"])
                 hint = panel_hint(db, panel.panel, row["team"], doc, user)
             return JSONResponse(dict(team=row["team"], doc=doc, **hint))
+        viewer = rec.get("role") == "view"
+        credential = secrets.token_hex(32)
         sid = "guest-" + secrets.token_hex(18)
         identity = secrets.token_hex(24)
+        label = name.strip()[:8] + "-" + sha256(identity.encode()).hexdigest()[:4]
         expires = ms() + 3600000
+        if rec["expires"] is not None:
+            expires = min(expires, rec["expires"] * 1000)
         proof = (
             await panel.rpc(
                 room,
                 "admit",
                 userId=identity,
                 documentId=doc,
-                alias="손님 " + name.strip(),
-                role="editor",
+                alias="손님 " + label,
+                role="viewer" if viewer else "editor",
                 origin=panel.config.host,
                 sessionId=sid,
                 source=sha,
@@ -301,16 +380,21 @@ async def entry(panel, req, login=""):
             require(len(rec["sessions"]) < 64, 429)
             rec["sessions"][sid] = dict(
                 room=room["room"],
-                identity=identity,
+                identity=identity, alias=label, viewer=viewer,
+                actions=digest(credential.encode()),
                 generation=state["generation"],
                 edition=state["edition"],
                 until=proof["joinUntil"],
                 expiry=proof["expiresAt"],
                 proof=digest(proof["sessionProof"].encode()),
             )
+            filename = document(db, row["team"], doc)["name"]
             collection = admission(db, doc, room["room"])
+            db_weekly = bool(collection and db.execute(
+                "SELECT 1 FROM weekly_rounds w JOIN hwpx_targets t ON t.collection=w.job WHERE t.doc=?", (doc,)
+            ).fetchone())
             if collection:
-                credential = secrets.token_hex(32)
+                require(not viewer,403)
                 rec["sessions"][sid]["submit"] = digest(credential.encode())
                 from .form_ops import target_event
                 target_event(db, "join", doc=doc)
@@ -319,6 +403,9 @@ async def entry(panel, req, login=""):
         result: dict[str, str | dict[str, object]] = dict(
             origin=panel.config.editor, sessionId=sid, sessionProof=proof["sessionProof"]
         )
+        if rec.get("version") == 2 and not db_weekly:
+            result["actions"] = dict(room=room["room"], credential=credential, name=filename,
+                                     viewer=viewer, download=rec.get("download", False))
         if collection:
             result["collection"] = collection
         context = current.get()
@@ -343,12 +430,13 @@ def _sessions(db, room):
         (room,),
     ).fetchone()
     require(row, 403)
-    rec = json.loads(row["value"])
-    require(rec["grant"] == row["grant_id"] and rec.get("expires", 0) is None, 403)
-    for ident, item in rec["sessions"].items():
-        if item["room"] != room or item["until"] <= ms():
+    root = json.loads(row["value"])
+    for rec in (root, root.get("viewer", {})):
+        if rec.get("grant") != row["grant_id"] or not valid(rec):
             continue
-        yield row["doc"], rec, ident, item
+        for ident, item in rec["sessions"].items():
+            if item["room"] == room and item["until"] > ms():
+                yield row["doc"], rec, ident, item
 
 
 def pending(db, room, sid):
@@ -391,7 +479,7 @@ async def redeem(panel, room, path, token, data, payload):
         response.is_success
         and h.get("x-ticket")
         and h.get("x-document") == doc
-        and h.get("x-role") == "editor"
+        and h.get("x-role") == ("viewer" if item.get("viewer") else "editor")
         and digest(response.content) == h.get("x-sha")
         and len(response.content) == int(h.get("content-length", "-1")),
         502,

@@ -106,6 +106,11 @@ export class SharedEditor {
     finally{this.readingCheckpoint=false;}
   }
   private checkpoint?:{point:number;revision:number;number:number};
+  get synchronizedSave(){
+    const s=this.checkpoint, live=this.live;
+    return !!s&&this.ready&&!this.leaveBlocked&&!this.unknown&&!this.previousOperation&&
+      live?.head===s.point&&live.revision===s.revision;
+  }
   get savedVersion(){return this.savedNumber;}
   get versionStatus(){
     const saved=this.checkpoint, live=this.live;
@@ -820,7 +825,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
   const save=()=>void e.save();
   useEditorFocus(frame,e.target.origin,visible&&e.ready);
   useHostSave(frame,e.target.origin,e.sessionId,
-    visible && e.target.extended && e.canSave && !saveDisabled ? save : undefined,visible&&e.hostOpen&&!locked&&e.ready ? openFile : undefined);
+    visible && e.target.extended && e.canSave && !saveDisabled && !e.synchronizedSave ? save : undefined,visible&&e.hostOpen&&!locked&&e.ready ? openFile : undefined);
   const online=!expired && visible && e.target.extended && e.live?.status==="online";
   const together=(e.live?.peers.length??0)>1;
   useLayoutEffect(()=>{
@@ -875,7 +880,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {!expired&&sharing}
         {savedToast&&<span className="action-toast" role="status">{savedToast}</span>}
         {!e.ended&&e.canSave&&<div className="doc-save-group">
-          <button className="primary" aria-label="버전 저장" title="공동 작업본을 새 버전으로 저장" disabled={saveDisabled} onClick={save}>정식 저장</button>
+          <button className="primary" aria-label="버전 저장" title={e.synchronizedSave?"변경사항이 모두 저장되었습니다.":"공동 작업본을 새 버전으로 저장"} disabled={saveDisabled||e.synchronizedSave} onClick={save}>정식 저장</button>
         </div>}
         {controls}
       </div>

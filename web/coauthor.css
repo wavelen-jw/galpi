@@ -31,3 +31,14 @@
 .coauthor .invite-ready [role=status]{min-height:28px;color:var(--brand);font-size:14px;margin-top:6px}
 .guest-form-entry {display:grid;gap:8px;margin-top:12px}
 .guest-form-entry small {display:block;line-height:1.6}
+.link-policy{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px 14px;margin:12px 0}
+.link-policy label{min-width:0;display:grid;gap:5px}
+.link-policy select,.link-policy input:not([type=checkbox]){min-width:0;width:100%;border:1px solid var(--line);border-radius:8px;background:var(--canvas);color:inherit;padding:8px}
+.link-policy .with-password{grid-column:1/-1}
+.guest-tools,.join-account{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px}
+.guest-tools{padding:6px 12px;background:var(--canvas);border-bottom:1px solid var(--line)}
+.guest-tools .join-account{margin-inline-start:auto}
+.join-account a{color:var(--brand);padding:6px;text-decoration:none;font-weight:600}
+.guest-page .join-account{justify-content:center;margin-top:12px}
+.guest-editor .editor-status{height:auto;flex-wrap:wrap;overflow-wrap:anywhere}
+.guest-editor textarea{width:100%;min-height:100px}

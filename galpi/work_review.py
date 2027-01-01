@@ -37,9 +37,11 @@ def notify(db,team,doc,source,actor,kind,*,recipient=None,grant=None):
 
 def inbox(db,user):
     events=[]
-    for team,raw in db.execute("""SELECT m.team,h.value FROM team_members m
-            JOIN settings h ON h.name=('galpi.inbox.' || m.grant_id)
+    titles={}
+    for team,title,raw in db.execute("""SELECT m.team,t.title,h.value FROM team_members m
+            JOIN teams t ON t.id=m.team JOIN settings h ON h.name=('galpi.inbox.' || m.grant_id)
             WHERE m.account=? AND m.joined=1""",(user,)):
+        titles[team]=title
         events.extend(dict(v,team=team) for v in json.loads(raw))
     events.sort(key=lambda v:v["created"],reverse=True)
     if not events:
@@ -52,8 +54,17 @@ def inbox(db,user):
             FROM team_members m JOIN galpi_accounts a ON a.workspace=m.account
             WHERE m.grant_id IN (SELECT value FROM json_each(?)) AND m.joined=1""",
             (dump([e["actor"] for e in events]),))}
-    return [dict(e,name=d["name"],number=d["number"],actor=people.get(e["actor"],"이전 참여자"))
-            for e in events if (d:=docs.get(e["source"])) and d["team"]==e["team"] and d["id"]==e["doc"]]
+    visible=[]
+    for e in events:
+        d=docs.get(e["source"])
+        if e["kind"]=="초대 수락" and not e["doc"] and not e["source"]:
+            name,number=titles[e["team"]],0
+        elif d and d["team"]==e["team"] and d["id"]==e["doc"]:
+            name,number=d["name"],d["number"]
+        else:
+            continue
+        visible.append(dict(e,name=name,number=number,actor=people.get(e["actor"],"이전 참여자")))
+    return visible
 
 
 def install(routes,store,auth):

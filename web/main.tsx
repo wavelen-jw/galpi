@@ -1018,6 +1018,10 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const blocked = busy || navigating || signingIn || work.blocked;
   const skillAvailable=!studio && work.enabled && !web && !correction;
   const canPickSkill=skillAvailable && work.canPick;
+  const mergeBlock=blocked?"진행 중인 작업을 마친 뒤 다시 시도하세요.":
+    studio?"스킬 만들기를 닫아 주세요.":!work.enabled?"한글 문서 편집 기능을 사용할 수 없습니다.":
+    web||correction?"검색 또는 수정 모드를 해제하세요.":work.automatic||work.shared?.pin?"문서 선택을 해제하세요.":
+    !canPickSkill?"현재 문서 연결을 해제하거나 새 대화에서 합쳐 주세요.":"";
   const bundleChat=acceptedChat??chat?.id??"";
   // Search options apply to one unsent question. A previous conversation's
   // selection must never become the default while the next chat is loading.
@@ -1058,7 +1062,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     else setForm({account:demo.workspace,manage:route==="manage"||route==="cases",cases:route==="cases"});
   },[directory,demo?.workspace]);
   const tools=useChatTools({
-    mobile,demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,showInstalled:!!adding,canPickSkill,blocked,store:draftStore,bundleChat,
+    mobile,demo,workspace:sourceSpace,chat:chat?.id,model,canConsult,showInstalled:!!adding,mergeBlock,canPickSkill,blocked,store:draftStore,bundleChat,
     input,setInput:I,fail:E,work,openCollections:directory?agent=>{
       if(agent==="form-fill"){openForm();return;}
       setMobileOpen(false);showSettings(null);showCollections(agent==="weekly-report"?"weekly":true);
@@ -2879,7 +2883,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       }} variant={"settings "+settings+(settings==="library"&&!picking?" hub-full":"")}>
       <div className="panel-body" ref={libraryBody} key={settings}>
         {notice}
-        {settings==="library"&&picking&&<small className="attach-notice">{materialNotice}</small>}
+        {settings==="library"&&picking&&<small className="attach-notice">{materialNotice} 공유받은 문서는 개인 대화에 직접 첨부할 수 없습니다.</small>}
         {settings==="library"&&openingFile&&<div role="status">온편집에서 여는 중… {openingFile.name} · v{openingFile.version}</div>}
         {me.previousPrivate && <div className="data-row">
           <b>이전 모델별 자료</b>

@@ -37,7 +37,7 @@ function confirmation(row:Doc,history:Doc[]){
   const latest=Math.max(row.version,...history.map(r=>r.version));
   const current=history.find(r=>r.final);
   return [latest>row.version?"최신 v"+latest+"보다 이전 버전입니다. 본문 비교에서 차이를 확인하세요.":"",
-    row.sharedAuthor?"저장자 "+row.sharedAuthor:"",
+    (row.sharedAuthor||row.authorName)?"저장자 "+(row.sharedAuthor||row.authorName):"",
     row.liveRoom?"공동편집 진행 중 · 공동 작업본은 별도입니다.":"",
     row.unresolved?"미해결 의견 "+row.unresolved+"건":"",
     current?"기존 확정 v"+current.version+"을 대체합니다.":"",
@@ -114,7 +114,7 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
   const page=useLibraryPages(read,picking,doc.workspace,filter.trim(),true,0);
   const candidates=page.docs.filter(d=>d.newest!==doc.newest && d.workspace===doc.workspace);
   return <>
-    <small className="version-metadata">v{row.version} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}
+    <small className="version-metadata">v{row.version} · {versionLabel(row)}{(row.sharedAuthor||row.authorName)&&" · "+(row.sharedAuthor||row.authorName)}
       {row.created&&" · "+fileTime(row.created*1000)}{row.reviewed&&" · 검토 완료 "+fileTime(Number(row.reviewed)*1000)}</small>
     {row.liveRoom&&<small className="version-live-note">{" "}공동편집 중에는 새 버전 업로드와 복원이 제한됩니다.</small>}
     <div className="data-actions version-tools">
@@ -318,7 +318,7 @@ export function EditorHistory({source,read,locked,changed}:{
     {rows.map((row,i)=><section key={row.id}>
       <b>v{row.version}{i===0?" · 최신본":""}{row.final?" · 확정본":""}{row.id===source?" · 열려 있음":""}</b>
       <div>{row.name}</div>
-      <small>{row.created&&fileTime(row.created*1000)} · {versionLabel(row)}{row.sharedAuthor&&" · "+row.sharedAuthor}{row.reviewed&&" · 검토 완료 "+fileTime(Number(row.reviewed)*1000)}</small>
+      <small>{row.created&&fileTime(row.created*1000)} · {versionLabel(row)}{(row.sharedAuthor||row.authorName)&&" · "+(row.sharedAuthor||row.authorName)}{row.reviewed&&" · 검토 완료 "+fileTime(Number(row.reviewed)*1000)}</small>
       <div className="data-actions">
         {row.final?<ConfirmAction key={row.id} title={`v${row.version}의 확정을 해제할까요?`}
         description="문서와 기존 판본은 유지됩니다." action="확정 해제" disabled={!!saving||locked} run={()=>void change(row,"unconfirm")}>확정 해제</ConfirmAction>:

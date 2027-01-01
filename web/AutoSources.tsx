@@ -110,7 +110,7 @@ function Consent({auto}:{auto:AutoSources}) {
   </div>;
 }
 
-export function SourceSwitches({auto}:{auto:AutoSources}) {
+export function SourceSwitches({auto,ask}:{auto:AutoSources;ask:(request:{description:string;accept:()=>Promise<void>})=>void}) {
   const {settings,enabled,selected,saving,choose,update}=auto;
   if(auto.error)return <ErrorNotice auto={auto}/>;
   if(!settings?.groups.length)return <small>사용 가능한 자료원이 없습니다.</small>;
@@ -120,8 +120,7 @@ export function SourceSwitches({auto}:{auto:AutoSources}) {
     const next=on?[...ids,id]:ids.filter(other=>other!==id);
     if(!permitted){
       const names=settings?.groups.filter(g=>g.enabled).map(g=>g.name+" ("+destinations[g.id]+")").join(", ");
-      if(!window.confirm("AI 자동 검색을 허용할까요? 이 대화에서는 선택한 자료원만 사용합니다. 다른 대화에도 동의가 적용되며 개인 설정에 따라 검색어와 조회 조건을 보낼 수 있습니다.\n"+names))return;
-      if(await choose(next))await update({consent:"granted"});
+      ask({description:"이 대화에서는 선택한 자료원만 사용합니다. 다른 대화에도 동의가 적용되며 개인 설정에 따라 검색어와 조회 조건을 보낼 수 있습니다.\n"+names,accept:async()=>{if(await choose(next))await update({consent:"granted"});}});
     }else await choose(next);
   }
   return settings.groups.map(({id,name,enabled})=><label key={id}>{name}

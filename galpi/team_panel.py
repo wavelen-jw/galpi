@@ -1,6 +1,7 @@
 """Galpi's account boundary for the optional Onedit live-embed-v1 kit."""
 
 import asyncio
+from hashlib import sha256
 import json
 import logging
 from pathlib import Path
@@ -52,9 +53,9 @@ CREATE TRIGGER IF NOT EXISTS team_drop_panel AFTER DELETE ON team_seats BEGIN
 PANEL_GRANTS = """ JOIN (
     SELECT team,account,grant_id,role,NULL AS live_room FROM team_members WHERE joined=1
     UNION ALL
-    SELECT doc.team,a.account,a.grant_id,'edit',a.room
+    SELECT doc.team,a.account,a.grant_id,CASE WHEN a.kind='viewer' THEN 'view' ELSE 'edit' END,a.room
     FROM team_room_access a JOIN team_rooms rr ON rr.room=a.room
-    JOIN team_docs doc ON doc.id=rr.doc WHERE a.kind='participant'
+    JOIN team_docs doc ON doc.id=rr.doc WHERE a.kind IN ('participant','viewer')
     AND NOT EXISTS (SELECT 1 FROM team_members direct WHERE direct.team=doc.team
                     AND direct.account=a.account AND direct.joined=1)
  ) m ON m.grant_id=s.grant_id AND m.team=d.team AND (m.live_room IS NULL OR m.live_room=s.room) """
@@ -509,7 +510,7 @@ class Panel(Link):
                 "admit",
                 userId=seat["identity"],
                 documentId=doc,
-                alias=alias,
+                alias=alias[:11] + "-" + sha256(seat["identity"].encode()).hexdigest()[:4],
                 role=role,
                 origin=self.config.host,
                 sessionId=sid,
@@ -757,6 +758,8 @@ class Panel(Link):
                 if invite:
                     record = json.loads(invite[0])
                     record["sessions"] = {}
+                    if "viewer" in record:
+                        record["viewer"]["sessions"] = {}
                     db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
                                ("galpi.guest."+doc,json.dumps(record)))
         return dict(
@@ -794,8 +797,8 @@ class Panel(Link):
                     and participant["until"] == grant["expires"], 403,
                 )
                 require(participant.get("identity"), 403)
-                limit = None
-                role = "editor"
+                limit = record["expires"]
+                role = "viewer" if participant.get("viewer") else "editor"
             else:
                 participant = active(db, sid, grant["account"])
                 member = panel_member(db, participant["team"], doc, grant["account"],

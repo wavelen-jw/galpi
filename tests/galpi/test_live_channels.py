@@ -132,7 +132,7 @@ def test_revoke_shared_guest_does_not_fall_back_to_account(proxy, panel_host, mo
         ).fetchone()
         guest = dict(browser=digest(b"synthetic-browser"), ticket=digest(b"guest-ticket"),
                      room=host.room, until=live_channels.ms()+3600000)
-        state = dict(grant=owner, expires=None, sessions={"guest-session": guest})
+        state = dict(grant=owner, hash="fixture", expires=None, sessions={"guest-session": guest})
         db.execute("INSERT INTO settings VALUES(?,?)", ("galpi.guest." + doc, json.dumps(state)))
     monkeypatch.setattr(host.link, "shared_channels", True)
     response = post("enter", cookie=guest_cookie, content=b'{"type":"enter","ticket":"guest-ticket"}')

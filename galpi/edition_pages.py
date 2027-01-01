@@ -101,7 +101,11 @@ def documents(db, owner, ids, *, heads=False, history=False):
             meta[source]["sharedDoc"]=document
             if reviewing: meta[source]["reviewing"]=True
         if history:
-            for item in db.execute("""SELECT v.source, v.point, v.restored, coalesce(nullif(a.display_name,''),a.email,'게스트') AS display_name,
+            author=db.execute("SELECT display_name FROM galpi_accounts WHERE workspace=?", (owner.removeprefix("@account-"),)).fetchone()
+            for info in meta.values():
+                if author and author[0]:
+                    info["authorName"]=author[0]
+            for item in db.execute("""SELECT v.source, v.point, v.restored, coalesce(nullif(a.display_name,''),a.email,CASE WHEN v.author LIKE '@guest:%' THEN substr(v.author,8)||' (게스트)' ELSE '게스트' END) AS display_name,
                     EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
                     (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
                     EXISTS(SELECT 1 FROM team_rooms r WHERE r.doc=v.doc) AS opened,
@@ -121,6 +125,8 @@ def documents(db, owner, ids, *, heads=False, history=False):
     for row in rows:
         r = dict(row)
         model = r.pop("model_limit")
+        if r["version"]!=1:
+            meta[r["id"]].pop("authorName",None)
         if model:
             r["onlyModel"] = model
         result.append(dict(r,**meta[r["id"]],**({"approved":0,"pending":True} if r["approved"] is None else {})))

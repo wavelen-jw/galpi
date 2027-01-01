@@ -472,11 +472,12 @@ def current(db, s, doc):
     return True
 
 
-def saved(db, s, doc, sid, name):
+def saved(db, s, doc, sid, name, *, independent=False):
     """Run within the formal source/edition transaction. Other windows cannot silently rebase."""
     if not isinstance(s.owner,Member):
         return
-    personal_write(db,doc['base'])
+    if not independent:
+        personal_write(db,doc["base"])
     _other(db,s,doc)
     if not doc.get("slot"):
         return

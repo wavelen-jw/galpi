@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from urllib.parse import quote, unquote
 
 from fastapi import Depends, HTTPException, Request, Response
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 from starlette.datastructures import UploadFile
 
 from . import work_review
@@ -209,7 +209,17 @@ class LinkStatus(BaseModel):
     token: str = Field(default="", max_length=64)
 
 
-class GuestLink(BaseModel):
+class GuestPeriod(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    days: Literal[0,7,30,90] = 7
+    until: int | None = None
+
+
+class GuestLink(GuestPeriod):
+    role: Literal["edit","view"] = "edit"
+    members: bool = False
+    download: bool = True
+
     model_config = ConfigDict(extra="forbid")
     password: str | None = Field(default=None, min_length=6, max_length=64)
 
@@ -295,42 +305,66 @@ def install(app, routes, auth, account):
         with store.db() as db:
             return [person for _,person in matching_people(db,user,search.query)]
 
+    def links(db, team):
+        row = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.invite."+team,)).fetchone()
+        item = json.loads(row[0]) if row else {}
+        # The original single-use URL stays valid for its original role only.
+        return {item["role"]:item} if "role" in item else item
+
+    def write_links(db, team, items):
+        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                   ("galpi.invite."+team, json.dumps(items)))
+
     def issue(db, team, user, role):
         owner = member(db, team, user, ("owner",))
         token = secrets.token_hex(32)
-        record = dict(hash=digest(token.encode()), role=role, expires=now()+86400,
+        items = links(db, team)
+        record = dict(hash=digest(token.encode()), role=role, expires=now()+7*86400,
                       grant=owner["grant_id"])
-        db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
-                   ("galpi.invite."+team, json.dumps(record)))
+        items[role] = record
+        write_links(db, team, items)
         return dict(team=team, token=token, expires=record["expires"])
 
-    def link_state(db, team, user, key, change):
-        owner = member(db, team, user, ("owner",))
-        row = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
-        item = json.loads(row[0]) if row else {}
-        expiry = item.get("expires", 0)
-        active = item.get("grant") == owner["grant_id"] and (
-            expiry is None if key.startswith("galpi.guest.") else type(expiry) is int and expiry > now()
-        )
-        state: dict[str, object] = dict(active=active, matches=active and item.get("hash") == digest(change.token.encode()))
-        if active and key.startswith("galpi.invite."):
-            # A manager returning in another tab needs the terms, never the bearer token.
-            state.update(expires=expiry, role=item["role"])
-        return state
-
     @routes.post("/teams/{team}/invite-status")
-    def invite_status(team: str, user: Annotated[str, user_auth], change: LinkStatus):
+    def invite_status(team: str, user: Annotated[str, user_auth], change: LinkStatus,
+                      role: Literal["view","edit"] | None = None):
         with store.db() as db:
-            return link_state(db, team, user, "galpi.invite."+team, change)
+            owner = member(db, team, user, ("owner",))
+            items = links(db, team)
+            item = items.get(role or ("edit" if "edit" in items else "view"), {})
+            valid = item.get("grant") == owner["grant_id"]
+            active = valid and item.get("expires",0)>now() and bool(item.get("hash"))
+            state = dict(active=active, matches=active and item["hash"] == digest(change.token.encode()))
+            if active:
+                state.update(expires=item["expires"], role=item["role"])
+            elif role and valid and item.get("accepted"):
+                state.update(accepted=item["accepted"])
+            return state
+
+    def accepted(db,team,user):
+        from .work_review import notify
+        row=db.execute("""SELECT d.id,d.head FROM team_docs d
+                          JOIN galpi_shares s ON s.team=d.team AND s.doc=d.id
+                          WHERE d.team=?""",(team,)).fetchone()
+        owner=db.execute("SELECT account FROM team_members WHERE team=? AND role='owner'",(team,)).fetchone()
+        if owner:
+            notify(db,team,row[0] if row else "",row[1] if row else "",user,"초대 수락",recipient=owner[0])
 
     @routes.post("/teams/{team}/docs/{doc}/guest-status")
-    def guest_status(team: str, doc: str, user: Annotated[str, user_auth], change: LinkStatus):
+    @routes.post("/teams/{team}/docs/{doc}/guest-status/{role}")
+    def guest_status(team: str, doc: str, user: Annotated[str, user_auth], change: LinkStatus, role: Literal["edit","view"]="edit"):
         with store.db() as db:
             member(db, team, user, ("owner",))
             document(db, team, doc)
-            from .guest_edit import participants
-            return dict(link_state(db, team, user, "galpi.guest."+doc, change),
-                        participants=participants(db, doc))
+            from . import guest_edit
+            item = guest_edit.option(guest_edit.records(db,doc),role)
+            active = guest_edit.valid(item) and item["grant"] == member(db,team,user,("owner",))["grant_id"]
+            result = dict(active=active,matches=active and item["hash"] == digest(change.token.encode()),
+                          participants=guest_edit.participants(db, doc))
+            if active:
+                result.update(expires=item["expires"], members=item.get("members",False),
+                              download=item.get("download",False), linkId=item.get("id","legacy"))
+            return result
 
     @routes.delete("/teams/{team}/docs/{doc}/participants/{grant}")
     async def exclude(team: str, doc: str, grant: str, user: Annotated[str, user_auth]):
@@ -359,24 +393,29 @@ def install(app, routes, auth, account):
             return issue(db, team, user, change.role)
 
     @routes.delete("/teams/{team}/invite-link")
-    def revoke_link(team: str, user: Annotated[str, user_auth]):
+    def revoke_link(team: str, user: Annotated[str, user_auth], role: Literal["view","edit"] | None = None):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             member(db, team, user, ("owner",))
-            db.execute("DELETE FROM settings WHERE name=?", ("galpi.invite."+team,))
+            items = links(db,team)
+            if role:
+                items.pop(role,None)
+                write_links(db,team,items)
+            else:
+                db.execute("DELETE FROM settings WHERE name=?", ("galpi.invite."+team,))
         return {}
 
     @routes.post("/teams/redeem-link")
     def redeem(user: Annotated[str, user_auth], change: Redeem):
         team = change.team
-        key = "galpi.invite."+team
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
-            require(row, 410)
-            record = json.loads(row[0])
-            require(record["expires"] > now() and secrets.compare_digest(
-                record["hash"], digest(change.token.encode())), 410)
+            items = links(db,team)
+            hashed = digest(change.token.encode())
+            record = next((entry for entry in items.values() if entry.get("expires",0)>now()
+                           and secrets.compare_digest(entry.get("hash",""),hashed)),None)
+            if not record:
+                raise HTTPException(410)
             target = db.execute("""SELECT t.title, m.account, b.doc FROM teams t
                 JOIN team_members m ON m.team=t.id AND m.role='owner' AND m.joined=1
                 LEFT JOIN galpi_shares b ON b.team=t.id
@@ -385,12 +424,14 @@ def install(app, routes, auth, account):
             require(not db.execute("SELECT 1 FROM team_members WHERE team=? AND account=?",
                                    (team, user)).fetchone(), 409)
             if change.accept:
-                require(db.execute("DELETE FROM settings WHERE name=? AND value=?",
-                                   (key, row[0])).rowcount == 1, 410)
+                record.pop("hash")
+                record["accepted"]=now()
+                write_links(db,team,items)
                 db.execute("INSERT INTO team_members VALUES(?,?,?,1,?)",
                            (team, user, record["role"], uid()))
                 if not target["doc"]:
                     sharing.propagate(db, team, user)
+                accepted(db,team,user)
             return dict(title=target["title"], role=record["role"], file=bool(target["doc"]))
 
     @routes.post("/teams/bind")
@@ -576,6 +617,7 @@ def install(app, routes, auth, account):
                 db.execute(
                     "UPDATE team_members SET joined=1 WHERE grant_id=?", (grant,)
                 )
+                accepted(db,team,user)
             else:
                 if target["account"] != user or change.action != "remove":
                     member(db, team, user, ("owner",))
@@ -717,15 +759,15 @@ def install(app, routes, auth, account):
     async def quick_upload(user: Annotated[str, user_auth], request: Request):
         length = request.headers.get("content-length", "")
         require(length.isdecimal() and len(length) < 12 and int(length) <= MAX_UPLOAD + 16384, 413)
-        async with request.form(max_files=1, max_fields=2, max_part_size=2048) as form:
+        async with request.form(max_files=1, max_fields=3, max_part_size=2048) as form:
             file = form.get("file")
             if not isinstance(file, UploadFile) or not (file.filename or "").lower().endswith(".hwpx"):
                 raise HTTPException(422)
             try:
                 change = QuickDocument.model_validate({
-                    "title": form.get("title"), "guest": {"password": form.get("password")}
+                    "title": form.get("title"), "guest": {**json.loads(str(form.get("options","{}"))), "password": form.get("password")}
                 })
-            except ValidationError:
+            except (ValueError, TypeError, RecursionError):
                 raise HTTPException(422) from None
             data = await file.read(MAX_UPLOAD + 1)
             require(len(data) <= MAX_UPLOAD, 413)
@@ -750,7 +792,7 @@ def install(app, routes, auth, account):
                 add_member(db, team, user, change.invitation)
             result.update(team=team,doc=sharing.binding(db,team)["doc"])
             if change.guest:
-                result.update(guest_edit.issue(db, team, result["doc"], user, verifier))
+                result.update(guest_edit.issue(db, team, result["doc"], user, verifier, **change.guest.model_dump(exclude={"password"})))
                 result.update(panel_hint(db, app.state.team_link.panel, team, result["doc"], user,
                                          creating_status=status))
 
@@ -769,13 +811,25 @@ def install(app, routes, auth, account):
         verifier = guest_edit.password_hash(change.password)
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            return guest_edit.issue(db, team, doc, user, verifier)
+            return guest_edit.issue(db, team, doc, user, verifier, **change.model_dump(exclude={"password"}))
 
-    @routes.delete("/teams/{team}/docs/{doc}/guest-link")
-    def revoke_guest(team: str, doc: str, user: Annotated[str, user_auth]):
+    @routes.put("/teams/{team}/docs/{doc}/guest-link/{role}/{link_id}")
+    def extend_guest(team: str, doc: str, role: Literal["edit","view"], link_id:str,
+                     change:GuestPeriod, user: Annotated[str,user_auth]):
         from . import guest_edit
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
+            return guest_edit.manage(db,team,doc,user,role,expected=link_id,**change.model_dump())
+
+    @routes.delete("/teams/{team}/docs/{doc}/guest-link")
+    @routes.delete("/teams/{team}/docs/{doc}/guest-link/{role}/{link_id}")
+    def revoke_guest(team: str, doc: str, user: Annotated[str, user_auth],
+                     role: Literal["edit","view"]="edit",link_id:str=""):
+        from . import guest_edit
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if link_id:
+                return guest_edit.manage(db,team,doc,user,role,remove=True,expected=link_id)
             member(db, team, user, ("owner",))
             document(db, team, doc)
             guest_edit.revoke(db, doc)
@@ -802,21 +856,21 @@ def install(app, routes, auth, account):
                 matches = targets(db, panel, user, focus)
                 require(matches and matches[0]["team"] == team)
                 return dict(members=[], aiEnabled=False, docs=[matches[0]["doc"]],
-                            more=False, role="edit", live=True, panel=panel)
+                            more=False, role=panel_member(db,team,focus,user)["role"], live=True, panel=panel)
             current = member(db, team, user)
             if focus:
                 document(db, team, focus)
             members = [
                 dict(r)
                 for r in db.execute(
-                    """SELECT m.grant_id AS grantId,m.role,m.joined,
+                    """SELECT m.grant_id AS grantId,m.role,m.joined,(m.account=?) AS self,
                        (SELECT count(*) FROM galpi_inherited i WHERE i.team=m.team AND i.account=m.account) AS inherited,
                        (SELECT i.direct FROM galpi_inherited i WHERE i.team=m.team AND i.account=m.account) AS direct,
                        coalesce(nullif(a.display_name,''),a.email) AS name,
                        CASE WHEN ?='owner' THEN a.email END AS email
                        FROM team_members m JOIN galpi_accounts a ON a.workspace=m.account
                        WHERE team=? AND (joined OR ?='owner') ORDER BY m.rowid""",
-                    (current["role"], team, current["role"]),
+                    (user,current["role"], team, current["role"]),
                 )
             ]
             if roster:
@@ -942,7 +996,7 @@ def install(app, routes, auth, account):
                    EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
                    EXISTS(SELECT 1 FROM galpi_file_links l WHERE l.source=v.source) AS saved,
                    (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
-                   coalesce(nullif(a.display_name,''),a.email,'게스트') AS author FROM team_versions v
+                   coalesce(nullif(a.display_name,''),a.email,CASE WHEN v.author LIKE '@guest:%' THEN substr(v.author,8)||' (게스트)' ELSE '게스트' END) AS author FROM team_versions v
                    JOIN sources s ON s.id=v.source LEFT JOIN galpi_accounts a ON a.workspace=v.author
                    WHERE v.doc=? ORDER BY v.number DESC""",
                     (doc,),
@@ -952,8 +1006,8 @@ def install(app, routes, auth, account):
                 dict(r)
                 for r in db.execute(
                     """SELECT n.id,n.body,n.created,n.done,v.number,
-                   coalesce(nullif(a.display_name,''),a.email) AS author FROM team_notes n
-                   JOIN galpi_accounts a ON a.workspace=n.author JOIN team_versions v ON n.source=v.source
+                   coalesce(nullif(a.display_name,''),a.email,CASE WHEN n.author LIKE '@guest:%' THEN substr(n.author,8)||' (게스트)' ELSE '탈퇴 회원' END) AS author FROM team_notes n
+                   LEFT JOIN galpi_accounts a ON a.workspace=n.author JOIN team_versions v ON n.source=v.source
                    WHERE n.doc=? ORDER BY n.rowid""",
                     (doc,),
                 )
@@ -1113,8 +1167,10 @@ def install(app, routes, auth, account):
         require(change.body.strip(), 422)
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            member(db, team, user, ("owner", "edit", "read"))
-            document(db, team, doc)
+            participant=panel_member(db, team, doc, user, ("owner", "edit", "read"))
+            current=document(db, team, doc)
+            if not participant["joined"]:
+                require(not change.mention and change.source==current["head"],403)
             source_row(db, doc, change.source)
             db.execute(
                 "INSERT INTO team_notes VALUES(?,?,?,?,?,?,0)",

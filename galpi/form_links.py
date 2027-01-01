@@ -68,7 +68,8 @@ def options(db, job):
 def public_options(data):
     # Only the job manager receives groups, without email or browser identifiers.
     repeated=[[item["ordinal"] for item in claims] for claims in data.get("claims",{}).values() if len(claims)>1]
-    return dict(uploadOnly=bool(data.get("uploadOnly")),group=data.get("group",""),duplicates=repeated,
+    expires=data.get("groupExpires")
+    return dict(uploadOnly=bool(data.get("uploadOnly")),group=data.get("group","") if not expires or expires>now() else "",groupExpires=expires,duplicates=repeated,
                 password=bool(data.get("verifier")),edition=data.get("edition",1))
 
 def configure(store,user,job,data):
@@ -82,7 +83,7 @@ def configure(store,user,job,data):
         item=collection.managed(db,user,job)
         assert_live(db,item,store)
         state=options(db,job)
-        require(state.get("group","")==data.get("previous",""),409)
+        require(public_options(state)["group"]==data.get("previous",""),409)
         if action=="mode":
             require(type(data.get("uploadOnly")) is bool,422)
             state["uploadOnly"]=data["uploadOnly"]
@@ -96,7 +97,7 @@ def configure(store,user,job,data):
                     db.execute("UPDATE hwpx_targets SET link_seed=NULL WHERE id=?",(target,))
                 put(db,"retired."+target,True)
             form_ops.record(db,job,"public_issue" if action=="issue" else "public_revoke")
-            state.update(group=secrets.token_hex(32) if action=="issue" else "",verifier=verifier,failures=0,locked=0)
+            state.update(groupExpires=guest_edit.deadline(data.get("days",7),data.get("until")), group=secrets.token_hex(32) if action=="issue" else "",verifier=verifier,failures=0,locked=0)
         put(db,"options."+job,state)
         return public_options(state)
 
@@ -107,7 +108,7 @@ def claim(store, user, data, browser="", *, login=""):
     def check(db):
         item=db.execute("SELECT * FROM hwpx_collections WHERE id=?", (job,)).fetchone()
         state=options(db,job)
-        require(item and secrets.compare_digest(group,state.get("group","")),410)
+        require(item and secrets.compare_digest(group,state.get("group","")) and (not state.get("groupExpires") or state["groupExpires"]>now()),410)
         assert_live(db,item,store)
         if user:
             check_member(db, store, user, login)
@@ -168,7 +169,7 @@ def claim(store, user, data, browser="", *, login=""):
         _,state=check(db)
         require(target in state["children"],410)
         row=db.execute("SELECT doc,team FROM hwpx_targets WHERE id=?",(target,)).fetchone()
-        return guest_edit.issue(db,row["team"],row["doc"],manager,verifier)
+        return guest_edit.issue(db,row["team"],row["doc"],manager,verifier,until=state.get("groupExpires"))
 
 def gate(db,doc,user,store,*,editor=False,login=""):
     item=db.execute("""SELECT c.*, t.id AS target FROM hwpx_targets t JOIN hwpx_collections c ON c.id=t.collection

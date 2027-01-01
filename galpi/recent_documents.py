@@ -49,7 +49,7 @@ def rows(db, user):
         FROM team_room_access a JOIN team_rooms r ON r.room=a.room
         JOIN team_docs d ON d.id=r.doc
         JOIN settings h ON h.name=('galpi.edit.' || a.grant_id || '.' || d.id)
-        WHERE a.account=? AND a.kind='participant'
+        WHERE a.account=? AND a.kind IN ('participant','viewer')
         AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team=d.team AND m.account=a.account AND m.joined=1)
     """,(user,user)):
         key = (r["series"],r["space"]) if r["owner"]==owner else (r["id"],None)

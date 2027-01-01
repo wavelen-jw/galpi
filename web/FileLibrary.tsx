@@ -678,7 +678,7 @@ export function FileLibrary(p: Props) {
       <button aria-label="모든 파일" aria-pressed={!recent&&!team&&!bin&&!draftBox&&scope!==""} onClick={()=>personal(undefined)}><Icon name="file"/>모든 파일<small>{total()}</small></button>
       <button aria-label="미분류" aria-pressed={!recent&&!team&&!bin&&!draftBox&&scope===""} onClick={()=>personal("")} onDragOver={e=>dragOver(e,"","space:")} onDrop={e=>drop(e,"")}><Icon name="folder"/>미분류<small>{total("")}</small></button>
       {p.resumeDraft&&!p.picking&&<button aria-label="임시 문서함" aria-pressed={draftBox&&!team} onClick={openDraftBox}><Icon name="editor"/>임시 문서함{draftStatus==="ready"&&recovery&&<small>{drafts.length}</small>}</button>}
-      {p.teams&&<button aria-pressed={!!team} onClick={()=>inbox()}><Icon name="people"/>공유 문서함</button>}
+      {p.teams&&!p.picking&&<button aria-pressed={!!team} onClick={()=>inbox()}><Icon name="people"/>공유 문서함</button>}
       {paged&&!p.picking&&<button aria-pressed={bin&&!team} onClick={()=>personalBin()}><Icon name="trash"/>휴지통</button>}
     </nav>}
     {editing&&<Modal title={editing==="rename"?"업무공간 이름 변경":"새 업무공간"} close={()=>setEditing(undefined)}>
@@ -711,7 +711,7 @@ export function FileLibrary(p: Props) {
           <button disabled={blocked} className="secondary" onClick={()=>p.ask(w.name)}>AI 대화</button></div>
       </article>)}</div>
     </>}
-    {!overviewMode&&(team&&p.teams?<Teams backToSearch={origin?()=>p.switchLibrary(false):undefined} key={JSON.stringify([view,p.link?.team,p.link?.doc,p.link?.source])} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
+    {!overviewMode&&(team&&p.teams&&!p.picking?<Teams backToSearch={origin?()=>p.switchLibrary(false):undefined} key={JSON.stringify([view,p.link?.team,p.link?.doc,p.link?.source])} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
     draftBox&&recovery?<div className="workspace-files">
       <div className="file-toolbar">
         <h3>임시 문서함 <small>저장 전 작업본</small></h3>
@@ -871,7 +871,7 @@ export function FileLibrary(p: Props) {
       </details>}
       {searchBoth&&filtered&&<small>필터를 해제하면 공유 문서함도 함께 검색합니다.</small>}
       {paged && term && latest && <small>최신본에서만 검색합니다. 이전 버전은 버전 기록에서 열거나 첨부할 수 있습니다.</small>}
-      {p.teams && searchBoth && !filtered && <SharedHits listed={new Set(visible.map(group=>group[0]).filter(d=>d.sharedTeam&&d.sharedDoc).map(d=>d.id))} key={JSON.stringify([term,latest])}
+      {p.teams && searchBoth && !filtered && <SharedHits picking={p.picking} listed={new Set(visible.map(group=>group[0]).filter(d=>d.sharedTeam&&d.sharedDoc).map(d=>d.id))} key={JSON.stringify([term,latest])}
         origin={origin} restored={()=>setOrigin(undefined)} drafts={showDrafts} clear={clearSearch} personal={loading||failed?undefined:visible.length+(page.more?"+":"")} client={p.teams} term={term} latest={latest} open={(target,offset)=>{setOrigin({source:target.source,offset});p.switchLibrary(true,target);}}/>}
       {!!progress.length && <p role="status">파일 등록 중 · {progress.filter(i=>i.id||i.error).length}/{progress.length}</p>}
       {failures && <div role="alert" className="workspace-feedback">

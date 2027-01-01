@@ -444,6 +444,9 @@ class Site:
                 elif path.startswith("/work/guest/forms/"):
                     from .form_public import route
                     response = await route(self,req,name,path.removeprefix("/work/guest/forms/"))
+                elif path == "/work/guest/document":
+                    from .guest_actions import perform
+                    response = await perform(self.team_link, req)
                 elif path == "/work/guest/submission":
                     from .collection_submit import submit
                     response = JSONResponse(await submit(self.team_link, req))

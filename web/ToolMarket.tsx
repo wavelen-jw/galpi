@@ -35,7 +35,7 @@ type Catalog={total?:number;offset?:number;pageSize?:number;criteria?:string;det
   bundleConnectors?:MarketItem[];notifications?:MarketNotice[];unread?:number};
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin"|"operation"|"features">&{permissions?:string[]};
-type Props={docked?:boolean;account:string;model:string;workspace:string;close:()=>void;skills:boolean;
+type Props={mergeBlock?:string;docked?:boolean;account:string;model:string;workspace:string;close:()=>void;skills:boolean;
   automatic?:AutoSources;entry?:{bundle:string;plugin?:string};
   skillQuery?:string;collections?:(agent:"form-fill"|"collection"|"weekly-report")=>void;
   start:(question:string,bundle:string)=>void;
@@ -271,9 +271,9 @@ function Report({item,busy,submit}:Omit<FormProps,"catalog">){
   </form>;
 }
 
-function Detail({automatic,collections,account,item,continued,catalog,open,act,skills,busy,submit,showMember,start}:Omit<FormProps,"catalog"|"item">&{
+function Detail({mergeBlock,automatic,collections,account,item,continued,catalog,open,act,skills,busy,submit,showMember,start}:Omit<FormProps,"catalog"|"item">&{
   automatic?:AutoSources;collections?:Props["collections"];account:string;
-  start:(question:string)=>void;showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
+  mergeBlock?:string;start:(question:string)=>void;showMember:(tool:MarketItem)=>void;item:MarketItem;continued:boolean;catalog:Catalog;open:(page:Page)=>void;act:Props["onAction"];skills:boolean;
 }){
   const {kind}=item;
   const agent=item.id==="form-fill"||item.id==="collection"||item.id==="weekly-report"?item.id:undefined;
@@ -309,7 +309,7 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
           onClick={()=>submit({action:"market.pluginRegistration",enabled:!item.installed})}>
           {item.installed?"내 도구에서 제거":"내 도구에 등록"}
         </button>
-        {item.installed&&<button className="primary" disabled={!usable} onClick={()=>act("run",kind,item)}>{item.name}</button>}
+        {item.installed&&<button className="primary" disabled={!usable||!!mergeBlock} onClick={()=>act("run",kind,item)}>{item.name}</button>}
       </>}
       {kind==="plugin"&&!native&&<button className="secondary" disabled={!usable} onClick={()=>act("preview",kind,item)}>미리보기</button>}
       {kind==="plugin"&&!native&&!mine(item)&&<button className="primary" disabled={!usable}
@@ -333,7 +333,7 @@ function Detail({automatic,collections,account,item,continued,catalog,open,act,s
           onClick={()=>collections?.(agent)}>{item.name} 열기</button>}
       </div>}
     </div>
-    {!usable&&<p role="alert">{kind==="skill"&&!skills?"현재 대화에서는 스킬을 사용할 수 없습니다.":"현재 사용할 수 없습니다. 자료와 권한을 확인하세요."}</p>}
+    {(!usable||native&&mergeBlock)&&<p role="alert">{native&&mergeBlock?mergeBlock:kind==="skill"&&!skills?"현재 대화에서는 스킬을 사용할 수 없습니다.":"현재 사용할 수 없습니다. 자료와 권한을 확인하세요."}</p>}
     {newer(item)&&<p className="tm-help">현재 {version(item)}을 사용 중입니다. {version(item,item.latest)}의 변경 사항과 권한을 확인한 뒤 업데이트를 선택하세요.
       {continued&&" 업데이트한 뒤 호환되는 이전 작업을 복원할 수 있습니다."}</p>}
     {kind==="plugin"&&!item.blocked&&continued&&!newer(item)&&<p className="tm-help">{item.workUpdated?"계정에 저장한 작업이 있습니다. 실행 후 이어서 작업을 선택하세요.":"이 탭에 임시저장한 작업이 있습니다. 같은 계정으로 실행한 뒤 복원하세요."}</p>}
@@ -424,7 +424,7 @@ function Register({admin,skills,act}:{admin:boolean;skills:boolean;act:Props["on
 export function ToolMarket(props:Props){
   return <MarketSession key={JSON.stringify([props.account,props.model,props.workspace])} {...props}/>;
 }
-function MarketSession({docked,automatic,account,model,workspace,skills,close,onAction,start,entry,skillQuery,collections}:Props){
+function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skills,close,onAction,start,entry,skillQuery,collections}:Props){
   const [catalog,load]=useState<Catalog>();
   const [tab,changeTab]=useState<typeof tabs[number]>("둘러보기");
   const [type,filter]=useState<Kind|"">(skillQuery===undefined?"":"skill");
@@ -703,7 +703,7 @@ function MarketSession({docked,automatic,account,model,workspace,skills,close,on
           void send(read?undefined:{action:"market.read",notification},target);
         }}/>}
       {item&&page==="report"&&<Report {...{item,busy}} submit={mutate}/>}
-      {catalog&&item&&page==="detail"&&<Detail {...{automatic,account,catalog,item,skills,busy,collections}} start={question=>void send(undefined,selection,question)}
+      {catalog&&item&&page==="detail"&&<Detail mergeBlock={mergeBlock} {...{automatic,account,catalog,item,skills,busy,collections}} start={question=>void send(undefined,selection,question)}
         submit={mutate} open={go} continued={continued(item)} act={onAction}
         showMember={tool=>{fromBundle.current=selection;void send(undefined,identity(tool));}}/>}
       {catalog&&item&&page==="publish"&&<Publish {...{catalog,item,busy}} submit={mutate}/>}

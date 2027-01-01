@@ -88,7 +88,7 @@ class UnsupportedPart(ValueError):
     """A concrete element the compiler cannot preserve."""
 
 
-def _content(raw, sections=1):
+def _content(raw, sections=1, *, preserve_sections=False):
     """Independent read-only signature of paragraphs (including cells), text and spans.
 
     No HWPX parts are patched. Run boundaries and local style IDs can be remapped
@@ -123,6 +123,8 @@ def _content(raw, sections=1):
                 parts.append((tag, tuple(sorted(item.attrib.items()))))
             elif tag == "pageNum":
                 raise UnsupportedPart("page_number")
+            elif preserve_sections and tag in {"header","footer"}:
+                parts.append(tag)
             elif tag in {"ole", "fieldBegin", "fieldEnd", "formObject", "pic", "trackChange",
                          "header", "footer", "footNote", "endNote", "script", "bookmark", "textart"}:
                 raise ValueError
@@ -205,7 +207,9 @@ def _worker(root, script, *args):
 
 def compile_weekly(bridge, owner, data, session=""):
     cover = data.get("cover") if type(data) is dict else None
-    exact(data, "files workspace cover" if cover is not None else "files workspace")
+    separate = type(data) is dict and data.get("mode") == "sections"
+    exact(data, "files workspace mode" if separate else
+          "files workspace cover" if cover is not None else "files workspace")
     files, scope = data["files"], data["workspace"]
     check(type(files) is list and len(files) >= 2 and type(scope) is str and len(scope) <= 200,
           "editor_weekly_file", 422)
@@ -213,7 +217,7 @@ def compile_weekly(bridge, owner, data, session=""):
     check(_SLOTS.acquire(blocking=False), "editor_weekly_busy", 429)
     try:
         snapshot = _editions(bridge.store, owner, files, scope, session, cover)
-        report = combine_sources(bridge, [fp for _,fp,_,_ in snapshot[1]], cover=cover is not None)
+        report = combine_sources(bridge, [fp for _,fp,_,_ in snapshot[1]], cover=cover is not None, preserve_sections=separate)
         check(snapshot == _editions(bridge.store, owner, files, scope, session, cover), "editor_weekly_changed", 409)
         return report
     except (ValueError, ParseError, KeyError, BadZipFile):
@@ -343,7 +347,7 @@ def _grouped_collection(root, count, with_cover, parts, deadline):
     return dict(result, files=files)
 
 
-def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guide=None):
+def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guide=None, preserve_sections=False):
     """Caller owns the worker slot, authorization and immutable ordered snapshot."""
     # A collection lease lasts 150 seconds. Reserve a full 50-second worker
     # timeout plus time for integrity checks before starting another pass.
@@ -352,6 +356,7 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guid
         root = Path(temp)
         _engine(bridge.assets, root)
         size = expanded = 0
+        section_count = 0
         parts = []
         for i, fp in enumerate(fingerprints):
             path = bridge.store.file_dir/fp
@@ -360,7 +365,13 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guid
                 check(size <= MAX_UPLOAD, "editor_weekly_size", 413)
                 raw = path.read_bytes()
                 check(digest(raw) == fp, "editor_weekly_changed", 409)
-                used, content = _content(raw)
+                if preserve_sections:
+                    with ZipFile(BytesIO(raw)) as archive:
+                        n=sum(bool(re.fullmatch(r"Contents/section[0-9]+\.xml", k)) for k in archive.namelist())
+                    used, content = _content(raw, n, preserve_sections=True)
+                    section_count += n
+                else:
+                    used, content = _content(raw)
                 expanded += used
                 check(expanded <= MAX_ARCHIVE, "editor_weekly_size", 413)
             except HTTPException as exc:
@@ -378,12 +389,16 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guid
             parts, pages = _with_guide(root, guide, parts, size, expanded)
         expected = [item for part in parts for item in part]
         count = len(parts)
-        if collection and 100 < count <= 501:
+        if preserve_sections:
+            module=Path(__file__).with_name("append-checked-hwpx.mjs")
+            (root/module.name).write_bytes(module.read_bytes())
+            report=_worker(root,"weekly.mjs",str(count),"checked-sections")
+        elif collection and 100 < count <= 501:
             report = _grouped_collection(root, count, cover, parts, deadline)
         else:
             report = (_run(root,count,cover,collection=True) if collection
                       else _run(root,count,cover))
-        sections = 1
+        sections = section_count if preserve_sections else 1
         if (collection and not cover and report.get("error") in ("pagination", "render", "spacing")
                 and time.monotonic() < deadline and _section_input(root, count)):
             retry = _run(root, count, False, collection=True, sections=True)
@@ -394,6 +409,6 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guid
             check(len(report["files"]) == count and digest(out) == report["sha256"]
                   and (pages is None or pages == [row["pages"] for row in report["files"]])
                   and (not cover or report["files"][0]["pages"] == 1)
-                  and _content(out, sections)[1] == expected, "editor_weekly_integrity", 409)
+                  and _content(out, sections, preserve_sections=preserve_sections)[1] == expected, "editor_weekly_integrity", 409)
             report["hwpx"] = out if collection else b64encode(out).decode("ascii")
     return report

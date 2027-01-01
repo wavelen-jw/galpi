@@ -93,3 +93,23 @@ def test_current_turn_in_signed_in_chat(browsers, site, q, manual, auto):
     luna.replies = ['다시 확인']
     say(pc,path,'luna','orchard baseline 다시 확인')
     assert 'old12345' in dump(luna.inputs[-1])
+
+
+def test_markdown_and_csv_citations_keep_separate_values(tmp_path,monkeypatch):
+    monkeypatch.setenv("CHATNEXT_EMBEDDING", "lexical")
+    model=Recorder()
+    with opened(galpi.create_app(tmp_path/"app",model)) as (client,_,_,chat):
+        ids=[]
+        for filename,body in [("goal.md","# 교육 목표\n대상 37명"),("budget.csv","부서,예산\n운영과,8540")]:
+            response=client.post("/api/files",content=body.encode(),headers={"X-Filename":filename})
+            response.raise_for_status()
+            ids.append(response.json()["id"])
+        model.replies=["대상 37명 [S1], 운영과 예산 8540 [S2]"]
+        send(client,chat,"첨부 자료만 참고하여 대상과 예산을 확인해 줘.", files=ids,use_attached=True)
+        turn=client.get(chat).json()["turns"][-1]
+        for sid,value in zip(ids,("37","8540")):
+            assert value in dump(model.inputs[-1])
+            assert value in turn["answer"]
+            refs=[client.get(f"/api/turns/{turn['id']}/references/{index}").json()
+                  for index,ref in enumerate(turn["refs"],1) if ref["source"]==sid]
+            assert any(ref.get("source")==sid and value in ref.get("excerpt","") for ref in refs),refs

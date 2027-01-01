@@ -1,7 +1,7 @@
 import {noticeExcerpt} from "./attachmentNotice";
 import {localTime} from "./versionLabel";
 import {useState,type ReactNode} from "react";
-import {Icon,Popover} from "./ui";
+import {Icon,Popover,Modal} from "./ui";
 import {quickStarts} from "./quickStart";
 import type {Chat} from "./chatTypes";
 import "./discovery.css";
@@ -12,7 +12,9 @@ export function SearchScope({label,automatic,disabled,count,sources,children}:{
   label:string;automatic:boolean;disabled:boolean;count:number;sources?:AutoSources;children:ReactNode;
 }) {
   const [anchor,setAnchor]=useState<HTMLButtonElement|null>(null);
-  const value=label+(!automatic?" · 업무공간 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
+  const [consent,ask]=useState<{settings:AutoSources["settings"];description:string;accept:()=>Promise<void>}>();
+  const active=sources?.settings?.consent==="granted"?sources.enabled.filter(id=>!sources.selected||sources.selected.includes(id)).length:0;
+  const value=label+(active?" · 외부 자료원 "+active+"개":"")+(!automatic?" · 업무공간 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
   return <div className="composer-scope">
     <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} title={"AI 검색 범위 · "+value}
       onClick={e=>setAnchor(anchor?null:e.currentTarget)}>
@@ -26,9 +28,14 @@ export function SearchScope({label,automatic,disabled,count,sources,children}:{
       </div>
       {sources&&<details className="scope-connectors">
         <summary><Icon name="plug" size={17}/>외부 자료원<span>설정</span><Icon name="down" size={14}/></summary>
-        <SourceSwitches auto={sources}/>
+        <SourceSwitches auto={sources} ask={item=>{setAnchor(null);ask({...item,settings:sources.settings});}}/>
       </details>}
     </Popover>}
+    {consent&&sources?.settings===consent.settings&&<Modal title="AI 자동 검색을 허용할까요?" close={()=>ask(undefined)}>
+      <div className="panel-body"><p>{consent.description}</p>
+        <div className="organize-actions"><button className="secondary" onClick={()=>ask(undefined)}>취소</button>
+        <button className="primary" disabled={disabled||sources?.saving} onClick={()=>{ask(undefined);void consent.accept();}}>허용</button></div>
+      </div></Modal>}
   </div>;
 }
 

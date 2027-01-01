@@ -1,3 +1,4 @@
+import {defaults,expiryText,Period} from "./LinkOptions";
 import {CollectionBatch} from "./CollectionBatch";
 import {IntakeControls} from "./FormIntake";
 import {useEffect,useRef,useState,useImperativeHandle} from "react";
@@ -29,7 +30,7 @@ type Summary={id:string;title:string;deadline:string;total:number;applied:number
 export type Submission={id:string;source:string;number:number;time:number;mailTime:number|null;channels:string[];senders:string[];
   state:"applied"|"previous"|"candidate"|"ignored"|"review";difference:Difference|null;issues?:Issue[];overridden?:boolean};
 const statuses={waiting:"미제출",editing:"작성 중",review:"보완 필요",submitted:"반영 완료"};
-export type Target={emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
+export type Target={expires?:number;emails?:string[];protected?:boolean;applied:string|null;draft:string|null;stamp:string;opened:boolean;dirty:boolean;id:string;name:string;team:string|null;doc:string|null;token:string|null;
   status:keyof typeof statuses;revising:boolean;history:Submission[];review:string|null;request:string};
 export type Board=Summary & {weekly?:{series:string;week:string;time:string;level?:PlanLevel};closed?:{id:string;time:number;report:string;book:string;count:number}|null;sent?:number;targets:Target[];delayed:number;mail:MailInfo|null;candidates:Candidate[];compilation:Compilation|null;report:Report|null};
 export type Props={pageLeave?:React.Ref<LeaveTool>;formAgent?:(file?:File,refs?:File[],accept?:(file:File)=>void,author?:boolean)=>void;weekly?:boolean;resumePlan?:import("./WeeklyTasks").PlanEntry;planActions?:PlanActions;editReport?:(file:File)=>Promise<void>;client:TeamClient;drafts:Record<"file"|"mail",ReturnType<typeof collectionDrafts>>;composer?:{text:string;files:Doc[];plan?:undefined}|CollectionEntry;close:()=>void;refresh:()=>void;spaces?:Space[];
@@ -378,7 +379,9 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
         kind.name+" 링크를 복사했습니다. "+(board.weekly?"해당 담당자에게 직접 전달하세요.":"해당 기관에 직접 전달하세요."));
     }catch{copyByHand({text,label:names?"기관명":"작성 링크"});}
   }
-  async function change(t:Target,action:"retry"|"reissue"|"stop"|"protect",password?:string){
+  const [linkPeriod,setPeriod]=useState(defaults);
+  useEffect(()=>setPeriod(defaults),[detail]);
+  async function change(t:Target,action:"extend"|"retry"|"reissue"|"stop"|"protect",password?:string){
     if(busy)return;
     if(action==="stop"&&!confirm(t.name+"의 작성 링크 사용을 중지할까요? 기존 링크와 게스트 연결은 종료되며 작성본과 제출 이력은 유지됩니다."))return;
     if(action==="protect"&&!confirm(t.name+"의 암호가 필요한 새 링크를 만들까요? 기존 링크와 게스트 연결은 종료됩니다."))return;
@@ -386,9 +389,10 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
     if(action==="reissue"&&url(t)&&!confirm(t.name+"의 링크를 재발급할까요? 기존 링크와 게스트 연결은 종료됩니다. 작성본과 제출 이력은 유지됩니다."))return;
     lock(true);clear();
     try{
-      const result:Board=await request(client,path+"/"+t.id+"/"+(action==="retry"?"retry":"reissue"),"POST",action==="retry"?undefined:{previous:t.token,stop:action==="stop",password});
+      const result:Board=await request(client,path+"/"+t.id+"/"+(action==="retry"?"retry":"reissue"),"POST",action==="retry"?undefined:{previous:t.token,stop:action==="stop",extend:action==="extend",days:detail===t.id?linkPeriod.days:7,until:detail===t.id?linkPeriod.until:undefined,password});
       update(result);warn(false);refresh();
-      if(action==="stop")say(t.name+"의 링크 사용을 중지했습니다.");
+      if(action==="extend")say("기존 링크를 연장했습니다.");
+      else if(action==="stop")say(t.name+"의 링크 사용을 중지했습니다.");
       else if(result.targets.find(row=>row.id===t.id)?.token)say(t.name+"의 새 링크를 복사해 전달하세요.");
       else fail("작성본을 만들지 못했습니다. 잠시 후 이 기관만 다시 시도하세요.");
     }catch(e){fail(message(e));}
@@ -650,7 +654,12 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
           {!board.closed&&url(current)&&<button className="collection-more" disabled={busy} onClick={()=>void change(current,"reissue")}>링크 재발급</button>}
         </div>
         {!board.closed&&current.doc&&<details key={current.token??current.id}>
-          <summary>링크 관리 · {current.token?current.protected?"암호 필요":"링크를 아는 누구나 작성·제출 가능":"사용 중지됨"}</summary>
+          <summary>링크 관리 · {current.token?current.protected?"암호 필요":"링크를 아는 누구나 작성·제출 가능":"만료 또는 중지"}{current.token&&!board.weekly?" · "+expiryText(current.expires):""}</summary>
+          {!board.weekly&&<>
+            <Period value={linkPeriod} onChange={setPeriod}/>
+            <small>새 링크는 기본 7일간 유효합니다. 제출 기한과 별도로 관리됩니다.</small>
+            {current.token&&current.expires&&<button className="secondary" disabled={busy||linkPeriod.until===0} onClick={()=>void change(current,"extend")}>기존 링크 연장</button>}
+          </>}
           <form onSubmit={e=>{
             e.preventDefault();
             const input=e.currentTarget.elements.namedItem("linkPassword") as HTMLInputElement;

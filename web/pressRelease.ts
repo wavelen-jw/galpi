@@ -233,7 +233,7 @@ function contactTable(d:Press) {
   rows.forEach((r,i)=>r.slice(2).forEach((v,j)=>cells.push(cell(i,j+2,v))));
   return merged({rowCount:rows.length,colCount:6,cells});
 }
-export function pressSpec(d:Press):HostDocumentSpec {
+export function pressSpec(d:Press,centerTime=false):HostDocumentSpec {
   if(!d.title.trim() || !d.body.trim()) throw Error("press_missing");
   if(d.layout==="joint" ? d.online.trim()||d.print.trim()||d.edition.trim() : d.joint.trim())throw Error("press_time");
   const paper=[d.print,d.edition].filter(Boolean).join(" ");
@@ -245,7 +245,7 @@ export function pressSpec(d:Press):HostDocumentSpec {
     merged({rowCount:2,colCount:2,cells:[cell(0,0,"보도시점",2),cell(0,1,online),cell(1,1,print)]});
   const sub=d.subheads.split("\n").map(s=>s.trim()).filter(Boolean).map(s=>"- "+s).join("  ");
   const blocks:Row[]=[
-    table([[d.agency,"보도자료",""]]),time,...(d.distributed?[table([["배포일",d.distributed]])]:[]),table([[d.title],[sub]]),
+    table([[d.agency,"보도자료",""]]),centerTime && time.kind==="table" ? {...time,alignment:"center"} : time,...(d.distributed?[table([["배포일",d.distributed]])]:[]),table([[d.title],[sub]]),
     ...prose(d.body), ...(d.contacts.length?[contactTable(d)]:[]),...prose(d.appendix),
   ];
   // This is the SDK's base template, not public-report-v1 typography.

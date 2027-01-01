@@ -838,7 +838,7 @@ export class Editor {
         if (!pressDraft && (!choice.openDirect || press.inferredTitle || !press.title.trim() || !press.body.trim() || pressModule.pressOverlap(press)!==undefined)) return;
       }
       const pressTools = press ? pressModule : undefined;
-      const spec = press && pressTools?.pressSpec(press);
+      const spec = press && pressTools?.pressSpec(press,this.caps?.notes?.includes("table-alignment-v1")===true);
       const available=choice.refs ?? [];
       const body=plugin ? choice.answer : documentBody(answerView(choice.answer,available).body);
       const copy=plugin || spec || report ? body : editorMarkdown(body,available);

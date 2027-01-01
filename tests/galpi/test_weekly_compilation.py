@@ -199,6 +199,16 @@ def test_actual_compiler_keeps_overlength_submission_but_blocks_two_page_cover(t
             "□": (0,15), "○": (0,10), "-": (0,5), "※": (0,3)}
     assert digest(output)==result["sha256"] and weekly._content(output)[1]==before
     assert [(tmp_path/f"{i}.hwpx").read_bytes() for i in range(4)]==inputs
+    from types import SimpleNamespace
+    keys=[]
+    for raw in inputs[:2]:
+        keys.append(digest(raw))
+        (tmp_path/keys[-1]).write_bytes(raw)
+    bridge=SimpleNamespace(assets=assets,store=SimpleNamespace(file_dir=tmp_path))
+    checked=weekly.combine_sources(bridge,keys,preserve_sections=True)
+    assert checked["mode"]=="sections" and checked["pages"]==2
+    from base64 import b64decode
+    assert weekly._content(b64decode(checked["hwpx"]),2)[1]==[b for raw in inputs[:2] for b in weekly._content(raw)[1]]
     # Collection fallback keeps the individual section flows and still checks
     # every reopened page, paragraph and cell. The input bytes stay immutable.
     assert weekly._section_input(tmp_path, 4)
@@ -269,3 +279,12 @@ def test_document_tools_ignore_relative_search_paths(tmp_path, monkeypatch):
         browser_binary()
     monkeypatch.setenv("CHROME_BIN", str(tmp_path / "chrome"))
     assert browser_binary() == str(tmp_path / "chrome")
+
+
+def test_section_mode_cannot_bypass_version_or_duplicate_checks(api,worker):
+    ids=sources(api)
+    assert combine(api,[ids[0],ids[0]],mode="sections").status_code==422
+    assert combine(api,ids,mode="force").status_code==422
+    assert post(api,"weekly-compile",workspace="",mode="sections",
+                files=[entry(ids[0]),dict(id=ids[1],version=2)]).status_code==409
+    assert not api.model.inputs

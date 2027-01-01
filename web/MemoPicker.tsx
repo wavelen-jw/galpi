@@ -32,9 +32,12 @@ export function MemoPicker({client,disabled,pick,initial,openedOnce,create}:{cre
     <button className="icon-btn memo-edit" aria-label="메모로 수정" title="메모로 수정" disabled={disabled} onClick={()=>void load(0)}><Icon name="memoEdit" size={17}/></button>
     {opened&&<Modal title="메모로 수정" variant="memo-picker" close={close}><p>온편집(웹 한글 편집기)의 문서 안 메모를 사용합니다. 공동 문서 검토 의견은 공유 문서함에서 확인하세요.</p>
       <p>메모를 선택하고 대화에서 수정 요청을 보내세요. 수정안을 승인하면 해당 원문만 바뀌고 메모는 남습니다.</p>
-      {create&&<button className="secondary" onClick={()=>{close();create();}}>선택한 글에 메모 추가</button>}
+      {create&&!!page?.entries.length&&<button className="secondary" onClick={()=>{close();create();}}>선택한 글에 메모 추가</button>}
       {error?<p role="alert">최신 메모를 확인할 수 없습니다. <button onClick={()=>void load(0)}>다시 읽기</button></p>:
-        !page?<p>메모를 읽고 있습니다.</p>:!page.entries.length?<p>문장에서 글을 선택한 뒤 입력 → 메모를 누르세요.</p>:<>
+        !page?<p>메모를 읽고 있습니다.</p>:!page.entries.length?<><p>등록된 메모가 없습니다. 문서에서 글을 선택한 뒤 입력 → 메모를 누르거나 선택한 부분을 직접 수정하세요.</p>
+          <div className="organize-actions">{create?<button className="secondary" onClick={()=>{close();create();}}>메모 추가하기</button>:
+          <details><summary>메모 추가하기</summary>이 창을 닫고 문서에서 대상 문장을 선택한 뒤 입력 메뉴의 메모를 선택하세요.</details>}
+          <button className="primary" onClick={close}>수정할 부분 직접 선택</button><button className="secondary" onClick={close}>닫기</button></div></>:<>
         {page.entries.some(e=>e.cell)&&<p>표 안에서는 최상위 표의 일반 셀만 AI로 수정할 수 있습니다.</p>}
         {page.entries.length>1&&<div className="memo-controls">
           <button className="secondary" onClick={()=>choose(ids?undefined:[])}>{ids?"한 개씩 선택":"여러 메모 검토"}</button>

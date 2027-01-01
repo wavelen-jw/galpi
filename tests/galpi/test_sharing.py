@@ -293,11 +293,18 @@ def test_scoped_invitation_link(browsers, site, monkeypatch):
     assert b.post(redeem,json=dict(token,accept=True)).status_code == 410
     with monkeypatch.context() as patch:
         from galpi import teams
-        later = teams.now()+86401
+        later = teams.now()+7*86400+1
         patch.setattr(teams, "now", lambda: later)
         assert a.post(status,json={}).json()==dict(active=False, matches=False)
         assert b.post(redeem,json=dict(fresh,accept=True)).status_code == 410
+    view=a.post(link,json={"role":"view"}).json()
+    assert a.post(status+"?role=view",json={"token":view["token"]}).json()["matches"]
     assert b.post(redeem,json=dict(fresh,accept=True)).is_success
+    assert a.post(status+"?role=edit",json={}).json()["accepted"]
+    assert "초대 수락" in str(a.get(API+"/notifications").json())
+    assert a.post(status+"?role=view",json={}).json()["active"]
+    assert a.delete(link+"?role=view").is_success
+    assert c.post(redeem,json=dict(view,accept=True)).status_code==410
     assert a.post(status,json={}).json()==dict(active=False, matches=False)
     token = fresh
     assert c.post(redeem,json=dict(token,accept=True)).status_code == 410
@@ -309,6 +316,8 @@ def test_scoped_invitation_link(browsers, site, monkeypatch):
     team = a.post(API+"/bind",json={"workspace":folder}).json()["team"]
     token = a.post(API+"/"+team+"/invite-link",json={"role":"view"}).json()
     assert c.post(redeem,json=dict(token,accept=True)).is_success
+    assert any(event["team"]==team and not event["doc"] and event["kind"]=="초대 수락"
+               for event in a.get(API+"/notifications").json())
     assert {t["kind"] for t in c.get(API).json()}=={"workspace","file"}
     assert all(t["role"]=="view" for t in c.get(API).json())
 
@@ -345,12 +354,25 @@ def test_coauthor_guest_scope_and_lifetime(browsers, monkeypatch):
 
     old = issue({})
     status=path.replace("guest-link","guest-status")
-    assert a.post(status,json={"token":old["token"]}).json()=={"active":True,"matches":True,"participants":[]}
+    state=a.post(status,json={"token":old["token"]}).json()
+    assert state["active"] and state["matches"] and state["participants"]==[]
+    assert guest_edit.now()+604790 <= state["expires"] <= guest_edit.now()+604800
+    viewer=issue({"role":"view","members":True,"download":False})
+    assert guest.post("/work/guest",json=dict(viewer,name="손님")).status_code==403
+    info=guest.post("/work/guest",json=viewer).json()
+    assert info["role"]=="view" and info["members"] and not info["download"]
+    current=a.post(status+"/view",json={"token":viewer["token"]}).json()
+    endpoint=path+"/view/"+current["linkId"]
+    assert a.put(endpoint,json={"days":30}).is_success
+    assert guest.post("/work/guest",json=viewer).json()["expires"] > state["expires"]
+    assert a.delete(endpoint).is_success
+    assert guest.post("/work/guest",json=viewer).status_code==410
     assert b.post(status,json={}).status_code==403
-    assert guest.post("/work/guest", json=old).json() == {"password": False}
+    assert guest.post("/work/guest", json=old).json()["password"] is False
     # An old, still unexpired multi-user link is no longer valid for admission.
     with panel.store.db() as db:
         _, record = guest_edit.read(db, old["doc"], guest_edit.digest(old["token"].encode()))
+        record.pop("version")
         record["expires"] = guest_edit.now() + 3600
         guest_edit.write(db, old["doc"], record)
     assert guest.post("/work/guest", json=old).status_code == 410
@@ -358,7 +380,7 @@ def test_coauthor_guest_scope_and_lifetime(browsers, monkeypatch):
     protected = issue({"password": uuid4().hex})
     assert not a.post(status,json={"token":old["token"]}).json()["matches"]
     assert guest.post("/work/guest", json=old).status_code == 410
-    assert guest.post("/work/guest", json=protected).json() == {"password": True}
+    assert guest.post("/work/guest", json=protected).json()["password"] is True
     assert guest.get(team).status_code == 401
     assert guest.get(LUNA + "/files").status_code == 401
     assert guest.get(LUNA + "/chats").status_code == 401
@@ -367,7 +389,7 @@ def test_coauthor_guest_scope_and_lifetime(browsers, monkeypatch):
     assert guest.post("/work/guest", json=dict(protected, name="guest", password="wrong")).status_code == 429
     later = guest_edit.now() + 86401
     monkeypatch.setattr(guest_edit, "now", lambda: later)
-    assert guest.post("/work/guest", json=protected).json() == {"password": True}
+    assert guest.post("/work/guest", json=protected).json()["password"] is True
     assert a.delete(path).is_success
     assert guest.post("/work/guest", json=protected).status_code == 410
     assert len(a.get(team).json()["members"]) == 2
@@ -394,7 +416,7 @@ def test_quick_password_link_is_created_with_document(browsers, monkeypatch):
     assert "token" not in hint and "members" not in hint and not hint["doc"]["opened"]
     assert "token" not in owner.get(path).json()[0]
     link = {"doc": result["doc"], "token": result["token"]}
-    assert guest.post("/work/guest", json=link).json() == {"password": True}
+    assert guest.post("/work/guest", json=link).json()["password"] is True
     assert guest.post("/work/guest", json=dict(link, name="guest")).status_code == 403
 
 
@@ -415,6 +437,9 @@ def test_upload_coauthor_copy(browsers, monkeypatch):
 
     assert upload("wrong.hwpx", b"bad").status_code == 422
     assert upload("wrong.hwp", raw).status_code == 422
+    protected = owner.post(path, data={"title":"protected", "password":"test-only",
+                            "options":'{"role":"view","days":30}'}, files={"file":("sample.hwpx",raw)})
+    assert protected.is_success and protected.json()["role"] == "view"
     saved = upload("sample.hwpx", raw).json()
     assert upload("sample.hwpx", raw).status_code == 409
     with store.db() as db:
@@ -430,6 +455,8 @@ def test_personal_and_team_share_one_version_counter_after_rename(browsers):
     register(a,EMAIL)
     register(b,SECOND)
     first=add(a,"first.txt","initial")
+    from tests.galpi.test_accounts import NAME
+    assert a.get(LUNA+"/files/"+first+"/versions").json()[0]["authorName"]==NAME
     second=add(a,"renamed.txt","changed",base=files(a)[first])
     team=a.post(API+"/bind",json={"source":second}).json()["team"]
     invite(a,b,API+"/"+team,"edit")

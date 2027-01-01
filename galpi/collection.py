@@ -47,6 +47,9 @@ class Replace(BaseModel):
 
 
 class LinkChange(Replace):
+    days: int = 7
+    until: int | None = None
+    extend: bool = False
     stop: bool = False
     password: str | None = Field(default=None, min_length=6, max_length=64)
 
@@ -76,7 +79,7 @@ def active_token(row):
     if row["link_seed"] and row["guest"] and row["grant_id"]:
         record = json.loads(row["guest"])
         token = guest_edit.collection_token(row["doc"], row["link_seed"])
-        if (record["grant"] == row["grant_id"] and record.get("expires", 0) is None
+        if (record["grant"] == row["grant_id"] and guest_edit.valid(record)
                 and secrets.compare_digest(record["hash"], digest(token.encode()))):
             return token
     return None
@@ -350,6 +353,7 @@ async def dashboard(store, panel, user, job, *, brief=None):
             request=collection_review.request_text(item["title"],row["name"],review["issues"]) if review else "",
             emails=addresses.get(row["name"], []),
             id=row["id"], name=row["name"], doc=row["doc"], team=row["team"], token=active_token(row),
+            expires=json.loads(row["guest"]).get("expires") if row["guest"] else None,
             protected=bool(row["guest"] and json.loads(row["guest"]).get("verifier")),
             history=versions[row["id"]],stamp=stamp,applied=applied,draft=row["head"],opened=bool(row["room"]),dirty=bool(edited),
             status="review" if review else "submitted" if applied else "editing" if edited else "waiting",
@@ -646,14 +650,17 @@ def install(app, routes, user_auth):
             require(active_token(row) == change.previous, 409)
             from .form_links import lookup
             require(not lookup(db,"retired."+target),410)
-            if change.stop:
+            if change.extend:
+                guest_edit.manage(db, row["team"], row["doc"], user, "edit", days=change.days, until=change.until)
+            elif change.stop:
                 require(bool(change.previous), 409)
                 guest_edit.revoke(db, row["doc"])
                 db.execute("UPDATE hwpx_targets SET link_seed=NULL WHERE id=? AND collection=?", (target, job))
             else:
                 if not verifier and row["guest"]:
                     verifier = json.loads(row["guest"])["verifier"]
-                guest_edit.issue(db, row["team"], row["doc"], user, verifier)
+                guest_edit.issue(db, row["team"], row["doc"], user, verifier, days=change.days, until=change.until,
+                                 members=bool(row["guest"] and json.loads(row["guest"]).get("members")))
         return await dashboard(store, panel(), user, job)
 
     @routes.post("/teams/{team}/docs/{doc}/submission")

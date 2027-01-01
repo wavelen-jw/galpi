@@ -19,6 +19,7 @@ type Options = {
   model: string;
   showInstalled:boolean;
   canConsult: boolean;
+  mergeBlock:string;
   canPickSkill: boolean;
   blocked: boolean;
   store: Parameters<typeof useChatBundle>[0];
@@ -37,7 +38,7 @@ type Options = {
 
 // A plugin can follow a new conversation when opening a document. Connector
 // selections are short-lived grants and must never follow it or enter drafts.
-export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled,canPickSkill,blocked,store,bundleChat,
+export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled,mergeBlock,canPickSkill,blocked,store,bundleChat,
   input,setInput,fail,work,start,upload,removedSkill,openLibrary,openCollections,mobile}:Options) {
   const account=demo?.workspace??"";
   const bindingFor=(id?:string)=>JSON.stringify([demo?.workspace,id,workspace,model,canConsult]);
@@ -45,7 +46,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled
   const automatic=useAutoSources(canConsult?account:"",workspace,model,chat);
   const bundleLink=useChatBundle(store,bundleChat);
   const plugins=usePlugins(canConsult?account:"",binding,input,setInput,fail,
-    canPickSkill&&!blocked?()=>work.choose("weekly"):undefined,bundleLink.literal,showInstalled);
+    canPickSkill&&!blocked?()=>work.choose("weekly"):undefined,bundleLink.literal,showInstalled,mergeBlock);
   usePluginTickets(account,plugins.active?.run,work.editor?.review?.grant?.plugin);
   function bindDocument(id:string) {
     plugins.bindDocument(bindingFor(id));
@@ -166,7 +167,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled
       remove={token=>changeSources(selectedSources.filter(item=>item.token!==token))}/>}
   </>;
   const dialogs=<>
-    {marketOpen&&account&&<ToolMarket docked={marketPage} account={account} workspace={workspace} model={model} skills={canPickSkill}
+    {marketOpen&&account&&<ToolMarket mergeBlock={mergeBlock} docked={marketPage} account={account} workspace={workspace} model={model} skills={canPickSkill}
       automatic={automatic} skillQuery={market.skillQuery}
       collections={openCollections&&!blocked?agent=>{
         if(current()!==scope)return;

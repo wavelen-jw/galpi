@@ -59,13 +59,13 @@ def panel_member(db, team, doc, account, roles=("owner", "edit", "read", "view")
         require(explicit["role"] in roles, 403)
         return explicit
     row = db.execute(
-        """SELECT a.grant_id,a.account,d.team,'edit' AS role,0 AS joined FROM team_room_access a
+        """SELECT a.grant_id,a.account,d.team,CASE WHEN a.kind='viewer' THEN 'view' ELSE 'edit' END AS role,0 AS joined FROM team_room_access a
            JOIN team_rooms r ON r.room=a.room JOIN team_docs d ON d.id=r.doc
-           WHERE d.team=? AND d.id=? AND a.account=? AND a.kind='participant'""",
+           WHERE d.team=? AND d.id=? AND a.account=? AND a.kind IN ('participant','viewer')""",
         (team, doc, account),
     ).fetchone()
     require(row)
-    require("edit" in roles, 403)
+    require(row["role"] in roles, 403)
     return row
 
 

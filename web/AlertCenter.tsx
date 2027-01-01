@@ -82,7 +82,7 @@ export function AlertCenter({alerts,client,invitations,openTeam}:{
         openTeam({team:e.team,doc:e.doc,source:e.source});
       })}>
         <Icon name="file"/><span>{e.unread&&<strong className="hub-state">새 알림</strong>} {e.actor} · {e.kind}
-        <small>{e.name} · v{e.number} · {localTime(e.created*1000)}</small></span><Icon name="right"/></button>)}
+        <small>{e.name}{e.number>0&&" · v"+e.number} · {localTime(e.created*1000)}</small></span><Icon name="right"/></button>)}
       {error&&<p role="alert">{error}</p>}
     </div>
     </div>

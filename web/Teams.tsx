@@ -13,7 +13,7 @@ import {Icon,Modal} from "./ui";
 import "./teams.css";
 
 type Role="owner"|"edit"|"view";
-type Member={inherited?:number;direct?:Role;grantId:string;role:Role;joined:number;name:string;email?:string};
+type Member={self?:boolean;inherited?:number;direct?:Role;grantId:string;role:Role;joined:number;name:string;email?:string};
 type Team=Member & {doc?:string;location?:string;kind?:"file"|"workspace";parent?:string;id:string; title:string;creator:string};
 type FileRow={canEnd?:boolean;reviewing?:boolean;approved?:number;id:string;name:string;head:string;number:number;final?:string;confirmed?:number;notes:number;opened?:number;generation?:string;status:string};
 type PanelConfig={hostOpen?:boolean;handoff?:boolean;liveSync?:boolean;extended?:boolean;origin:string;phase:number;rich?:boolean};
@@ -36,7 +36,31 @@ function ReviewList({notes,resolve}:{notes:History["notes"];resolve?:(id:string,
 export function SharedReview({client,target}:{client:TeamClient;target:PanelTarget}){
   const [opened,open]=useState(false);
   const [notes,show]=useState<History["notes"]>();
+  const [review,setReview]=useState<{data:Library;history:History}>();
+  const [comment,write]=useState("");
+  const [base,setBase]=useState("");
+  const [grant,assign]=useState("");
+  const [busy,lock]=useState(false);
+  const [message,say]=useState("");
+  const [limited,restrict]=useState(false);
   const [failed,fail]=useState(false);
+  const people=review?.data.members.filter(m=>m.joined&&!m.self)??[];
+  const doc=review?.data.docs.find(d=>d.id===target.doc.id);
+  async function submit(check:boolean){
+    if(!doc||busy||!review)return;
+    lock(true);say("");
+    try{
+      if(check){
+        await request(client,path+"/review","POST",{source:doc.head,grant,finish:!!doc.reviewing});
+        say(doc.reviewing?"검토를 마쳤습니다.":"검토를 요청했습니다.");
+      }else{
+        await request(client,path+"/notes","POST",{source:base||doc.head,body:comment,mention:grant});
+        write("");setBase("");say("의견을 등록했습니다.");
+      }
+      assign("");reload(n=>n+1);
+    }catch(e){say((e as Error).message);}
+    finally{lock(false);}
+  }
   const [revision,reload]=useState(0);
   const path="/"+target.team+"/docs/"+target.doc.id;
   useEffect(()=>{
@@ -45,10 +69,19 @@ export function SharedReview({client,target}:{client:TeamClient;target:PanelTarg
     let current=0;
     function read(){
       const generation=++current;
-      show(undefined);fail(false);
+      show(undefined);fail(false);setReview(undefined);restrict(false);
       if(document.hidden)return;
-      request(client,path).then((history:History)=>{
-        if(generation===current)show(history.notes);
+      request(client,"/"+target.team+"?focus="+target.doc.id).then(async(data:Library)=>{
+        if(generation!==current)return;
+        if(!data.members.length){
+          restrict(true);
+          const currentDoc=data.docs.find(d=>d.id===target.doc.id);
+          if(currentDoc&&data.role==="edit")setReview({data,history:{notes:[],head:currentDoc.head,final:null,
+            versions:[{source:currentDoc.head,number:currentDoc.number,author:"",created:0}]}});
+          return;
+        }
+        const history:History=await request(client,path);
+        if(generation===current){show(history.notes);setReview({history,data});}
       }).catch(()=>{if(generation===current)fail(true);});
     }
     const changed=(event:StorageEvent)=>{if(event.key==="galpi-access-change")read();};
@@ -62,14 +95,27 @@ export function SharedReview({client,target}:{client:TeamClient;target:PanelTarg
       window.removeEventListener("galpi-access-change",read);
       window.removeEventListener("storage",changed);
     };
-  },[client,path,opened,revision]);
+  },[client,path,opened,revision,target.team,target.doc.id]);
   return <>
     <button className="icon-btn" aria-label="공유 문서 의견" title="공유 문서 의견" onClick={()=>open(true)}><Icon name="chat" size={17}/></button>
     {opened&&createPortal(<Modal title="공유 문서 의견" variant="organize team-comments" close={()=>open(false)}>
       <div className="panel-body">
         <div className="team-bar"><b>{target.doc.name}</b><button className="secondary" onClick={()=>reload(n=>n+1)}>새로고침</button></div>
         <p>공유 문서함에 남긴 의견입니다. 파일 안의 검토 메모는 ‘메모로 수정’에서 확인하세요.</p>
-        {failed?<p role="alert">의견을 열 수 없습니다. 공유 권한을 확인한 뒤 다시 시도하세요.</p>:
+        {review&&doc&&review.data.role!=="view"&&<fieldset disabled={busy} className="team-bar">
+          <legend>저장본 v{review.history.versions.find(v=>v.source===(base||doc.head))?.number}에 의견 남기기</legend>
+          <textarea aria-label="검토 의견" maxLength={4000} value={comment} onChange={e=>{write(e.target.value);setBase(e.target.value?base||doc.head:"");}}/>
+          {!limited&&<select aria-label="의견 담당자" value={grant} onChange={e=>assign(e.target.value)}>
+            <option value="">담당자 지정 안 함</option>
+            {people.map(m=><option key={m.grantId} value={m.grantId}>{m.name} · {m.role==="view"?"열람":"편집"}</option>)}
+          </select>}
+          <button className="primary" disabled={!comment.trim()||!!base&&limited&&base!==doc.head} onClick={()=>void submit(false)}>의견 등록</button>
+          {!limited&&doc.final!==doc.head&&(doc.reviewing||people.some(m=>m.role!=="view"))&&
+            <button className="secondary" disabled={!doc.reviewing&&!people.some(m=>m.role!=="view"&&m.grantId===grant)}
+              onClick={()=>void submit(true)}>{doc.reviewing?"검토 완료":"담당자에게 검토 요청"}</button>}
+        </fieldset>}
+        {message&&<p role="status">{message}</p>}
+        {limited?<p>공유 문서함 구성원만 저장본 의견과 담당자 목록을 볼 수 있습니다.</p>:failed?<p role="alert">의견을 열 수 없습니다. 공유 권한을 확인한 뒤 다시 시도하세요.</p>:
           notes===undefined?<p role="status">의견을 불러오는 중…</p>:!notes.length?<p>등록된 의견이 없습니다.</p>:
           <><b>미해결 의견 {notes.filter(n=>!n.done).length}개</b><ReviewList notes={notes}/></>}
       </div>
@@ -138,7 +184,7 @@ export async function request(client:TeamClient,path:string,method="GET",body?:u
       if(typeof code==="string"&&Object.hasOwn(reasons,code))throw Error(reasons[code]);
       throw Error("주간업무계획을 처리하지 못했습니다. 새로고침해 저장 상태를 확인하세요.");
     }
-    if(path==="/redeem-link")throw Error(r.status===409?"이미 참여 중이거나 받은 초대가 있습니다.":"유효하지 않거나 이미 사용한 초대 링크입니다.");
+    if(path==="/redeem-link")throw Error(r.status===409?"이미 참여 중이거나 받은 초대가 있습니다.":"만료·취소되었거나 이미 사용한 초대 링크입니다. 초대자에게 새 링크를 요청하세요.");
     if(path==="/coauthor"||path==="/coauthor/upload"){
       if(r.status===413)throw Error("64MB 이하의 파일을 선택해 주세요.");
       if(form&&r.status===422)throw Error("한글 문서(.hwpx)의 형식과 제목, 암호를 확인해 주세요.");
@@ -256,7 +302,7 @@ export function MemberPicker({client,initial}:{client:TeamClient;initial?:boolea
   </div>;
 }
 
-type LinkStatus={active:boolean;matches:boolean;expires?:number;role?:"edit"|"view";participants?:{grantId:string;name:string;hint?:string}[]};
+type LinkStatus={accepted?:number;members?:boolean;download?:boolean;linkId?:string;active:boolean;matches:boolean;expires?:number;role?:"edit"|"view";participants?:{grantId:string;name:string;hint?:string}[]};
 export function useLinkStatus(client:TeamClient,path:string,url:string,busy:boolean,expired:()=>void){
   const [status,mark]=useState<LinkStatus|null>();
   const callback=useRef(expired);
@@ -264,6 +310,7 @@ export function useLinkStatus(client:TeamClient,path:string,url:string,busy:bool
   useEffect(()=>{
     if(!path||busy){mark(undefined);return;}
     let seq=0;
+    mark(undefined);
     const refresh=()=>{
       const current=++seq;
       const token=url?url.split(".").at(-1):"";
@@ -291,22 +338,24 @@ export function LinkInvite({client,team,source,workspace,created,working,permiss
   client:TeamClient;team?:string;source?:string;workspace?:string;
   created?:()=>void;working?:(busy:boolean)=>void;
 }){
-  const [value,set]=useState("");
+  const [addresses,store]=useState<Record<string,string>>({});
   const [id,identify]=useState(team);
   const [localRole,change]=useState("edit");
   const role=permission??localRole;
+  const value=addresses[role]??"";
+  const set=(url:string)=>store(old=>({...old,[role]:url}));
   const [status,say]=useState("");
   const [busy,lock]=useState(false);
-  const link=useLinkStatus(client,id?"/"+id+"/invite-status":"",value,busy,()=>{set("");say("링크가 만료되었거나 변경되었습니다.");});
+  const link=useLinkStatus(client,id?"/"+id+"/invite-status?role="+role:"",value,busy,()=>{set("");say("링크가 만료되었거나 변경되었습니다.");});
   async function issue(revoke=false){
     if(busy||(id&&!link))return;
     lock(true);working?.(true);say("");
     try{
       if(revoke){
-        await request(client,"/"+id+"/invite-link","DELETE");
+        await request(client,"/"+id+"/invite-link?role="+role,"DELETE");
         set("");say("기존 링크를 해제했습니다.");return;
       }
-      const result=id?await request(client,"/"+id+"/invite-link","POST",{role:link?.role??role}):
+      const result=id?await request(client,"/"+id+"/invite-link","POST",{role}):
         await request(client,"/bind","POST",{source,workspace,linkRole:role});
       identify(result.team);created?.();
       set(location.origin+"/#invite="+result.team+"."+result.token);
@@ -314,19 +363,20 @@ export function LinkInvite({client,team,source,workspace,created,working,permiss
     finally{lock(false);working?.(false);linkChanged();}
   }
   const content=<>
-    <p>{workspace?"메모와 직접 등록한 현재·향후 파일이 공유됩니다. 하위 공간과 개인 대화는 제외됩니다. ":""}참여 시 기존 공동 작업본도 볼 수 있습니다. 로그인한 회원 1명이 24시간 안에 수락할 수 있습니다. 새 링크를 만들면 이전 링크가 만료됩니다.</p>
+    <p>{workspace?"메모와 직접 등록한 현재·향후 파일이 공유됩니다. 하위 공간과 개인 대화는 제외됩니다. ":""}참여 시 기존 공동 작업본도 볼 수 있습니다. 로그인한 회원 1명이 7일 안에 수락할 수 있습니다. 같은 권한의 링크만 교체됩니다.</p>
     <div className="team-bar">
+      <select aria-label="링크 참여 권한" disabled={busy} value={role} onChange={e=>{(onPermission??change)(e.target.value);say("");}}>{roles}</select>
       {id&&!link?<small role="status">{link===null?"초대 상태를 확인하지 못했습니다. 다시 열어 주세요.":"초대 상태 확인 중…"}</small>:link?.active?<>
         <b>{link.role==="view"?"열람자":"편집자"} 초대 링크</b>
         {link.expires&&<small>{localTime(link.expires*1000)} 만료</small>}
         <button type="button" disabled={busy||!link.role} onClick={()=>void issue()}>재발급</button>
         <button className="team-link" type="button" disabled={busy} onClick={()=>void issue(true)}>링크 해제</button>
       </>:<>
-        <select aria-label="링크 참여 권한" disabled={busy} value={role} onChange={e=>{(onPermission??change)(e.target.value);say("");}}>{roles}</select>
+        {link?.accepted&&<small>수락 완료 · {localTime(link.accepted*1000)}</small>}
         <button className="primary" type="button" disabled={busy} onClick={()=>void issue()}>회원 1회 초대 링크 만들기</button>
       </>}
     </div>
-    {value&&<InviteCopy key={value} url={value} label="초대 링크"/>}
+    {value&&link?.matches&&<InviteCopy key={value} url={value} label="초대 링크"/>}
     {status&&<small role="status">{status}</small>}
   </>;
   return team?<details className="invite-link"><summary>링크로 초대</summary>{content}</details>:content;
@@ -842,7 +892,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         if(!res.ok)throw Error("최신 버전과 권한을 다시 확인하세요.");
         accessChanged();say("이 버전의 AI 사용을 허용했습니다. 참여자 검색 범위도 확인하세요.");
       })}>이 버전 AI 사용 허용</button>:"문서 소유자에게 허용을 요청하세요."}</small>}
-    {team.kind==="file"&&data.docs[0]&&<small>공유 문서함에서는 개인 대화에 첨부할 수 없습니다. 자동 검색 {data.docs[0].approved&&data.aiEnabled?"허용 · 대화 검색 범위에 따름":"차단"} · 공동편집 선택 질문은 최신 HWPX에서 편집 권한과 질문 기능이 필요합니다.</small>}
+    {team.kind==="file"&&data.docs[0]&&<small>AI 자동 검색 · {data.docs[0].approved&&data.aiEnabled?"허용 (대화 범위 내)":"차단"}<br/>개인 대화 첨부 · 제한<br/>공동편집에서 선택 질문 · {edit&&data.live&&client.openPanel&&(data.panel?.phase??0)>=2&&/\.hwpx$/i.test(data.docs[0].name)?"최신본에서 가능":"최신 HWPX와 편집 권한, 선택 질문 지원 필요"}</small>}
     {team.kind==="file"&&!!data.docs[0]?.approved&&<label className="team-bar share-ai">
       <input type="checkbox" checked={data.aiEnabled} onChange={e=>{
         const enabled=e.target.checked;
@@ -943,6 +993,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
             <input hidden type="file" ref={versionPicker} aria-label="새 버전 파일" onChange={e=>{upload(Array.from(e.target.files??[]),d);e.target.value="";}}/></>}</div>
           <details className="team-history">
             <summary>버전 기록 {detail.versions.length}개</summary>
+            {team.kind==="file"&&detail.versions.length>0&&detail.versions.at(-1)!.number>1&&<small>공유가 시작된 v{detail.versions.at(-1)!.number}부터 확인할 수 있습니다.</small>}
           {detail.versions.map(v=><div key={v.source} className="team-bar team-version">
             <span>v{v.number}{v.source===detail.final?" · 확정":""} · {versionLabel({...v,sharedSave:v.point!=null})} · {v.author}<small>{localTime(v.created*1000)}{v.reviewed&&" · 검토 완료 "+localTime(Number(v.reviewed)*1000)}</small></span>
             <button aria-label={`v${v.number} 본문 보기`} onClick={()=>chooseVersion(v.source)}>본문 보기</button>
@@ -1093,7 +1144,7 @@ function SavedText({client,path,download,close}:{client:TeamClient;path:string;d
 
 type SharedHit=TeamLink & {selection?:boolean;space:string;name:string;number:number;head:string;final:string|null};
 type Hits={items:SharedHit[];more:boolean};
-export function SharedHits({listed,origin,restored,drafts,client,term,latest,personal,clear,open}:{listed:ReadonlySet<string>;drafts?:boolean;clear:()=>void;personal?:string;client:TeamClient;term:string;latest:boolean;origin?:{source:string;offset:number};restored:()=>void;open:(target:TeamLink,offset:number)=>void}){
+export function SharedHits({picking,listed,origin,restored,drafts,client,term,latest,personal,clear,open}:{picking?:boolean;listed:ReadonlySet<string>;drafts?:boolean;clear:()=>void;personal?:string;client:TeamClient;term:string;latest:boolean;origin?:{source:string;offset:number};restored:()=>void;open:(target:TeamLink,offset:number)=>void}){
   const [offset,page]=useState(origin?.offset??0);
   const [result,show]=useState<Hits|null>();
   const section=useRef<HTMLElement>(null);
@@ -1140,9 +1191,9 @@ export function SharedHits({listed,origin,restored,drafts,client,term,latest,per
   return <section ref={section} tabIndex={-1} className="team-panel team-card" aria-label="공유 문서 검색 결과">
     <div className="team-bar" role="status"><b>{personal!==undefined&&"개인 "+personal+"건 · "}공유{(offset>0||result.more)?" (현재 페이지)":""} 문서 {new Set(hits.map(hit=>hit.doc)).size}개 · 버전 {hits.length}개</b><small>{latest?"최신본":"최신본과 확정본"} · 버전 기준, 작업본 제외</small></div>
     {!drafts&&personal==="0"&&!hits.length&&!offset&&<div className="files-empty"><strong>일치하는 파일이 없습니다</strong><button className="secondary" onClick={clear}>현재 공간에서 검색어 지우기</button></div>}
-    {hits.map(hit=><button className="doc-line" data-source={hit.source} key={hit.source} onClick={()=>open({team:hit.team,doc:hit.doc,source:hit.source},offset)}>
+    {hits.map(hit=><button disabled={picking} className="doc-line" data-source={hit.source} key={hit.source} onClick={()=>open({team:hit.team,doc:hit.doc,source:hit.source},offset)}>
       <Icon name="file" size={17}/><span>{hit.name}<small>{hit.space} · v{hit.number}
-        {hit.head===hit.source?" · 최신":""}{hit.final===hit.source?" · 확정본":""} · 본문 보기</small>
+        {hit.head===hit.source?" · 최신":""}{hit.final===hit.source?" · 확정본":""}{!picking&&" · 본문 보기"}</small>
         <small>공유 문서는 개인 대화에 첨부할 수 없습니다.{hit.selection&&client.openPanel?" 공동편집에서 글을 선택해 질문할 수 있습니다.":hit.source!==hit.head?" 선택 질문은 최신 버전에서만 가능합니다.":" 선택 질문에는 HWPX 편집 권한과 공동편집 질문 기능이 필요합니다."}</small></span>
     </button>)}
     {!!offset&&<button onClick={()=>{show(undefined);page(offset-12);}}>이전 공유 문서</button>}

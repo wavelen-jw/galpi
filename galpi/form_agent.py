@@ -64,6 +64,7 @@ class Probe(Delivery):
 
 def target(db, user, link, key, store=None, *, login=""):
     access, record = guest_edit.read(db,link.doc,key)
+    require(user or not record.get("members"),403)
     require(weekly_routes.writable(db,user,access),403)
     row=db.execute("""SELECT t.id,t.name,t.applied,c.id AS job,c.title,c.manager,c.template
         FROM hwpx_targets t JOIN hwpx_collections c ON c.id=t.collection

@@ -24,7 +24,7 @@ export type Doc = {
   final?: boolean;
   restored?: boolean;
   saved?: boolean;
-  recovered?:boolean;sharedSave?:boolean;sharedAuthor?:string|null;liveRoom?:boolean;unresolved?:number;
+  recovered?:boolean;sharedSave?:boolean;authorName?:string;sharedAuthor?:string|null;liveRoom?:boolean;unresolved?:number;
   created?: number;
   approved: number;
   pending?: boolean;

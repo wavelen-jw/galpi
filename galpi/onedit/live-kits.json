@@ -408,5 +408,31 @@
     "app": "6d3e1162738b23840fc1d2aa1c9a182c755368332d6cd2644a9a72d61f25b1ac",
     "inventory": "077cc91e45c115b585a9a64ef5ea47f9fcd2fd7f91d17ca738ef082d0cb7e85c",
     "sdkManifest": "f33177e681133bae5d56ffbc346f20e6eed5d30bc6d9f4d69660a923a069e494"
+  },
+  "2.2.25": {
+    "coreCache": "shared-sha256-v1",
+    "transport": "parallel-redeem-v1",
+    "entryMetrics": "timing-v1",
+    "liveHttps": "batch-v1",
+    "server": "04dfb904992e2b90d4eb09530b3ebf31bcb72a9cbc18d57472863db79e94f88a",
+    "runtime": "00bc5b7d394f47c955abe200ef9587b08613116c942e003a81ef40fd5153fe9a",
+    "sdk": "213f80a063b88c11e82668edc3efcb14c21bed641562ea8b83ae8a7f17119cd5",
+    "developmentSource": "182694375705bc90e38ecdfa1c38b9f063aad4f8",
+    "app": "94a3205f7ee23c09b615101aed0491e1cc207f22ede55a0386e9eca3afbccd6c",
+    "inventory": "6832b8facb787ad92f020a4b5e46fdf5f6952db7b2177639ddebb70c3267d691",
+    "sdkManifest": "f33177e681133bae5d56ffbc346f20e6eed5d30bc6d9f4d69660a923a069e494"
+  },
+  "2.2.26": {
+    "coreCache": "shared-sha256-v1",
+    "transport": "parallel-redeem-v1",
+    "entryMetrics": "timing-v1",
+    "liveHttps": "batch-v1",
+    "server": "fc4aaf2f68e0469c438c0c5f931f29699644052ff5b4b68bbb5e9330df4a8c6a",
+    "runtime": "bcdb7fb1f82924664887e72e3b7ce34fdb52ba51c4540873fed2915f062b1602",
+    "sdk": "f6433fd975f3e31504530e253c16637ac9cf2f93870e375a14789f03babc0ba0",
+    "developmentSource": "504bf044a7d33efdebf3e46fe8b4308c3c6e290d",
+    "app": "1d283073c77556ca405578d7d25a33b312bf6b355d38019255da6826f8d7a012",
+    "inventory": "23152138583eac135b82d615bf908a469ead981b615c29256082371b14c93d35",
+    "sdkManifest": "a0214472695dc1e3d728ef1bebbf26fb338570f7ff6816055ca2ce4ecfc56fea"
   }
 }

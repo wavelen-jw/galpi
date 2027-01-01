@@ -4,7 +4,8 @@ import {FormAgent} from "./FormAgent";
 import type {Invitation} from "../scripts/form_lab/member";
 
 const url=(code:string)=>location.origin+"/#"+code;
-type Access={group:string;edition:number;uploadOnly:boolean;password:boolean;updated?:number;duplicates?:number[][]};
+import {expiryText} from "./LinkOptions";
+type Access={group:string;groupExpires?:number;edition:number;uploadOnly:boolean;password:boolean;updated?:number;duplicates?:number[][]};
 export function IntakeControls({client,job}:{client:TeamClient;job:string}){
   const [state,set]=useState<Access>(),[message,say]=useState(""),[busy,lock]=useState(false);
   const path="/forms/collection/"+job;
@@ -50,6 +51,7 @@ export function IntakeControls({client,job}:{client:TeamClient;job:string}){
     {!!state?.duplicates?.length&&" · 중복 이메일 "+state.duplicates.length+"건"}</summary>
     {state&&<><label><input type="checkbox" disabled={busy} checked={state.uploadOnly} onChange={()=>configure("mode")}/>PC 한/글 파일로만 제출받기</label>
       <p>공용 링크에서는 이름·부서·이메일을 직접 입력합니다. 본인 인증을 거친 정보가 아닙니다.</p>
+      <small>{state.group?"공용 링크 · "+expiryText(state.groupExpires):"새 공용 링크와 이 링크로 발급한 개인 링크는 공용 링크 발급일부터 7일간 유효합니다."}</small>
       {!!state.duplicates?.length&&<p role="status">같은 이메일을 입력한 참여자가 있습니다. 자기기입 번호 {state.duplicates.map(group=>group.join("·")).join(", ")}의 제출본을 대조하세요. 자동으로 합치지 않습니다.</p>}
       <div className="actions">
         <button className="secondary" disabled={busy} onClick={()=>configure("read")}>중복 참여 확인</button>

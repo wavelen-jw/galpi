@@ -902,3 +902,13 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .panel.form-decision,.panel.collection-copy{border:1px solid #e2e8f0;border-radius:16px;outline:none;box-shadow:0 18px 56px rgba(15,23,42,.18)}
 .panel.form-decision::backdrop,.panel.collection-copy::backdrop{background:rgba(15,23,42,.45)}
 .form-decision [role=alert]{padding:12px 16px;background:#842c25;color:white;border-radius:12px;line-height:1.6;box-shadow:0 3px 12px #0002}
+
+.version-diff {container:versions / inline-size;min-width:0}
+.version-diff .diff-pair>div {min-width:0;overflow-wrap:anywhere}
+@container versions (max-width:600px) {
+  .version-diff .diff-pair {grid-template-columns:minmax(0,1fr)}
+}
+[data-theme=dark] .send:disabled,
+[data-theme=dark] .workspace.landing .toolbar.direct .send.primary:disabled {opacity:1;background:#394b63;color:#d5e2f2}
+.team-comments fieldset {border:1px solid var(--border);border-radius:10px;min-width:0}
+.team-comments textarea {width:100%;min-height:68px;resize:vertical;color:var(--ink);background:var(--canvas)}

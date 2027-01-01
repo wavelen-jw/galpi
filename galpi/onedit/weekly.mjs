@@ -238,6 +238,22 @@ function guide(){
 
 // No filenames, model input, native error details or document text in logs.
 let result;
-try { result=process.argv[3]==="guide"?guide():compile(); }
+try {
+  if(process.argv[3]==="checked-sections"){
+    reason="sections";
+    const {appendCheckedHwpx}=await import("./append-checked-hwpx.mjs");
+    const inputs=Array.from({length:Number(process.argv[2])},(_,i)=>readFileSync(i+".hwpx"));
+    const {bytes,pages}=await appendCheckedHwpx(HwpDocument,inputs);
+    let offset=1;
+    for(let i=1;i<=inputs.length;i++){
+      const count=pages.filter(p=>p.input===i).length;
+      if(!count)throw Error();
+      files.push({start:offset,pages:count,body:[],issues:[]});
+      offset+=count;
+    }
+    writeFileSync("result.hwpx",bytes);
+    result={files,pages:pages.length,sha256:hash(bytes),mode:"sections"};
+  }else result=process.argv[3]==="guide"?guide():compile();
+}
 catch { result={files,error:reason,failed:current,difference}; }
 writeFileSync("result.json",JSON.stringify(result));

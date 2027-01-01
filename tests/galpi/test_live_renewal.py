@@ -31,7 +31,7 @@ def live(tmp_path):
         expiry = ms() + 120000
         db.execute("""INSERT INTO team_panels(seat,sid,login,expires,edition,generation,until)
                       VALUES('seat','sid','login',?,3,2,17)""", (expiry,))
-        record = dict(grant="owner-grant", expires=None, sessions={"guest-id": dict(
+        record = dict(grant="owner-grant", hash="fixture", expires=None, sessions={"guest-id": dict(
             room="room", until=expiry, expiry=expiry, browser="guest-browser",
             ticket="guest-ticket", identity="guest-user", generation=2, edition=3,
         )})
@@ -214,7 +214,7 @@ def test_member_link_does_not_share_siblings_or_survive_removal(live):
         db.execute("INSERT INTO settings VALUES('other-session',?)", (f"{user}:{now()+7200}",))
         link = guest_edit.issue(db, "team", "doc", "owner", None)
         key = digest(link["token"].encode())
-        assert link["expires"] is None
+        assert now()+604790 <= link["expires"] <= now()+604800
         for login, room in (("login", "room"), ("other-session", "other-room")):
             with pytest.raises(HTTPException):
                 guest_edit.register(db, "doc", key, login, user, room)
@@ -240,12 +240,13 @@ def test_member_link_does_not_share_siblings_or_survive_removal(live):
 def test_existing_finite_link_is_not_reactivated(live, monkeypatch):
     _, db, *_ = live
     with db:
-        link = guest_edit.issue(db, "team", "doc", "owner", None)
+        link = guest_edit.issue(db, "team", "doc", "owner", None, days=0)
         key = digest(link["token"].encode())
         _, record = guest_edit.read(db, "doc", key)
         future = now() + 365 * 86400
         monkeypatch.setattr(guest_edit, "now", lambda: future)
         assert guest_edit.read(db, "doc", key)[1]["expires"] is None
+        del record["version"]
         del record["expires"]
         for old in (record, dict(record, expires=future-1), dict(record, expires=future+86400)):
             guest_edit.write(db, "doc", old)
@@ -268,3 +269,53 @@ def test_incompatible_room_service_cannot_silently_create_finite_room(live):
         asyncio.run(panel.new_room("node"))
     assert error.value.status_code == 503
     assert requests == ["/workspace/rooms"]
+
+
+def test_separate_view_and_edit_expiry_and_renewal(live, monkeypatch):
+    _, db, *_ = live
+    start = now()
+    monkeypatch.setattr(guest_edit, "now", lambda: start)
+    with db:
+        edit = guest_edit.issue(db, "team", "doc", "owner", None)
+        view = guest_edit.issue(db, "team", "doc", "owner", None, role="view", download=False)
+        editor, viewer = (digest(link["token"].encode()) for link in (edit, view))
+        assert edit["expires"] == view["expires"] == start + 7 * 86400
+        guest_edit.manage(db, "team", "doc", "owner", "view", days=30)
+        start += 7 * 86400
+        with pytest.raises(HTTPException) as error:
+            guest_edit.read(db, "doc", editor)
+        assert error.value.status_code == 410
+        _, record = guest_edit.read(db, "doc", viewer)
+        assert record["role"] == "view" and not record["download"]
+        assert record["expires"] == start + 23 * 86400
+        guest_edit.issue(db, "team", "doc", "owner", None)
+        guest_edit.manage(db, "team", "doc", "owner", "edit", remove=True)
+        assert guest_edit.read(db, "doc", viewer)[1] == record
+
+
+def test_link_capabilities_checked_again_after_redeem(live, monkeypatch):
+    from galpi.guest_actions import GuestCheckpoint
+    _, db, *_ = live
+    start = now()
+    monkeypatch.setattr(guest_edit, "now", lambda: start)
+    with db:
+        record = guest_edit.records(db, "doc")
+        record.update(version=2, expires=start+1, download=False)
+        seat = record["sessions"]["guest-id"]
+        seat.update(actions=digest(b"synthetic"), viewer=True, alias="열람")
+        guest_edit.write(db, "doc", record)
+        data = SimpleNamespace(room="room", sessionId="guest-id", credential="synthetic",
+                               generation=2, edition=3)
+        checkpoint = GuestCheckpoint(data, None)
+        for op in ("save", "comment", "download"):
+            data.operation = op
+            with pytest.raises(HTTPException) as denied:
+                checkpoint.check(db, "team", "doc", "room")
+            assert denied.value.status_code == 403
+        record.update(download=True)
+        guest_edit.write(db, "doc", record)
+        assert checkpoint.check(db, "team", "doc", "room") == "@guest:열람"
+        start += 1
+        with pytest.raises(HTTPException) as expired:
+            checkpoint.check(db, "team", "doc", "room")
+        assert expired.value.status_code == 403

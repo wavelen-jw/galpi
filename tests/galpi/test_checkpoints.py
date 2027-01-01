@@ -352,6 +352,35 @@ def test_repeated_checkpoint_reuses_blob_but_rotates_writer_token(draft):
     assert path.read_bytes()==blob
 
 
+def test_named_copy_during_live_room(draft):
+    from tests.galpi.test_onedit import fake_export
+    from tests.galpi.test_sharing import API
+    from galpi.team_link import Link
+    import asyncio
+    c,bridge,s=draft
+    folder=c.post(LUNA+"/workspaces",json={"title":"업무"}).json()["name"]
+    s.observed.add("exportDocument")
+    m,data,_=fake_export(c,s.sid,s.current)
+    result=bridge.persist(s.owner,dict(m,fileName="사업계획",destination=dict(workspace=folder,shared=False)),data)
+    sid=result["hostVersion"]
+    s.current=dict(s.current,hostVersion=sid)
+    s.active.update(source=sid,base=sid,name=result["name"],head=None,destination=edition(s.current))
+    s.receipt=None
+    team=c.post(API+"/bind",json={"source":sid}).json()["team"]
+    doc=c.get(API+"/"+team).json()["docs"][0]["id"]
+    with c.web.db() as db:
+        db.execute("UPDATE chats SET title='업무 검토' WHERE id=?",(s.chat,))
+        db.execute("INSERT INTO team_rooms(doc,base,reservation,opened,room) VALUES(?,?,?,?,?)",
+                   (doc,sid,"reserved",ms(),"live"))
+    s.observed.add("exportDocument")
+    meta2,data2,_=fake_export(c,s.sid,s.current)
+    copy=bridge.persist(s.owner,dict(meta2,fileName="독립 사본",destination=dict(workspace="",shared=False)),data2)
+    assert copy["name"]=="독립 사본.hwpx" and copy["hostVersion"]!=sid
+    with c.web.db() as db:
+        assert db.execute("SELECT head FROM team_docs WHERE id=?", (doc,)).fetchone()[0]==sid
+        assert db.execute("SELECT base FROM team_rooms WHERE doc=?", (doc,)).fetchone()[0]==sid
+
+
 def test_document_draft_discovery_and_room_exclusion(draft,browsers):
     from tests.galpi.test_onedit import fake_export
     from tests.galpi.test_sharing import API

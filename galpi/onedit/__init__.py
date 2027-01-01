@@ -448,7 +448,7 @@ class Bridge(Policy):
             if independent and not checkpoints.current(db,s,doc):
                 forked = True
             else:
-                checkpoints.saved(db,s,doc,sid,name)
+                checkpoints.saved(db,s,doc,sid,name, independent=bool(independent))
             if isinstance(owner, Member):
                 group,origin=series(db,None if independent else doc['base'])
                 db.execute("INSERT INTO galpi_editions VALUES(?,?,?)",(sid,group or sid,origin))

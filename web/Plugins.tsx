@@ -29,7 +29,7 @@ export function usePluginTickets(account:string,active?:string,review?:string) {
   },[account,active,review]);
 }
 
-export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>,openCompilation:(()=>void)|undefined,literal=false,showInstalled=false) {
+export function usePlugins(account:string, binding:string, text:string, setText:(t:string)=>void, fail:Dispatch<SetStateAction<string>>,openCompilation:(()=>void)|undefined,literal=false,showInstalled=false,mergeBlock="") {
   const [library,open]=useState<boolean|LibraryEntry>(false);
   const [running,setRunning]=useState<Running>();
   const connection=usePluginLaunch(account,binding);
@@ -161,7 +161,7 @@ export function usePlugins(account:string, binding:string, text:string, setText:
   }
   return {key,select,close,expired,market,launchNative,bindDocument,active,pending,
     installed:items?.map(item=>{
-      const summary=item.short?.trim();
+      const summary=pending?"진행 중인 작업을 마친 뒤 다시 시도하세요.":"operation" in item&&!openCompilation?mergeBlock:item.short?.trim();
       return <button key={item.id} aria-label={item.name} title={summary||undefined}
         disabled={pending||("operation" in item&&!openCompilation)} onClick={()=>launch(item,false)}>
         <ToolMark name={item.name} kind="plugin"/><span>{item.name}{summary&&<small>{summary}</small>}</span>

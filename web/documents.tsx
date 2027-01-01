@@ -1642,9 +1642,9 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           )}
         </div>
       </aside>
-      {d.conflict===e.session.sessionId&&!e.working&&<ConflictCopy d={d} e={e} copy={(openLatest,line)=>{
+      {d.conflict===e.session.sessionId&&saveName===undefined&&!e.working&&<ConflictCopy d={d} e={e} copy={(openLatest,line)=>{
         selectLine(line);
-        setOpenAfterCopy(openLatest);setSharingAfterSave(false);setSaveMode("copy");pickPlace("");setSaveName(e.name.replace(/\.hwpx?$/i," 사본.hwpx"));
+        setOpenAfterCopy(openLatest);setSharingAfterSave(false);setSaveMode("copy");pickPlace("");setSaveName(previous=>previous??e.name.replace(/\.hwpx?$/i," 사본.hwpx"));
       }}/>}
       {active&&shareCheck&&<Modal title="파일 공유 시작" variant="member-invite" close={()=>reviewShare(undefined)}>
         <div className="panel-body team-panel">
