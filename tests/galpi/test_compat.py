@@ -289,3 +289,26 @@ def test_no_more_recovery_when_terminal_attempt_exhausts_its_budget(store):
     r,_=make(store,parent,wire=w)
     res=emit_run(r)
     assert not res["text"] and len(w.calls)==6 and res["status"]=="incomplete"
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_empty_stop_after_lookup_before_round_limit(store, monkeypatch, closed):
+    from galpi.runtime import Run
+
+    original = Run.request_tools
+
+    def menu(self, items, *, final=False):
+        if closed and items[-1].get("type") == "function_call_output":
+            return []
+        return original(self, items, final=final)
+
+    monkeypatch.setattr(Run, "request_tools", menu)
+    parent = prior(store, "T1")
+    w = Ink([[call(parent, "once")], empty(), "복구"])
+    run, _ = make(store, parent, wire=w)
+    result = emit_run(run)
+    assert len(w.calls) == (3 if closed else 2)
+    assert result["text"] == ("복구" if closed else "")
+    assert sum(r.get("operation") == "client_tool" for r in result["receipts"]) == 1
+    if closed:
+        assert not w.calls[-2][1] and w.calls[-1][1] and not w.last_tools

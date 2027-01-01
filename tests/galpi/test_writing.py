@@ -32,7 +32,7 @@ def test_builtin_writing_conventions():
     assert set(methods) == {"policy-report", "press-release", "speaking-notes"}
     for item in methods.values():
         guide, receipt = writing.builtin(item, "manual")
-        assert item["version"] == receipt["version"] == {"policy-report": 24, "press-release": 11, "speaking-notes": 11}[item["key"]]
+        assert item["version"] == receipt["version"] == {"policy-report": 32, "press-release": 11, "speaking-notes": 11}[item["key"]]
         assert item["shared"] in guide
         assert ("확정된 사항과 검토 중인 사항" if item["style"]=="spoken" else "결정 상태") in guide
         assert guide.count(item["method"]) == 1 and guide.count(item["principles"]) == 1
@@ -40,7 +40,7 @@ def test_builtin_writing_conventions():
         assert writing.builtin(item,"auto")[0] == guide
 
     assert {m["key"] for m in writing.catalog()} == set(methods) | {"weekly-compilation"}
-    assert "필요한 경우 하위 불릿" in methods["policy-report"]["principles"]
+    assert "하위 불릿에는 필요한 근거와 세부 조건" in methods["policy-report"]["principles"]
     assert "실행 제약" in methods["policy-report"]["method"]
     weekly = next(x for x in writing.catalog() if x.get("operation") == "compile-hwpx")
     assert weekly["title"] == "파일 합치기" and weekly["key"] not in methods
@@ -68,7 +68,7 @@ def test_shared_layout_for_public_reports_with_and_without_skills():
         auto, selected = writing.builtin(item, "auto")
         assert manual == auto and selected == dict(receipt, **({"selection": "auto"} if "selection" in receipt else {}))
         report = item.get("style", "public-report") == "public-report"
-        for part in ("소제목과 공백을 포함해 60자", "불가피한 경우에만 90자"):
+        for part in ("소제목과 공백을 포함해 60자", "불가피할 때만 90자"):
             assert (part in auto) == report
         assert manual.count(report_shape(item)) == int(report)
         assert "최대 3개까지 연속" not in manual

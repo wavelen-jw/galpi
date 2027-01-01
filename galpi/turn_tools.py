@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import json
 import re
 
-from . import collection_plan, personal as memory, search_web
+from . import collection_plan, personal as memory, recurrence, search_web
 from .backend.runtime import schema
 from .core import tools
 from .writing.lookup import Lookup
@@ -123,7 +123,7 @@ def _restricted(store, owner, params, evidence, model, config, limit):
     if getattr(params, "writing_mode", None) == "auto":
         writing = Lookup.for_model(model)
         writing.config = config
-        option = writing.offer(store, None, None, preference_owner=owner)
+        option = writing.offer(store, {"question": params.text, "parent": None}, None, preference_owner=owner)
     limited = restricted_menu(readable=bool(evidence.readable_files),
                               unread=bool(evidence.current_files) or limit.mode == "files",
                               writing=option)
@@ -147,6 +147,8 @@ def prepare_tools(*, store, owner, row, params, evidence, model, config, limit, 
         collections = evidence.on_demand_collections(collections)
         custom = any(s.name in collections for s in evidence.skills)
     tracking = personal and getattr(store, "auto_memory", True)
+    if tracking and light and getattr(store, "common", False):
+        tracking = recurrence.offer_change(row["question"])
     writing = option = None
     if (not web and mode == "auto" and not params.correction
             and (not doc or doc == {"mode": "compose"} or doc.get("mode") == "file")):

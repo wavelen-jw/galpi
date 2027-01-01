@@ -120,6 +120,7 @@ class ThreadView:
         self.common = bool(self.destinations)
         if self.common and params.auto_tools and not params.web:
             self.visible_policies = ("0/web=0", "1/web=0")
+        self.composing = bool(params.onedit and params.onedit.get("mode") == "compose")
         self.explicit_target = bool(params.target or params.correction or
                                     params.onedit and params.onedit.get("mode") in ("edit", "ask", "form", "working"))
         self.blocked = shared.blocked(db, owner, self.destinations.get(provider.partition("/history=")[0]))
@@ -130,13 +131,40 @@ class ThreadView:
         self.auto_memory = shared.options(db, owner).get("autoMemory", True)
         # A retry may be appended after additional turns. Its allowed history
         # still ends immediately before the original request.
+        retry = getattr(params, "retry_of", None)
         head = params.parent
-        if limit and getattr(params, "retry_of", None):
+        include_receipt = retry and self.common and not (thread_only or params.web or limit)
+        if include_receipt:
+            # Apply normal admission checks to the retry receipt, then discard its text.
+            head = retry
+        elif retry:
             head = db.execute("SELECT parent FROM turns WHERE owner=? AND id=?",
-                              (owner, params.retry_of)).fetchone()[0]
+                              (owner, retry)).fetchone()[0]
+        # Admission enforces ancestry, epoch, workspace and provider permissions.
+        # Keep the committed action, never the withdrawn text or its references.
+        self.memory_event = None
+        retry_receipts = {}
+
+        def remember_receipt(row):
+            if row["status"] != "completed" or (
+                    '"memoryActions"' not in row["receipts"] and '"retryOf"' not in row["receipts"]):
+                return
+            actions = personal.committed_actions(row)
+            event = personal.MemoryEvent(row["rowid"], actions, row["id"] == head, row["id"]) if actions else None
+            if event and (not self.memory_event or event.sequence > self.memory_event.sequence):
+                self.memory_event = event
+            if event or '"retryOf"' in row["receipts"]:
+                receipts = json.loads(row["receipts"])
+                retry_receipts[row["id"]] = (event, receipts[0].get("retryOf"))
+
+        def remainder(db, row):
+            if row["id"] not in self.blocked:
+                remember_receipt(row)
+            return personal.remainder(db, row)
+
         self.rows = [] if limit and limit.mode == "current" else store.admitted(
             db, owner, head, epoch, provider, workspace, share_with=pair, visible_policies=self.visible_policies,
-            remainder=None if thread_only or params.web or limit else personal.remainder,
+            remainder=None if thread_only or params.web or limit else remainder,
             visible_fragment=not (thread_only or params.web or limit or getattr(params, "retry_of", None)))
         if self.blocked:
             self.rows = [t for t in self.rows if t["id"] not in self.blocked]
@@ -144,6 +172,30 @@ class ThreadView:
                 t["attachments"] = json.dumps([x for x in json.loads(t["attachments"]) if x not in self.blocked])
                 hidden = dict(source="", location="unavailable", title="전송 범위 밖의 출처")
                 t["refs"] = json.dumps([hidden if x["source"] in self.blocked else x for x in json.loads(t["refs"])])
+        if not (thread_only or params.web or limit):
+            for t in reversed(self.rows):
+                if not include_receipt and self.memory_event and t["rowid"] <= self.memory_event.sequence:
+                    break
+                if t["access"] in ("raw", "shared"):
+                    remember_receipt(t)
+        self.retry_change = False
+        if include_receipt or head in retry_receipts:
+            # Retrying a retry must not apply an old mutation to a new record.
+            # Follow only admitted links, never copy actions into a new receipt.
+            skipped = {head}
+            cursor = head
+            while cursor in retry_receipts:
+                event, prior = retry_receipts.pop(cursor)
+                if event:
+                    self.memory_event = event._replace(immediate=True)
+                    self.retry_change = bool(include_receipt)
+                    break
+                if not isinstance(prior, str):
+                    break
+                cursor = prior
+                skipped.add(cursor)
+            if include_receipt:
+                self.rows = [t for t in self.rows if t["id"] not in skipped]
         self.shared = [t["id"] for t in self.rows if t["access"] == "shared"]
         self.search_spaces = (workspace,)
         self.workspace_links = getattr(store, "workspace_links", False)
@@ -158,6 +210,10 @@ class ThreadView:
         if limit or (self.common and params.auto_tools and not thread_only and not params.web):
             from .reference_scope import references
             self.references = references(params, workspace, self.rows)
+        # Keep search tools on the same admitted branch as the initial attachment
+        # context. An explicit library or history request has its own wider view.
+        self.attachment_search = bool(params.files and self.references
+                                      and not self.references.documents and not self.references.history)
         self.files = set(params.files)
         self.editor_origins = set()
         self.editor_checkpoint: str | None = None
@@ -209,7 +265,7 @@ class ThreadView:
         from dataclasses import replace
         scope = self.references
         if (not self.common or self.thread_only or self.input_limit or not self.auto_tools
-                or not scope or scope.fresh or (scope.history and scope.documents)):
+                or not scope or scope.fresh or self.attachment_search or (scope.history and scope.documents)):
             return self
         view = copy(self)
         view.references = replace(scope, documents=True, history=True)

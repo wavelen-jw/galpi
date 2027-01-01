@@ -764,7 +764,7 @@ class Site:
             return await handle(req, self, uid, name)
         if req.url.path == "/work/ops/instructions":
             from .instruction_settings import handle
-            return await handle(req, self.work.state.store)
+            return await handle(req, self.work.state.store, uid)
         if req.method!="GET":
             raise HTTPException(403)
         try:

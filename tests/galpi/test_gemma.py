@@ -101,8 +101,9 @@ def test_member_editor_routes(site, monkeypatch, tmp_path, text_only):
                 for rule in ("세부 내역, 부수적인 설명 및 중요도가 낮은 정보는 생략할 수 있다.",
                              "허용과 금지, 확정과 검토, 원칙과 예외, 조건과 적용 범위를 명확히 구분한다.",
                              "새로운 사실·요건·판단을 임의로 추가하거나 수정하지 않는다.",
-                             "해당 불릿의 핵심 내용을 나타내는 구체적인 용어", "필요한 경우 하위 불릿에는",
-                             "굵은 글씨는 제목·소제목·핵심 판단·주요 수치에 한정하여 선택적으로 적용한다."):
+                             "소제목은 구체적으로 쓰고", "하위 불릿에는 필요한 근거와 세부 조건을 둔다.",
+                             "제목·소제목·핵심 판단·주요 수치만 선택적으로 **굵게** 표시한다.",
+                             "결정 대상별로 확정·미정·보류·검토 제외를 구분한다."):
                     assert guide.count(rule) == 1 and rule not in str(author.inputs)
                 assert req["reasoning"] == {"enabled":True} and "tools" not in req
                 assert req["provider"]["only"] == ["primeintellect/fp8"] and req["provider"]["zdr"]

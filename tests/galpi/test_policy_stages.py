@@ -27,8 +27,8 @@ def test_policy_guide_pins_content_and_layout_together(mode):
     assert guide.count(POLICY_CONTENT) == 1 and guide.count(writing.POLICY_SHAPE) == 1
     assert guide.index(POLICY_CONTENT) < guide.index(writing.POLICY_SHAPE)
     assert "근거를 요청하면" in guide and "부분 수정은 지정한 범위만" in guide
-    assert "사용자가 지정한 문장 수·표 개수·분량" in method["principles"]
-    assert "최초 원고의 핵심 판단" in method["principles"]
+    assert "사용자가 지정한 분량·문장 수·표 개수 등은 일반 서식보다 우선한다." in method["principles"]
+    assert "핵심 판단과 근거가 한눈에 드러나도록" in method["principles"]
     assert "### 장 제목" in guide and "GFM" in guide
     assert receipt["sha256"] == receipt["deliveredSha256"] == digest(guide.encode())
     assert receipt["styleSha256"] == digest(method["principles"].encode())
@@ -70,6 +70,15 @@ def test_author_sees_latest_correction_and_requested_scope(luna, mode):
         assert correction in str(requests[-2])
         assert writing.POLICY_SHAPE not in str(requests[-2]) and writing.POLICY_SHAPE in requests[-1][-1]["content"]
         assert correction not in str(requests[-1])
+        for marker in (
+            "표는 핵심어와 수치 중심으로 간결하게 작성하고",
+            "허용·금지·의무 및 제약의 강도", "해당 방안을 처음 설명하는 곳에 ※로 표시한다.",
+            "결정 대상별로 확정·미정·보류·검토 제외를 구분한다.",
+            "사전 확인·실제 처리·사후 기록 등 서로 다른 행위",
+        ):
+            assert marker not in str(requests[:-1]) and marker not in writing.REPORT_SHAPE
+            assert requests[-1][-1]["content"].count(marker) == 1
+        assert "별도 결재·승인·결정 요청 문구는 생략하되" in requests[-1][-1]["content"]
         assert [m["role"] for m in requests[-1]] == ["user", "assistant", "user"]
         assert requests[-1][1]["content"] == "공동 심사 초안"
         assert POLICY_CONTENT in str(requests[-2]) and POLICY_CONTENT not in str(requests[-1])

@@ -68,7 +68,7 @@ def test_restrictions_and_retry(collection):
     say(c, path, "luna", "붙임만 사용해.", writing_mode="auto", files=[doc])
     assert "A23973" not in str(model.inputs[1:]) and "운항 50회" in str(model.inputs[-1])
     assert result(model,"s")["error"] and result(model,"r")["error"]
-    assert all(set(m)=={"read","writing_method"} for m in menus)
+    assert menus and all(set(m) == {"read"} for m in menus), menus
     path = _thread(c)
     model.replies = ["응답", "재시도"]
     q = "지난 대화에서 재고표를 찾아줘"
@@ -81,10 +81,15 @@ def test_restrictions_and_retry(collection):
 
 def test_deferred_branch_file_can_be_reopened(collection):
     c, model, sid, path, menus = collection
+    # Small attachments are inline for the first two follow-ups.
+    model.replies = ["확인", "확인"]
+    for q in ("3+4는?", "4+5는?"):
+        say(c, path, "luna", q, writing_mode="off")
+        assert "A23973" in str(model.inputs[-1])
     model.replies = [action("read", "open", source=sid, start=1, count=3), "80%"]
     say(c, path, "luna", "20/25는?", writing_mode="off")
-    assert "A23973" not in str(model.inputs[1]) and "stock.txt" in str(model.inputs[1])
-    assert "read" in menus[0] and "A23973" in str(result(model,"open"))
+    assert "A23973" not in str(model.inputs[-2]) and "stock.txt" in str(model.inputs[-2])
+    assert "read" in menus[-2] and "A23973" in str(result(model,"open"))
     model.replies = ["코드 확인"]
     say(c, path, "luna", "그 표의 코드도 알려줘", writing_mode="auto")
     assert "A23973" in str(model.inputs[-1])

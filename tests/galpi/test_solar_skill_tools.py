@@ -77,6 +77,12 @@ def test_incomplete_dialogue_still_needs_exact_reads():
              dict(role="assistant", content=row["answer"]), dict(role="user", content=[dict(text="고쳐 줘")])]
     assert _complete_dialogue(store, items)
     assert not _complete_dialogue(store, items + [dict(type="function_call_output")])
+    lookup = [dict(type="lab_reasoning"), dict(type="message", role="assistant"),
+              dict(type="function_call", name="writing_method"), dict(type="function_call_output")]
+    assert _complete_dialogue(store, items + lookup, allow_tools=True)
+    assert not _complete_dialogue(store, items + lookup + [items[-1]], allow_tools=True)
+    assert not _complete_dialogue(store, items + [items[-1]] + lookup, allow_tools=True)
+    assert not _complete_dialogue(store, items[1:] + lookup, allow_tools=True)
     assert not _complete_dialogue(store, [items[0], dict(role="assistant", content="기존…"), items[2]])
     for changes in (dict(files={"D1"}), dict(rows=[dict(row, refs='[{"source":"D1"}]')]),
                     dict(rows=[dict(row, access="question")]), dict(references=References(True, False, False)),

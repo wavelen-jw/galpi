@@ -27,10 +27,15 @@ def timestamp(value):
 
 
 class Library(Sources):
+    # Only a committed, unambiguous deletion can use this channel. Never pass
+    # quotes, user-supplied fields or record IDs into the system instructions.
+    system_status: bool = False
+    deletion_confirmed: bool = False
     document_only: bool = False
     conversation_only: bool = False
     include_drafts: bool = True
     linked_origins: set[str]
+    writing_title: str = ""
     structured_documents = True
     reading: Reading | None = None
     select_passages: Callable | None = None
@@ -51,7 +56,9 @@ class Library(Sources):
         self.used_memories: set[str] = set()
         self.linked_origins = set()
         self.lookup_store = None
+        self.branch_only = False
         self.lookup_sources: set[str] = set()
+        self.timed_turns: set[str] = set()
 
     def cite(self, source, location, title):
         if source.startswith("M"):
@@ -76,7 +83,12 @@ class Library(Sources):
         probe = copy(self)
         probe.store = view
         with view.db() as db:
-            kinds = Sources.collections(probe, db)
+            # If the current view already has the branch, probe for additional
+            # conversations using the same ACLs. Never fetch their contents.
+            branch = ([r["id"] for r in view.rows] if set(current) == {"conversations"}
+                      and len(view.rows) <= 16 else [])
+            kinds = Sources.collections(probe, db, outside=branch)
+            self.branch_only = bool(branch and not kinds)
         self.lookup_store = view
         return {k: BUILTINS[k] for k in kinds} | current
 
@@ -86,6 +98,12 @@ class Library(Sources):
             for item in value:
                 self.note_sources(item)
         elif isinstance(value, dict):
+            # Only count timestamps delivered by a completed, accepted lookup.
+            # This tracks coverage, not an additional read grant.
+            turn = value.get("source") or value.get("turn") or value.get("id")
+            if (self.branch_only and isinstance(turn, str) and turn.startswith("T")
+                    and (value.get("at") or value.get("created"))):
+                self.timed_turns.add(turn)
             origin = value.get("source")
             if isinstance(origin, str) and origin.startswith(("D", "T")):
                 self.lookup_sources.add(origin)
@@ -321,6 +339,19 @@ class Library(Sources):
         if getattr(self.store, "common", False) and self.history:
             from .recall import project
             records = project(self, db, row, provider, frames)
+            event = getattr(self.store, "memory_event", None)
+            if event and self.personal and self.store.auto_memory and not getattr(self.store.references, "fresh", False):
+                from .personal import change_status, no_topic
+                from .recurrence import stated
+                # Keep the result of a withheld action, not its text or arguments.
+                if not no_topic(self, row["question"]) and (
+                        event.immediate and "forget" in event.actions
+                        or self.store.retry_change or stated(row["question"])):
+                    if (self.system_status and not self.store.retry_change and event.immediate
+                            and event.actions == ["forget"]):
+                        self.deletion_confirmed = True
+                    else:
+                        records.insert(0, change_status(self.store))
             if row["workspace"]:
                 from .work_memo import load
                 note = load(db, self.owner, row["workspace"])["text"]

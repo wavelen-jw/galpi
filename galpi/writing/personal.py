@@ -252,6 +252,9 @@ def _visible(db, owner, key="", auto=False, *, discovery=False):
         if discovery:
             summary.update(direct=bool(r["direct"]), author=tool_market_store.publisher_name(r["workspace"], r["display_name"]),
                            _offerTime=r["updated"])
+        if key and r["workspace"] == tool_market_store.PUBLISHER and r["granted"] is not None:
+            # Only the service publication may configure the editor, never a copy or a user payload.
+            summary["_processing"] = json.loads(r["market"] or "{}").get("processing", {})
         if (key or discovery) and r["granted"] is not None:
             summary["_marketAssets"] = r["granted"]
             summary["_snapshot"] = r["snapshot"]
@@ -739,6 +742,10 @@ def bind(db, owner, spec, query, selection, *, original="", matches=None, includ
     prompt = _content(db, item)["prompt"]
     style = item.get("documentStyle")
     plan = from_prompt(prompt, style)
+    if plan and (config := item.get("_processing")):
+        from dataclasses import replace
+        plan = replace(plan, single_pass=config.get("delivery", "single" if plan.single_pass else "two") == "single",
+                       finish=config.get("editing", plan.finish))
     if plan and plans is not None:
         plans[item["key"]] = plan
     guide = _guide(db, prompt, _assets(db, item), query, original, matches,
@@ -746,5 +753,5 @@ def bind(db, owner, spec, query, selection, *, original="", matches=None, includ
     proof: dict[str, object] = dict(kind="personal", key=item["key"], title=item["title"], sha256=item["sha256"],
                  selection=selection, deliveredSha256=digest(guide.encode()))
     if style:
-        proof.update(style=style, singlePass=style in ("press", "spoken"))
+        proof.update(style=style, singlePass=plan.single_pass if plan else True)
     return guide, proof

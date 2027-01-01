@@ -41,6 +41,43 @@ def durable(text):
     return earlier if not temporary(earlier) else ""
 
 
+# A short answer constraint is not permission to persist the task as a fact.
+# Keep a literal prefix for independently stated memory requests. Do not infer
+# new boundaries within a sentence, e.g. a condition on the saved choice.
+_CHANGE = re.compile(r"기억해|기억하|저장해|저장하|(?:기억|저장).*(?:바꿔|정정|수정|변경)|"
+                     r"앞으로|평소|항상|매번|선호해|선호합니다|\b(?:remember|always|save)\b", re.I)
+_REMOVE = re.compile(r"삭제(?!됐|되|된)|제거(?!됐|되|된)|잊어|지워(?!지|졌|진)|철회|없애|\b(?:forget|delete|remove)\b", re.I)
+_OUTPUT = re.compile(r"[?？]|(?:만|(?:답|말|작성|정리|설명|표시|출력|확인)해|"
+                     r"알려|보여|써|적어|요약해|추천해)\s*(?:줘요?|주세요|주십시오)?[.!。！]*$")
+
+
+def memory_text(text):
+    """Current user text eligible for automatic writes, never for reads."""
+    body = durable(text).rstrip()
+    if not body:
+        return ""
+    explicit = _CHANGE.search(body)
+    if explicit:
+        boundary = re.search(r"(?<=[.!?。])\s+|\n+", body[explicit.end():])
+        if boundary and re.search(r"기억해|저장해|remember|save", explicit[0], re.I):
+            pos = explicit.end() + boundary.start()
+            tail = body[pos:].strip()
+            if (not _CHANGE.search(tail)
+                    and all(_OUTPUT.search(part) for part in re.split(r"(?<=[.!?。])\s+|\n+", tail))):
+                return body[:pos]
+        return body
+    # A literal writing convention still needs independent proof in prior().
+    if any(literal == body for _, literal in instructions(body)):
+        return body
+    if _OUTPUT.search(body) or re.match(r"^(?:오늘|이번|지금|방금)(?:\s|은|의|에)", body):
+        return ""
+    return body
+
+
+def offer_change(text):
+    return bool(_REMOVE.search(text) or memory_text(text))
+
+
 def asserted(text, quote, *, decision=False):
     """Do not accept an apparent fact cut out of a question or example."""
     if not quote or text.count(quote) != 1:
@@ -231,7 +268,7 @@ def collect(run, db):
     ev, access = run.evidence, run.access
     if (not getattr(ev.store,"common",False) or not run.receipts or run.params.web
             or not _eligible(ev) or ev.store.explicit_target
-            or access.public_only or getattr(access,"memory_attempted",False)):
+            or getattr(ev.store, "retry_change", False) or access.public_only or getattr(access,"memory_attempted",False)):
         return
     scope,kind = (ev.workspace,"method") if ev.workspace else ("global","preference")
     # An unambiguous first-person declaration is already explicit. Never

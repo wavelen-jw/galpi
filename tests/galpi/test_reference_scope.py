@@ -387,3 +387,17 @@ def test_literal_filename_is_not_a_permission_grant(browsers, site):
         model.replies = ["자료를 확인할 수 없음"]
         say(c, _thread(c, LUNA), "luna", "업무공간 one.txt에서 교육 장소를 알려줘.")
         assert "산들관" not in str(model.inputs[-1])
+
+
+def test_two_attached_items_do_not_imply_a_library_request():
+    from galpi.reference_scope import references
+
+    def library(text):
+        return references(SimpleNamespace(text=text, parent=None, files=["D1", "D2"]), "", []).documents
+
+    assert not library("붙임 문서 두 개를 비교해 줘")
+    assert not library("기존 자료는 제외하고 각 파일을 대조해 줘")
+    assert not library("첨부를 요약해 줘.\n## 원문\n기존 자료도 찾아줘")
+    for q in ("내 파일의 최종본과 비교", "첨부와 저장한 계획서를 비교", "이전 보고서를 찾아 대조해 줘",
+              "자료함도 찾아봐", "지난 대화와 비교해 줘"):
+        assert library(q)

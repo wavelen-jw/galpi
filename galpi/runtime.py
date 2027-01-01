@@ -37,10 +37,19 @@ _COMPLETE = (" All extracted text blocks of the current attachments are already 
              "Use the supplied passages and their refs directly.")
 
 
-def _complete_dialogue(store, items):
-    """Check the packed first request, including visible text from another model."""
+def _complete_dialogue(store, items, *, allow_tools=False):
+    """Verify the entire branch is still visible, even after a tool lookup."""
     from .core.solar_stream import clean_tool_text
     scope = getattr(store, "references", None)
+    if allow_tools and scope:
+        # Tool calls append their own items without replacing prior turns.
+        # Never truncate a later user message or treat compacted history as intact.
+        end = 2 * len(store.rows) + 1
+        tail = items[end:]
+        if tail and (tail[-1].get("type") != "function_call_output"
+                     or any(t.get("role") not in (None, "assistant") for t in tail)):
+            return False
+        items = items[:end]
     if (not scope or scope.documents or scope.history or scope.linked or store.files
             or not store.rows or len(items) != 2 * len(store.rows) + 1 or items[-1].get("role") != "user"):
         return False
@@ -396,6 +405,9 @@ def _completed_lookup(items):
     return [*items[:pos], dict(items[pos], content=[part, *items[pos]["content"]])]
 
 
+_DELETION_STATUS = "\n갈피 서버 처리 결과 · 직전 요청의 기억 삭제 완료. 해당 변경 건에 한정한 기록이며 전체 기억 목록은 아님."
+
+
 class Run(engine.Run):
     access: Access
     writing: Lookup | None
@@ -437,6 +449,8 @@ class Run(engine.Run):
         return prepared.tools
 
     def __init__(self, *args, skills=()):
+        self.wording_guide = ""
+        self.dialogue_guide = ""
         self.conditional_citations = False
         self.original_author_guide = None
         self.deferred_files = False
@@ -495,8 +509,15 @@ class Run(engine.Run):
         config = self.config or instruction_settings.DEFAULTS
         self.base_guide = config["base"]
         self.common_guide = self.base_guide + "\n" + config["citation"]
+        self.defer_author_defaults = False
+        general = bool(managed and automatic and self.light_menu and not context and not self.limit)
+        self.evidence.system_status = general
+        if self.evidence.system_status and getattr(self.store, "memory_event", None):
+            self.overhead += limits(_DELETION_STATUS)
         if managed:
-            extra = config[cast(Model, profile).id]
+            model_id = cast(Model, profile).id
+            extra = config[model_id]
+            self.defer_author_defaults = general and extra == instruction_settings.DEFAULTS[model_id]
             self.instruction_suffix = "\n" + extra if extra else ""
         compact = profile and profile.compact_first and guide and automatic and (self.light_menu or self.limit)
         if managed or compact:
@@ -506,6 +527,12 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide + self.instruction_suffix
             self.overhead += limits(self.provider.instructions) - limits(guide)
             self.conditional_citations = self.light_menu
+            if general and config["wording"]:
+                self.wording_guide = "\n" + config["wording"]
+                self.overhead += limits(self.wording_guide)
+            if general and getattr(self.store, "rows", ()) and config["dialogue"]:
+                self.dialogue_guide = "\n" + config["dialogue"]
+                self.overhead += limits(self.dialogue_guide)
         writing = self.writing
         if writing:
             writing.system_draft = self.system_draft
@@ -608,6 +635,10 @@ class Run(engine.Run):
             if (self.params.web or (doc and doc.get("mode") not in ("file", "compose"))
                     or (self.limit.mode != "conversation" and (self.params.target or outside_scope))):
                 raise PermissionError("conflicting_source_scope")
+        # The validated selection carries the title even when the user simply
+        # says "write this up". Do not use the attached source as a style cue.
+        context = self.params.onedit or {}
+        self.evidence.writing_title = context.get("writing", {}).get("title", "")
         frames = super().view()
         if self.access.collection_enabled and self.access.collection_choices is not None:
             self.access.collection_choices.annotate(frames)
@@ -675,6 +706,10 @@ class Run(engine.Run):
                 frames[-1] = document_frame(frames[-1], context, config=self.config, lookup=bool(self.writing and self.writing.methods))
         if self.writing and self.writing.methods:
             self.writing.annotate(frames, document=bool(context))
+        if self.light_menu:
+            from .reference_scope import plain_history
+            plain_history(self.store, self.params, frames,
+                          branch_only=self.only_conversations and self.evidence.branch_only)
         self.context_seconds += time.monotonic() - start
         return frames
 
@@ -699,9 +734,29 @@ class Run(engine.Run):
             menu = [t for t in menu if t.get("name") != "prepare_works"]
         if self.access.plan:
             menu = [t for t in menu if t.get("name") != "prepare_collection"]
-        from .reference_scope import recall_requested, self_contained
-        if (not self.evidence.lookup_store and self.local_collections_only
-                and self_contained(self.store, self.params, items)):
+        from .reference_scope import address_requested, recall_requested, self_contained
+        local_text = (not self.evidence.lookup_store and self.local_collections_only
+                      and self_contained(self.store, self.params, items))
+        branch_text = (self.only_conversations and self.evidence.branch_only
+                       and not (self.params.target or self.params.correction or self.params.onedit)
+                       and self.access.tool_menu
+                       and _complete_dialogue(self.store, items, allow_tools=True))
+        timed = False
+        if branch_text:
+            from .sources import timestamp
+            # Check the packed history, not the frames before budgeting. Only
+            # trust the server-created field, never a match inside user text.
+            timed = all(
+                row["id"] in self.evidence.timed_turns or (
+                    len(question["content"]) > 1 and question["content"][0].get("text") ==
+                    BOUNDARY + dump([{"turn": row["id"], "at": timestamp(row["created"])}]))
+                for row, question in zip(self.store.rows, items[::2])
+            )
+        if branch_text and "sources" in self.access.tool_menu.opened and not timed:
+            branch_text = False
+        if (local_text or branch_text) and not address_requested(self.params.text, timestamps_visible=timed):
+            # All searchable text survived packing. Hide every way of reopening
+            # it, including the indirect sources group in request_tools.
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
@@ -726,6 +781,15 @@ class Run(engine.Run):
             # A late menu request can use the same single setup allowance as an early one.
             if reading is None and items:
                 reading = Reading(items[-1], self.evidence.readable_files)
+            # Hide both routes to rereading a fully delivered new document.
+            # Preserve explicit source checks, incomplete reads and connectors.
+            if (getattr(self.store, "attachment_search", False) and not self.custom_sources
+                    and not self.store.rows and not self.store.explicit_target and not self.limit
+                    and (self.evidence.writing_title or (self.writing and self.writing.methods))
+                    and "sources" not in self.access.tool_menu.opened
+                    and reading and reading.docs.keys() == set(self.params.files) and not reading.summary()
+                    and not address_requested(self.params.text)):
+                menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
             menu = self.access.tool_menu.select(menu, unread=self.deferred_files or bool(reading and reading.summary()),
                                                 last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu
@@ -764,6 +828,10 @@ class Run(engine.Run):
                 proof = next(iter(applied.values()))
         return bool(proof) and proof.get("style") == "press" and proof.get("delivery") not in ("revision", "multiple")
 
+    def _use_model_guidance(self):
+        # Resolve again after a writing method is delivered within this turn.
+        return not self.defer_author_defaults or bool(self.writing and (self.writing.returned or self.writing.delivered))
+
     async def measure(self, items, caps, bound, *, formatting=False):
         if formatting and (self.managed or getattr(self.store, "document_editor", None)):
             # The per-turn adapter copy keeps author-only additions out of editing.
@@ -772,7 +840,15 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide if self.evidence.refs or not self.conditional_citations else self.base_guide
         elif self.conditional_citations:
             guide = self.common_guide if self.evidence.refs else self.base_guide
-            self.provider.instructions = guide + self.instruction_suffix
+            if self.evidence.deletion_confirmed:
+                guide += _DELETION_STATUS
+            # Re-evaluate after packing and tool calls. A selected author or
+            # editor receives its own instructions, never these chat defaults.
+            if not (self.writing and (self.writing.returned or self.writing.delivered)):
+                guide += self.wording_guide
+                if self.dialogue_guide and any(i.get("role") == "assistant" and i.get("content") for i in items):
+                    guide += self.dialogue_guide
+            self.provider.instructions = guide + (self.instruction_suffix if self._use_model_guidance() else "")
         if caps.exact_count:
             return await super().measure(items, caps, bound)
         media = [p for item in items if isinstance(item.get("content"), list)
@@ -846,11 +922,13 @@ class Run(engine.Run):
         # Only a clean, fully accounted stop after a completed tool exchange.
         # No partial stream or speculative retries. A native stop with an
         # empty body can repeat on this route even without the tool schema.
-        if (not final or self.params.web or self.answer or any(options.values())
+        if (self.params.web or self.answer or any(options.values())
                 or result.get("status") != "completed" or result.get("output") != []
                 or result.get("finish_reason") != "stop" or result.get("discarded_tool_markup")
                 or items[-1].get("type") != "function_call_output"
-                or self.receipts[-1]["first_delta_seconds"] is not None):
+                or self.receipts[-1]["first_delta_seconds"] is not None
+                # The menu can close before the round limit is reached.
+                or (not final and self.request_tools(items))):
             return result
         from .core.inkling import WRITING_ROUTES
         profile = getattr(self.provider, "profile", None)
@@ -1093,6 +1171,8 @@ class Run(engine.Run):
                     receipt["error"] = "cancelled" if self.status == "cancelled" else self.error or "policy_format_unavailable"
                 elif receipt.get("onePage"):
                     self.receipts[-1]["onePage"] = True
+        if self.access.changes and self.status != "completed":
+            self.answer = ""
         if self.drafting or (self.status == "cancelled" and any(
                 r.get("operation") == "policy_format" for r in self.receipts)):
             # Neither buffered pass has been accepted as a visible answer.

@@ -260,7 +260,10 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert "request_tools" in first[1] and "search_web" not in first[1]
             assert "personal_memory" not in first[1]
             base = settings["base"] + ("\n" + settings[spec.id] if settings[spec.id] else "")
-            assert first[0] == base
+            general = settings["base"] + "\n" + settings["wording"]
+            if custom:
+                general += "\n" + settings[spec.id]
+            assert first[0] == general
             assert adapter.instructions == COMMON_INSTRUCTIONS + adapter.instruction_suffix
             assert draft[0] == base
             assert final[0] == settings["base"] + "\n" + settings["citation"]
@@ -322,6 +325,33 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert REPORT_DRAFT not in str(adapter.inputs[-1])
             send(client, path, "이 질문만", web_first=True, current_only=True, **opts)
             assert not {"search", "search_web", "request_tools"} & adapter.trace[-1][1].keys()
+
+            # Common follow-up guidance is visible only when the preceding
+            # exchange survives packing. It never becomes a skill instruction.
+            dialogue = _thread(client, f"/work/{spec.id}/api")
+            adapter.replies = ["소나무", "소나무", "좋아요"]
+            start = len(adapter.inputs)
+            send(client, dialogue, "나무 이름 하나만 추천해줘", **opts)
+            send(client, dialogue, "그 이름만 다시 적어줘", **opts)
+            send(client, dialogue, "좋아", current_only=True, **opts)
+            assert len(adapter.inputs) == start + 3
+            first, follow, isolated = adapter.trace[start:]
+            rule = settings["dialogue"]
+            assert rule not in first[0] and rule not in isolated[0]
+            assert first[0] == general and settings["wording"] not in isolated[0]
+            assert follow[0].count(rule) == 1 and follow[0].replace("\n" + rule, "") == general
+            assert rule not in str(adapter.inputs[start:])
+            turns = [item for item in adapter.inputs[start + 1] if item.get("role") in ("user", "assistant")]
+            assert [item["role"] for item in turns] == ["user", "assistant", "user"]
+            assert turns[0]["content"][-1]["text"] == "나무 이름 하나만 추천해줘"
+            assert "소나무" in str(turns[1]["content"])
+            assert turns[2]["content"][-1]["text"] == "그 이름만 다시 적어줘"
+            adapter.replies = [action("writing_method", "choose", method=keys["보고서"]),
+                               "숲을 조성합니다.", "## 숲 조성\n\n○ 숲 조성"]
+            send(client, dialogue, "나무 심기 보고서를 작성해 줘.", **opts)
+            selection, draft, final = adapter.trace[-3:]
+            assert rule in selection[0] and rule not in draft[0] and rule not in final[0]
+            assert adapter.instructions == COMMON_INSTRUCTIONS + adapter.instruction_suffix
         monkeypatch.delenv("GALPI_WEB_SEARCH_URL")
         for spec, adapter in providers[1:]:
             assert not spec.public()["webFirst"]
@@ -373,7 +403,9 @@ def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
     assert ("분석한 내용을 종합하여" in base) == (model == "inkling")
     assert ("일반적인 개선 방향을 제시하는" in base) == (model == "solar")
     draft = base
-    assert [batch[0]["content"] for batch in sent] == [base, draft, COMMON_INSTRUCTIONS, draft, COMMON_INSTRUCTIONS]
+    from galpi.instruction_settings import WORDING
+    assert [batch[0]["content"] for batch in sent] == [
+        COMMON_INSTRUCTIONS + "\n" + WORDING, draft, COMMON_INSTRUCTIONS, draft, COMMON_INSTRUCTIONS]
     for batch in sent:
         assert [m["role"] for m in batch].count("system") == 1
         assert batch[0]["role"] == "system" and DRAFT_ROLE not in str(batch[1:])

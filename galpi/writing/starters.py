@@ -42,7 +42,13 @@ _PRESS_V10 = "cb49faf0fa87f1b0df35006976943df18f6f037b22bae72de023052bd41f1151"
 _PRESS_UPGRADE = "galpi.skills.press.v11"
 _REPORT_V22 = "86a2f112e1de3e8efd77c29df40d315e500be8db0325df773303df693011254c"
 _REPORT_V23 = "b73b18aed17d4c59458821b00e1ea17b5453c5a5e8ff6db9dd7fdf2d5396984d"
-_REPORT_UPGRADE = "galpi.skills.report.v24"
+_REPORT_V24 = "2b6f3565b55d7858f088b3d4d326a1408976c3aa5a10aa8b2f88049c25513558"
+_REPORT_V25 = "aab9dd99f60c0656c19912276068279afc3b315111c6fa78fcfb6f2f51d38517"
+_REPORT_V26 = "93ed4aa041e5eaa177bd5479d75a377bbab3d82696cc82b0ea0c447e9c992208"
+_REPORT_V27 = "afaff47c61de0f1a443258bc04405e2a0cba1bab7a1cfc7af2743211560a44c4"
+_REPORT_V28 = "68a08da2938f99db62f0fcdfadde73b5c61093c0d94c999a5cc5588e269877c8"
+_REPORT_V29 = "658c637a8a5a2688cfb0da5289292980018e0bdc75c4ec68934e66eac26d7869"
+_REPORT_UPGRADE = "galpi.skills.report.v32"
 
 
 def _upgrade_public(db, source, previous_pins):
@@ -59,6 +65,13 @@ def _upgrade_public(db, source, previous_pins):
         AND m.status='public' AND m.scope='all' AND cardinality(m.assets)=0 AND m.skill_review IS NULL
         FOR UPDATE OF m,w""", (key, old, PUBLISHER, "@account-"+PUBLISHER)).fetchone():
         return
+    _replace_public(db, mapping, source, item, prompt, meta, description, pin)
+
+
+def _replace_public(db, mapping, source, item, prompt, meta, description, pin):
+    """Caller must lock the service's current, unencumbered public edition first."""
+    prev = mapping[source]
+    key, old = prev["key"], prev["sha256"]
     db.execute("""UPDATE galpi_writing_skills SET description=?,prompt=?,pin=?,cost=?,updated=? WHERE id=?""",
                (description, prompt, pin, personal.guide_cost(prompt, False), now(), key))
     db.execute("UPDATE settings SET value=? WHERE name=?", (dump(meta), "galpi.skill.market."+key))
@@ -68,6 +81,7 @@ def _upgrade_public(db, source, previous_pins):
     db.execute("UPDATE galpi_skill_additions SET pin=? WHERE skill=? AND pin=?", (pin, key, old))
     prev["sha256"] = pin
     db.execute("UPDATE settings SET value=? WHERE name=?", (dump(mapping), MIGRATION))
+    db.execute("SELECT name FROM settings WHERE name=? FOR UPDATE", (SELECTION,))
     picks = _value(db, SELECTION)
     if picks.get(key) == old:
         db.execute("UPDATE settings SET value=? WHERE name=? AND value=?",
@@ -144,7 +158,9 @@ def ensure(db, home):
     if _claim(db, _PRESS_UPGRADE):
         _upgrade_public(db, "press-release", (_PRESS_V10,))
     if _claim(db, _REPORT_UPGRADE):
-        _upgrade_public(db, "policy-report", (_REPORT_V22, _REPORT_V23))
+        _upgrade_public(db, "policy-report", (_REPORT_V22, _REPORT_V23, _REPORT_V24,
+                                              _REPORT_V25, _REPORT_V26, _REPORT_V27, _REPORT_V28,
+                                              _REPORT_V29))
     if _claim(db, SEEN+home):
         picks = _value(db, SELECTION)
         for key, (pin, _, _) in eligible(db).items():

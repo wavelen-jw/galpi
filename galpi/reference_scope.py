@@ -19,6 +19,11 @@ _WORK = re.compile(
     r"업무공간|자료함|내\s*파일|(?:저장|업로드|올려\s*둔|올린|내부|소장|기존)\s*(?:한\s*)?(?:파일|문서|자료|계획|방안)|"
     r"(?:파일|문서|보고서|자료|원문|기록|확정본|최종본|저장본|판본)(?:에서|에\s*따라|[을를]?\s*(?:참고|참조|기준|바탕|찾|검색(?!부터|까지|과|을|의|용|률|기능)|열어|읽|비교|확인))|"
     r"\.(?:hwpx?|pdf|docx?|xlsx?|pptx?|csv|txt|md)\b|\b(?:files?|documents?|reference|search|lookup|read)\b", re.I)
+# Comparing two attached items alone does not request an account lookup.
+_LIBRARY = re.compile(
+    r"업무공간|자료함|내\s*파일|보관함|(?:저장(?:해\s*둔|된|한)|보관한|기존|이전|예전|지난|종전|다른|내부)(?:의)?\s*"
+    r"(?:[가-힣]+\s+){0,2}(?:파일|문서|자료|계획|방안|보고서|기록|원고|초안|판본|버전|규정|지침)|"
+    r"(?:전에|이전에|기존에|미리|예전에)\s*(?:올린|올려|첨부|등록|저장)|\b(?:workspace|previous files?|saved documents?)\b", re.I)
 _EXCLUDE = re.compile(
     r"(?:기존|이전|다른|과거|지난).{0,18}(?:참고하지|참조하지|무시|배제|제외|쓰지\s*말|사용하지|활용하지)|"
     r"(?:새로운|새)\s*맥락|(?:이번|이)\s*(?:질문|첨부|대화|자료)만|처음부터\s*새로")
@@ -45,7 +50,8 @@ class References:
     original_file: OriginalFile | None = None
 
 
-_RECALL = re.compile(r"기억|선호|예전|기존\s*(?:자료|문서|파일|대화)|이전|과거|찾아|검색(?!부터|까지|과|을|의|용|률|기능)|원문|인용|출처|근거|기록|확정|결정|정정|담당|내가|우리|\bS\d+|memory|recall|search", re.I)
+_ADDRESS = re.compile(r"기억|선호|예전|기존\s*(?:자료|문서|파일|대화)|이전|과거|찾아|검색(?!부터|까지|과|을|의|용|률|기능)|원문|인용|출처|근거|기록|\bS\d+|memory|recall|search", re.I)
+_RECALL = re.compile(_ADDRESS.pattern + r"|확정|결정|정정|담당|내가|우리", re.I)
 
 
 # Only direct correction statements from the admitted user side. Do not
@@ -91,6 +97,50 @@ def branch_uploads(params, rows, limit):
 
 def recall_requested(text):
     return bool(_RECALL.search(intent(text)[0]))
+
+
+# A time in the conversation is different from the time of a message.
+_METADATA = re.compile(r"타임스탬프|메타데이터|(?:보낸|전송|작성|대화|발언|질문|답변|메시지|채팅)\s*(?:번호|ID)|"
+                       r"\b(?:timestamp|metadata|message id)\b", re.I)
+_TIME = re.compile(r"언제|몇\s*시|시각|시간|일시|날짜|며칠|\b(?:when|what time|date|time)\b", re.I)
+_MESSAGE = re.compile(r"대화|메[시세]지|채팅|발언|질문|전송|보낸|보냈|작성|썼|말했|얘기했|물었|물어봤|"
+                      r"\b(?:message|chat|question|said|say|ask(?:ed)?|sent|send|wrote|write)\b", re.I)
+# Turn creation records the user message, not the assistant's completion.
+_RESPONSE = re.compile(r"답변|응답|회신|\b(?:repl(?:y|ied)|answer(?:ed)?|response)\b", re.I)
+
+
+def _message_time(query):
+    return bool(_TIME.search(query) and _MESSAGE.search(query) and not _RESPONSE.search(query))
+
+
+def address_requested(text, *, timestamps_visible=False):
+    query = intent(text)[0]
+    return bool(_ADDRESS.search(query) or _METADATA.search(query)
+                or (_TIME.search(query) and _RESPONSE.search(query))
+                or (not timestamps_visible and _message_time(query)))
+
+
+def plain_history(store, params, frames, *, branch_only=False):
+    """Keep only the requested metadata of a short, fully visible conversation."""
+    show_time = branch_only and _message_time(intent(params.text)[0])
+    scope = getattr(store, "references", None)
+    if (not scope or scope.history or scope.documents or scope.linked or store.files or params.target
+            or params.correction or params.onedit
+            or (address_requested(params.text, timestamps_visible=show_time) if branch_only else recall_requested(params.text))
+            or len(frames) > 17 or frames[-1].records or len(frames) != len(store.rows) + 1):
+        return
+    prior = frames[:-1]
+    if all(row["access"] == "raw" and not json.loads(row["refs"]) and f.records == [{"turn": f.source}]
+           and not f.shortened and not f.media and f.answer for f, row in zip(prior, store.rows)):
+        if show_time:
+            from .sources import timestamp
+            # Same branch and destination only. No new read or citation grant.
+            for frame, row in zip(prior, store.rows, strict=True):
+                if frame.source == row["id"] and row["status"] == "completed":
+                    frame.records[0]["at"] = timestamp(row["created"])
+        else:
+            for frame in prior:
+                frame.records.clear()
 
 
 def self_contained(store, params, items):
@@ -190,10 +240,11 @@ def references(params, workspace, rows):
     past = bool(_PAST.search(q))
     # A specific existing assignment may be resumed in a new conversation.
     resume = not pasted and not params.parent and not params.files and bool(_REVISE.search(q))
-    if params.files and not past and not re.search(r"기존|보관|업무공간|저장된|비교|대조", q):
+    library = bool(params.files and _LIBRARY.search(q))
+    if params.files and not past and not library:
         return References(False, False, False)
     history = past or resume or (not params.parent and not params.files and bool(_LOOKUP.search(q)))
-    documents = history or bool(_WORK.search(q)) or bool(workspace and not params.parent)
+    documents = library or history or bool(_WORK.search(q)) or bool(workspace and not params.parent)
     linked: set[str] = set()
     original = None
     if rows and not history and not params.files:
@@ -217,8 +268,12 @@ def defer_attachments(frames):
     if _FOLLOW.search(q.strip()) or _RECALL.search(q) or reuse_draft(q):
         return False
     words = tuple(w for w in terms(q) if not w.isdecimal())
+    # A handle often costs more than a short excerpt plus a return trip.
+    # Keep complete small attachments near the latest exchange within one
+    # shared allowance. All sources were already admitted by assemble().
+    remaining = 2048
     deferred = False
-    for frame in frames[:-1]:
+    for distance, frame in enumerate(reversed(frames[:-1]), 1):
         if not frame.addressable or frame.media or frame.correction or frame.selected:
             continue
         for i, rec in enumerate(frame.records):
@@ -230,6 +285,11 @@ def defer_attachments(frames):
                    any(word in part.get("body", "").casefold() for part in rec["passages"])
                    for word in words):
                 continue
+            if distance <= 2 and remaining and len(rec["passages"]) == rec["blocks"]:
+                size = len(json.dumps(rec["passages"], ensure_ascii=False).encode())
+                if size <= remaining:
+                    remaining -= size
+                    continue
             handle = {key: rec[key] for key in ("source", "name", "version", "ref")}
             frame.records[i] = dict(handle, deferred_blocks=rec["blocks"], access="search/read")
             deferred = True

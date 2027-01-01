@@ -35,8 +35,10 @@ _LOCAL = re.compile(
     r"(?:문단|문장|표현|제목|오탈자|맞춤법|오타|어투|어미|항목|문구|셀|숫자|날짜|기호|띄어쓰기|부분)(?:을|를)\s*(?:다시\s*)?(?:수정|다듬|윤문|교정|고쳐|고치|바꿔|바꾸|교체|삭제|정정|손봐|손질|보완)|"
     r"부분\s*(?:수정|윤문|교정|편집)|나머지.{0,24}(?:유지|그대로|건드리|바꾸지)|"
     r"(?:만|만을|만은|한정해|한해서|범위\s*내에서)\s*(?:다시\s*)?(?:수정|다듬|윤문|교정|고쳐|고치|바꿔|바꾸|교체|삭제|정정|손봐|손질|재작성|보완|추가|줄여)|"
-    r"(?:문단|문장|표현|제목|오탈자|맞춤법|오타|어투|어미|항목|문구|셀|숫자|날짜|기호|띄어쓰기|부분)만(?![가-힣])|"
     r"\b(?:only (?:edit|revise|change|replace)|(?:edit|change|revise|replace) only)\b", re.I)
+
+
+_PART_ONLY = re.compile(r"(?:문단|문장|표현|제목|오탈자|맞춤법|오타|어투|어미|항목|문구|셀|숫자|날짜|기호|띄어쓰기|부분)만(?![가-힣])")
 
 
 def local_edit(question):
@@ -44,6 +46,13 @@ def local_edit(question):
     question, _ = intent(question)
     if re.search(r"(?:전체|전면|처음부터)\s*(?:를\s*)?(?:다시\s*쓰|다시\s*작성|재작성|개편)", question):
         return False
+    # A bare unit with a count can constrain new writing. Explicit edit
+    # verbs must still see the complete request, including that count.
+    spans = {m.end() for m in _QUANTITY.finditer(question)
+             if m["unit"] in ("문장", "문단") and _output_size(m)
+             and not re.search(r"(?:선택한|기존|앞|첫|뒤|끝|마지막|해당)\s*$", question[max(0, m.start()-32):m.start()])}
+    if any(m.end() not in spans for m in _PART_ONLY.finditer(question)):
+        return True
     return bool(_LOCAL.search(question) or re.search(
         r"(?:만(?![가-힣])|오타|오탈자|맞춤법|(?:\d+번?|첫|마지막)\s*(?:항목|문단|장|절|표|행|열))"
         r"[^.!?\n]{0,32}(?:바꿔|바꾸|고쳐|고치|수정|정정|교정|삭제|교체|다듬|윤문)", question))

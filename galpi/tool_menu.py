@@ -68,4 +68,6 @@ class ToolMenu:
         group = args["group"]
         self.opened.add(group)
         self.enabled_this_round = True
-        return {"enabled": group, "executed": False}
+        return {"status": "ready", "group": group,
+                "next": "장기 기억 변경은 personal_memory로 실행합니다." if group == "memory"
+                        else "추가된 도구로 요청한 작업을 실행합니다."}
