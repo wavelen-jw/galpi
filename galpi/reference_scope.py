@@ -19,6 +19,11 @@ _WORK = re.compile(
     r"업무공간|자료함|내\s*파일|(?:저장|업로드|올려\s*둔|올린|내부|소장|기존)\s*(?:한\s*)?(?:파일|문서|자료|계획|방안)|"
     r"(?:파일|문서|보고서|자료|원문|기록|확정본|최종본|저장본|판본)(?:에서|에\s*따라|[을를]?\s*(?:참고|참조|기준|바탕|찾|검색(?!부터|까지|과|을|의|용|률|기능)|열어|읽|비교|확인))|"
     r"\.(?:hwpx?|pdf|docx?|xlsx?|pptx?|csv|txt|md)\b|\b(?:files?|documents?|reference|search|lookup|read)\b", re.I)
+# Comparing two attached items alone does not request an account lookup.
+_LIBRARY = re.compile(
+    r"업무공간|자료함|내\s*파일|보관함|(?:저장(?:해\s*둔|된|한)|보관한|기존|이전|예전|지난|종전|다른|내부)(?:의)?\s*"
+    r"(?:[가-힣]+\s+){0,2}(?:파일|문서|자료|계획|방안|보고서|기록|원고|초안|판본|버전|규정|지침)|"
+    r"(?:전에|이전에|기존에|미리|예전에)\s*(?:올린|올려|첨부|등록|저장)|\b(?:workspace|previous files?|saved documents?)\b", re.I)
 _EXCLUDE = re.compile(
     r"(?:기존|이전|다른|과거|지난).{0,18}(?:참고하지|참조하지|무시|배제|제외|쓰지\s*말|사용하지|활용하지)|"
     r"(?:새로운|새)\s*맥락|(?:이번|이)\s*(?:질문|첨부|대화|자료)만|처음부터\s*새로")
@@ -235,10 +240,11 @@ def references(params, workspace, rows):
     past = bool(_PAST.search(q))
     # A specific existing assignment may be resumed in a new conversation.
     resume = not pasted and not params.parent and not params.files and bool(_REVISE.search(q))
-    if params.files and not past and not re.search(r"기존|보관|업무공간|저장된|비교|대조", q):
+    library = bool(params.files and _LIBRARY.search(q))
+    if params.files and not past and not library:
         return References(False, False, False)
     history = past or resume or (not params.parent and not params.files and bool(_LOOKUP.search(q)))
-    documents = history or bool(_WORK.search(q)) or bool(workspace and not params.parent)
+    documents = library or history or bool(_WORK.search(q)) or bool(workspace and not params.parent)
     linked: set[str] = set()
     original = None
     if rows and not history and not params.files:

@@ -205,6 +205,10 @@ class ThreadView:
         if limit or (self.common and params.auto_tools and not thread_only and not params.web):
             from .reference_scope import references
             self.references = references(params, workspace, self.rows)
+        # Keep search tools on the same admitted branch as the initial attachment
+        # context. An explicit library or history request has its own wider view.
+        self.attachment_search = bool(params.files and self.references
+                                      and not self.references.documents and not self.references.history)
         self.files = set(params.files)
         self.editor_origins = set()
         self.editor_checkpoint: str | None = None
@@ -256,7 +260,7 @@ class ThreadView:
         from dataclasses import replace
         scope = self.references
         if (not self.common or self.thread_only or self.input_limit or not self.auto_tools
-                or not scope or scope.fresh or (scope.history and scope.documents)):
+                or not scope or scope.fresh or self.attachment_search or (scope.history and scope.documents)):
             return self
         view = copy(self)
         view.references = replace(scope, documents=True, history=True)

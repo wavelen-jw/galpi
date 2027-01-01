@@ -635,6 +635,10 @@ class Run(engine.Run):
             if (self.params.web or (doc and doc.get("mode") not in ("file", "compose"))
                     or (self.limit.mode != "conversation" and (self.params.target or outside_scope))):
                 raise PermissionError("conflicting_source_scope")
+        # The validated selection carries the title even when the user simply
+        # says "write this up". Do not use the attached source as a style cue.
+        context = self.params.onedit or {}
+        self.evidence.writing_title = context.get("writing", {}).get("title", "")
         frames = super().view()
         if self.access.collection_enabled and self.access.collection_choices is not None:
             self.access.collection_choices.annotate(frames)
@@ -777,6 +781,15 @@ class Run(engine.Run):
             # A late menu request can use the same single setup allowance as an early one.
             if reading is None and items:
                 reading = Reading(items[-1], self.evidence.readable_files)
+            # Hide both routes to rereading a fully delivered new document.
+            # Preserve explicit source checks, incomplete reads and connectors.
+            if (getattr(self.store, "attachment_search", False) and not self.custom_sources
+                    and not self.store.rows and not self.store.explicit_target and not self.limit
+                    and (self.evidence.writing_title or (self.writing and self.writing.methods))
+                    and "sources" not in self.access.tool_menu.opened
+                    and reading and reading.docs.keys() == set(self.params.files) and not reading.summary()
+                    and not address_requested(self.params.text)):
+                menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
             menu = self.access.tool_menu.select(menu, unread=self.deferred_files or bool(reading and reading.summary()),
                                                 last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu

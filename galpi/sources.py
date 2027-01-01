@@ -35,6 +35,7 @@ class Library(Sources):
     conversation_only: bool = False
     include_drafts: bool = True
     linked_origins: set[str]
+    writing_title: str = ""
     structured_documents = True
     reading: Reading | None = None
     select_passages: Callable | None = None

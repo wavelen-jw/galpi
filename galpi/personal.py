@@ -208,11 +208,16 @@ def profile(evidence, db, row, provider, frames, *, memories=None, query_vector=
     show_records = recall_requested(query)
     # Filtering only affects unsolicited disclosure. Search and explicit
     # management retain the full permission-checked memory collection.
-    if (getattr(evidence.store, "common", False) and not show_records
-            and not getattr(evidence.store, "composing", False)
-            and not getattr(evidence.store, "explicit_target", False) and not getattr(evidence, "current_files", ())
-            and not getattr(evidence.store, "files", ()) and not evidence.workspace):
-        context = " ".join([row["question"], *(f.question for f in frames if f.addressable)])
+    # A date correction, source request or assignee in a document is not
+    # necessarily a request to list the user's stored preferences.
+    writing_title = getattr(evidence, "writing_title", "")
+    document = bool(writing_title or getattr(evidence, "current_files", ()))
+    explicit = bool(re.search(r"기억|선호|내가\s*(?:요청|부탁|정한)|저장한\s*(?:규칙|방식)|\b(?:memory|preferences?)\b", query, re.I))
+    plain_chat = not (show_records or getattr(evidence.store, "composing", False)
+                      or getattr(evidence.store, "explicit_target", False)
+                      or getattr(evidence.store, "files", ()) or evidence.workspace)
+    if getattr(evidence.store, "common", False) and not explicit and (document or plain_chat):
+        context = writing_title or " ".join([row["question"], *(f.question for f in frames if f.addressable)])
         candidates = [m for m in candidates if not _unrelated_style(m, context)]
     supplied = 0
     for m in candidates:

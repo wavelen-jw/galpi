@@ -403,3 +403,91 @@ def test_unmatched_lookup_keeps_sources_available(browsers, site, monkeypatch):
     say(c, path, "luna", "정한 이름은 참새둥지", writing_mode="auto")
     say(c, path, "luna", "내가 몇 시에 질문했어?", writing_mode="auto")
     assert "search" in menus[-2] and "search" in menus[-1]
+
+
+def test_writing_intent_uses_whole_words_but_not_fragments_or_pasted_examples():
+    methods = {"a": dict(title="안내장", description="신청 대상과 혜택", tags=["현장 배부"]),
+               "b": dict(title="분석서", description="지표의 변화와 전망을 제시")}
+    assert list(shortlist(methods, "참가자에게 배부할 문안을 작성해 줘", None)) == ["a"]
+    assert list(shortlist(methods, "전망을 중심으로 간부에게 올릴 초안을 부탁해", None)) == ["b"]
+    assert not shortlist(methods, "지표 찾아줘", None)
+    assert not shortlist(methods, "현장으로 가는 길 알려 줘", None)
+    assert not shortlist(methods, "지표면 온도에 대해 써 줘", None)
+    assert not shortlist(methods, "문장을 줄여 줘.\n## 원문\n전망을 작성해 줘", None)
+
+
+def test_compose_with_attachment_keeps_applicable_style_and_explicit_recall(browsers, site):
+    from tests.galpi.test_account_continuity import upload
+    from tests.galpi.test_policy_stages import selected
+
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    general, matching, other = "항상 우리말로 답해 줘.", "보고서에는 짧은 제목을 씀.", "작업 일지에는 장소를 먼저 씀."
+    for text in (general, matching, other):
+        assert c.put(LUNA + "/memories/new", json=dict(body=text, scope="global", confirmed=True)).is_success
+    f = upload(c, LUNA, "이번 회의에서 일지에는 시간을 적기로 함")
+    p.replies = ["개선안", "## 개선안\n\n○ 처리기간", "확인", "확인"]
+    say(c, _thread(c), "luna", "담당자와 일정을 정정해 작성해 줘", files=[f], onedit=selected())
+    assert all(t in dump(p.inputs[0]) for t in (general, matching))
+    assert other not in dump(p.inputs[0])
+    say(c, _thread(c), "luna", "담당자 보고서에 쓸 내용을 정리해 줘", files=[f], writing_mode="auto")
+    assert matching in dump(p.inputs[-1]) and other not in dump(p.inputs[-1])
+    say(c, _thread(c), "luna", "내 문서별 선호는 뭐지?", files=[f], writing_mode="auto")
+    assert all(t in dump(p.inputs[-1]) for t in (general, matching, other))
+
+
+def test_attachment_discovery_preserves_explicit_comparison_and_source_access(browsers, site):
+    from tests.galpi.test_account_continuity import upload
+    from tests.galpi.test_application import result
+    from tests.galpi.test_website import _menus
+
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menus = _menus(p)
+    upload(c, LUNA, "다솔동 광장 면적 993제곱미터", "shared.txt")
+    new = upload(c, LUNA, "다솔동 광장 면적 250제곱미터", "shared.txt")
+    other = upload(c, LUNA, "다솔동 서편 121제곱미터", "west.txt")
+    p.replies = ["비교 결과", action("search", "local", query="다솔동"), "원문 확인"]
+    say(c, _thread(c), "luna", "두 첨부의 면적을 비교한 보고서를 작성해 줘", files=[new, other], writing_mode="auto")
+    assert "writing_method" in menus[0] and "search" not in menus[0] and "search_in" not in menus[0]
+    say(c, _thread(c), "luna", "두 첨부의 원문에서 면적을 검색해 줘", files=[new, other], writing_mode="auto")
+    assert "search" in menus[1]
+    assert "993제곱미터" not in dump(p.inputs)
+    assert "250제곱미터" in dump(result(p, "local")) and "121제곱미터" in dump(result(p, "local"))
+    p.replies = [action("search", "prior", query="다솔동"), "이전 수치와 비교"]
+    say(c, _thread(c), "luna", "첨부와 이전 자료에서 다솔동 면적을 찾아 비교해 줘", files=[new], writing_mode="auto")
+    assert "993제곱미터" in dump(result(p, "prior"))
+
+
+def test_attachment_menu_follows_delivery_not_just_file_presence(browsers, site, monkeypatch):
+    from galpi.core import context
+    from tests.galpi.test_account_continuity import upload
+
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    doc = upload(c, LUNA, "본문 안내\n별지 사용조건")
+    p.replies = ["짧은 답변", "다른 답변"]
+    original = context.attachment
+    stream = p.stream
+    seen = []
+
+    def excerpt(*args, **kwargs):
+        info, media = original(*args, **kwargs)
+        info["passages"] = []
+        return info, media
+
+    async def record(inputs, tools, final, cap):
+        seen.append({t.get("name"): t for t in tools})
+        async for event in stream(inputs, tools, final, cap):
+            yield event
+
+    monkeypatch.setattr(p, "stream", record)
+    for clipped in (False, True):
+        monkeypatch.setattr(context, "attachment", excerpt if clipped else original)
+        say(c, _thread(c), "luna", "첨부로 보고서를 작성해 줘", files=[doc], writing_mode="auto")
+    assert not {"read", "search", "search_in", "related"}.intersection(seen[0])
+    assert "sources" not in seen[0]["request_tools"]["parameters"]["properties"]["group"]["enum"]
+    assert {"read", "search"} <= seen[1].keys()
