@@ -139,6 +139,9 @@ class Site:
         # replays. The hosted factory always uses members(), with no code fallback.
         self.accounts = accounts
         self.archive = archive
+        # Private-only test hosts do not expose an archive.
+        if preview is None:
+            preview = Starlette()
         self.legacy, self.work = preview, work
         self.models = work.state.turn_models
         self.config = work.state.onedit.config
@@ -168,7 +171,11 @@ class Site:
         self.packed_assets = precompress(self.static, self.versioned_assets)
         self.home_links = ", ".join(("</work/session?startup=1>; rel=preload; as=fetch; crossorigin",
                                      *entry_hints(self.static, self.packed_assets)))
-        from . import live_proxy, card_nightly
+        from . import live_proxy
+        from .node import Node
+        self.node = Node(work.state.store)
+        if accounts:
+            work.state.node = preview.state.node = self.node
         from .team_link import configured
         self.team_link = configured(self)
         if accounts:
@@ -182,18 +189,15 @@ class Site:
                 # Lifespans are nested manually. Use the same encoder for
                 # the history thread as for authenticated foreground requests.
                 with selected():
-                    async with work.router.lifespan_context(work), self.ops.running(), live_proxy.attached(self.team_link), card_nightly.attached(work, enabled=bool(accounts)):
-                        if self.daily and self.connectors:
-                            from . import collection_compile, collection_report, collection_weekly, weekly_comparison
-                            async with (self.daily.attached(), self.connectors.monitor(),
-                                        work.state.collection_mail.attached(),
-                                        collection_weekly.attached(work),
-                                        weekly_comparison.attached(work.state.store),
-                                        collection_compile.attached(work.state.onedit),
-                                        collection_report.attached(work.state.onedit)):
+                    async with work.router.lifespan_context(work), self.ops.running(), live_proxy.attached(self.team_link):
+                        if self.connectors:
+                            # Each process needs its own network availability state.
+                            # OAuth revocation claims already use durable leases.
+                            async with self.connectors.monitor(), self.node.running(self):
                                 yield
                         else:
-                            yield
+                            async with self.node.running(self):
+                                yield
 
         self.lifespan = Starlette(lifespan=life)
 
@@ -224,6 +228,12 @@ class Site:
                 await downstream(message)
 
             send = send_protected
+
+        rejection = await self.node.reject_or_probe(scope)
+        if rejection is not None:
+            if scope["type"] == "websocket":
+                return await send({"type": "websocket.close", "code": 1013})
+            return await rejection(scope, receive, send)
 
         if (self.ops.enabled and scope["type"]=="http" and scope["path"].startswith("/work/")
                 and not scope["path"].startswith(("/work/assets/","/work/ops"))):

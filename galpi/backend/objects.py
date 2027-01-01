@@ -45,13 +45,62 @@ def _regular(name, flags):
         raise
 
 
-def root_for(db):
+def object_mount(root):
+    """Return the optional local mount for this store, without provisioning it."""
+    configured = os.getenv("GALPI_OBJECT_ROOT")
+    # Site.members opens both the archived preview and the work store. Never
+    # give the preview an alias to member documents or connector credentials.
+    preview = os.getenv("CHATNEXT_DATA")
+    if configured is None or (preview and Path(preview).resolve() == Path(root).resolve()):
+        return None
+    return Path(configured)
+
+
+def root_for(db, mount=None):
+    if mount is not None:
+        try:
+            if not mount.is_absolute() or mount.resolve(strict=True) != mount:
+                raise RuntimeError("invalid_object_root")
+            # An external mount is outside the ordinary private work-root
+            # check. It must not expose content via either static file app.
+            static = [Path.cwd() / "dist", Path(__file__).resolve().parents[2] / "dist"]
+            if preview := os.getenv("GALPI_PREVIEW_DIR"):
+                static.append(Path(preview) / "dist")
+            if any(mount.is_relative_to(path.resolve()) for path in static):
+                raise RuntimeError("invalid_object_root")
+            volume = db.execute("SELECT value FROM settings WHERE name='objects.files.volume'").fetchone()
+            if not volume:
+                raise RuntimeError("object_volume_marker_required")
+            require_volume(mount / "files", volume[0])
+            return mount
+        except OSError:
+            raise RuntimeError("object_storage_unavailable") from None
+    # Sessions inherit their Store's mount (including nested and file leases).
+    # The persistent DB path remains valid for nodes mounted at the original path.
+    mounted = getattr(db, "object_root", None)
+    if mounted is not None:
+        return mounted
     entry = db.execute(
         "SELECT value FROM settings WHERE name='objects.path'"
     ).fetchone()
     if entry:
         return Path(entry[0])
     raise RuntimeError("object_storage_unavailable")
+
+
+def require_draft_volume(store):
+    # The files marker identifies the entire shared object mount. An empty
+    # drafts directory under a detached mount must never take new writes.
+    if store.object_mount is None:
+        return
+    try:
+        require_volume(store.file_dir, store.file_volume)
+        drafts = store.objects / "drafts"
+        if drafts.is_symlink() or not drafts.is_dir():
+            raise OSError("object_storage_unavailable")
+    except OSError:
+        from .postgres import StorageUnavailable
+        raise StorageUnavailable("object_storage_unavailable") from None
 
 
 def object_path(root, area, key):
@@ -150,6 +199,8 @@ def _retire(db, store, area, key):
                 return False
             if area == "files":
                 require_volume(store.file_dir, store.file_volume)
+            else:
+                require_draft_volume(store)
             fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             try:
                 os.unlink(key, dir_fd=fd)
@@ -176,11 +227,13 @@ def collect(store):
     import time
 
     for area in ("files", "drafts"):
-        if area == "files":
-            try:
+        try:
+            if area == "files":
                 require_volume(store.file_dir, store.file_volume)
-            except OSError:
-                continue
+            else:
+                require_draft_volume(store)
+        except OSError:
+            continue
         pending = store.objects / area / ".pending"
         if pending.is_dir() and not any(p.is_symlink() for p in (store.objects, pending.parent, pending)):
             for path in pending.glob("write-*"):

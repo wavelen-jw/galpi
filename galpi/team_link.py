@@ -158,6 +158,10 @@ class Link:
         self.token = token
         self.nodes = {}
         self.primary = self.add_node(port, token)
+        mode = os.getenv("GALPI_LIVE_SHARED", "0")
+        if mode not in ("0", "1"):
+            raise ValueError("invalid_shared_live_mode")
+        self.shared_channels = mode == "1"
         self.channels: dict[str, live_proxy.Binding] = {}
         self.live_http = None
         self.entry_traces: dict[str, tuple[float, str]] = {}
@@ -628,15 +632,8 @@ class Link:
         is_guest = guest is not None and grant is guest
         browser = seat if is_guest else grant["browser"]
 
-        def current_access():
-            if is_guest:
-                from .guest_edit import session
-                with self.store.db() as db:
-                    return session(db, room, browser=seat)
-            return self.access_for_browser(browser, room)
-
         async def check():
-            current = await asyncio.to_thread(current_access)
+            current = await asyncio.to_thread(self.current_live_access, room, browser, is_guest)
             require(
                 current["seat"] == seat and current["session"] == grant["session"], 403
             )
@@ -649,8 +646,30 @@ class Link:
 
         return grant, check, is_guest
 
+    def current_live_access(self, room, browser, guest):
+        if guest:
+            from .guest_edit import session
+            with self.store.db() as db:
+                return session(db, room, browser=browser)
+        return self.access_for_browser(browser, room)
+
+    def refresh_due(self, current):
+        return (self.extended and getattr(self, "refresh_session", None)
+                and current["expires"] <= (now() + REFRESH_WINDOW_SECONDS) * 1000)
+
+    async def refresh_live(self, current, guest):
+        try:
+            refresh = getattr(self, "refresh_session")
+            await asyncio.wait_for(refresh(current, guest=guest), 5)
+        except HTTPException as exc:
+            if exc.status_code < 500:
+                raise
+        except (httpx.HTTPError, TimeoutError, OSError, ValueError):
+            # Neither a lost response nor an unavailable host
+            # confers extra time. Retry under the original lease.
+            pass
+
     async def watch_live(self, check, guest, expired=None):
-        refresh = getattr(self, "refresh_session", None)
         retry_at = 0
         while True:
             await asyncio.sleep(1)
@@ -659,19 +678,9 @@ class Link:
             current = await check()
             # Keep renewing only a connected participant. Independent of
             # browser timers, including throttled or background tabs.
-            if refresh and self.extended and now() >= retry_at and (
-                current["expires"] <= (now() + REFRESH_WINDOW_SECONDS) * 1000
-            ):
+            if now() >= retry_at and self.refresh_due(current):
                 retry_at = now() + 30
-                try:
-                    await asyncio.wait_for(refresh(current, guest=guest), 5)
-                except HTTPException as exc:
-                    if exc.status_code < 500:
-                        raise
-                except (httpx.HTTPError, TimeoutError, OSError, ValueError):
-                    # Neither a lost response nor an unavailable host
-                    # confers extra time. Retry under the original lease.
-                    pass
+                await self.refresh_live(current, guest)
 
     async def relay(self, ws):
         match = ROUTE.fullmatch(ws.url.path)

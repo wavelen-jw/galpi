@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 from galpi.backend.postgres import StorageUnavailable
 from galpi.backend.store import Store
+from galpi.node import writer_alive
 from galpi.pg_transfer import postgres
 from scripts.galpi_eval_store import isolated_host, provision
 from scripts.galpi_pg_watchdog import monitor
@@ -124,13 +125,26 @@ def main():
                     require_evidence(pg.execute("SELECT pg_is_in_recovery()").fetchone()[0],
                                      True, "standby already promoted")
                 try:
-                    with store.db():
-                        raise AssertionError("read-only standby accepted")
+                    store.check_ready()
+                    raise AssertionError("read-only standby accepted")
                 except StorageUnavailable:
                     pass
                 promote()
 
-            monitor(probe, fence, promote_after_gap, timeout=5)
+            store.check_ready()
+            with store.scheduler_lock() as old:
+                require_evidence(old is not None and writer_alive(old), True, "missing first scheduler")
+                monitor(probe, fence, promote_after_gap, timeout=5)
+                try:
+                    if writer_alive(old):
+                        raise AssertionError("old scheduler still writable")
+                except import_module("psycopg").OperationalError:
+                    pass
+                store.check_ready()
+                with store.scheduler_lock() as leader, store.scheduler_lock() as waiting:
+                    require_evidence(leader is not None and writer_alive(leader), True, "missing new scheduler")
+                    require_evidence(waiting, None, "duplicate scheduler after promotion")
+                print("PASS readiness and exclusive scheduler election across promotion")
             with store.db() as db:
                 require_evidence(db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0],
                                  "still-live", "write lost during promotion")
@@ -143,6 +157,7 @@ def main():
                 db.execute("UPDATE settings SET value='returned' WHERE name='ha.test' AND value='promoted'")
             stop(follower)
             control(rebuilt, "promote")
+            store.check_ready()
             with store.db() as db:
                 require_evidence(db.execute("SELECT value FROM settings WHERE name='ha.test'").fetchone()[0],
                                  "returned", "write lost during switchback")

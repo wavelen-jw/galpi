@@ -10,6 +10,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from .backend.postgres import select_schema
+from .backend.objects import object_mount, root_for
 from .backend.runs import ABANDON
 from .pg_primary import MARKER, check_work_store
 from .pg_transfer import postgres
@@ -102,11 +103,7 @@ def backup(root, dest, links=(), *, quiesced=False, saved_only=False):
         select_schema(pg, marker)
         if not saved_only:
             _links(pg, links, quiesced)
-        files = Path(
-            pg.execute(
-                "SELECT value FROM settings WHERE name='objects.path'"
-            ).fetchone()[0]
-        )
+        files = root_for(pg, object_mount(root))
         ns = marker["schema"]
         snapshot = pg.execute("SELECT pg_export_snapshot()").fetchone()[0]
         with destination(dest, root, files, *links) as stage:
@@ -151,6 +148,10 @@ def backup(root, dest, links=(), *, quiesced=False, saved_only=False):
 
 
 def restore(src, dest, expected):
+    # Snapshots preserve the volume ID. Do not accidentally reuse a live
+    # installation's files when restoring into a new directory.
+    if "GALPI_OBJECT_ROOT" in os.environ:
+        raise ValueError("unset_object_root_before_restore")
     receipt = src / "manifest.json"
     if (
         receipt.is_symlink()

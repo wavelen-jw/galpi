@@ -7,6 +7,7 @@ never supplied by browser requests.
 from contextlib import contextmanager
 from functools import lru_cache
 from importlib import import_module
+from pathlib import Path
 from queue import LifoQueue, Empty, Full
 from threading import Event, Lock
 from collections import deque
@@ -230,6 +231,7 @@ class Session:
         self.scoped = False
         self.thread_scoped = False
         self.before_commit = []
+        self.object_root: Path | None = None
 
     @property
     def in_transaction(self):
@@ -430,16 +432,46 @@ class StorageUnavailable(ConnectionError):
     """A failed checkout or connection must not cause a write to be replayed."""
 
 
+def _pool_capacity():
+    capacity = int(os.getenv("GALPI_PG_POOL", "12"))
+    if not 1 <= capacity <= 128:
+        raise ValueError("invalid_pool_size")
+    # Only ordinary pool slots are budgeted. Operators reserve room separately
+    # for nested leases, operations logs, election, replication and maintenance.
+    count = os.getenv("GALPI_PG_PROCESSES")
+    budget = os.getenv("GALPI_PG_BUDGET")
+    if count is not None or budget is not None:
+        if not all(v and re.fullmatch("[1-9][0-9]{0,8}", v) for v in (count, budget)):
+            raise ValueError("invalid_pg_pool_budget")
+        # Site.members hosts both archive and work pools in each process.
+        stores = 2 if os.getenv("CHATNEXT_DATA") and os.getenv("GALPI_WORK_DATA") else 1
+        if int(count or "0") * stores * capacity > int(budget or "0"):
+            raise ValueError("pg_pool_budget_exceeded")
+    return capacity
+
+
 class Primary:
     def __init__(self, marker):
         self.marker = marker
         self.pid = os.getpid()
-        self.capacity = int(os.getenv("GALPI_PG_POOL", "12"))
-        if not 1 <= self.capacity <= 128:
-            raise ValueError("invalid_pool_size")
+        self.capacity = _pool_capacity()
+        self.object_root: Path | None = None
         self.idle = LifoQueue(self.capacity)
         self.slots = Admission(self.capacity)
         self.depth = ContextVar("db_depth", default=0)
+
+    @contextmanager
+    def scheduler_lock(self):
+        # A pooled socket must never retain this session lock after shutdown.
+        # The connection lifetime also bounds the lock on abrupt worker loss.
+        with postgres(writable=True) as pg:
+            pg.autocommit = True
+            select_schema(pg, self.marker)
+            acquired = pg.execute(
+                "SELECT pg_try_advisory_lock(hashtextextended(%s,0))",
+                ("galpi.scheduler." + self.marker["schema"],),
+            ).fetchone()[0]
+            yield pg if acquired else None
 
     @contextmanager
     def connect(self, *, file_lookup=False):
@@ -490,6 +522,7 @@ class Primary:
                 conn.close()
                 raise
         lease = Session(conn, self.marker["schema"], file_lookup=file_lookup)
+        lease.object_root = self.object_root
         try:
             yield lease
             if not file_lookup or lease.in_transaction or lease.before_commit:

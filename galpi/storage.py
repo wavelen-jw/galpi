@@ -11,7 +11,7 @@ import shutil
 import tempfile
 import time
 
-from .backend.objects import mark_volume, object_path, require_volume, VOLUME_KEY
+from .backend.objects import mark_volume, object_mount, object_path, require_volume, root_for, VOLUME_KEY
 from .pg_transfer import postgres
 
 
@@ -93,12 +93,14 @@ def _store(root, *, readonly):
         select_schema(pg, marker)
         if not readonly:
             pg.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))", (marker["schema"],))
-        src = Path(pg.execute("SELECT value FROM settings WHERE name='objects.path'").fetchone()[0])
+        src = root_for(pg, object_mount(root))
         yield pg, src
 
 
 def relocate(root, dest):
     """Verified copy first, then switch the pointer. Retain the originals."""
+    if "GALPI_OBJECT_ROOT" in os.environ:
+        raise ValueError("unset_object_root_before_relocation")
     with _store(root, readonly=False) as (db, src):
         with destination(dest, root, src) as stage:
             copy_objects(db, src, stage)

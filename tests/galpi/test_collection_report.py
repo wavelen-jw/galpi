@@ -1538,3 +1538,37 @@ def test_recalculate_automatic_report_preserves_manual_text(job, project):
     assert after["audit"] == before["audit"]
     assert any(line["edited"] and line["text"] == "정기 교육 20명" for line in after["lines"])
     assert change("save", version=before["version"]).status_code == 409
+
+
+def test_competing_report_workers_publish_one_edition(manager, project, job, monkeypatch):
+    from threading import Barrier
+
+    _, key, _, deliver = project
+    status, _, _ = job
+    bridge = manager.web.work.state.onedit
+    deliver(form("교육 20명"), 1)
+    gate = Barrier(2, timeout=10)
+    claims, renders = [], []
+    original = report.claim
+
+    def race(store, job_id):
+        gate.wait()
+        claimed = original(store, job_id)
+        claims.append(bool(claimed))
+        return claimed
+
+    def render(_, text):
+        renders.append(1)
+        return sample(text)
+
+    monkeypatch.setattr(report, "claim", race)
+    monkeypatch.setattr(report, "render", render)
+
+    async def compete():
+        await asyncio.gather(report.build(bridge, key), report.build(bridge, key))
+
+    asyncio.run(compete())
+    assert sorted(claims) == [False, True] and renders == [1]
+    assert status()["status"] == "ready"
+    with bridge.store.db() as db:
+        assert db.execute("SELECT count(*) FROM collection_reports WHERE job=?", (key,)).fetchone()[0] == 1
