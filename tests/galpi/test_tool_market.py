@@ -774,7 +774,7 @@ def test_only_installed_unchanged_spoken_follows_service_upgrade(four, edition):
 @pytest.mark.parametrize("source,title,edition", [
     ("press-release", "보도자료", 10), ("policy-report", "보고서", 22), ("policy-report", "보고서", 23),
     ("policy-report", "보고서", 24), ("policy-report", "보고서", 25), ("policy-report", "보고서", 26),
-    ("policy-report", "보고서", 27), ("policy-report", "보고서", 28),
+    ("policy-report", "보고서", 27), ("policy-report", "보고서", 28), ("policy-report", "보고서", 29),
 ])
 def test_skill_upgrade_follows_only_unmodified_public_edition(four, official, source, title, edition):
     from galpi.backend.store import dump
@@ -786,10 +786,10 @@ def test_skill_upgrade_follows_only_unmodified_public_edition(four, official, so
         old_pin = {
             22: starters._REPORT_V22, 23: starters._REPORT_V23, 24: starters._REPORT_V24,
             25: starters._REPORT_V25, 26: starters._REPORT_V26, 27: starters._REPORT_V27,
-            28: starters._REPORT_V28,
+            28: starters._REPORT_V28, 29: starters._REPORT_V29,
         }[edition]
         upgrade = starters._REPORT_UPGRADE
-        rule = "같은 조건을 이행하는 사전 확인"
+        rule = "결정 대상별로 확정·미정·보류·검토 제외를 구분한다."
     else:
         old_pin, upgrade = starters._PRESS_V10, starters._PRESS_UPGRADE
         rule = "발언 주체와 서술어를 맞추고"
