@@ -30,13 +30,15 @@ export function CollectionBatch({client,board,visible,clone,inspect,formAgent,do
     const item=last(target);
     return item?[{target,item}]:[];
   });
-  const stamp=JSON.stringify(checks.map(r=>r.item.source));
+  const originals=editions.map(r=>r.item.source);
+  const stamp=JSON.stringify([board.id,checks.map(r=>r.item.source),originals]);
   const current=useRef(stamp);
   current.current=stamp;
   useEffect(()=>()=>{stopped.current=true;},[]);
   const selected=editions.filter(r=>pick?pick.has(r.item.source):editions.length<=8);
   const sources=selected.map(r=>r.item.source);
-  const ids=JSON.stringify(sources);
+  const ids=JSON.stringify([stamp,sources]);
+  const fallback=board.compilation?.status==="failed";
   const matched=new Set(visible.map(t=>t.id));
   const filtered=editions.filter(r=>matched.has(r.target.id)&&r.name.toLowerCase().includes(search.trim().toLowerCase()));
   function change(keys:string[]){
@@ -70,9 +72,9 @@ export function CollectionBatch({client,board,visible,clone,inspect,formAgent,do
     download(value,board.title+(kind==="zip"?"_선택 원본":"_선택 합본")+suffix+"."+kind);
     note(keys.length+"건 · 다운로드를 시작했습니다.");
   }
-  async function prepare(kind:Kind){
+  async function prepare(kind:Kind,keys=sources){
     offer(undefined);
-    const groups:string[][]=await request(client,endpoint+"/partition","POST",{kind,sources});
+    const groups:string[][]=await request(client,endpoint+"/partition","POST",{kind,sources:keys});
     check();
     if(groups.length===1)return save(kind,groups[0]);
     offer({kind,groups,ids});
@@ -128,7 +130,10 @@ export function CollectionBatch({client,board,visible,clone,inspect,formAgent,do
         <small>100건 또는 처리 용량을 넘으면 자동으로 나눕니다. 재작성은 파일당 10MiB, 합계 30MiB까지입니다. 전송 전 근거를 확인하세요.</small>
       </details>
       <div className="batch-actions">
-        <button className="secondary" disabled={disabled||!sources.length} onClick={()=>run(()=>prepare("zip"))}>선택 원본 ZIP</button>
+        {fallback&&<button className="secondary" disabled={disabled} onClick={()=>run(()=>prepare("zip",originals))}>
+          전체 반영본 ZIP · {originals.length}건</button>}
+        {(!fallback||sources.length!==originals.length)&&<button className="secondary" disabled={disabled||!sources.length}
+          onClick={()=>run(()=>prepare("zip"))}>선택 원본 ZIP</button>}
         <button className="secondary" disabled={disabled||!sources.length} onClick={()=>run(()=>prepare("hwpx"))}>선택 합본 HWPX</button>
         {formAgent&&<button className="secondary" disabled={disabled||!sources.length} onClick={()=>run(rewrite)}>반영한 제출본으로 최초 서식 작성</button>}
       </div>

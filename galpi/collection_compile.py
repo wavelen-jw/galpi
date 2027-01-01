@@ -17,7 +17,7 @@ from .document_workers import Batch, DocumentWorkers
 log = logging.getLogger(__name__)
 
 REASONS = {
-    "media": "그림 등 별도 첨부 개체가 있어 병합할 수 없습니다.",
+    "media": "그림이나 내장 개체를 확인할 수 없습니다. 문서에 포함된 PNG·JPEG 그림을 사용하세요.",
     "page_number": "쪽 번호가 포함되어 병합할 수 없습니다.",
     "structure": "구역·머리말 등 원본의 문서 구조를 그대로 합칠 수 없습니다.",
     "export": "온편집에서 전체취합본을 HWPX로 저장할 수 없습니다.",

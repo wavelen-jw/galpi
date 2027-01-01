@@ -12,8 +12,10 @@ const layout = d => JSON.parse(d.getPageDef(0));
 // last bits of the serialized y coordinate. Compare vertical positions at SVG
 // float precision. Keep text, paths and every other attribute byte-exact.
 const preview = process.argv[3] === "collection-cover-preview";
-const separate = process.argv[3] === "collection-sections";
-const collection = preview || separate || process.argv[3] === "collection" || process.argv[3] === "collection-cover";
+const dividers = process.argv[4] === "picture-dividers";
+const pictures = dividers || process.argv[4] === "pictures";
+const separate = pictures || process.argv[3] === "collection-sections";
+const collection = preview || process.argv[3] === "collection-sections" || process.argv[3] === "collection" || process.argv[3] === "collection-cover";
 function signature(svg) {
   return hash(svg.replace(/<[^>]+>/g, tag => tag.replace(/(\sy[12]?=")(-?[0-9.]+)"/g,
     (_, key, value) => key + Math.fround(Number(value)) + '"')));
@@ -95,6 +97,7 @@ let current=0, reason="open", difference;
 function compile() {
   const count = Number(process.argv[2]);
   let dest;
+  const sectionSizes=[],positions=[];
   for (current=0;current<count;current++) {
     reason="open";
     const doc=open(readFileSync(String(current)+".hwpx"));
@@ -122,47 +125,57 @@ function compile() {
     }
     const row={pages:doc.pageCount(), start:originals.length+1, paragraphs:doc.getParagraphCount(0)};
     if (!row.pages || !row.paragraphs) throw Error();
+    // Only generated divider pages can share the previous submission's section.
+    // Insert each on a new page without consuming another editor section.
+    const newSection=separate && !(dividers && current%2===0);
+    if (!current || newSection) sectionSizes.push(0);
+    positions.push([sectionSizes.length-1,sectionSizes.at(-1)]);
+    sectionSizes[sectionSizes.length-1]+=row.paragraphs;
     files.push(row);
     if (cover && current===0) row.cover=true;
     inspect(doc,row);
     for (let p=0;p<row.pages;p++) originals.push({source:current, localPage:p+1, ...page(doc,p)});
-    if (separate) { doc.free(); continue; }
+    if (separate && !pictures) { doc.free(); continue; }
     if (!dest) { dest=doc; continue; }
     reason="paper";
     if (JSON.stringify(layout(doc))!==JSON.stringify(layout(dest))) throw Error();
     reason="structure";
+    const targetSection=dest.getSectionCount()-1;
+    if (newSection) {
+      // The paragraph-only import does not remap source-local BinData IDs.
+      const request={sourceSection:0,sourceStart:0,sourceEnd:row.paragraphs,
+        targetSection,insertBefore:dest.getParagraphCount(targetSection),count:1};
+      dest.importParagraphBlock(doc,JSON.stringify({request,appendDocumentSections:1}));
+      doc.free();
+      continue;
+    }
     // A section descriptor cannot be imported into a body block. Split the
     // temporary source at offset zero, leaving that descriptor alone in p0.
     // All original paragraphs (including the very first one) then follow it.
-    const start=dest.getParagraphCount(0);
+    const start=dest.getParagraphCount(targetSection);
     doc.splitParagraph(0,0,0);
     if (doc.getParagraphCount(0)!==row.paragraphs+1 || doc.getParagraphLength(0,0)!==0) throw Error();
     const request={sourceSection:0,sourceStart:1,sourceEnd:row.paragraphs+1,
-      targetSection:0,insertBefore:start,count:1};
+      targetSection,insertBefore:start,count:1};
     dest.importParagraphBlock(doc,JSON.stringify({request}));
-    if (dest.getParagraphCount(0)!==start+row.paragraphs) throw Error();
-    dest.markExplicitPageBreak(0,start);
+    if (dest.getParagraphCount(targetSection)!==start+row.paragraphs) throw Error();
+    dest.markExplicitPageBreak(targetSection,start);
     doc.free();
   }
   current=null;
   reason="export";
-  if (separate) dest=open(readFileSync("sections.hwpx"));
+  if (separate && !pictures) dest=open(readFileSync("sections.hwpx"));
   const output=dest.exportHwpx();
   dest.free();
   const reopened=open(output);
   reason="pagination";
-  if (reopened.pageCount()!==originals.length || reopened.getSectionCount()!==(separate?count:1)) throw Error();
-  if (!separate && reopened.getParagraphCount(0)!==files.reduce((n,x)=>n+x.paragraphs,0)) throw Error();
-  let offset=0;
+  if (reopened.pageCount()!==originals.length || reopened.getSectionCount()!==sectionSizes.length ||
+      sectionSizes.some((size,i)=>reopened.getParagraphCount(i)!==size)) throw Error();
   for (current=0;current<files.length;current++) {
     const signature=createHash("sha256");
-    if (separate) {
-      reason="pagination";
-      offset=0;
-      if (reopened.getParagraphCount(current)!==files[current].paragraphs) throw Error();
-    }
+    const [section,offset]=positions[current];
     reason="spacing";
-    for (let i=0;i<files[current].paragraphs;i++) paragraph(reopened,offset++,signature,separate?current:0);
+    for (let i=0;i<files[current].paragraphs;i++) paragraph(reopened,offset+i,signature,section);
     if (signature.digest("hex")!==spacing[current]) throw Error();
   }
   reason="render";
@@ -186,7 +199,7 @@ function compile() {
 // Build guide pages from a disposable copy to inherit the same paper and style
 // dictionary. Originals are never changed. Reopen before assigning page numbers.
 function guide(){
-  const {names,mode,remaining}=JSON.parse(readFileSync("guide.json","utf8"));
+  const {names,mode,remaining,pictures:hasPictures}=JSON.parse(readFileSync("guide.json","utf8"));
   const counts=names.map((_,i)=>{
     const doc=open(readFileSync(i+".hwpx"));
     const n=doc.pageCount();
@@ -195,9 +208,20 @@ function guide(){
     return n;
   });
   const seed=readFileSync("0.hwpx");
+  // Deleting paragraphs leaves their BinData behind. Start guide pages clean.
+  let paper;
+  if(hasPictures){
+    const first=open(seed);
+    paper=first.getPageDef(0);
+    first.free();
+  }
   let used=0;
   function create(lines,index){
-    const d=open(seed);
+    const d=hasPictures ? HwpDocument.createEmpty() : open(seed);
+    if(hasPictures){
+      d.createBlankDocument();
+      d.setPageDef(0,paper);
+    }
     const last=d.getParagraphCount(0)-1;
     d.deleteBodyBlock(0,0,0,last,d.getParagraphLength(0,last));
     if(d.getParagraphCount(0)!==1 || d.getParagraphLength(0,0)!==0)throw Error();

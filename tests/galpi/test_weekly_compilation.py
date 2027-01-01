@@ -288,3 +288,84 @@ def test_section_mode_cannot_bypass_version_or_duplicate_checks(api,worker):
     assert post(api,"weekly-compile",workspace="",mode="sections",
                 files=[entry(ids[0]),dict(id=ids[1],version=2)]).status_code==409
     assert not api.model.inputs
+
+
+def test_picture_fingerprints_follow_references_not_package_ids():
+    from PIL import Image
+
+    def sample(color, key="image1", ref=None, fmt="PNG"):
+        stream = BytesIO()
+        Image.new("RGB", (3, 2), color).save(stream, format=fmt)
+        data = BytesIO()
+        with ZipFile(data, "w") as z:
+            ext = fmt.lower()
+            path = f"BinData/{key}.{ext}"
+            z.writestr(path, stream.getvalue())
+            z.writestr("Contents/content.hpf",
+                       f'<package><manifest><item id="{key}" href="{path}" media-type="image/{ext}"/></manifest></package>')
+            z.writestr("Contents/section0.xml",
+                       f'<section><p><pic><img binaryItemIDRef="{ref or key}"/></pic></p></section>')
+        return weekly._content(data.getvalue())[1]
+
+    assert sample("red") == sample("red", "image2")
+    assert sample("red") != sample("blue")
+    assert sample("red", fmt="JPEG") != sample("blue", fmt="JPEG")
+    with pytest.raises(weekly.UnsupportedPart):
+        sample("red", ref="missing")
+    with pytest.raises(weekly.UnsupportedPart):
+        sample("red", fmt="BMP")
+    with pytest.raises(weekly.UnsupportedPart):
+        sample("red", key="../outside")
+
+
+def test_image_collection_reopens_distinct_assets_and_guides(tmp_path):
+    """Separate packages intentionally reuse image1 for different PNG and JPEG data."""
+    from pathlib import Path
+    from types import SimpleNamespace
+    import shutil
+    import subprocess
+    from PIL import Image
+    from galpi.onedit.assets import Config
+
+    kit = Config("https://chat.test", "https://editor.chat.test")
+    if not (kit.kit/"releases").exists() or not Path("dist/onedit.json").is_file():
+        pytest.skip("Stage the Onedit release before the native round-trip")
+    node = shutil.which("node")
+    if not node or not shutil.which("prlimit"):
+        pytest.skip("Needs the local Onedit worker")
+    _, assets = kit.assets()
+    weekly._engine(assets, tmp_path)
+    for i, fmt in enumerate(("PNG", "PNG", "JPEG")):
+        Image.new("RGB", (12, 16), ("red", "blue", "green")[i]).save(tmp_path/str(i), format=fmt)
+    script = """
+      import {initSync,HwpDocument} from "./engine.mjs";
+      import {readFileSync,writeFileSync} from "node:fs";
+      initSync({module:readFileSync("engine.wasm")});
+      for(let i=0;i<3;i++){
+        const d=HwpDocument.createEmpty();
+        d.createBlankDocument();
+        d.insertText(0,0,0,"제출 기관 "+i);
+        d.insertPicture(0,0,0,"[]",readFileSync(String(i)),7200,7200,12,16,i===2?"jpg":"png","",0,0);
+        writeFileSync(i+".hwpx",d.exportHwpx());
+        d.free();
+      }
+    """
+    subprocess.run([node,"--input-type=module","-e",script], cwd=tmp_path,
+                   env={"LANG":"C.UTF-8"},check=True,timeout=30)
+    bridge = SimpleNamespace(assets=assets, store=SimpleNamespace(file_dir=tmp_path))
+    keys, originals = [], []
+    for i in range(3):
+        raw = (tmp_path/f"{i}.hwpx").read_bytes()
+        keys.append(digest(raw))
+        (tmp_path/keys[-1]).write_bytes(raw)
+        originals.extend(weekly._content(raw)[1])
+    for mode, pages, sections in [(None,3,3),("index",4,4),("divider",6,4)]:
+        guide = (mode, ["기관 가", "기관 나", "기관 다"]) if mode else None
+        result = weekly.combine_sources(bridge,keys,collection=True,guide=guide)
+        assert result.get("pages")==pages, result.get("error")
+        content = weekly._content(result["hwpx"],sections)[1]
+        assert [v for v in content if isinstance(v,weekly._Picture)] == [
+            v for v in originals if isinstance(v,weekly._Picture)]
+        if not mode:
+            assert content==originals
+    assert all(digest((tmp_path/k).read_bytes())==k for k in keys)

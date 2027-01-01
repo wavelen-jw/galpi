@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/boot
 RUN --network=none chmod ug-s /usr/bin/chage /usr/bin/expiry /usr/sbin/unix_chkpwd \
     /usr/lib/dbus-1.0/dbus-daemon-launch-helper /usr/bin/chfn /usr/bin/chsh \
     /usr/bin/gpasswd /usr/bin/mount /usr/bin/newgrp /usr/bin/passwd /usr/bin/su /usr/bin/umount
-ARG ONEDIT_VERSION=2.2.26
+ARG ONEDIT_VERSION=2.2.27
 LABEL io.galpi.onedit.version=$ONEDIT_VERSION
 COPY galpi/ galpi/
 COPY docs/examples/ docs/examples/

@@ -124,6 +124,7 @@ export function Aggregate({board,act,busy,view,save,identified}:Actions&{
     </div>}
     {item.status==="failed"&&<div role="alert">
       {item.failed&&<b>{item.failed} · </b>}{item.error} 제출 이력과 반영 현황은 유지됩니다.
+      {!board.weekly&&board.applied>0&&<div>상단 ‘전체 반영본 ZIP’에서 기관별 원본을 그대로 받을 수 있습니다.</div>}
     </div>}
     {!ready&&file&&<div className="collection-tools collection-prior">
       <div><b>이전 취합본</b><small>{scope}</small></div>

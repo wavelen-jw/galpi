@@ -12,11 +12,11 @@ export type Review = {
   difference?:{page:number;mergedPage:number;shiftY?:number};error?:string;failed?:number|null;sha256?:string;hwpx?:string;
 };
 const reasons:Record<string,string>={
-  media:"그림 등 내장 자료가 포함되어 있습니다.",
+  media:"그림을 확인할 수 없습니다. 문서 안에 포함된 PNG·JPEG 그림을 사용하세요.",
   page_number:"쪽 번호를 포함한 문서입니다.",
   cover:"요약이 한 쪽에 들어가지 않습니다. 원문은 그대로 두고 요약만 줄인 뒤 다시 합쳐 주세요.",
   open:"한 구역의 열 수 있는 HWPX인지 확인하세요.",
-  structure:"일부 구성 요소를 그대로 옮길 수 없습니다. 그림·쪽 번호·머리말·필드 등이 없는 단일 구역 본문과 일반 표를 사용하세요.",
+  structure:"일부 구성 요소를 그대로 옮길 수 없습니다. 쪽 번호·머리말·필드 등이 없는 단일 구역 본문과 일반 표를 사용하세요.",
   paper:"용지 또는 여백이 다릅니다. 구역별 합치기를 선택하세요.",
   sections:"구역별 합치기에서 쪽 배치나 원문 보존을 확인할 수 없습니다.",
   export:"합친 파일을 다시 열 수 없습니다. 문서의 크기와 서식을 확인하세요.",
@@ -206,7 +206,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
     </> : <>
       <details className="merge-help">
         <summary>합칠 수 있는 문서</summary>
-        {separate?"머리말·꼬리말과 여러 구역을 지원합니다. 그림·쪽 번호·필드 등은 제외하세요.":"용지와 여백이 같은 단일 구역 HWPX를 지원합니다. 그림·쪽 번호·머리말이 있으면 합치기가 제한될 수 있습니다."}
+        {separate?"머리말·꼬리말과 여러 구역을 지원합니다. PNG·JPEG 그림을 지원합니다. 쪽 번호·필드는 제외하세요.":"용지와 여백이 같은 단일 구역 HWPX를 지원합니다. PNG·JPEG 그림을 지원하며 쪽 번호·머리말은 제한됩니다."}
       </details>
       <small role="status">{busy?"처리 중입니다.":missing?"목록에서 빠진 문서를 다시 첨부하세요.":skipped.length?"합칠 수 없는 파일을 제외해 주세요.":order.length<2?"서로 다른 HWPX 문서를 두 개 이상 선택하세요.":""}</small>
       <button className="primary merge-submit" disabled={busy || !!skipped.length || order.length<2 || missing} onClick={()=>void compile()}>문서 합치기</button>

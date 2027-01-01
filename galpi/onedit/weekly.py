@@ -1,5 +1,6 @@
 """Combine the owner's submitted HWPX editions locally, without a model or a new store."""
 from base64 import b64encode
+from dataclasses import dataclass
 from io import BytesIO
 import json
 import os
@@ -14,6 +15,7 @@ from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 from fastapi import HTTPException
+from PIL import Image
 
 from galpi.backend.extraction import MAX_ARCHIVE, MAX_UPLOAD, _XmlBudget, _tag, _xml
 from galpi.backend.store import digest
@@ -88,6 +90,48 @@ class UnsupportedPart(ValueError):
     """A concrete element the compiler cannot preserve."""
 
 
+@dataclass(frozen=True)
+class _Picture:
+    sha256: str
+
+
+def _pictures(archive, names, budget):
+    """Resolve local picture IDs to byte fingerprints, never to external resources."""
+    media = {name for name in names if name.casefold().startswith("bindata/") and not name.endswith("/")}
+    if not media:
+        return {}
+    pictures = {}
+    seen = set()
+    formats = {"png": ("PNG", "image/png"), "jpg": ("JPEG", "image/jpeg"), "jpeg": ("JPEG", "image/jpeg")}
+    try:
+        manifest = _xml(archive, "Contents/content.hpf", budget)
+        for item in manifest.findall(".//{*}item"):
+            key, path = item.get("id"), item.get("href", "")
+            if not key or key in seen:
+                raise UnsupportedPart("media")
+            seen.add(key)
+            if path not in media:
+                continue
+            if not re.fullmatch(r"BinData/[^/\\]+\.(?:png|jpe?g)", path, re.I):
+                raise UnsupportedPart("media")
+            fmt, mime = formats[path.rsplit(".", 1)[1].lower()]
+            if item.get("media-type", "").lower() != mime or item.get("isEmbeded", "1") not in ("1", "true"):
+                raise UnsupportedPart("media")
+            check(archive.getinfo(path).file_size <= EDITOR_BYTES, "editor_weekly_size", 413)
+            data = archive.read(path)
+            with Image.open(BytesIO(data), formats=[fmt]) as image:
+                check(max(image.size) <= 12288 and image.width * image.height <= 16777216,
+                      "editor_weekly_size", 413)
+                image.verify()
+            pictures[key] = digest(data)
+            media.remove(path)
+    except (OSError, SyntaxError, Image.DecompressionBombError, KeyError, BadZipFile) as exc:
+        raise UnsupportedPart("media") from exc
+    if media:
+        raise UnsupportedPart("media")
+    return pictures
+
+
 def _content(raw, sections=1, *, preserve_sections=False):
     """Independent read-only signature of paragraphs (including cells), text and spans.
 
@@ -106,9 +150,9 @@ def _content(raw, sections=1, *, preserve_sections=False):
                 or len(set(names)) != len(names) or any(s.casefold().startswith("scripts/")
                                                        and not s.endswith("/") for s in names)):
             raise ValueError
-        if any(s.casefold().startswith("bindata/") and not s.endswith("/") for s in names):
-            raise UnsupportedPart("media")
         budget = _XmlBudget()
+        pictures = _pictures(archive, names, budget)
+        referenced = set()
         sections_xml = (_xml(archive, f"Contents/section{i}.xml", budget) for i in range(sections))
         parts = []
         for index, item in enumerate(node for part in sections_xml for node in part.iter()):
@@ -121,13 +165,24 @@ def _content(raw, sections=1, *, preserve_sections=False):
                 parts.append((item.text or "", tuple((_tag(x), x.text, x.tail) for x in item)))
             elif tag in {"cellAddr", "cellSpan"}:
                 parts.append((tag, tuple(sorted(item.attrib.items()))))
+            elif tag == "pic":
+                images = item.findall("{*}img")
+                if len(images) != 1:
+                    raise UnsupportedPart("media")
+                ref = images[0].get("binaryItemIDRef")
+                if ref not in pictures:
+                    raise UnsupportedPart("media")
+                referenced.add(ref)
+                parts.append(_Picture(pictures[ref]))
             elif tag == "pageNum":
                 raise UnsupportedPart("page_number")
             elif preserve_sections and tag in {"header","footer"}:
                 parts.append(tag)
-            elif tag in {"ole", "fieldBegin", "fieldEnd", "formObject", "pic", "trackChange",
+            elif tag in {"ole", "fieldBegin", "fieldEnd", "formObject", "trackChange",
                          "header", "footer", "footNote", "endNote", "script", "bookmark", "textart"}:
                 raise ValueError
+        if referenced != pictures.keys():
+            raise UnsupportedPart("media")
         return size, parts
 
 
@@ -179,7 +234,7 @@ def _section_input(root, count):
         return False
 
 
-def _run(root, count, with_cover, *, collection=False, sections=False, guide=False, preview=False):
+def _run(root, count, with_cover, *, collection=False, sections=False, guide=False, preview=False, picture_mode=None):
     mode = "collection-cover" if collection and with_cover else "collection" if collection else "cover" if with_cover else "originals"
     if sections:
         mode = "collection-sections"
@@ -187,7 +242,7 @@ def _run(root, count, with_cover, *, collection=False, sections=False, guide=Fal
         mode = "guide"
     if preview:
         mode = "collection-cover-preview"
-    return _worker(root, "weekly.mjs", str(count), mode)
+    return _worker(root, "weekly.mjs", str(count), mode, *([picture_mode] if picture_mode else []))
 
 
 def _worker(root, script, *args):
@@ -253,10 +308,10 @@ def cover_overflows(bridge, raw, first):
         _SLOTS.release()
 
 
-def _with_guide(root, guide, parts, size, expanded):
+def _with_guide(root, guide, parts, size, expanded, pictures):
     mode, names = guide
     check(mode in ("index", "divider") and len(names) == len(parts), "editor_weekly_file", 422)
-    (root/"guide.json").write_text(json.dumps(dict(mode=mode, names=names, remaining=MAX_UPLOAD-size)))
+    (root/"guide.json").write_text(json.dumps(dict(mode=mode, names=names, pictures=pictures, remaining=MAX_UPLOAD-size)))
     plan = _run(root, len(parts), False, guide=True)
     check(not plan.get("error"), "editor_weekly_integrity", 422)
     counts = plan["counts"]
@@ -384,22 +439,29 @@ def combine_sources(bridge, fingerprints, *, cover=False, collection=False, guid
                 return {"failed": i, "error": "structure", "files": []}
             parts.append(content)
             (root/f"{i}.hwpx").write_bytes(raw)
+        pictures = any(isinstance(part, _Picture) for content in parts for part in content)
         pages = None
         if guide:
-            parts, pages = _with_guide(root, guide, parts, size, expanded)
+            parts, pages = _with_guide(root, guide, parts, size, expanded, pictures)
         expected = [item for part in parts for item in part]
         count = len(parts)
+        sections = 1
         if preserve_sections:
+            sections = section_count
             module=Path(__file__).with_name("append-checked-hwpx.mjs")
             (root/module.name).write_bytes(module.read_bytes())
             report=_worker(root,"weekly.mjs",str(count),"checked-sections")
+        elif pictures:
+            divider = guide and guide[0] == "divider"
+            sections = count // 2 + 1 if divider else count
+            report = _run(root, count, cover, collection=collection,
+                          picture_mode="picture-dividers" if divider else "pictures")
         elif collection and 100 < count <= 501:
             report = _grouped_collection(root, count, cover, parts, deadline)
         else:
             report = (_run(root,count,cover,collection=True) if collection
                       else _run(root,count,cover))
-        sections = section_count if preserve_sections else 1
-        if (collection and not cover and report.get("error") in ("pagination", "render", "spacing")
+        if (collection and not pictures and not cover and report.get("error") in ("pagination", "render", "spacing")
                 and time.monotonic() < deadline and _section_input(root, count)):
             retry = _run(root, count, False, collection=True, sections=True)
             if not retry.get("error"):
