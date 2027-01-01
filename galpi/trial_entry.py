@@ -1,0 +1,87 @@
+"""Single-use, server-provisioned test access. No caller-selected identity."""
+import re
+import secrets
+import time
+
+from starlette.exceptions import HTTPException
+from starlette.responses import HTMLResponse, Response
+
+from . import account_routes, web_access
+
+PATH = "/work/test-entry"
+DAY = 86400
+
+
+def issue(db):
+    """Operator only. Keep only the digest and absolute expiry on the server."""
+    code = secrets.token_urlsafe(32)
+    end = int(time.time()) + DAY
+    db.execute("INSERT INTO settings(name,value) VALUES(?,?)",
+               (web_access.key("test-entry", code), str(end)))
+    return code, end
+
+
+def redeem(accounts, data, current):
+    if not isinstance(data, dict) or set(data) != {"code"} or not isinstance(data["code"], str):
+        raise HTTPException(400)
+    code = data["code"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}", code):
+        raise HTTPException(403)
+    with accounts.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        if current and web_access.identify(db, current):
+            raise HTTPException(409)
+        key = web_access.key("test-entry", code)
+        row = db.execute("SELECT value FROM settings WHERE name=?", (key,)).fetchone()
+        now = int(time.time())
+        if not row or not row[0].isdecimal() or not now < int(row[0]) <= now + DAY:
+            raise HTTPException(403)
+        if db.execute("DELETE FROM settings WHERE name=? AND value=?", (key, row[0])).rowcount != 1:
+            raise HTTPException(403)
+        # A new workspace only. No login identifier, password, recovery or signup device.
+        uid = secrets.token_hex(16)
+        db.execute("""INSERT INTO galpi_accounts(email,workspace,display_name,verifier,
+                      created,first_login,signup_browser) VALUES(?,?,?,'!',?,?,'test-entry')""",
+                   ("test:" + uid, uid, "테스트 사용자", now, now))
+        for prefix, value in (("work.local-id.", "1"), ("work.improvement.", "0")):
+            db.execute("INSERT INTO settings(name,value) VALUES(?,?)", (prefix + uid, value))
+        token, device = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        age = int(row[0]) - now
+        accounts._issue(db, "", token, device, uid, now, age)
+    return token, device, age
+
+
+async def handle(site, req, current):
+    import asyncio
+    if req.method == "GET":
+        if req.url.path.endswith(".js"):
+            return Response(SCRIPT, media_type="text/javascript")
+        return HTMLResponse("""<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>온AI 베타 · 테스트 전용</title><meta name="robots" content="noindex,nofollow">
+<main><h1>온AI 베타</h1><p role="status">테스트 계정을 확인하고 있습니다.</p></main>
+<script src="/work/test-entry.js"></script></html>""")
+    if req.url.path != PATH:
+        raise HTTPException(405)
+    data = await account_routes.read_payload(req)
+    session = await asyncio.to_thread(redeem, site.accounts, data, current)
+    response = Response(status_code=204)
+    site.member_cookies(response, *session)
+    return response
+
+
+SCRIPT = """
+(async () => {
+  const code = location.hash.slice(1);
+  history.replaceState(null, '', location.pathname);
+  const status = document.querySelector('[role=status]');
+  try {
+    const res = await fetch(location.pathname, {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({code})});
+    if (res.status === 204) return location.replace('/');
+    status.textContent = res.status === 409
+      ? '이미 로그인되어 있습니다. 새 시크릿 창에서 원래 링크를 열어 주세요.'
+      : '만료되었거나 이미 사용한 링크입니다. 처음 사용한 브라우저에서 온AI 홈을 열어 주세요.';
+  } catch { status.textContent = '연결할 수 없습니다. 잠시 후 다시 시도해 주세요.'; }
+})();
+"""

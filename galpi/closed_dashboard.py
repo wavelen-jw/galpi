@@ -139,7 +139,7 @@ def step_html(site, actor, data, step):
     if step == 1:
         block = """<h2>설치 상태를 확인하세요</h2><p>이 화면은 인터넷과 AI 없이 작동합니다. 아래는 현재 서버가 읽은 값입니다.
         방화벽과 백업은 설치 담당자가 별도로 확인해 주세요.</p>"""
-        block += fact("갈피", __version__) + fact("업무 데이터", "PostgreSQL 조회 성공")
+        block += fact("온AI 베타", __version__) + fact("업무 데이터", "PostgreSQL 조회 성공")
         block += fact("외부 AI 키와 공개 자료원", "폐쇄망 시작 검사 통과")
         editor = site.ops.build.partition("/onedit-")[2].split("/")[0]
         block += fact("온편집", editor or "판본 확인 필요") + fact("공동편집", "서버 설정 있음" if site.team_link else "미설정")
@@ -214,7 +214,7 @@ def page(site, actor, data, step, message="", status=200):
                       f'<b>{EVENTS[r["action"]]} {escape(r["slot"])}</b></div>' for r in data["history"][:10])
     alert = f'<div class="notice" role="alert">{escape(message)}</div>' if message else ''
     html = f"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-    <title>폐쇄망 설정 마법사 · 갈피</title><style>{STYLE}</style><body class="console">{ops_layout.sidebar("closed")}
+    <title>폐쇄망 설정 마법사 · 온AI 베타</title><style>{STYLE}</style><body class="console">{ops_layout.sidebar("closed")}
     <main><header class="head"><div><p>관리자 설정</p><h1>폐쇄망 설정 마법사</h1></div>
     <div><a href="?download=manual">이전 절차서 내려받기 ↓</a><small>설치·복원·장애 대응</small></div></header>
     <div class="pair"><b>{len(data["done"])} / 5단계 완료</b><span>현재 운영 방식 · {escape(active_name(site,data))}</span></div>
@@ -233,7 +233,7 @@ def download(site, data, which):
         body = (Path(__file__).resolve().parents[1]/"docs"/"CLOSED-MIGRATION.md").read_text(encoding="utf-8")
         filename = "galpi-closed-migration.md"
     elif which == "report":
-        lines = ["갈피 폐쇄망 개통 점검 기록", f"출력 시각  {stamp(time.time())} KST", f"갈피  {__version__}",
+        lines = ["온AI 베타 폐쇄망 개통 점검 기록", f"출력 시각  {stamp(time.time())} KST", f"온AI 베타  {__version__}",
                  "인증  "+login_mode(site), "운영 방식  "+active_name(site,data),
                  "신규 가입  "+("기관에서 관리" if site.institution else "기존 가입 조건" if data["signup"] else "중지"),
                  "", "관리자 확인 항목"]

@@ -689,3 +689,31 @@ def test_screen_id_signup_and_recovery(browsers):
     assert not phone.get(SESSION).json()["workspace"]
     assert phone.post(LOGIN,json=dict(email=handle,password=password)).status_code == 401
     assert login(phone, replacement, handle) == uid
+
+
+def test_operator_trial_entry(browsers):
+    from galpi import trial_entry
+    c, other = browsers(), browsers()
+    path = trial_entry.PATH
+    assert c.get(path).headers["cache-control"] == "private, no-store"
+    assert c.get(path+".js").status_code == 200
+    with c.web.accounts.db() as db:
+        token, end = trial_entry.issue(db)
+        expired, _ = trial_entry.issue(db)
+        db.execute("UPDATE settings SET value='1' WHERE name=?", (web_access.key("test-entry",expired),))
+    assert c.post(path, json={"code":expired}).status_code == 403
+    assert c.post(path, json={"code":token,"workspace":"a"*32}).status_code == 400
+    assert c.post(path, json={"code":token},headers={"origin":FRAME}).status_code == 403
+    register(other)
+    assert other.post(path,json={"code":token}).status_code == 409
+    assert c.post(path,json={"code":token}).status_code == 204
+    assert browsers().post(path,json={"code":token}).status_code == 403
+    details=c.get(SESSION+"?startup=1").json()
+    assert details["workspace"] and not details.get("operations") and not details["signupDevice"]
+    assert not details["modelImprovement"] and details["workspace"] != other.get(SESSION).json()["workspace"]
+    with c.web.accounts.db() as db:
+        value=details["workspace"]+":"+str(end)
+        assert db.execute("UPDATE settings SET value=? WHERE value=? AND name GLOB 'work.account-session.*'",
+                          (details["workspace"]+":1",value)).rowcount == 1
+    assert not c.get(SESSION).json()["workspace"]
+    assert c.get(SIDEBAR).status_code == 401

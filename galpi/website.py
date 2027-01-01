@@ -27,7 +27,7 @@ from galpi.backend.request_models import ArchiveCode
 from galpi.backend.runtime import Luna
 from . import __version__, account_routes, shared, web_access as access
 from .institution import Institution
-from . import works_auth, institution_oidc, oauth_sessions
+from . import works_auth, institution_oidc, oauth_sessions, trial_entry
 from .accounts import AccountError, Accounts, COOKIE as ACCOUNT_COOKIE, MailDelivery, REGISTERED_AGE
 from .backend.postgres import StorageUnavailable
 from .app import build
@@ -44,7 +44,7 @@ READERS = {"/model-assessment/reference/", "/model-assessment/compare/"}
 ASSESSMENT_CSP = (
     "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; "
     "style-src 'sha256-MMR1TuDJuDP8nEH8F+pECjIfWvRBiVE7WvkMH1QDu1Y='; "
-    "script-src 'sha256-YX9axvB6AFwNteZWqUbH+2CkljQ/1oI+9Jp7QfH1Ml4='"
+    "script-src 'sha256-Qmk8/R0YR6OlFtElL+P9F57CVM8SitIqi7xxPmnQKKU='"
 )
 
 
@@ -444,6 +444,10 @@ class Site:
                     response = await entry(self.team_link, req, name if self.accounts else "")
                 elif path == "/work/ops/guest-entry":
                     response = await self.guest_timing(req)
+                elif path in (trial_entry.PATH, trial_entry.PATH + ".js"):
+                    if not self.accounts or self.institution or portal:
+                        raise HTTPException(404)
+                    response = await trial_entry.handle(self, req, name)
                 elif account_routes.handles(path, members=self.accounts is not None):
                     response = await self.account_request(req, name, browser)
                 elif path == "/work/session" and req.method == "GET":

@@ -1,6 +1,8 @@
 """Server-rendered navigation for the operations console. No client script."""
 from html import escape
 
+from .branding import WORDMARK
+
 VIEWS = {
     "home": ("운영 요약", "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z"),
     "errors": ("오류 분석", "M12 3 2 21h20Z M12 10v4 M12 17v.1"),
@@ -41,7 +43,7 @@ def sidebar(current, hours=24):
     <a href="/work/ops/connectors">커넥터 <span>↗</span></a>
     <a href="/work/ops/connectors#market">업무도구 마켓 <span>↗</span></a>
     <a href="/work/ops/instructions">AI 지침 관리 <span>↗</span></a></nav>"""
-    return f"""<aside><a class="brand" href="/work/ops"><b>갈피</b> 관리자</a>
+    return f"""<aside><a class="brand" href="/work/ops"><b>{WORDMARK}</b> 관리자</a>
     <div class="wide-menu">{menu}</div>
     <details class="mobile-menu"><summary>관리자 메뉴</summary>{menu}</details>
     <a class="back" href="/">← 서비스로 돌아가기</a></aside>"""
@@ -62,7 +64,7 @@ STYLE = """
 body.console{margin:0;max-width:none;padding:0;display:grid;grid-template-columns:214px minmax(0,1fr);font-family:system-ui,sans-serif;letter-spacing:-.02em;--accent:#3659c6;--bg:#f5f7fb;--line:#dfe5ee;--text:#16243b;--sub:#58677e;--tint:#edf2ff}
 .console aside{position:sticky;top:0;height:100dvh;overflow:auto;padding:23px 16px;background:var(--card);border-right:1px solid var(--line)}
 .console aside nav{display:block;margin:0}.console aside a{display:flex;align-items:center;gap:11px;padding:10px 13px;border:0;color:var(--sub);font-weight:550;background:none;border-radius:8px}
-.console aside a span{margin-left:auto}.console aside .brand{color:var(--text);font-size:16px;padding-top:0;gap:9px}.brand b{font-size:22px;color:var(--accent);letter-spacing:-1px}
+.console aside a span{margin-left:auto}.console aside .brand{color:var(--text);font-size:16px;padding-top:0;gap:9px}.console aside .brand b{white-space:nowrap;font-size:20px;color:var(--accent);letter-spacing:-1px}
 .console aside small{margin:24px 13px 7px;font-size:12px;font-weight:600}.console aside .back{margin-top:22px;border-top:1px solid var(--line);border-radius:0;font-size:13px;padding-top:20px}
 .console main{width:100%;max-width:1370px;min-width:0;margin:0 auto;padding:30px clamp(18px,3vw,48px) 40px}
 .console header{margin-bottom:20px}.console h1{margin:0;color:var(--text)}.console h2{font-size:17px}

@@ -89,7 +89,7 @@ export default {
       });
       const notices = direct.join("\n") +
         `<details><summary>하위 의존 라이브러리 ${indirect.length}개</summary>${indirect.join("\n")}</details>`;
-      const product = guide.replace(marker, `<span>갈피 ${galpiVersion}</span><span>온편집 ${version}</span>`)
+      const product = guide.replace(marker, `<span>온AI 베타 ${galpiVersion}</span><span>온편집 ${version}</span>`)
         .replace("<!--web-licenses-->", () => notices);
       writeFileSync(file, product);
     },

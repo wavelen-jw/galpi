@@ -64,7 +64,7 @@ def ready(db):
 def ensure_publisher(db):
     # Provisioning may precede the first member login and starter skill import.
     db.execute("""INSERT INTO galpi_accounts(email,workspace,display_name,verifier,created,signup_browser,first_login)
-        VALUES('!galpi-publisher',?,'갈피','!',?,'',NULL) ON CONFLICT(workspace) DO NOTHING""", (PUBLISHER, now()))
+        VALUES('!galpi-publisher',?,'온AI 베타','!',?,'',NULL) ON CONFLICT(workspace) DO NOTHING""", (PUBLISHER, now()))
 
 
 def ensure_default_connectors(db, items):

@@ -68,7 +68,7 @@ def inspect_installation(origin):
 
 def main():
     parser = argparse.ArgumentParser(description="폐쇄망 기관 연결 설치 설정 검사")
-    parser.add_argument("--origin", required=True, help="갈피 HTTPS 원점")
+    parser.add_argument("--origin", required=True, help="온AI 베타 HTTPS 원점")
     try:
         report = inspect_installation(parser.parse_args().origin)
     except (ValueError, TypeError, KeyError, OSError, AttributeError, ImportError, RecursionError):
