@@ -2,6 +2,10 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.1
+
+- `29c33a9f406f` `스킬 서식을 가상 원고 3종으로 검증하고 검토한 HWPX 사본만 판본별 공유`
+
 ## 3.0.0
 
 - `9b16e930c861` `Guard optional context and verify attachment policy and Studio help in host tests`
