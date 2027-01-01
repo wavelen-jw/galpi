@@ -1,4 +1,5 @@
 **
+!LICENSE.md
 !ci/
 ci/*
 !ci/wheels/
