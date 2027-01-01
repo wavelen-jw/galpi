@@ -2,6 +2,14 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.8.11
+
+- `47a04999f440` `fix: 모바일 전환 시 초기 화면 폭과 사이드바 동기화 및 마법사 회귀 검사`
+- `ccef28cbfd94` `feat(skills): guide new private skills through drafting, trial and review`
+- `b20db1e6e8f7` `Integrate Onedit 2.2.24 and forms footer fixes, keep original tool names and refine account and document feedback`
+- `c2e5bdadbde4` `Check linked documents, sidebar actions and manuscript comparisons in Chrome`
+- `981b749c1898` `Merge Galpi multi-server stages 1–4 into the local 2.8.10 integration candidate`
+
 ## 2.8.10
 
 - `5cc849b1768a` `fix: 랜딩페이지 서식 채우기 예시를 현행 화면으로 교체`
