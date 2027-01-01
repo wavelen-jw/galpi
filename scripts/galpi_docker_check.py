@@ -32,6 +32,17 @@ def until(test, name, timeout=60):
     print(f"PASS {name} after {time.monotonic() - start:.2f}s", flush=True)
 
 
+def checkout_config(folder):
+    """Mirror the package loader's bind permissions even on a 0077 checkout."""
+    source = ROOT / "deploy/compose"
+    for name in ("compose.yaml", "db.yaml", "link.yaml", "haproxy.cfg", "link-web.py"):
+        path = folder / name
+        shutil.copyfile(source / name, path)
+        if name in ("haproxy.cfg", "link-web.py"):
+            path.chmod(0o644)
+    return folder / "compose.yaml"
+
+
 def rehearsal(args, stack, folder):
     run = "galpiqa" + secrets.token_hex(6)
     network, volume, db = run + "-net", run + "-data", run + "-db"
@@ -302,7 +313,7 @@ def main():
     parser.add_argument("--link-image")
     parser.add_argument("--restore", action="store_true")
     parser.add_argument("--chrome", action="store_true")
-    parser.add_argument("--compose", type=Path, default=ROOT / "deploy/compose/compose.yaml")
+    parser.add_argument("--compose", type=Path)
     args = parser.parse_args()
     if args.link_image and not (args.persistent and args.chrome):
         parser.error("Link requires --persistent --chrome")
@@ -316,6 +327,8 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     os.umask(0o077)
     with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+        if args.compose is None:
+            args.compose = checkout_config(Path(folder))
         rehearsal(args, stack, Path(folder))
 
 

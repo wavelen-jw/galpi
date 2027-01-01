@@ -286,3 +286,20 @@ def test_verify_reads_in_place(local, tmp_path, monkeypatch, capsys):
     bundle.verify(source, bundle.checksum(source))
     assert json.loads(capsys.readouterr().out)["images"]["galpi"] == APP
     assert local == []
+
+
+def test_checkout_bind_permissions(tmp_path, monkeypatch):
+    from scripts import galpi_docker_check as check
+    source = tmp_path / "deploy/compose"
+    source.mkdir(parents=True)
+    for name in ("compose.yaml", "db.yaml", "link.yaml", "haproxy.cfg", "link-web.py"):
+        (source / name).write_text(name)
+        (source / name).chmod(0o600)
+    monkeypatch.setattr(check, "ROOT", tmp_path)
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    assert check.checkout_config(stage) == stage / "compose.yaml"
+    for name in ("haproxy.cfg", "link-web.py"):
+        assert (stage / name).read_text() == name
+        assert (stage / name).stat().st_mode & 0o777 == 0o644
+        assert (source / name).stat().st_mode & 0o777 == 0o600
