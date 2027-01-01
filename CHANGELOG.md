@@ -2,6 +2,12 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 2.8.12
+
+- `4ed49a223cf8` `공동편집 초대·사본 저장과 문서 취합 개선 및 온편집 2.2.26 연동`
+- `57f1be03d31d` `test(docker): stage public bind files for private checkouts without changing source modes`
+- `f84cb9c3ae76` `Merge optional Docker and Kubernetes deployment support into Galpi 2.8.11 candidate with Onedit 2.2.24`
+
 ## 2.8.11
 
 - `164b8b85f123` `fix: 다중 서버 검사 도구의 미사용 가져오기 두 건 제거`
