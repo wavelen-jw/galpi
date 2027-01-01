@@ -465,9 +465,10 @@ function GuestEditor({entry,retry}:{entry:Entry;retry:()=>void}){
       ready:async()=>{
         try{
           timing.blankReady();timing.start("bridgeMs");
-          const result=await OneditHostClient.connect(el,entry.origin,{
+          const options:Parameters<typeof OneditHostClient.connect>[2] & {liveSync:true}={
             sessionId:entry.sessionId, sessionProof:entry.sessionProof, permissions:entry.actions?.viewer?["read"]:["read","edit"],liveSync:true
-          });
+          };
+          const result=await OneditHostClient.connect(el,entry.origin,options);
           client=result.client;host.current=client;
           if(!active)return client.close();
           timing.start("syncMs");
