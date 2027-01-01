@@ -1,6 +1,6 @@
 // Runs in a separate Chromium context on the loopback origin. Only the
 // application module retries. Count every fetch, including connection errors.
-({api, sid, workspace, seconds}) => {
+({api, sid, workspace, seconds, offset=0, fixture="load fixture"}) => {
   const headers = {"X-Galpi-Workspace":workspace, "X-Soak":"1"};
   const drafts = app.composerDrafts(workspace);
   const receipt = app.openingReceipt(drafts);
@@ -9,6 +9,7 @@
   const stats = {read:[],write:[]};
   const native = window.fetch.bind(window);
   const active = {};
+  window.partialReads = 0;
   window.fetch = async (url, init) => {
     const op = active[init.method==="GET" ? "read" : "write"];
     op.attempts++;
@@ -19,7 +20,26 @@
     }
     const sent = elapsed();
     const r = await native(url,init);
+    op.status=r.status;
     if(r.ok) {
+      // A successful ASGI send does not mean Chrome has consumed any bytes.
+      // Only instrument the intentionally truncated response. The application
+      // still owns the original body and has to recover it through transfer().
+      if (r.headers.has("X-Soak-Partial")) {
+        const reader = r.clone().body.getReader();
+        let received = 0;
+        try {
+          while (received < 4) {
+            const {done, value} = await reader.read();
+            if (done) throw Error("missing partial body");
+            received += value.byteLength;
+          }
+          op.partial = received;
+          window.partialReads++;
+        } finally {
+          void reader.cancel().catch(()=>{});
+        }
+      }
       op.headers++;
       op.sent = sent;
       op.received = elapsed();
@@ -36,9 +56,9 @@
         if(mode==="read") {
           const blob = await app.downloadFile(api+"/files/"+sid+"/download",headers,app.downloadBlob);
           op.verified = elapsed();
-          if(await blob.text()!=="load fixture") throw Error("bad file");
+          if(await blob.text()!==fixture) throw Error("bad file");
         } else {
-          const text = "load "+(stats.write.length+1);
+          const text = "load "+(offset+stats.write.length+1);
           const r = await app.postTurn(api+"/chats/new/send", headers,
             {text, model:"solar", approve:true, files:[]}, {common:true,preview:false,opening:true,receipt});
           if(drafts.read("pending/opening")) throw Error("receipt not retired");

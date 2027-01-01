@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import time
+from ..document_workers import DocumentWorkers
 from .embeddings import contract
 from .extraction import MAX_BLOCKS, MAX_CHARS, novel_lines
 from .materials import embedding_input, insert_blocks
@@ -44,11 +45,20 @@ def retry(db, owner, sid):
     return True
 
 
-def claim(store):
+def claim(store, batch=None):
     with store.db() as db:
-        rows = db.execute("SELECT name,value FROM settings WHERE starts_with(name,?) ORDER BY rowid",
-                          (KEY,)).fetchall()
-        for key, raw in (tuple((r[0],r[1])) for r in rows):
+        if batch is None:
+            rows = db.execute("SELECT name,value FROM settings WHERE starts_with(name,?) ORDER BY rowid",
+                              (KEY,)).fetchall()
+        else:
+            # A leased first page must not hide every other document. Only
+            # OCR queue entries are JSON arrays, unrelated settings can be text.
+            rows = db.execute(
+                """SELECT name,value FROM settings
+                   WHERE CASE WHEN starts_with(name,?) THEN (value::json->>2)::double precision<=? END
+                   ORDER BY rowid LIMIT ?""", (KEY, time.time(), batch)
+            ).fetchall()
+        for key, raw in rows:
             pages, failed, lease = json.loads(raw)
             if lease > time.time():
                 continue
@@ -64,8 +74,8 @@ def claim(store):
     return None
 
 
-def step(store):
-    job = claim(store)
+def step(store, batch=None):
+    job = claim(store, batch)
     if not job:
         return False
     sid, owner, fingerprint, pages, failed, stamp = job
@@ -144,11 +154,17 @@ def step(store):
     return True
 
 
-async def run(store):
+async def run(store, *, limits=None):
+    limits = limits or DocumentWorkers()
+    if "ocr" not in limits.queues:
+        return
     paused = False
-    while True:
+    while not limits.draining():
         try:
-            more = await asyncio.to_thread(step,store)
+            async with limits.slot() as allowed:
+                if not allowed:
+                    return
+                more = await asyncio.to_thread(step, store, limits.batch)
         except StorageUnavailable:
             # Repeated driver traces include connection details. Record the
             # outage once and keep the usual cadence for the next claim.

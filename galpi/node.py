@@ -8,6 +8,8 @@ import time
 
 from starlette.responses import Response
 
+from .document_workers import DocumentWorkers
+
 log = logging.getLogger(__name__)
 PROBES = frozenset(("/health/startup", "/health/live", "/health/ready", "/health/scheduler"))
 PROBE_TIMEOUT = 2
@@ -33,6 +35,7 @@ class Node:
         self._probe = None
         self._checked = float("-inf")
         self._ok = False
+        self.documents = DocumentWorkers(self.draining) if self.worker else None
 
     def draining(self):
         # Local per-instance preStop signal. No public state-changing endpoint.
@@ -94,9 +97,9 @@ class Node:
         self.closing = False
         async with AsyncExitStack() as stack:
             if site.accounts and self.worker:
-                await stack.enter_async_context(weekly_comparison.attached(self.store))
-                await stack.enter_async_context(collection_compile.attached(site.work.state.onedit))
-                await stack.enter_async_context(collection_report.attached(site.work.state.onedit))
+                await stack.enter_async_context(weekly_comparison.attached(self.store, limits=self.documents))
+                await stack.enter_async_context(collection_compile.attached(site.work.state.onedit, limits=self.documents))
+                await stack.enter_async_context(collection_report.attached(site.work.state.onedit, limits=self.documents))
             supervisor = None
             if self.scheduler and site.accounts:
                 supervisor = asyncio.create_task(self._supervise(site, stop))

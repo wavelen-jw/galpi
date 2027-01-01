@@ -58,8 +58,10 @@ def serve(sock, index, counts, pending, release):
             counts[index] += 1
             if not index and not await asyncio.to_thread(release.wait, 30):
                 raise TimeoutError("duplicate while running")
-            async for item in super().stream(*args):
-                yield item
+            async for event, data in super().stream(*args):
+                if event == "response":
+                    data = dict(data, usage=dict(input_tokens=17, output_tokens=3))
+                yield event, data
 
     app = application(Model())
 
@@ -121,7 +123,7 @@ def stop(proc):
     assert not proc.is_alive()
 
 
-def main():
+def prepare():
     if not __debug__:
         raise RuntimeError("run without Python optimization")
     root = isolated_host()
@@ -129,6 +131,8 @@ def main():
     # Strip inherited provider settings and user configuration before starting
     # web services. No public endpoint, production DB, proxy or paid model.
     keep = {name: os.environ[name] for name in ("PATH", "GALPI_TEST_PG", "PGHOST", "PGDATABASE")}
+    if "GALPI_TEST_PG_BIN" in os.environ:
+        keep["GALPI_TEST_PG_BIN"] = os.environ["GALPI_TEST_PG_BIN"]
     os.environ.clear()
     os.environ.update(keep, LANG="C.UTF-8", HOME=str(root), PYTHONDONTWRITEBYTECODE="1",
                       CHATNEXT_EMBEDDING="lexical", GALPI_ONEDIT_OFFLINE="1",
@@ -144,6 +148,12 @@ def main():
     tls = ssl.create_default_context(cafile="cert.pem")
     provision(root / "work")
     os.environ["GALPI_OBJECT_ROOT"] = str((root / "work").resolve())
+    return root, tls, codes
+
+
+def main():
+    root, tls, codes = prepare()
+    os.environ.update(GALPI_CHAT_USER_LIMIT="1", GALPI_CHAT_MODEL_RPM="1")
     ctx = multiprocessing.get_context("spawn")
     counts = ctx.Array("i", 4)
     pending = ctx.Event()
@@ -205,11 +215,30 @@ def main():
         page.locator('input[type=file][multiple]').first.set_input_files(
             dict(name="proof.txt", mimeType="text/plain", buffer=FILE))
         expect(page.locator(".uploads .upload")).to_be_visible(timeout=15000)
+        # The same signed-in user opens a different composer on web B.
+        # Prime it before the original message is accepted on A.
+        original_port = relay.backend
+        relay.backend = standby_port
+        peer_context, peer = member_page(browser, host, member)
+        stack.callback(peer_context.close)
+        peer.goto(host + "/work/")
+        editor = peer.get_by_label("메시지", exact=True)
+        expect(editor).to_be_enabled(timeout=15000)
+        editor.fill("다른 요청")
+        relay.backend = original_port
         field.fill("첨부 확인")
         with page.expect_request(lambda req: req.url.endswith(OPEN)) as capture:
             page.get_by_role("button", name="전송", exact=True).click()
         request = capture.value
         assert pending.wait(15)
+        relay.backend = standby_port
+        with peer.expect_response(lambda r: r.url.endswith(OPEN)) as refused:
+            peer.get_by_role("button", name="전송", exact=True).click()
+        assert refused.value.status == 429 and refused.value.headers.get("retry-after") == "2"
+        expect(peer.get_by_text("동시에 처리할 수 있는 요청 수에 도달했습니다.", exact=False).first).to_be_visible()
+        expect(editor).to_have_value("다른 요청")
+        assert counts[2:] == [1, 1]
+        print("PASS distinct submission 429 on peer, draft retained", flush=True)
 
         def committed():
             with app.db() as db:
@@ -233,7 +262,7 @@ def main():
                 return response
 
             running = duplicate("running")
-            assert counts[:] == [1, 0, 1, 1], counts[:]
+            assert counts[:] == [1, 0, 1, 2], counts[:]
             with app.db() as db:
                 rows = db.execute("SELECT id,status FROM turns").fetchall()
                 assert len(rows) == 1 and rows[0]["status"] == "running"
@@ -243,7 +272,7 @@ def main():
             replay = duplicate("completed")
             assert replay.headers["x-galpi-turn"] == running.headers["x-galpi-turn"]
             assert replay.headers["x-galpi-chat"] == running.headers["x-galpi-chat"]
-        assert counts[:] == [1, 0, 1, 2], counts[:]
+        assert counts[:] == [1, 0, 1, 3], counts[:]
         start_time = monotonic()
         relay.backend = standby_port
         first.kill()
@@ -252,12 +281,25 @@ def main():
         answer = page.locator(".transcript article .markdown").last
         expect(answer).to_have_text("기본 응답", timeout=30000)
         recovered = round(monotonic() - start_time, 3)
-        assert counts[3] >= 3 and second.is_alive()
+        assert counts[3] == 4 and second.is_alive()
         button = page.get_by_role("button", name="proof.txt · 원본 다운로드")
         with page.expect_download(timeout=15000) as event:
             button.click()
         assert event.value.path().read_bytes() == FILE
+        # The active-turn slot has been returned. Only the per-model minute
+        # limit applies to a new send, while the receipt above still works.
+        with peer.expect_response(lambda r: r.url.endswith(OPEN)) as limited:
+            peer.get_by_role("button", name="전송", exact=True).click()
+        response = limited.value
+        assert response.status == 429 and 1 <= int(response.headers["retry-after"]) <= 60
+        expect(peer.get_by_text("선택한 모델이 분당 처리할 수 있는 요청 수에 도달했습니다.", exact=False).first).to_be_visible()
+        expect(editor).to_have_value("다른 요청")
+        assert counts[2:] == [1, 5]
+        print("PASS minute limit 429 after recovery, draft retained", flush=True)
         with app.db() as db:
+            usage = db.execute("""SELECT sum(calls),sum(input_tokens),sum(output_tokens),sum(missing_usage)
+                                  FROM galpi_model_usage""").fetchone()
+            assert tuple(usage) == (1, 17, 3, 0)
             assert db.execute("SELECT count(*) FROM chats").fetchone()[0] == 1
             rows = db.execute("SELECT id,status,answer FROM turns").fetchall()
             assert len(rows) == 1 and rows[0]["status"] == "completed"
@@ -281,7 +323,7 @@ def main():
         assert probes.get(host + "/health/live").status_code == 200
         assert probes.get(host + "/work/").status_code == 503
         assert counts[:2] == [1, 0]
-        print(json.dumps(dict(recovery_seconds=recovered, calls=counts[:2], posts=counts[2:],
+        print(json.dumps(dict(recovery_seconds=recovered, calls=counts[:2], posts=counts[2:], refused=2, usage=1,
                               chats=1, turns=1, attachment_bytes=len(FILE), foreign_denials=2)), flush=True)
 
 

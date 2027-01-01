@@ -58,6 +58,8 @@ def disrupt(app, flags, index):
             return await app(scope, receive, hold)
 
         async def partial(message):
+            if message["type"] == "http.response.start":
+                message["headers"].append((b"x-soak-partial", b"1"))
             if message.get("body"):
                 await send(dict(type="http.response.body", body=message["body"][:4], more_body=True))
                 flags[READ] = 1

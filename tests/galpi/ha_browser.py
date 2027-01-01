@@ -4,12 +4,12 @@ import asyncio
 from contextlib import ExitStack
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 import json
 import multiprocessing
 import os
 from pathlib import Path
 import socket
-import subprocess
 from threading import Event
 from time import monotonic, sleep
 
@@ -19,7 +19,6 @@ from playwright.sync_api import sync_playwright
 import uvicorn
 
 from galpi.backend.preview import new_access_codes
-from scripts.galpi_eval_store import isolated_host, provision
 from scripts.galpi_pg_failover_check import clone, pair, control
 from tests.core.test_app import Recorder
 from tests.galpi.ha_lab import server
@@ -31,7 +30,11 @@ from tests.galpi.test_website import LUNA
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def serve(port, index, calls, ready, delivery=None, soak=None, members=None, outage=None, storage=None):
+def serve(port, index, calls, ready, delivery=None, soak=None, members=None, outage=None, storage=None,
+          *, full_site=False):
+    # Paired latency tests also import this driver with pre-Node checkouts.
+    build = partial(server, built=full_site)
+
     class Model(Recorder):
         async def stream(self, inputs, *args):
             if delivery is not None:
@@ -53,41 +56,48 @@ def serve(port, index, calls, ready, delivery=None, soak=None, members=None, out
     if storage:
         from tests.galpi.ha_storage import StorageModel, disrupt
         os.environ["GALPI_ONEDIT_HOST_ORIGIN"] = f"https://127.0.0.1:{port}"
-        app = server(StorageModel(storage), StorageModel(storage))
+        app = build(StorageModel(storage), StorageModel(storage))
         target = disrupt(app, storage, index)
     elif outage:
         from tests.galpi.ha_outage import OutageModel, disrupt
         os.environ["GALPI_ONEDIT_HOST_ORIGIN"] = f"https://127.0.0.1:{port}"
-        app = server(OutageModel(outage), OutageModel(outage))
+        app = build(OutageModel(outage), OutageModel(outage))
         target = disrupt(app, outage, index)
     elif members:
         from tests.galpi.ha_members import MemberModel, disrupt
-        app = server(MemberModel(members, index))
+        app = build(MemberModel(members, index), MemberModel(members, index))
         target = disrupt(app, members, index)
     elif soak:
         from tests.galpi.ha_soak import Counted, disrupt
-        app = server(Model(), Counted(soak[1]))
+        app = build(Model(), Counted(soak[1]))
         target = disrupt(app, soak[0], index)
     elif delivery is not None:
         from tests.galpi.ha_delivery import disrupt
-        app = server(Model())
+        app = build(Model(), Model())
         target = disrupt(app, delivery)
     else:
-        target = app = server(Model())
+        target = app = build(Model())  # Leave the Solar fixture to the optional HTTP load.
+
+    if full_site:
+        assert app.node.role == "web"
+        assert app.work.state.store.object_mount == Path.cwd() / "work"
 
     async def web(scope, receive, send):
         if scope["type"] == "lifespan":
-            return await app.work(scope, receive, send)
+            return await (app if full_site else app.work)(scope, receive, send)
         await target(scope, receive, send)
 
     class Server(uvicorn.Server):
         async def startup(self, sockets=None):
             await super().startup(sockets)
             if self.started:
+                if full_site:
+                    assert app.node.started and await app.node.ready()
                 ready.set()
 
     Server(uvicorn.Config(web, host="127.0.0.1", port=port, access_log=False, log_level="critical",
-                          ssl_keyfile="k.pem", ssl_certfile="c.pem", lifespan="on", ws="none")).run()
+                          ssl_keyfile="key.pem" if full_site else "k.pem",
+                          ssl_certfile="cert.pem" if full_site else "c.pem", lifespan="on", ws="none")).run()
 
 
 def kill(proc):
@@ -99,8 +109,8 @@ def kill(proc):
 
 class Load:
     """A separate synthetic member, fresh HTTPS requests and no write retries."""
-    def __init__(self, host, account, sid):
-        self.host = host
+    def __init__(self, host, account, sid, tls):
+        self.host, self.tls = host, tls
         self.headers = {"Origin":host, "X-Galpi-Workspace":account.headers["X-Galpi-Workspace"]}
         self.cookies = dict(account.cookies)
         self.url = LUNA + "/files/" + sid + "/download"
@@ -113,7 +123,7 @@ class Load:
         self.jobs = [self.pool.submit(self.run, mode) for mode in ("read", "write")]
 
     def run(self, mode):
-        with httpx.Client(base_url=self.host, headers=self.headers, cookies=self.cookies, verify=False,
+        with httpx.Client(base_url=self.host, headers=self.headers, cookies=self.cookies, verify=self.tls,
                           timeout=5, trust_env=False) as client:
             seq = 0
             while not self.stop.is_set():
@@ -192,28 +202,28 @@ def main():
     if seconds and (args.members or args.delivery or args.outage or args.storage):
         parser.error("duration only applies to load tests")
 
-    root = isolated_host()
-    os.chdir(root)
+    from scripts.galpi_multi_browser import prepare
+    from tests.galpi.ha_outage import switch
+
+    shell = os.getenv("GALPI_TEST_CHROMIUM")
+    root, tls, codes = prepare()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     host = f"https://127.0.0.1:{port}"
-    os.environ.update(CHATNEXT_EMBEDDING="lexical", GALPI_TOOL_BUNDLES="0",
-                      GALPI_ONEDIT_HOST_ORIGIN=host, GALPI_ONEDIT_EDITOR_ORIGIN="https://editor.galpi.test")
-    Path("dist").symlink_to(ROOT / "dist")
-    config, codes = new_access_codes()
-    Path("access.json").write_text(json.dumps(config))
-    Path("archive.json").write_text("[]")
-    subprocess.run(["openssl","req","-newkey","rsa:2048","-nodes","-x509","-days","1",
-                    "-subj","/CN=127.0.0.1","-keyout","k.pem","-out","c.pem"],
-                   check=True, stderr=subprocess.DEVNULL)
-    provision(root / "work")
+    # Exercise bounded PG admission in the same lab as the load stages.
+    # Each active member can have exactly one generation across the web pair.
+    limit = str(max(4, args.members or 0))
+    os.environ.update(GALPI_ONEDIT_HOST_ORIGIN=host, GALPI_PG_POOL="6",
+                      GALPI_PG_WAITERS="12", GALPI_PG_WAIT_MS="1500",
+                      GALPI_CHAT_USER_LIMIT="1", GALPI_CHAT_ORG_LIMIT=limit,
+                      GALPI_CHAT_MODEL_LIMIT=limit)
     writer, replica = root / "primary", root / "standby"
     with ExitStack() as stack:
         clone(stack, root, writer, standby=False)
         pair(stack, writer, replica)
         os.environ["PGHOST"] = f"{writer},{replica}"
-        app = server(Recorder())
+        app = server(Recorder(), built=True)
         c = TestClient(app, base_url=host, headers={"Origin":host})
         stack.callback(c.close)
         c.invite = codes["invite"]
@@ -241,7 +251,8 @@ def main():
 
         def launch(index, listen=port):
             ready = ctx.Event()
-            proc = ctx.Process(target=serve, args=(listen, index, calls, ready, delivery, soak, members, outage, storage))
+            proc = ctx.Process(target=serve, args=(listen, index, calls, ready, delivery, soak, members, outage, storage),
+                               kwargs={"full_site": True})
             proc.start()
             stack.callback(kill, proc)
             assert ready.wait(20), "web startup"
@@ -249,18 +260,19 @@ def main():
 
         proc = launch(0)
         pw = stack.enter_context(sync_playwright())
-        shell = os.getenv("GALPI_TEST_CHROMIUM")
-        browser = pw.chromium.launch(executable_path=shell, channel=None if shell else "chrome", args=[
-            "--no-proxy-server", "--disable-background-networking", "--disable-extensions", "--disable-gpu"])
+        browser = pw.chromium.launch(executable_path=shell, channel=None if shell else "chrome",
+                                     chromium_sandbox=True, args=[
+            "--no-proxy-server", "--disable-background-networking", "--disable-extensions", "--disable-gpu",
+            "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"])
         stack.callback(browser.close)
-        print("Chromium",browser.version, flush=True)
+        print("Chromium" if shell else "Google Chrome", browser.version, "chat limits", 1, limit, limit, flush=True)
 
         def replace(index, promote):
             nonlocal proc
             kill(proc)
             if promote:
                 control(writer, "-m", "immediate", "stop")
-                control(replica, "promote")
+                switch(writer, replica)
             proc = launch(index)
 
         if storage:
@@ -273,7 +285,7 @@ def main():
             return
         if members:
             from tests.galpi.ha_members import run
-            run(stack, browser, host, c, members, replace)
+            run(stack, browser, host, c, members, replace, launch, kill, tls)
             return
         context, page = member_page(browser, host, c)
         stack.callback(context.close)
@@ -291,7 +303,7 @@ def main():
                 from tests.galpi.ha_soak import BrowserLoad
                 load = BrowserLoad(browser, host, other, sid, seconds, *soak)
             else:
-                load = Load(host, other, sid)
+                load = Load(host, other, sid, tls)
             stack.callback(load.close)
         screen = RecoveryScreen(page, host, c, other, calls, ROOT/"output")
         try:
@@ -305,7 +317,7 @@ def main():
                 if i == 0:
                     control(writer, "-m", "immediate", "stop")
                     sleep(1)
-                    control(replica,"promote")
+                    switch(writer, replica)
                 proc = launch(i+1)
                 print("web ready",round(monotonic()-start,3),flush=True)
                 screen.resume(i, start)

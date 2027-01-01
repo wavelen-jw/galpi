@@ -393,8 +393,9 @@ class Session:
 class Admission:
     """FIFO per class. Alternate short file lookups and regular leases if both wait."""
 
-    def __init__(self, size):
+    def __init__(self, size, max_waiters=None):
         self.available = size
+        self.max_waiters = max_waiters
         self.queue = deque()
         self.files = deque()
         self.last_file = False
@@ -406,6 +407,10 @@ class Admission:
             if self.available:
                 self.available -= 1
                 return True
+            # Both kinds of lease share one queue budget. Shed excess before
+            # allocating a waiter, preserving the order of accepted requests.
+            if self.max_waiters is not None and len(self.queue) + len(self.files) >= self.max_waiters:
+                return False
             waiter = Event()
             queue.append(waiter)
         if waiter.wait(timeout):
@@ -457,7 +462,14 @@ class Primary:
         self.capacity = _pool_capacity()
         self.object_root: Path | None = None
         self.idle = LifoQueue(self.capacity)
-        self.slots = Admission(self.capacity)
+        wait_ms = os.getenv("GALPI_PG_WAIT_MS", "10000")
+        waiting = os.getenv("GALPI_PG_WAITERS")
+        if not re.fullmatch(r"[1-9][0-9]{0,4}", wait_ms) or int(wait_ms) > 10000:
+            raise ValueError("invalid_pg_wait_ms")
+        if waiting is not None and not re.fullmatch(r"0|[1-9][0-9]{0,3}", waiting):
+            raise ValueError("invalid_pg_waiters")
+        self.wait_seconds = int(wait_ms) / 1000
+        self.slots = Admission(self.capacity, int(waiting) if waiting is not None else None)
         self.depth = ContextVar("db_depth", default=0)
 
     @contextmanager
@@ -476,7 +488,7 @@ class Primary:
     @contextmanager
     def connect(self, *, file_lookup=False):
         nested = self.depth.get()
-        if not nested and not self.slots.acquire(timeout=10, file_lookup=file_lookup):
+        if not nested and not self.slots.acquire(timeout=self.wait_seconds, file_lookup=file_lookup):
             raise StorageUnavailable("pg_pool_timeout")
         token = self.depth.set(nested + 1)
         try:

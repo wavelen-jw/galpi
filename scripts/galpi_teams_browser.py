@@ -58,6 +58,12 @@ if "--open" in sys.argv:
     plain_hwp = (Path(".onedit/releases") / KIT_VERSION / "sdk/fixtures/plain.hwp").read_bytes()
 DROP_FILE = Path(os.environ["GALPI_EDITOR_DROP_FILE"]).resolve() if "--editor-drop" in sys.argv and os.getenv("GALPI_EDITOR_DROP_FILE") else None
 TEST_PG = os.getenv("GALPI_TEST_PG") == "1"
+WEB_SWITCH = "--web-switch" in sys.argv
+if WEB_SWITCH:
+    from scripts.galpi_eval_store import isolated_host
+    isolated_host()
+    if not __debug__ or set(sys.argv[2:]) != {"--web-switch", "--open", "--https-only", "--coauthor"}:
+        raise ValueError("web switch requires only the isolated coauthor HTTPS lab")
 FIXTURE = Path(
     os.environ.get(
         "GALPI_LINK_FIXTURE",
@@ -97,6 +103,10 @@ for env_key in tuple(os.environ):
         continue
     if env_key.startswith(("CHATNEXT_", "GALPI_", "ASTRA_", "OPENAI_", "UPSTAGE_")):
         del os.environ[env_key]
+
+
+if WEB_SWITCH:
+    os.environ.update(GALPI_ROLE="web", GALPI_LIVE_SHARED="1", GALPI_TOOL_BUNDLES="0")
 
 
 def _workspace_ready(proc, expected):
@@ -310,7 +320,8 @@ process.exit(0);""")
                     host="127.0.0.1",
                     port=port,
                     access_log=False,
-                    log_level="warning",
+                    log_level="critical" if WEB_SWITCH else "warning",
+                    timeout_graceful_shutdown=2 if WEB_SWITCH else None,
                     ssl_keyfile="k.pem",
                     ssl_certfile="c.pem",
                     # The HTTP fallback client is created by live_proxy.attached at startup.
@@ -363,7 +374,7 @@ process.exit(0);""")
             return reopened
 
         server, thr = launch(site)
-        if WEEKLY or REPEAT or WEEKLY_AUTO:
+        if WEEKLY or REPEAT or WEEKLY_AUTO or WEB_SWITCH:
             site.restart_web = restart_web
         try:
             yield kit, host, codes["invite"], site
@@ -393,6 +404,9 @@ def file_action(scope, label, name=".+"):
 
 def watch(p):
     p.set_default_timeout(13500)
+    if WEB_SWITCH:
+        p.on("dialog", lambda dialog: dialog.accept())
+        return
     p.on("pageerror", lambda e: print("pageerror", str(e)[:130]))
     p.on(
         "response",
@@ -1567,6 +1581,11 @@ def run(kit, host, code, site, browser):
         except Exception:
             p.screenshot(path=OUT/"recent-error.png")
             raise
+        return
+
+    if WEB_SWITCH:
+        from galpi_collab_failover import verify_switch
+        verify_switch(user("a"), browser, site, FIXTURE, host)
         return
 
     if "--coauthor" in sys.argv:
@@ -3106,9 +3125,12 @@ if __name__ == "__main__":
     ):
         browser = pw.chromium.launch(
             headless="--native-print" not in sys.argv,
+            chromium_sandbox=True if WEB_SWITCH else None,
             executable_path=os.environ.get("CHROME_BIN", "/usr/bin/google-chrome"),
             args=[
-                "--host-resolver-rules=MAP *.galpi.test 127.0.0.1,MAP galpi.test 127.0.0.1",
+                "--host-resolver-rules=MAP *.galpi.test 127.0.0.1,MAP galpi.test 127.0.0.1" +
+                (",MAP * ~NOTFOUND,EXCLUDE 127.0.0.1" if WEB_SWITCH else ""),
+                *(["--disable-background-networking", "--disable-extensions"] if WEB_SWITCH else []),
                 "--no-proxy-server",
             ],
         )

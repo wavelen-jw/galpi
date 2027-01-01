@@ -12,6 +12,7 @@ from .collection_files import Busy, ingest, shutting_down
 from .backend.extraction import MAX_UPLOAD
 from .backend.store import dump, now, uid
 from .onedit import weekly
+from .document_workers import Batch, DocumentWorkers
 
 log = logging.getLogger(__name__)
 
@@ -206,27 +207,33 @@ def backfill(store):
         )
 
 
-def due(store, *, settle=0):
+def due(store, *, settle=0, batch=None):
+    batch = batch or Batch()
     with store.db() as db:
-        return [
-            r[0]
-            for r in db.execute(
-                """SELECT job FROM collection_runs
-           WHERE state='pending' AND (lease IS NULL OR expires<=?) AND requested<=? ORDER BY requested,rowid""",
-                (now(), now()-settle),
-            )
-        ]
+        rows = db.execute(
+            """SELECT job,requested,rowid FROM collection_runs
+               WHERE state='pending' AND (lease IS NULL OR expires<=?) AND requested<=?
+               AND (requested,rowid)>(?,?) ORDER BY requested,rowid LIMIT ?""",
+            (now(), *batch.params(now()-settle)),
+        ).fetchall()
+    batch.advance(rows)
+    return [row[0] for row in rows]
 
 
 @asynccontextmanager
-async def attached(bridge):
+async def attached(bridge, *, limits=None):
+    limits = limits or DocumentWorkers()
+    if "compile" not in limits.queues:
+        yield
+        return
+    batch = Batch(limits.batch)
     stop = asyncio.Event()
     await asyncio.to_thread(backfill, bridge.store)
 
     async def poll():
         from .form_trial import clean
         last_clean=0
-        while not stop.is_set():
+        while not stop.is_set() and not limits.draining():
             if now() - last_clean >= 60:
                 last_clean = now()
                 try:
@@ -234,10 +241,11 @@ async def attached(bridge):
                 except Exception as exc:
                     log.warning("Form exercise cleanup deferred (%s)", type(exc).__name__)
             try:
-                for job in await asyncio.to_thread(due, bridge.store, settle=2):
-                    if stop.is_set():
-                        break
-                    await asyncio.to_thread(build, bridge, job, stop=stop)
+                for job in await asyncio.to_thread(due, bridge.store, settle=2, batch=batch):
+                    async with limits.slot(stop) as allowed:
+                        if not allowed:
+                            return
+                        await asyncio.to_thread(build, bridge, job, stop=stop)
             except Exception as exc:
                 log.warning("Collection compilation retry delayed (%s)", type(exc).__name__)
             try:

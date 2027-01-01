@@ -3,18 +3,19 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
 import re
+import socket
 from time import monotonic
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi.testclient import TestClient
 from playwright.sync_api import expect
 
 from tests.core.test_app import Recorder
-from tests.galpi.ha_lab import server
 from tests.galpi.test_accounts import register
-from tests.galpi.test_website import LUNA
+from tests.galpi.test_website import LUNA, SOLAR
 
-OPEN = LUNA + "/chats/new/once/send"
+OPEN = {route + "/chats/new/once/send" for route in (LUNA, SOLAR)}
 KEY = "x-galpi-request"
 ARRIVED, ADMIT, HEADERS, FINISH, CUT, RESUME, DELAY, WAITING, RELEASE = range(9)
 
@@ -72,8 +73,10 @@ def disrupt(app, state, stage):
 
     async def web(scope, receive, send):
         path = scope["path"]
-        original = stage == 0 and path == OPEN and b"x-duplicate" not in dict(scope["headers"])
-        if original:
+        incoming = stage == 0 and path in OPEN
+        duplicate = dict(scope["headers"]).get(b"x-duplicate")
+        original = incoming and duplicate is None
+        if incoming and duplicate in (None, b"peer"):
             bump(flags, ARRIVED)
             await wait_flag(flags, ADMIT)
 
@@ -116,10 +119,23 @@ class Member:
         self.tab.on("request", self.capture)
         self.tab.on("download", lambda item: self.downloads.append(item))
         self.tab.on("dialog", lambda d: d.accept())
-        self.tab.goto(host+"/work/")
+        # Exercise both providers independently of the UI default.
+        self.api, model = (SOLAR, "solar") if number % 2 else (LUNA, "luna")
+        self.tab.goto(host+"/work/"+model+"/")
+        expect(self.tab.get_by_label("대화 모델", exact=True)).to_have_value(model, timeout=15000)
         self.message = self.tab.get_by_label("메시지", exact=True)
         self.resume = self.tab.get_by_role("button", name="이어서 작성", exact=True)
         expect(self.message).to_be_enabled(timeout=15000)
+
+    def expect_health(self, ready):
+        # Readiness is coalesced for one second. A transient failure must not
+        # turn into a restart loop or make the process claim it is the scheduler.
+        self.tab.wait_for_function("""async expected => {
+          const status = async path => (await fetch("/health/"+path,
+            {cache:"no-store",credentials:"omit"})).status;
+          return (await status("ready")) === expected && (await status("live")) === 200
+            && (await status("scheduler")) === 503;
+        }""", arg=200 if ready else 503, timeout=8000, polling=200)
 
     def capture(self, req):
         if req.method == "POST" and req.url.endswith("/send") and "x-duplicate" not in req.headers:
@@ -138,10 +154,10 @@ class Member:
         self.tab.get_by_role("button", name="전송", exact=True).click()
 
     def snapshot(self, stage):
-        chats = self.account.get(LUNA+"/chats").json()
+        chats = self.account.get(self.api+"/chats").json()
         assert len(chats) == stage+1
         cid, = {c["id"] for c in chats} - {c[0] for c in self.records}
-        t, = self.account.get(LUNA+"/chats/"+cid).json()["turns"]
+        t, = self.account.get(self.api+"/chats/"+cid).json()["turns"]
         assert t["answer"] == answer(self.number, stage) and t["question"] == self.sends[-1][2]["text"]
         sid, = t["attachments"]
         assert t["refs"][1]["source"] == sid
@@ -186,24 +202,28 @@ class Member:
             if self is other:
                 continue
             chat, turn, doc = other.records[stage]
-            paths.extend([f"/chats/{chat}", f"/files/{doc}/download", f"/files/{doc}/passages",
-                          f"/turns/{turn}/references/2"])
+            paths.extend(other.api + path for path in (
+                f"/chats/{chat}", f"/files/{doc}/download", f"/files/{doc}/passages",
+                f"/turns/{turn}/references/2"))
         checks = self.tab.evaluate("""async ({paths,workspace})=>Promise.all(paths.map(async path=>{
           const r=await fetch(path,{headers:{"X-Galpi-Workspace":workspace},cache:"no-store",
                                      signal:AbortSignal.timeout(10000)});
           return [r.status, /actor|paper/.test(await r.text())];
-        }))""", dict(paths=[LUNA+p for p in paths], workspace=self.workspace))
+        }))""", dict(paths=paths, workspace=self.workspace))
         assert checks == [[404, False]]*len(paths), checks
         return len(paths)
 
 
-def run(stack, browser, host, account, state, replace):
+def run(stack, browser, host, account, state, replace, launch, kill, tls):
     flags, calls = state
     count = len(calls)//3
-    peer = server(MemberModel(state, 0))
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    peer = launch(0, port)
     members = []
     for n in range(count):
-        c = TestClient(peer, base_url=host, headers={"Origin":host})
+        c = TestClient(account.app, base_url=host, headers={"Origin":host})
         stack.callback(c.close)
         c.invite = account.invite
         if n:
@@ -222,8 +242,13 @@ def run(stack, browser, host, account, state, replace):
 
     def duplicate(m):
         path, key, body = m.sends[0]
-        assert path == OPEN and key
-        return m.account.post(path, headers={KEY:key}, json=body)
+        assert path == m.api + "/chats/new/once/send" and key
+        # Send the same opening to an independent web over its private port.
+        # Keep the original public origin like a load balancer would.
+        headers = {"Origin": host, "Host": urlsplit(host).netloc, KEY: key,
+                   "X-Galpi-Workspace": m.workspace, "X-Duplicate": "peer"}
+        with httpx.Client(verify=tls, cookies=dict(m.account.cookies), trust_env=False, timeout=30) as client:
+            return client.post(f"https://127.0.0.1:{port}" + path, headers=headers, json=body)
 
     for m in members:
         m.prepare(0)
@@ -231,14 +256,16 @@ def run(stack, browser, host, account, state, replace):
         m.send()
     wait(lambda: flags[ARRIVED] == count)
     with ThreadPoolExecutor(count) as pool:
-        flags[ADMIT] = 1
         peers = [pool.submit(duplicate, m) for m in members]
         try:
+            # Only release the barrier when both servers have every receipt.
+            wait(lambda: flags[ARRIVED] == 2*count)
+            flags[ADMIT] = 1
             wait(lambda: flags[HEADERS] == count and sum(calls[:]) >= count)
             assert calls[:count] == [1]*count
             running = [m.replay(m.sends[0], 200) for m in members]
         finally:
-            flags[FINISH] = 1
+            flags[ADMIT] = flags[FINISH] = 1
         for result, expected in zip(peers, running):
             r = result.result(timeout=15)
             assert r.status_code == 200
@@ -252,9 +279,10 @@ def run(stack, browser, host, account, state, replace):
     for m, expected in zip(members, running):
         m.snapshot(0)
         assert m.records[0][:2] == expected
-    print("PASS concurrent openings", count, "two ASGI processes and browser duplicates", calls[:], flush=True)
+    print("PASS concurrent openings", count, "two HTTPS web processes and browser duplicates", calls[:], flush=True)
     denied = sum(m.deny_others(members, 0) for m in members)
     started = monotonic()
+    kill(peer)
     replace(1, promote=True)
     for m in members:
         expect(m.tab.locator(".transcript article .markdown")).to_have_text(answer(m.number,0),timeout=25000)

@@ -1,7 +1,7 @@
 """Run explicitly under isolated_postgres.sh. No TCP, browser or live provider."""
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import json
 import multiprocessing
 import os
@@ -26,12 +26,14 @@ from tests.galpi.test_sharing import upload
 from tests.galpi.test_website import HOST, FRAME, STAMP, LUNA, _thread
 
 
-def server(model, second=None):
+def server(model, second=None, *, built=False):
     model.key = Luna.key
     if second is None:
         second = Recorder()
     second.key = "comparison/solar-mini-4-5-261203/fixture"
-    with patch.object(Config, "assets", lambda self: (STAMP, {"/ai/editor/": b"editor"})):
+    # A browser loading dist must use its matching editor release. The headless
+    # database lab still works without a kit or a web build.
+    with nullcontext() if built else patch.object(Config, "assets", lambda self: (STAMP, {"/ai/editor/": b"editor"})):
         work = private(Path.cwd() / "work", model, second)
         return Site.members(None, work, ConversationArchive("archive.json", "access.json"))
 
