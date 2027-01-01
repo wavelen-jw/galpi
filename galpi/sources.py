@@ -57,6 +57,7 @@ class Library(Sources):
         self.lookup_store = None
         self.branch_only = False
         self.lookup_sources: set[str] = set()
+        self.timed_turns: set[str] = set()
 
     def cite(self, source, location, title):
         if source.startswith("M"):
@@ -96,6 +97,12 @@ class Library(Sources):
             for item in value:
                 self.note_sources(item)
         elif isinstance(value, dict):
+            # Only count timestamps delivered by a completed, accepted lookup.
+            # This tracks coverage, not an additional read grant.
+            turn = value.get("source") or value.get("turn") or value.get("id")
+            if (self.branch_only and isinstance(turn, str) and turn.startswith("T")
+                    and (value.get("at") or value.get("created"))):
+                self.timed_turns.add(turn)
             origin = value.get("source")
             if isinstance(origin, str) and origin.startswith(("D", "T")):
                 self.lookup_sources.add(origin)

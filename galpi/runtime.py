@@ -735,9 +735,22 @@ class Run(engine.Run):
                       and self_contained(self.store, self.params, items))
         branch_text = (self.only_conversations and self.evidence.branch_only
                        and not (self.params.target or self.params.correction or self.params.onedit)
-                       and self.access.tool_menu and "sources" not in self.access.tool_menu.opened
+                       and self.access.tool_menu
                        and _complete_dialogue(self.store, items, allow_tools=True))
-        if (local_text or branch_text) and not address_requested(self.params.text):
+        timed = False
+        if branch_text:
+            from .sources import timestamp
+            # Check the packed history, not the frames before budgeting. Only
+            # trust the server-created field, never a match inside user text.
+            timed = all(
+                row["id"] in self.evidence.timed_turns or (
+                    len(question["content"]) > 1 and question["content"][0].get("text") ==
+                    BOUNDARY + dump([{"turn": row["id"], "at": timestamp(row["created"])}]))
+                for row, question in zip(self.store.rows, items[::2])
+            )
+        if branch_text and "sources" in self.access.tool_menu.opened and not timed:
+            branch_text = False
+        if (local_text or branch_text) and not address_requested(self.params.text, timestamps_visible=timed):
             # All searchable text survived packing. Hide every way of reopening
             # it, including the indirect sources group in request_tools.
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
@@ -896,11 +909,13 @@ class Run(engine.Run):
         # Only a clean, fully accounted stop after a completed tool exchange.
         # No partial stream or speculative retries. A native stop with an
         # empty body can repeat on this route even without the tool schema.
-        if (not final or self.params.web or self.answer or any(options.values())
+        if (self.params.web or self.answer or any(options.values())
                 or result.get("status") != "completed" or result.get("output") != []
                 or result.get("finish_reason") != "stop" or result.get("discarded_tool_markup")
                 or items[-1].get("type") != "function_call_output"
-                or self.receipts[-1]["first_delta_seconds"] is not None):
+                or self.receipts[-1]["first_delta_seconds"] is not None
+                # The menu can close before the round limit is reached.
+                or (not final and self.request_tools(items))):
             return result
         from .core.inkling import WRITING_ROUTES
         profile = getattr(self.provider, "profile", None)

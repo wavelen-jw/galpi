@@ -309,5 +309,97 @@ def test_complete_branch_hides_source_group_but_preserves_other_tools_and_metada
     request = next(t for t in calls[-1][2] if t.get("name") == "request_tools")
     assert "memory" in request["parameters"]["properties"]["group"]["enum"]
     say(c, path, "luna", "첫 질문을 보낸 시각은?", writing_mode="auto")
-    assert any(t.get("name") == "search" for t in calls[-1][2])
-    assert tid in dump(p.inputs[-1])
+    assert not any(t.get("name") == "search" for t in calls[-1][2])
+    assert tid in dump(p.inputs[-1]) and '"at"' in p.inputs[-1][0]['content'][0]['text']
+
+
+def test_event_time_and_message_time_have_different_lookup_needs():
+    from galpi.reference_scope import address_requested
+
+    for question in ("내일은 몇 시에 도착해?", "지금 정한 출발 시각", "언제까지야?", "몇 시간 걸려?",
+                     "What time does it end?", "When is the concert?"):
+        assert not address_requested(question)
+    for question in ("첫 질문을 몇 시에 보냈어?", "내가 언제 물어봤지?", "방금 보낸 메시지의 날짜",
+                     "When did I send this message?", "What time did I ask?"):
+        assert address_requested(question)
+        assert not address_requested(question, timestamps_visible=True)
+    for question in ("답변 시간", "When did you reply?", "마지막 메시지 ID", "대화 메타데이터", "출처도 인용해", "원문을 찾아서 시간도 알려줘"):
+        assert address_requested(question, timestamps_visible=True)
+
+
+def test_visible_schedule_does_not_reopen_search(browsers, site):
+    from tests.galpi.test_writing_budget import trace
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    calls = trace(p)
+    path = _thread(c)
+    p.replies = ["화요일", "아직 미정"]
+    tid = say(c, path, "luna", "화요일 만날지는 아직 정하지 않았어.", writing_mode="auto")
+    say(c, path, "luna", "언제 만나기로 했어?", writing_mode="auto")
+    assert tid not in dump(p.inputs[-1])
+    assert "아직 정하지 않았어" in dump(p.inputs[-1])
+    assert not {"search", "search_in", "read", "related"}.intersection(t.get("name") for t in calls[-1][2])
+    assert '"sources"' not in dump(calls[-1][2])
+
+
+def test_current_message_time_lookup_stops_only_after_evidence(browsers, site, monkeypatch):
+    # Simulate an intact transcript without inline timestamps.
+    from galpi import reference_scope
+    monkeypatch.setattr(reference_scope, "plain_history", lambda *args, **kw: None)
+    from tests.galpi.test_website import _menus
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menus = _menus(p)
+    path = _thread(c)
+    p.replies = ["알겠어요", action("search", "f", query="참새둥지"), "확인"]
+    tid = say(c, path, "luna", "정한 이름은 참새둥지", writing_mode="auto")
+    say(c, path, "luna", "내가 몇 시에 질문했어?", writing_mode="auto")
+    assert "search" in menus[-2]
+    assert tid in dump(p.inputs[-2])
+    assert tid in dump(p.inputs[-1][-1]) and "created" in dump(p.inputs[-1][-1])
+    assert not {"search", "search_in", "read", "related"}.intersection(menus[-1])
+
+
+def test_explicit_lookup_keeps_access_after_time_hit(browsers, site):
+    from tests.galpi.test_website import _menus
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menus = _menus(p)
+    path = _thread(c)
+    p.replies = ["알겠어요", action("search", "f", query="참새둥지"), "확인"]
+    say(c, path, "luna", "정한 이름은 참새둥지", writing_mode="auto")
+    say(c, path, "luna", "첫 질문의 원문을 인용하고 몇 시에 보냈는지 알려 줘.", writing_mode="auto")
+    assert "search" in menus[-2] and "read" in menus[-1]
+
+
+def test_inline_message_time_requires_intact_raw_history():
+    from types import SimpleNamespace
+    from galpi.core.context import Exchange
+    from galpi.reference_scope import References, plain_history
+
+    params = SimpleNamespace(text="첫 질문을 보낸 시각은?", target=None, correction=False, onedit=None)
+    row = dict(id="T1", created=1000, access="raw", refs="[]", status="completed")
+    store = SimpleNamespace(files={}, rows=[row], references=References(False, False, False))
+    for change in (dict(access="shared"), dict(status="incomplete"), dict(id="T2"), dict(refs='["S1"]')):
+        store.rows = [row | change]
+        frame = Exchange("T1", "질문", "답변", records=[{"turn": "T1"}])
+        plain_history(store, params, [frame, Exchange("T2", params.text, None)], branch_only=True)
+        assert frame.records == [{"turn": "T1"}]
+
+
+def test_unmatched_lookup_keeps_sources_available(browsers, site, monkeypatch):
+    from galpi import reference_scope
+    from tests.galpi.test_website import _menus
+    monkeypatch.setattr(reference_scope, "plain_history", lambda *args, **kw: None)
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menus = _menus(p)
+    path = _thread(c)
+    p.replies = ["알겠어요", action("search", "f", query="zzzNoMatch777"), "확인"]
+    say(c, path, "luna", "정한 이름은 참새둥지", writing_mode="auto")
+    say(c, path, "luna", "내가 몇 시에 질문했어?", writing_mode="auto")
+    assert "search" in menus[-2] and "search" in menus[-1]

@@ -94,29 +94,48 @@ def recall_requested(text):
     return bool(_RECALL.search(intent(text)[0]))
 
 
-# A fully visible transcript still lacks timestamps and message identifiers.
-_METADATA = re.compile(r"언제|몇\s*시|시각|타임스탬프|메타데이터|(?:보낸|전송|작성|발언|대화|질문|답변)\s*(?:시간|일시|날짜|번호|ID)|"
-                       r"\b(?:when|timestamp|metadata|message id|what time)\b", re.I)
+# A time in the conversation is different from the time of a message.
+_METADATA = re.compile(r"타임스탬프|메타데이터|(?:보낸|전송|작성|대화|발언|질문|답변|메시지|채팅)\s*(?:번호|ID)|"
+                       r"\b(?:timestamp|metadata|message id)\b", re.I)
+_TIME = re.compile(r"언제|몇\s*시|시각|시간|일시|날짜|며칠|\b(?:when|what time|date|time)\b", re.I)
+_MESSAGE = re.compile(r"대화|메[시세]지|채팅|발언|질문|전송|보낸|보냈|작성|썼|말했|얘기했|물었|물어봤|"
+                      r"\b(?:message|chat|question|said|say|ask(?:ed)?|sent|send|wrote|write)\b", re.I)
+# Turn creation records the user message, not the assistant's completion.
+_RESPONSE = re.compile(r"답변|응답|회신|\b(?:repl(?:y|ied)|answer(?:ed)?|response)\b", re.I)
 
 
-def address_requested(text):
+def _message_time(query):
+    return bool(_TIME.search(query) and _MESSAGE.search(query) and not _RESPONSE.search(query))
+
+
+def address_requested(text, *, timestamps_visible=False):
     query = intent(text)[0]
-    return bool(_ADDRESS.search(query) or _METADATA.search(query))
+    return bool(_ADDRESS.search(query) or _METADATA.search(query)
+                or (_TIME.search(query) and _RESPONSE.search(query))
+                or (not timestamps_visible and _message_time(query)))
 
 
 def plain_history(store, params, frames, *, branch_only=False):
-    """Omit only redundant addresses in a short, fully visible conversation."""
+    """Keep only the requested metadata of a short, fully visible conversation."""
+    show_time = branch_only and _message_time(intent(params.text)[0])
     scope = getattr(store, "references", None)
     if (not scope or scope.history or scope.documents or scope.linked or store.files or params.target
             or params.correction or params.onedit
-            or (address_requested(params.text) if branch_only else recall_requested(params.text))
+            or (address_requested(params.text, timestamps_visible=show_time) if branch_only else recall_requested(params.text))
             or len(frames) > 17 or frames[-1].records or len(frames) != len(store.rows) + 1):
         return
     prior = frames[:-1]
     if all(row["access"] == "raw" and not json.loads(row["refs"]) and f.records == [{"turn": f.source}]
            and not f.shortened and not f.media and f.answer for f, row in zip(prior, store.rows)):
-        for frame in prior:
-            frame.records.clear()
+        if show_time:
+            from .sources import timestamp
+            # Same branch and destination only. No new read or citation grant.
+            for frame, row in zip(prior, store.rows, strict=True):
+                if frame.source == row["id"] and row["status"] == "completed":
+                    frame.records[0]["at"] = timestamp(row["created"])
+        else:
+            for frame in prior:
+                frame.records.clear()
 
 
 def self_contained(store, params, items):
