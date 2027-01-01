@@ -4,6 +4,7 @@
 
 ## 2.8.11
 
+- `164b8b85f123` `fix: 다중 서버 검사 도구의 미사용 가져오기 두 건 제거`
 - `47a04999f440` `fix: 모바일 전환 시 초기 화면 폭과 사이드바 동기화 및 마법사 회귀 검사`
 - `ccef28cbfd94` `feat(skills): guide new private skills through drafting, trial and review`
 - `b20db1e6e8f7` `Integrate Onedit 2.2.24 and forms footer fixes, keep original tool names and refine account and document feedback`
