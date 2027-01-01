@@ -39,6 +39,12 @@ def btn(p, name):
     return p.get_by_role("button", name=name, exact=True)
 
 
+def click_row_action(row, selector):
+    # A pin change moves the row. Reveal its desktop buttons at the new position.
+    row.hover()
+    row.locator(selector).click()
+
+
 def check_signup_codes(page, workspace):
     """Only this temporary, already verified account is an administrator."""
     from unittest.mock import patch
@@ -573,7 +579,10 @@ def check_formatted_manuscript(p, solar, editor, site, manual=False):
     expect(p.locator("article .markdown").last).to_contain_text("독서 모임 운영 계획")
     btn(p,"최초 원고 보기").click()
     draft = p.get_by_role("dialog",name="최초 원고",exact=True)
-    expect(draft.locator(".markdown")).to_have_text(manuscript)
+    original = draft.locator("section").filter(has=p.get_by_role("heading", name="최초 원고", exact=True))
+    edited = draft.locator("section").filter(has=p.get_by_role("heading", name="편집 결과", exact=True))
+    expect(original.locator(".markdown")).to_have_text(manuscript)
+    expect(edited.locator(".markdown")).to_contain_text("독서 모임 운영 계획")
     p.keyboard.press("Escape")
     expect(draft).to_have_count(0)
     expect(btn(p,"공공보고서 미리보기")).to_have_count(0)
@@ -3446,8 +3455,11 @@ def run(root, browser):
         bridge.resume(site.models)
         restored = active_session()
         assert active_id == restored.sid and restored is not active
-        expect(p.locator(".doc-selection strong")).to_contain_text("편집 중")
+        selection = p.locator(".doc-selection")
+        expect(selection.locator("strong")).to_have_text("대화 연결됨 · 독서 모임.hwpx")
         btn(p,"문서 연결 해제").click()
+        expect(selection.locator("strong")).to_have_text("편집 중 · 독서 모임.hwpx")
+        expect(btn(selection, "이 문서와 대화 연결")).to_be_enabled()
         p.set_viewport_size({"width":1363,"height":936})
         def check_view(stage):
             p.evaluate("()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))")
@@ -3571,7 +3583,7 @@ def run(root, browser):
         expect(btn(p,"독서회")).to_be_visible()
         row=p.locator(".thread-item[data-anchor]").filter(has_text="독서 모임").first
         faults.add("hold_sidebar")
-        row.locator(".row-pin").click()
+        click_row_action(row, ".row-pin")
         expect(p.get_by_role("navigation",name="대화 목록")).to_have_attribute("aria-busy","true")
         expect(row.locator(".row-pin")).to_be_disabled()
         expect(msg).to_be_enabled()
@@ -3582,9 +3594,9 @@ def run(root, browser):
         expect(msg).to_have_value("목록 변경 중에도 입력 유지")
         msg.fill("")
         expect(row.locator(".row-pin")).to_have_attribute("aria-pressed","true")
-        row.locator(".row-pin").click()
+        click_row_action(row, ".row-pin")
         expect(row).to_have_attribute("data-group","recent")
-        row.locator(".row-pin").click()
+        click_row_action(row, ".row-pin")
         expect(row).to_have_attribute("data-group","pinned")
         row.hover()
         more = row.locator(".row-more")
@@ -3593,13 +3605,13 @@ def run(root, browser):
         p.get_by_label("대화 이름",exact=True).press("Escape")
         expect(more).to_be_focused()
         expect(row.locator(".chat-row small")).to_have_count(0)
-        row.locator(".row-more").click()
-        expect(p.locator(".context-menu > .last-message:last-child time")).to_be_visible()
-        expect(btn(p,"공유")).to_have_count(0)
-        expect(btn(p,"복사")).to_have_count(0)
-        expect(btn(p,"위로 이동")).to_have_count(0)
-        expect(btn(p,"아래로 이동")).to_have_count(0)
-        btn(p,"업무공간으로 이동").click()
+        click_row_action(row, ".row-more")
+        chat_menu = p.locator(".context-menu")
+        expect(chat_menu.locator(":scope > .last-message:last-child time")).to_be_visible()
+        # Individual messages have their own copy buttons outside this menu.
+        for absent_label in ("공유", "복사", "위로 이동", "아래로 이동"):
+            expect(btn(chat_menu, absent_label)).to_have_count(0)
+        btn(chat_menu,"업무공간으로 이동").click()
         p.locator("dialog .move-to").filter(has_text="독서회").click()
         # Saved documents and their copies also appear under the workspace.
         moved_chat = p.locator(".section-threads .thread-item[data-anchor] .chat-row")
@@ -4071,7 +4083,7 @@ def run(root, browser):
         p.mouse.wheel(0,-100000)
         expect(p.locator("article")).to_have_count(29)
         expect(p.locator("article .question").first).to_have_text("페이지 질문 0")
-        row.locator(".row-more").click()
+        click_row_action(row, ".row-more")
         p.once("dialog",lambda dialog:dialog.accept())
         btn(p,"대화 삭제").click()
         expect(row).to_have_count(0)
