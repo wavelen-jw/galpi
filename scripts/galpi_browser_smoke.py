@@ -1508,7 +1508,13 @@ def check_skill_wizard(page, solar, models, out):
         for case in ("trial","skip"):
             page.set_viewport_size({"width":width,"height":height})
             if width == 375 and case == "trial":
-                page.reload()  # Start with a mobile layout and collapsed sidebar.
+                # The previous case just reloaded at desktop width. Do not reload to hide a stale sidebar.
+                expect(btn(page, "작성 스킬")).to_be_visible()
+                expect(page.locator("#chat-sidebar")).to_have_count(0)
+                page.set_viewport_size({"width": 761, "height": height})
+                expect(page.locator("#chat-sidebar")).to_be_visible()
+                page.set_viewport_size({"width": width, "height": height})
+                expect(page.locator("#chat-sidebar")).to_have_count(0)
             title = f"교육 안내 {width} {case}"
             body = "교육 일정과 장소를 먼저 적으세요."
             task = "교육 신청 안내를 쓸 때"

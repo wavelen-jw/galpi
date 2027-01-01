@@ -1494,9 +1494,11 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     observer.observe(pane.firstElementChild);
     return ()=>observer.disconnect();
   }, [empty,example,chat?.id]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const change = () => { setMobile(mobileWidth.matches); setMobileOpen(false); };
     mobileWidth.addEventListener("change", change);
+    // The viewport can cross the breakpoint between the first render and subscription.
+    change();
     return () => mobileWidth.removeEventListener("change", change);
   }, []);
   useEffect(() => {
