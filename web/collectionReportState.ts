@@ -42,3 +42,8 @@ export function compareConfirmed(report:Report){
   }
   return {previous,added,changed,removed:Array.from(before.values(),i=>i.name)};
 }
+
+export type ReportNotice="unavailable"|"delayed"|null;
+export function reportDelay(notice?:ReportNotice){
+  return notice==="unavailable"?"보고서 처리 서버 응답 없음":notice==="delayed"?"보고서 작성 지연":"";
+}

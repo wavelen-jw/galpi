@@ -185,6 +185,14 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
     print("PASS internal networks only, no default IPv4 route")
     until(lambda: sorted(status(s, "scheduler") for s in APPS[-2:]) == ["200", "503"],
           "one elected scheduler")
+    if args.report_monitor:
+        # Only this synthetic schema, before any user or report has been created.
+        result = compose("exec", "-T", "web-b", "/bin/sh", "-c",
+                         'python -m galpi.report_worker status || test "$?" = 1')
+        if json.loads(result) != dict(online=False, heartbeatAgeSeconds=None,
+                                      pending=0, leased=0, oldestSeconds=0):
+            raise RuntimeError("unexpected report worker or pending jobs")
+        print("PASS report monitor detects disabled queue without blocking web", flush=True)
     fixture_cmd("web-a", "seed")
     fixture_cmd("web-b", "verify")
     fixture_cmd("web-b", "verify", "gateway")
@@ -224,8 +232,17 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA galpi_qa_work, galpi_qa_preview T
             up("link")
         up("worker-a")
     until(lambda: status(other, "scheduler") == "200", "scheduler takeover")
-    # Wait out the two HAProxy failed checks. This is not a latency benchmark.
-    time.sleep(5)
+    # A recovered web process may still be outside HAProxy's rotation. Probe
+    # the proxy itself without replaying any authenticated or mutating request.
+    if args.persistent:
+        def gateway_ready():
+            return compose("exec", "-T", "gateway", "sh", "-c",
+                           "wget -q -O /dev/null http://127.0.0.1:8080/_gateway_ready && echo ready || echo waiting") == "ready"
+
+        until(gateway_ready, "proxy has a ready backend after recovery", 30)
+    else:
+        # If the other web stayed ready, the proxy never loses its last server.
+        time.sleep(5)
     if set(compose("ps", "--status", "running", "--services").split()) & {"web-a", leader}:
         raise RuntimeError("failed nodes returned before takeover verification")
     fixture_cmd("web-b", "verify", "gateway")
@@ -323,6 +340,7 @@ def main():
     parser.add_argument("--link-image")
     parser.add_argument("--restore", action="store_true")
     parser.add_argument("--chrome", action="store_true")
+    parser.add_argument("--report-monitor", action="store_true")
     parser.add_argument("--compose", type=Path)
     args = parser.parse_args()
     if args.link_image and not (args.persistent and args.chrome):

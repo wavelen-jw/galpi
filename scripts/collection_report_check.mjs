@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {compareConfirmed,isCurrentReport} from "../web/collectionReportState.ts";
+import {compareConfirmed,isCurrentReport,reportDelay} from "../web/collectionReportState.ts";
 
 const input=(target,name)=>({target,name,applied:"v-"+target,source:"file-"+target});
 const first=input("a","가람시"),second=input("b","누리군");
@@ -45,5 +45,15 @@ test("an unreadable confirmation cannot turn every agency into a new submission"
   for(const inputs of [[],[first,first]]){
     const previous={...prior,inputs};
     assert.deepEqual(compareConfirmed({...report,confirmed:[previous]}),{previous,unavailable:true});
+  }
+});
+
+test("queue warnings never authorize a stale report for closing",()=>{
+  assert.equal(reportDelay(undefined),"");
+  assert.equal(reportDelay(null),"");
+  assert.equal(reportDelay("unavailable"),"보고서 처리 서버 응답 없음");
+  assert.equal(reportDelay("delayed"),"보고서 작성 지연");
+  for(const notice of ["unavailable","delayed",null]){
+    assert.equal(isCurrentReport({...board,report:{...report,status:"pending",notice}}),false);
   }
 });

@@ -1,3 +1,4 @@
+import {reportDelay,type ReportNotice} from "./collectionReportState";
 import {useState} from "react";
 import {Icon,Modal} from "./ui";
 import {channels,edition,failure,stamp,submitted,type Preview} from "./CollectionMail";
@@ -24,7 +25,7 @@ export function NumericAudit({board,view,busy}:{board:Board;view:(p:Preview)=>vo
     <summary>자동 수치 집계 · {keys.size?complete+"/"+rows.length+"곳 집계":"공통 수치 미확인"}
       {pending>0&&" · "+pending+"곳의 최신 제출본과 집계 근거가 아직 연결되지 않았습니다. 제출 상태와 별도로 확인하세요."}
       {incomplete>0&&" · ⚠ "+incomplete+"곳 확인 필요"} · 근거 보기</summary>
-    {pending>0&&<p>{board.report?.status==="pending"?"보고서를 작성하고 있습니다. 완료 후 집계 근거가 표시됩니다.":"최신 제출본의 집계 기록이 없거나 이전 집계 방식으로 작성됐습니다. 보고서 갱신 상태와 작성 방식을 확인하세요."} 기관에 다시 제출을 요청할 필요는 없습니다.</p>}
+    {pending>0&&<p>{board.report?.notice?"보고서 갱신 후 집계 근거가 표시됩니다.":board.report?.status==="pending"?"보고서를 작성하고 있습니다. 완료 후 집계 근거가 표시됩니다.":"최신 제출본의 집계 기록이 없거나 이전 집계 방식으로 작성됐습니다. 보고서 갱신 상태와 작성 방식을 확인하세요."} 기관에 다시 제출을 요청할 필요는 없습니다.</p>}
     {!keys.size&&pending<rows.length&&<p>공통으로 집계할 수치가 확인되지 않았습니다. 기관별 제출본의 항목명과 단위, 빈칸을 확인하세요. 0은 실적 없음으로 집계합니다.</p>}
     {incomplete>0&&keys.size>0&&<p role="alert">항목이나 단위가 다르거나 합계 확인이 필요한 곳이 있습니다. 전체 합계로 사용하기 전에 제출본을 확인하세요.</p>}
     {rows.map(r=>{
@@ -44,6 +45,7 @@ export type Report={
   headline?:string|null;
   audit?:Audit[];
   evidence?:{head:string[];values:Record<string,string[]>;sums:string[]}|null;
+  notice?:ReportNotice;
   oncePending?:boolean;
   repairNotes?:string[];
   partial?:Pick<Line,"id"|"text"|"grid"|"detail">|null;
@@ -151,7 +153,8 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
   const mismatch=status==="ready"&&!latest;
   const pending=status==="pending"||mismatch,outdated=pending||status==="failed";
   const reading=latest?"한 쪽 보고서":status==="review"?"검토 전 초안":"이전 보고서";
-  const label=status==="waiting"?"제출 대기":pending?"갱신 중":status==="failed"?"갱신 실패":
+  const delay=status==="pending"?reportDelay(report.notice):"";
+  const label=delay?delay:status==="waiting"?"제출 대기":pending?"갱신 중":status==="failed"?"갱신 실패":
     status==="review"?"검토 필요":current?.confirmed?"확정":"초안";
   async function combine(source:string){
     wait(true);fail("");
@@ -194,7 +197,10 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
       {stamp(report.requested)} 기준 · {status==="failed"?
         <>{waiting>0&&waiting+"곳 변경 미반영 · "}{current?"이전 보고서 유지":"보고서 생성 안 됨"}</>:
         waiting?waiting+"곳 반영 대기":"보고서 갱신 대기"}
-      {pending&&!report.recovery&&<div>{mismatch?"현재 반영본과 보고서가 달라 최신 버전을 확인하고 있습니다.":"작성이 끝나면 이 화면에서 바로 열 수 있습니다."}</div>}
+      {delay&&<div>제출 자료와 작성 요청은 저장되어 있습니다. 다시 제출할 필요가 없습니다.
+        {report.notice==="unavailable"?" 서버가 복구되면 처리가 재개됩니다. 관리자에게 알려 주세요.":" 지연이 계속되면 관리자에게 알려 주세요."}
+        {" "}최신 보고서가 완성되어야 취합을 마감할 수 있습니다.</div>}
+      {pending&&!delay&&!report.recovery&&<div>{mismatch?"현재 반영본과 보고서가 달라 최신 버전을 확인하고 있습니다.":"작성이 끝나면 이 화면에서 바로 열 수 있습니다."}</div>}
     </div>}
     {needsConsent?<small>보고 지침에서 AI 모델과 전송 범위를 다시 확인하세요.</small>:
       status==="waiting"&&<small>{report.ai?"첫 제출이 반영되면 AI가 보고서를 작성합니다.":"첫 제출이 반영되면 자동 집계로 보고서를 만듭니다."}</small>}
@@ -205,12 +211,12 @@ export function CollectionReport(props:Actions & {dialog?:ReportMode;show:(mode?
       <p>새 보고서로 저장되지 않았습니다. 기관별 원문과 단위를 확인하세요.</p>
       <p>{report.partial.text}</p><ComparisonTable line={report.partial}/>
     </details>}
-    {report.oncePending&&<p role="status">현재 반영본만 AI로 작성 중입니다. 다음 제출부터는 자동 집계합니다.
+    {report.oncePending&&<p role="status">{delay?"현재 반영본의 AI 작성 요청이 대기 중입니다.":"현재 반영본만 AI로 작성 중입니다."} 다음 제출부터는 자동 집계합니다.
       {report.recovery&&<button disabled={busy} onClick={()=>void act("/report",
         {version:report.version,action:"save",ai:false}).catch(e=>fail(failure(e)))}>복구 중단 후 자동 집계</button>}
     </p>}
     {report.repairNotes?.map((note,i)=><p role="status" key={i}>{note}</p>)}
-    {report.recovery&&<RecoveryNotice progress={report.recovery}/>}
+    {!delay&&report.recovery&&<RecoveryNotice progress={report.recovery}/>}
     {(!current||needsConsent)&&settings}
     {current&&<details className="report-extras">
       <summary>{board.closed||needsConsent?"다운로드":report.aiModel?"AI 설정 · 보고 지침 · 다운로드":"보고 지침 · 다운로드"}</summary>

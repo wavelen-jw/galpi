@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from . import collection_analysis as analysis, collection_compile as compilation, shared
 from . import collection_recovery as recovery
-from . import collection_briefing as briefing
+from . import collection_briefing as briefing, report_worker
 from .collection_files import Busy, ingest, shutting_down
 from .backend.store import dump, digest, now, uid
 from .onedit import weekly
@@ -100,7 +100,8 @@ def publication(run, prior, records):
 
 
 def summaries(db, user):
-    """One read snapshot and two queries, without opening live rooms or loading report text."""
+    """One read snapshot, without opening live rooms or loading report text."""
+    heartbeat = None
     targets = defaultdict(list)
     for row in db.execute(
         """SELECT t.collection,t.id AS target,t.applied,h.source,s.hash,
@@ -137,6 +138,9 @@ def summaries(db, user):
         summary = dict(id=row["id"], title=row["title"], deadline=row["deadline"],
                        total=len(rows), applied=len(applied), attention=sum(t["attention"] for t in rows),
                        reportStatus=status, reportCount=len(items), mailPending=bool(row["mail_pending"]))
+        if status == "pending":
+            heartbeat = heartbeat or report_worker.signal(db)
+            summary["reportNotice"] = report_worker.notice(heartbeat, run["requested"])
         if row["archived"]:
             summary["archived"] = True
         if row["closed"]:
@@ -246,6 +250,7 @@ def describe(store, db, job, user):
                            detail=table.get("detail"))
     return dict(
         status=status,
+        notice=report_worker.notice(report_worker.signal(db), run["requested"]) if status == "pending" else None,
         headline=(lines[0].get("headline") if status == "ready" and lines and
                   lines[0].get("checkedTotals") == "v2" else None),
         audit=audit, partial=partial, evidence=evidence,
@@ -750,9 +755,23 @@ async def attached(bridge, *, limits=None):
             except TimeoutError:
                 pass
 
+    async def heartbeat():
+        # Long layout calls must not hide a running worker. Heartbeat failures
+        # never restart a model call or change ownership of a pending report.
+        while not stop.is_set() and not limits.draining() and not worker.done():
+            try:
+                await asyncio.to_thread(report_worker.pulse, bridge.store)
+            except Exception as exc:
+                log.warning("Report heartbeat unavailable (%s)", type(exc).__name__)
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=report_worker.INTERVAL)
+            except TimeoutError:
+                pass
+
     worker = asyncio.create_task(poll())
+    monitor = asyncio.create_task(heartbeat())
     try:
         yield
     finally:
         stop.set()
-        await worker
+        await asyncio.gather(worker, monitor)

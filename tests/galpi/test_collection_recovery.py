@@ -336,3 +336,111 @@ def test_invalid_report_role_never_claims(monkeypatch):
     monkeypatch.setenv("GALPI_REPORT_WORKER", "typo")
     with pytest.raises(ValueError, match="GALPI_REPORT_WORKER"):
         asyncio.run(run())
+
+
+def test_report_queue_notice_is_reversible(manager, project, job):
+    from galpi import report_worker as monitor
+
+    path, key, _, deliver = project
+    store = manager.web.work.state.store
+    status, _, refresh = job
+    deliver(form("교육 20명"), 1)
+    first = refresh()
+    assert first["status"] == "ready" and not first["notice"]
+    deliver(form("교육 25명"), 2)
+    with store.db() as db:
+        stamp, _ = monitor.signal(db)
+        db.execute("UPDATE collection_report_runs SET requested=? WHERE job=?", (stamp-30, key))
+    state = status()
+    assert state["status"] == "pending" and state["notice"] == "unavailable"
+    assert state["current"] == first["current"]
+    assert manager.get(path.rsplit("/", 1)[0]).json()[0]["reportNotice"] == "unavailable"
+    monitor.pulse(store)
+    assert status()["notice"] is None
+    with store.db() as db:
+        db.execute("UPDATE collection_report_runs SET requested=? WHERE job=?", (stamp-310, key))
+        metrics = monitor.metrics(db)
+        assert metrics["online"] and metrics["oldestSeconds"] >= 310
+        assert metrics["pending"] == 1 and metrics["leased"] == 0
+    assert status()["notice"] == "delayed"
+    with store.db() as db:
+        db.execute("UPDATE settings SET value=? WHERE name=?", (str(stamp-20), monitor.KEY))
+    assert status()["notice"] == "unavailable"
+    monitor.pulse(store)
+    final = refresh()
+    assert final["status"] == "ready" and not final["notice"]
+    assert final["version"] == state["version"] and final["current"] != first["current"]
+    with store.db() as db:
+        assert monitor.metrics(db)["pending"] == 0
+
+
+def test_report_only_launcher(monkeypatch):
+    from galpi import report_worker as monitor
+
+    monkeypatch.setattr(monitor.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=1))
+    launched = []
+    monkeypatch.setattr(monitor.os, "execv", lambda exe, args: launched.append(args))
+    assert monitor.serve(8012) == 1 and not launched
+    for name in ("GALPI_ROLE", "GALPI_WORKER_QUEUES", "GALPI_WORKER_SLOTS", "GALPI_REPORT_WORKER", "WEB_CONCURRENCY"):
+        monkeypatch.setenv(name, "untrusted")
+    monkeypatch.setattr(monitor.subprocess, "run", lambda *a, **kw: SimpleNamespace(returncode=0))
+    monitor.serve(8012)
+    assert launched[0][5:9] == ["--host", "127.0.0.1", "--port", "8012"]
+    assert os.environ["GALPI_ROLE"] == "worker" and os.environ["GALPI_WORKER_QUEUES"] == "report"
+    assert os.environ["GALPI_REPORT_WORKER"] == os.environ["GALPI_WORKER_SLOTS"] == "1"
+
+
+@pytest.mark.skipif(os.getenv("GALPI_TEST_PG") != "1", reason="disposable PostgreSQL only")
+def test_dedicated_process_resumes_one_report(native, manager, project, tmp_path):
+    """Real loopback worker with an offline provider and a separate manager process."""
+    import json
+    import socket
+    import subprocess
+    import sys
+    import time
+    from galpi.backend.store import Store
+
+    path, key, _, deliver = project
+    store = manager.web.work.state.store
+    assert store.root.resolve() == tmp_path / "work"
+    Store(tmp_path / "preview")
+    (tmp_path / "empty.json").write_text("[]")
+    env = {k: os.environ[k] for k in ("PGHOST", "PGDATABASE", "PATH", "HOME", "CHROME_BIN",
+                                      "GALPI_ONEDIT_DEV_KIT") if k in os.environ}
+    env.update(GALPI_HOME=str(tmp_path), GALPI_CLOSED_MODE="1", GALPI_CONNECTORS_MODE="closed",
+               GALPI_ACCOUNT_DELIVERY="screen", GALPI_TOOL_BUNDLES="0", CHATNEXT_EMBEDDING="lexical",
+               GALPI_ONEDIT_HOST_ORIGIN="https://galpi.test", GALPI_ONEDIT_EDITOR_ORIGIN="https://editor.galpi.test")
+    cmd = [sys.executable, "-m", "galpi.report_worker"]
+    deliver(form("교육 20명"), 1)
+    with store.db() as db:
+        db.execute("UPDATE collection_report_runs SET requested=requested-30 WHERE job=?", (key,))
+    assert manager.get(path).json()["report"]["notice"] == "unavailable"
+
+    def inspect(code):
+        result = subprocess.run([*cmd, "status"], env=env, cwd=ROOT, stdout=subprocess.PIPE, timeout=20)
+        assert result.returncode == code
+        return json.loads(result.stdout)
+
+    assert inspect(1)["pending"] == 1
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    process = subprocess.Popen([*cmd, "serve", "--port", str(port)], env=env, cwd=ROOT)
+    try:
+        deadline = time.monotonic() + 145
+        while (state := manager.get(path).json()["report"])["status"] == "pending":
+            assert process.poll() is None and time.monotonic() < deadline
+            time.sleep(.5)
+        assert state["status"] == "ready" and state["current"]["pages"] == 1 and not state["notice"]
+        assert inspect(0)["pending"] == 0
+        with store.db() as db:
+            assert db.execute("SELECT count(*) FROM collection_reports WHERE job=?", (key,)).fetchone()[0] == 1
+        assert not manager.web.models.allowed["luna"].inputs
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=35)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
