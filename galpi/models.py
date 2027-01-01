@@ -197,10 +197,16 @@ class Destinations:
             ids = self.closed_grants(db,uid,row[1]) if row else []
             return self.available() | {k:v for k,v in self.allowed.items()
                                       if k in ids and k != "offline" and active.get(k) == v.key}
-        if row and row[1] is not None:
-            ids = row[1].split(",")
-            return {k:v for k,v in self.allowed.items() if k in ids}
-        return self.available(row[0] if row else None)
+        return self.open_grants(row[0], row[1]) if row else self.available()
+
+    def open_grants(self, email, selection):
+        """Resolve the current public-site account row, including explicit denial."""
+        if self.closed:
+            raise RuntimeError("closed_grants_required")
+        if selection is None:
+            return self.available(email)
+        ids = selection.split(",")
+        return {k:v for k,v in self.allowed.items() if k in ids}
 
     def get(self, owner):
         model = getattr(owner, "model", None) or owner.partition("-")[0]

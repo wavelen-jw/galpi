@@ -52,7 +52,7 @@ def observe_post(flags, number, receipt):
             flags[TARGET] = -1
 
 
-def web(sock, number, counters, cuts, pool):
+def web(sock, number, counters, cuts, pool, profile):
     class Model(Counted):
         def __init__(self):
             super().__init__(counters)
@@ -63,6 +63,10 @@ def web(sock, number, counters, cuts, pool):
                 yield result
 
     site = application(Model())
+    timings = None
+    if profile:
+        from scripts.galpi_capacity_profile import WebTimings
+        timings = WebTimings(site, number)
     # Measure the actual wait for pool admission. Exclude database queries.
     slots = site.work.state.store.connections.slots
     acquire = slots.acquire
@@ -86,6 +90,8 @@ def web(sock, number, counters, cuts, pool):
             headers = dict(scope["headers"])
             workspace = headers.get(b"x-galpi-workspace")
             if workspace in routes:
+                if timings is not None:
+                    timings.start()
                 if scope["method"] == "POST" and b"x-soak" in headers:
                     observe_post(cuts[workspace], number, headers.get(b"x-galpi-request"))
                 return await routes[workspace](scope, receive, send)
@@ -108,7 +114,7 @@ def summary(rows):
                 first_attempt_p95_ms=p95(r["ms"] for r in rows if r["attempts"] == 1 and r["ok"]))
 
 
-def verify(members, counters, seconds):
+def verify(members, counters, seconds, profile=False):
     data = {"read": [], "write": []}
     durations, expected = [], set()
     for load, account in members:
@@ -141,6 +147,9 @@ def verify(members, counters, seconds):
             other = next(client for _, client in members if client is not account)
             assert other.get(LUNA + "/chats/" + rows["write"][-1]["chat"]).status_code == 404
             assert other.get(LUNA + "/files/" + load.params["sid"] + "/download").status_code == 404
+    if profile:
+        from scripts.galpi_capacity_profile import browser_timings
+        print("browser sample", json.dumps({k: browser_timings(v) for k,v in data.items()}), flush=True)
     assert min(durations) >= seconds*1000
     assert sum(counters[:]) == len(expected) and all(counters[n] == 1 for n in expected)
     return dict(min_duration_ms=round(min(durations), 1), calls=len(expected), verified_turns=len(expected),
@@ -148,7 +157,7 @@ def verify(members, counters, seconds):
                 read=summary(data["read"]), write=summary(data["write"]))
 
 
-def run(users, seconds):
+def run(users, seconds, profile=False):
     root, tls, codes = prepare()
     writer, standby = root / "writer", root / "standby"
     os.environ.update(GALPI_PG_POOL="6", GALPI_PG_WAITERS="12", GALPI_PG_WAIT_MS="1500",
@@ -180,12 +189,15 @@ def run(users, seconds):
 
         probes = stack.enter_context(httpx.Client(verify=tls, timeout=4, trust_env=False))
 
+        servers = set()
+
         def launch(index):
             with socket.socket() as sock:
                 sock.bind((LOCAL, 0))
                 port = sock.getsockname()[1]
-                proc = ctx.Process(target=web, args=(sock, index, counters, cuts, pool))
+                proc = ctx.Process(target=web, args=(sock, index, counters, cuts, pool, profile))
                 proc.start()
+                servers.add(proc.pid)
                 stack.callback(stop, proc)
 
             def ready():
@@ -218,6 +230,9 @@ def run(users, seconds):
         for load, _ in members:
             load.begin(seconds)
         start = monotonic()
+        if profile:
+            from scripts.galpi_capacity_profile import sampling
+            stack.enter_context(sampling(servers))
 
         def until(delta):
             while (left := delta - (monotonic()-start)) > 0:
@@ -290,7 +305,7 @@ def run(users, seconds):
             if not stage:
                 reserve, alternate = launch(2)
         until(seconds)
-        report = verify(members, counters, seconds)
+        report = verify(members, counters, seconds, profile)
         report.update(users=users, seconds=seconds, chrome=browser.version, events=events,
                       pool=dict(checkouts=int(pool[0]), waited_1ms=int(pool[1]), denied=int(pool[2]),
                                 max_ms=round(1000*pool[3], 2)))
@@ -303,7 +318,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--users", type=int, required=True, choices=range(1, 5))
     parser.add_argument("--seconds", type=int, default=601)
+    parser.add_argument("--profile", action="store_true", help="aggregate timings and private QA scope memory")
     args = parser.parse_args()
     if args.seconds < 55:
         parser.error("at least 55 seconds for the short functional check")
-    run(args.users, args.seconds)
+    run(args.users, args.seconds, args.profile)

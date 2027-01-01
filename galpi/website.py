@@ -939,15 +939,29 @@ class Site:
         # The account session key already binds the browser. Check that session
         # and the requested library in one snapshot, never across requests.
         joined = self.accounts is not None and model is not None
+        allowed = None
         with self.db() as db:
             if joined:
                 if not re.fullmatch(r"[0-9a-f]{32}", workspace):
                     return None
-                row = db.execute(
-                    "SELECT s.value FROM settings s JOIN users u ON u.id=? WHERE s.name=?",
-                    (shared.library(workspace, model), name),
-                ).fetchone()
-                uid = access.session_owner(row[0]) if row else None
+                library = shared.library(workspace, model)
+                if self.models.account_schema and not self.models.closed:
+                    # Re-read session, library and grants in one snapshot on
+                    # every request. An unactivated account has no overrides.
+                    row = db.execute("""SELECT s.value,a.email,g.value AS grants
+                        FROM settings s JOIN users u ON u.id=?
+                        LEFT JOIN galpi_accounts a ON a.workspace=? AND a.first_login IS NOT NULL
+                        LEFT JOIN settings g ON a.workspace IS NOT NULL AND g.name=?
+                        WHERE s.name=?""", (library, workspace, "work.models."+workspace, name)).fetchone()
+                    uid = access.session_owner(row[0]) if row else None
+                    if row and uid == workspace:
+                        allowed = self.models.open_grants(row[1], row[2])
+                else:
+                    row = db.execute(
+                        "SELECT s.value FROM settings s JOIN users u ON u.id=? WHERE s.name=?",
+                        (library, name),
+                    ).fetchone()
+                    uid = access.session_owner(row[0]) if row else None
             else:
                 uid = access.owner(db, name, browser)
             if not uid or uid != workspace:
@@ -956,7 +970,8 @@ class Site:
                 return uid
             # An old tab might address a model installed since its last
             # authenticated /work/session. Only the latter creates libraries.
-            allowed = self.models.for_workspace(db,uid) if self.accounts else self.models.available()
+            if allowed is None:
+                allowed = self.models.for_workspace(db,uid) if self.accounts else self.models.available()
             if model not in allowed:
                 return None
             if joined:

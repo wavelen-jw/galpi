@@ -222,6 +222,11 @@ class Run:
         with self.store.db() as db:
             self.guard(db)
             tools = [] if omit_tools else self.request_tools(items, final=final)
+            # Stop can arrive on a different web while sources are being
+            # prepared. Do not wait for the next heartbeat to notice it.
+            if getattr(self.store, "common", False) and not db.execute(
+                    "SELECT 1 FROM run_leases WHERE turn=? AND cancelled=0", (self.turn,)).fetchone():
+                raise asyncio.CancelledError
             # Mark only an actual dispatch, after permission and input checks.
             # A new dispatch for a tool follow-up gets its own receipt.
             if meter:
@@ -633,8 +638,26 @@ class Run:
 
 
 async def generate(store, owner, turn, params, provider, emit, *, run_factory: Callable[..., Run]=Run):
-    run = run_factory(store, owner, turn, params, provider, emit)
+    cancelled = False
+    if getattr(store, "common", False):
+        # Preparing a member's scoped sources and tools performs blocking DB
+        # work. Keep it off the HTTP loop just like the subsequent view read.
+        # A running thread cannot be cancelled. Join it before finishing the
+        # admitted turn, even if both a local stop and a lease notice arrive.
+        preparing = asyncio.create_task(asyncio.to_thread(
+            run_factory, store, owner, turn, params, provider, emit))
+        while not preparing.done():
+            try:
+                await asyncio.shield(preparing)
+            except asyncio.CancelledError:
+                cancelled = True
+        run = preparing.result()
+    else:
+        run = run_factory(store, owner, turn, params, provider, emit)
     try:
+        if cancelled:
+            run.status = "cancelled"
+            return
         health = getattr(store,"model_health",None)
         if health and (reason := health.pause_reason(provider.key)):
             run.error = reason
