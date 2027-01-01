@@ -176,7 +176,7 @@ export function WeeklyReports({initialPlan,client,jobs,busy,lock,home,visit,crea
     {overview&&<details><summary>주간업무보고 예시 서식과 시작 방법</summary>
       <p>개인별 계획을 작성한 뒤 과·국·실 순으로 모아 기관에 제출합니다. 제출 요청에서 보고 주간과 서식, 담당자를 지정하세요.</p>
       <article><b>다음 주 업무계획 · 운영지원과</b><p>□ 민원 안내 개선 (담당 김주무관)</p>
-      <p>○ 이번 주 실적　안내문 3종 검토</p><p>○ 다음 주 계획　창구 의견 수렴 (수요일)</p><p>○ 협조 요청　각 부서 의견 제출 (금요일까지)</p></article>
+      <p>○ 이번 주 실적 · 안내문 3종 검토</p><p>○ 다음 주 계획 · 창구 의견 수렴 (수요일)</p><p>○ 협조 요청 · 각 부서 의견 제출 (금요일까지)</p></article>
     </details>}
     {overview&&<button type="button" className="weekly-plan-start" aria-label="담당자·부서에 제출 요청"
       onClick={()=>create(overview.today,false)}>
