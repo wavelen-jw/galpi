@@ -12,9 +12,9 @@ type Input = {name:string; label:string; type:"string"|"number"|"integer"|"date"
 type Values = Record<string,string>;
 type Group = "series" | "period";
 type Source = Binding & {personal?:boolean; oauth?:string; credentialExpires?:number; authLabel?:string; name:string; description:string; host:string; kind:string; can_read:boolean; fixed:boolean;
-  clovanote?:boolean; guidance?:boolean; kosisDataId?:string; cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
+  clovanote?:boolean; guidance?:boolean; lawTools?:boolean; kosisDataId?:string; cursorInput?:string; inputs?:Input[]; read_inputs?:Input[]; read_host?:string; statistics?:{inputs:Input[]}};
 type Passage = {token:string; selection_id:string; expires:number; title:string; body:string; version:string; url?:string; updated:number;
-  can_read:boolean; statistics?:StatisticsPreview};
+  can_read:boolean; can_analyze?:boolean; analysis_columns?:string[]; analysis_groups?:string[]; statistics?:StatisticsPreview};
 export type ConnectorPick = Binding & Passage & {name:string; host:string; original?:boolean; guidance?:boolean};
 
 function selectionTitle(item:ConnectorPick) {
@@ -26,9 +26,22 @@ type Props = {automaticControls?:ReactNode;features?:string[];uploadOriginal?:(f
   {pick?:never; selection:ConnectorPick[]; change:(p:ConnectorPick[])=>void; review?:string; question:string}
 );
 const maxPicks = 20;
+const fileFields:Input[] = [
+  {name:"filter_column", label:"필터 열", type:"string", required:false},
+  {name:"filter_value", label:"필터 값", type:"string", required:false},
+  {name:"group_by", label:"그룹 열", type:"string", required:false},
+  {name:"numeric_column", label:"수치 열", type:"string", required:false},
+];
+const fileNotice = "파일 분석 시 포털에는 선택한 자료의 식별 정보만 보냅니다. 온AI가 파일을 임시로 내려받아 분석 조건을 적용하며, 첨부하면 집계 결과만 전달됩니다.";
+type FileAnalysis = {action:"analyze_file";token:string;values:Values};
+const lawDates:Input[] = [
+  {name:"article", label:"비교할 조문", type:"string", required:false},
+  {name:"from_date", label:"이전 기준일", type:"date", required:false},
+  {name:"to_date", label:"이후 기준일", type:"date", required:false},
+];
 const noteFileHelp = "첨부 가능한 녹취록은 화자와 시각을 포함해 TXT·MD·DOCX 파일로 저장한 뒤 대화에 직접 첨부할 수 있습니다.";
 type Request = (Binding & {action:"credential"|"disconnect"})|{action:"list";tokens?:string[];question?:string} | (Binding & (
-  {action:"aggregate";values:Values;group:Group}|
+  {action:"aggregate";values:Values;group:Group}|FileAnalysis|{action:"consult_law";token:string;values:Values}|
   {action:"search";query:string;cursor?:string}|{action:"search";values:Values}|{action:"read";token:string;values?:Values}|
   {action:"select";token:string}));
 
@@ -48,8 +61,9 @@ function choiceText(value:string|boolean|number) {
   return typeof value==="boolean" ? (value?"예":"아니요") : String(value);
 }
 
-function Conditions({fields,initial,busy,read=false,aggregate=false,focus=false,changed,submit}:{
-  fields:Input[]; initial?:Values; busy:boolean; read?:boolean; aggregate?:boolean; focus?:boolean;
+function Conditions({fields,initial,busy,read=false,aggregate=false,analyze=false,focus=false,changed,submit,submitLabel}:{
+  submitLabel?:string;
+  fields:Input[]; initial?:Values; busy:boolean; read?:boolean; aggregate?:boolean; analyze?:boolean; focus?:boolean;
   changed:()=>void; submit:(values:Values,group:Group)=>void;
 }) {
   return <form className="connector-conditions" autoComplete="off" onChange={changed} onSubmit={e=>{
@@ -80,7 +94,7 @@ function Conditions({fields,initial,busy,read=false,aggregate=false,focus=false,
           step={numeric?(field.type==="integer"?1:"any"):undefined}
           pattern={field.type==="string" && field.required ? ".*\\S.*" : undefined}
           placeholder={fallback || (numeric?(field.type==="integer"?"정수 입력":"숫자 입력"):"")}
-          maxLength={field.type==="string"?500:undefined}/>}
+          maxLength={field.type==="string"?(analyze?80:500):undefined}/>}
       </label>;
     })}
     {aggregate && <label className="connector-label">집계 기준
@@ -90,8 +104,8 @@ function Conditions({fields,initial,busy,read=false,aggregate=false,focus=false,
       </select>
     </label>}
     <button type="submit" className="primary" disabled={busy}>
-      <Icon name={read?"book":aggregate?"report":"search"} size={17}/>
-      {read?(busy?"조회 중":"원문 조회"):aggregate?(busy?"집계 중":"집계 실행"):(busy?"검색 중":"검색")}
+      <Icon name={read?"book":aggregate||analyze?"report":"search"} size={17}/>
+      {submitLabel?(busy?"조회 중":submitLabel):analyze?(busy?"분석 중":"다시 분석"):read?(busy?"조회 중":"원문 조회"):aggregate?(busy?"집계 중":"집계 실행"):(busy?"검색 중":"검색")}
     </button>
   </form>;
 }
@@ -161,6 +175,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
   const [results, show] = useState<Passage[]>();
   const [reading, confirmRead] = useState<Passage>();
   const [detail, open] = useState<Passage>();
+  const [analysis,setAnalysis] = useState<FileAnalysis>();
   const [busy, setBusy] = useState<Request|undefined>({action:"list"});
   const [error, warn] = useState("");
   const alert = useRef<HTMLDivElement|null>(null);
@@ -180,7 +195,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    if(request.action==="read"||request.action==="search")setBinary(undefined);
+    if(request.action==="read"||request.action==="search"||request.action==="analyze_file"||request.action==="consult_law")setBinary(undefined);
     setBusy(request);
     warn("");
     const failed=(message:string)=>warn(source?.clovanote && ["search","read","select"].includes(request.action)
@@ -234,7 +249,14 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         if (data.records?.length===1 && data.records[0]?.token) return data.records;
         failed("녹취록을 선택할 수 없습니다. 다시 조회하세요.");
       }
-      else if (data.records.length) { confirmRead(undefined); open(data.records[0]);setBinary(data.file?{...data.file,token:data.records[0].token}:undefined); }
+      else if (data.records.length) {
+        confirmRead(undefined);
+        setAnalysis(request.action==="analyze_file"?request:undefined);
+        open(data.records[0]);
+        setBinary(request.action==="read" && data.file?{...data.file,token:data.records[0].token}:undefined);
+      }
+      else if (request.action==="analyze_file") failed("분석할 수 있는 공개 파일이 없습니다. 이용 안내를 확인해 주세요.");
+      else if (request.action==="consult_law") failed("조건에 맞는 조문이나 시행본을 찾을 수 없습니다.");
       else failed("선택한 자료의 원문을 찾을 수 없습니다. 다시 검색해 주세요.");
     } catch {
       if (!controller.signal.aborted) failed("자료원을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");
@@ -341,7 +363,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
   }
 
   function back() {
-    setBinary(undefined);confirmRead(undefined); open(undefined); warn("");
+    setBinary(undefined);setAnalysis(undefined);confirmRead(undefined); open(undefined); warn("");
     requestAnimationFrame(()=>opener.current?.focus());
   }
 
@@ -360,8 +382,9 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
   }
 
   const expired = (item:Passage)=>invalid.has(item.token) || item.expires<=at;
+  const fileSource = results?.find(row=>row.token===analysis?.token && row.can_analyze);
   const remove = (item:ConnectorPick)=>change?.(selection.filter(p=>p!==item));
-  function attachButton(s:Source,row:Passage,original=false) {
+  function attachButton(s:Source,row:Passage,original=false,analyzed=false) {
     if (s.clovanote && (!original || recipient!==undefined)) return null;
     const existing=selection.find(p=>p.id===s.id && (row.selection_id ? p.selection_id===row.selection_id : p.token===row.token));
     const chosen=existing && !expired(existing);
@@ -390,7 +413,7 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
     return <button type="button" className="connector-attach" disabled={!!busy || limit}
       aria-pressed={pick?undefined:!!chosen} onClick={attach}>
       <Icon name={chosen?"check":"clip"} size={16}/>
-      {busy?.action==="select"?"선택 중":chosen?"선택 해제":existing?"다시 선택":s.clovanote?"이 녹취록 선택":pick?(recipient?"앱에 전달":"대화에 첨부"):original?(s.guidance?"이용 안내 선택":"원문 선택"):row.can_read?"검색 결과 선택":"자료 선택"}
+      {busy?.action==="select"?"선택 중":chosen?"선택 해제":existing?"다시 선택":s.clovanote?"이 녹취록 선택":pick?(recipient?"앱에 전달":"대화에 첨부"):analyzed?"파일 분석 선택":original?(s.guidance?"이용 안내 선택":"원문 선택"):row.can_read?"검색 결과 선택":"자료 선택"}
     </button>;
   }
 
@@ -401,6 +424,8 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
     results?.[0]?.statistics && (change
       ? "질문을 입력한 뒤 입력창에서 자료 이름을 누르면 모델에 전달할 집계 내용을 미리 볼 수 있습니다. "
       : "답변의 출처 원문에서 전체 행을 확인하고 저장할 수 있습니다. ")
+  }{
+    (detail ? analysis : results?.some(row=>row.can_analyze)) && fileNotice+" "
   }{
     !detail && results?.some(row=>row.can_read) && (source?.guidance ?
       "이용 안내에는 실제 데이터나 원문이 포함되지 않습니다. " : "검색 결과만 선택하면 표시된 내용만 전달됩니다. 전문이 필요하면 원문을 조회해 선택하세요. ")
@@ -551,8 +576,12 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
               if (source.read_inputs?.length) { warn(""); confirmRead(row); }
               else void send({action:"read",id:source.id,revision:source.revision,token:row.token,
                 values:source.inputs?{}:undefined});
-            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":source.clovanote?"녹취록 미리보기":source.guidance?"이용 안내":"원문 조회"}</button>}
+            }}><Icon name="book" size={16}/>{busy?.action==="read" && busy.token===row.token?"조회 중":source.clovanote?"녹취록 미리보기":source.lawTools?"조문 조회·신구 비교":source.guidance?"이용 안내":"원문 조회"}</button>}
             {source.clovanote && expired(row) && <small>조회 기한이 지났습니다. 다시 검색하세요.</small>}
+            {row.can_analyze && !expired(row) && <button className="secondary" type="button" disabled={!!busy} onClick={e=>{
+              opener.current=e.currentTarget;
+              void send({action:"analyze_file",id:source.id,revision:source.revision,token:row.token,values:{}});
+            }}><Icon name="report" size={16}/>{busy?.action==="analyze_file" && busy.token===row.token?"분석 중":"파일 분석"}</button>}
             {tableAction(row)}
             {attachButton(source,row)}
           </div>
@@ -573,6 +602,24 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         changed={()=>warn("")} submit={values=>{
           void send({action:"read",id:source.id,revision:source.revision,token:reading.token,values});
         }}/>
+      {source.lawTools && <>
+        <details>
+          <summary>검색어로 조문 찾기</summary>
+          <Conditions read fields={[{name:"query",label:"조문 검색어 (2~40자)",type:"string",required:true}]}
+            busy={!!busy} submitLabel="조문 찾기" changed={()=>warn("")} submit={values=>{
+              void send({action:"consult_law",id:source.id,revision:source.revision,token:reading.token,values});
+            }}/>
+        </details>
+        <details>
+          <summary>신구 조문 비교</summary>
+          <p>특정 조문은 제3조처럼 입력하세요. 조문을 비우면 법령 전체를 비교합니다.
+            두 날짜를 비우면 선택한 시행본과 직전 시행본을 비교합니다.
+            이후 기준일만 지정하면 그날과 직전 시행본을, 이전 기준일만 지정하면 그날과 오늘을 비교합니다.</p>
+          <Conditions read fields={lawDates} busy={!!busy} submitLabel="신구 비교" changed={()=>warn("")} submit={values=>{
+            void send({action:"consult_law",id:source.id,revision:source.revision,token:reading.token,values});
+          }}/>
+        </details>
+      </>}
       {issue}
     </div>}
     {!inspecting && source && (!source.personal||signedIn) && detail && <div className="panel-body connector-detail">
@@ -581,15 +628,31 @@ function SourceDialog({automaticControls,features,uploadOriginal,openLibrary,acc
         {!source.clovanote&&binary?.token===detail.token?<><small>저장하거나 첨부한 사본에는 이후 자료원 권한 회수가 적용되지 않습니다.</small>{uploadOriginal&&<button type="button" className="secondary"
           disabled={!!busy||expired(detail)} onClick={()=>void downloadText(detail,true)}>원본 파일을 대화에 첨부</button>}</>:attachButton(source,detail,true)}
         {!pick&&!source.clovanote&&<button type="button" className="secondary" disabled={!!busy||expired(detail)}
-          onClick={()=>void downloadText(detail)}>{binary?.token===detail.token?"원본 파일 저장":source.guidance?"이용 안내 TXT 저장":"표시한 원문 TXT 저장"}</button>}
+          onClick={()=>void downloadText(detail)}>{binary?.token===detail.token?"원본 파일 저장":analysis?"분석 결과 저장":source.guidance?"이용 안내 TXT 저장":"표시한 원문 TXT 저장"}</button>}
       </div>
       {issue}
       {notice}
       <article>
         <h3>{detail.title}</h3>
         <Provenance host={source.read_host || source.host} row={detail} compact={source.clovanote}/>
-        <div className="connector-text">{detail.body}</div>
+        <div className="connector-text" tabIndex={analysis?0:undefined}
+          style={analysis?{maxHeight:"min(35dvh, 18em)",overflow:"auto"}:undefined}>{detail.body}</div>
       </article>
+      {analysis && !!detail.analysis_columns?.length && (fileSource && !expired(fileSource) ? <>
+        <div className="connector-destination">
+          <Icon name="report" size={18}/>
+          <span>파일에서 분석할 열을 선택하세요. 그룹 열로 건수를 나누고 수치 열로 합계와 평균을 구합니다.
+            필터를 쓰려면 열과 값을 함께 입력하세요. 조건을 바꾼 뒤 다시 분석하면 위 결과가 갱신됩니다.</span>
+        </div>
+        <Conditions analyze key={detail.token} fields={fileFields.map(field=>field.name==="filter_value"
+          ? field : {...field,choices:field.name==="group_by"
+            ? [...(detail.analysis_groups??[]),...(detail.analysis_columns??[])] : detail.analysis_columns})} initial={analysis.values} busy={!!busy}
+          changed={()=>warn("")} submit={values=>{
+            if (!!values.filter_column !== !!values.filter_value) { warn("필터 열과 필터 값을 함께 입력하세요."); return; }
+            void send({action:"analyze_file",id:source.id,revision:source.revision,token:fileSource.token,values});
+          }}/>
+      </> : <p role="status">검색 결과가 만료되었습니다. 조건을 바꾸려면 다시 검색하세요.</p>)}
+      {issue}
     </div>}
     {inspecting && <div className="panel-body connector-review">
       <h3>선택한 자료 {selection.length}건</h3>

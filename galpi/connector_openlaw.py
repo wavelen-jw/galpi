@@ -167,7 +167,7 @@ def _decision(family, row, args, read):
     if family == "openlaw-cases":
         key, title, when = "prec_id", "사건명", "선고일자"
         meta = ("사건번호", "법원명", "사건종류", "판결유형")
-        body = ("판시사항", "판결요지", "판례내용")
+        body = ("참조조문", "판시사항", "판결요지", "판례내용")
     else:
         key, title, when = "interpretation_id", "안건명", "해석일자"
         meta = ("안건번호", "질의기관", "해석기관")

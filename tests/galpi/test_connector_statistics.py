@@ -102,3 +102,53 @@ def test_comparable_totals_and_change_from_peak_are_calculated_server_side():
     assert calculate(rows)["statistics"]["tables"][0]["rows"][0][-1] == "-1"
     assert "합계 증감 미산출" in calculate(rows[:-1], "period")["body"]
     assert "합계 증감 미산출" in calculate(rows[:-1]+[row("B", "2021", None)], "period")["body"]
+
+
+def comparison(rows):
+    return summarize(rows, "series", pages=1, conditions="전체 지역", compare=True)
+
+
+def test_percentage_point_spreads_and_relative_growth_use_exact_observations():
+    rows = [row(name, str(2020+i), n, unit="%", indicator="이용률")
+            for name, series in [("가", [0, 8, 10]), ("나", [12, 8, 6])]
+            for i, n in enumerate(series)]
+    result = comparison(reversed(rows))
+    assert result["body"] == comparison(rows)["body"]
+    stats = result["statistics"]
+    assert stats["digest"] == calculate(reversed(rows))["statistics"]["digest"]
+    summary, gaps, changes = stats["tables"]
+    assert summary["rows"][0][5:7] == ["10", "—"]
+    assert summary["rows"][1][5:7] == ["-6", "-50"]
+    assert "격차(최고−최저, %p)" in gaps["label"] and "격차 증감(2020→2022) -8" in gaps["label"]
+    assert gaps["rows"] == [
+        ["2020", "나=12", "가=0", "12", "—"],
+        ["2021", "가=8", "가=8", "0", "-12"],
+        ["2022", "가=10", "나=6", "4", "4"]]
+    assert "증감 %p, 증감률 %" in changes["label"]
+    assert changes["rows"] == [
+        ["2020", "0", "12"], ["2021", "8 (8, —)", "8 (-4, -33.33)"], ["2022", "10 (2, 25)", "6 (-2, -25)"]]
+    assert all(" | ".join(cells) in result["body"] for t in stats["tables"] for cells in t["rows"])
+
+
+def test_compare_only_complete_series_for_a_single_measure_source_and_unit():
+    base = [row("가", "2021", 30), row("나", "2021", 100)]
+    assert "2021 | 나=100 | 가=30 | 70 | —" in comparison(base)["body"]
+    for rows in [base + [row("가", "2022", 10)], base + [row("가", "2022", 10), row("나", "2022", None)]]:
+        assert "격차" not in comparison(rows)["body"]
+    for field in ("indicator", "unit", "source"):
+        assert "격차" not in comparison([base[0], dict(base[1], **{field:"다른 값"})])["body"]
+
+
+def test_seventeen_subjects_with_middle_periods_and_bounded_large_summary():
+    rows = [row(f"지역{area:02}", str(2000+i), (area+1)*100+i) for area in range(17) for i in range(3)]
+    small = comparison(rows)
+    _, spread, changes = small["statistics"]["tables"]
+    assert spread["rows"][1] == ["2001", "지역16=1701", "지역00=101", "1600", "0"]
+    assert changes["rows"][1][1] == "101 (1, 1)"
+    assert len(changes["rows"][1]) == 18 and changes["rows"][1][-1] == "1701 (1, 0.06)"
+    assert "2001 | 101 (1, 1)" in small["body"]
+    large = comparison([row(f"지역{area:02}", str(2000+i), area*100+i)
+                        for area in range(17) for i in range(100)])
+    assert len(large["body"]) <= 12_000
+    assert "요약만 표시" in large["body"] and "직전 시점 대비" not in large["body"]
+    assert large["statistics"]["count"] == 1700 and len(large["statistics"]["tables"]) == 1

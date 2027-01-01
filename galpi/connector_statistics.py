@@ -14,6 +14,7 @@ import re
 _COLUMNS = ("출처", "지표", "대상", "시점", "값", "단위", "페이지")
 _FORMAT = "statistics_format"
 _EMPTY = "—"
+_MAX_BODY = 12_000
 
 
 def _number(raw):
@@ -111,7 +112,60 @@ def _total_change(by_period):
     return f" · 합계 증감({first}→{last}) {diff} · 증감률(%, 소수 2자리 반올림) {rate}"
 
 
-def summarize(rows, group, *, pages, conditions) -> dict:
+def _comparisons(label, unit, by_subject):
+    """Compare the same subjects within a single verified indicator and unit."""
+    names = sorted(by_subject)
+    series = [dict(by_subject[name]) for name in names]
+    dates = sorted(series[0])
+    # KOSIS checks for a complete grid before aggregation. Never compare
+    # different cohorts or substitute an observed period for a missing one.
+    if any(values.keys() != series[0].keys() or None in values.values() for values in series):
+        return []
+    delta_unit = "%p" if unit == "%" else unit
+    tables = []
+    if len(names) > 1:
+        gaps = []
+        rows = []
+        for date_key in dates:
+            points = [(name, values[date_key]) for name, values in zip(names, series)]
+            high, large = max(points, key=lambda pair: pair[1])
+            low, small = min(points, key=lambda pair: pair[1])
+            gap = large - small
+            rows.append([date_key, high + "=" + _fmt(large), low + "=" + _fmt(small), _fmt(gap),
+                         _fmt(gap - gaps[-1]) if gaps else _EMPTY])
+            gaps.append(gap)
+        title = f"{label} · 조회 대상 간 격차(최고−최저, {delta_unit})"
+        if len(dates) > 1:
+            title += f" · 격차 증감({dates[0]}→{dates[-1]}) {_fmt(gaps[-1] - gaps[0])}"
+        tables.append(dict(label=title, columns=["시점", "최고(대상=값)", "최저(대상=값)", "격차",
+                                                "직전 시점 대비 격차 증감"], rows=rows))
+    # With just two dates the standard series table already gives both
+    # values, the absolute change and the percentage change.
+    if len(dates) > 2:
+        rows = []
+        for i, date_key in enumerate(dates):
+            cells = [date_key]
+            for values in series:
+                number = values[date_key]
+                cell = _fmt(number)
+                if i:
+                    diff, rate = _change(values[dates[i-1]], number)
+                    cell += f" ({diff}, {rate})"
+                cells.append(cell)
+            rows.append(cells)
+        tables.append(dict(label=f"{label} · 값 (직전 시점 대비 증감 {delta_unit}, 증감률 %)",
+                           columns=["시점", *names], rows=rows))
+    return tables
+
+
+def _render(tables):
+    for table in tables:
+        yield table["label"]
+        for row in (table["columns"], *table["rows"]):
+            yield " | ".join(cell.replace("|", "｜") for cell in row)
+
+
+def summarize(rows, group, *, pages, conditions, compare=False) -> dict:
     """Aggregate by subject across periods, or by period across subjects."""
     if group not in ("series", "period") or type(pages) is not int or pages < 1:
         raise ValueError(_FORMAT)
@@ -153,6 +207,7 @@ def summarize(rows, group, *, pages, conditions) -> dict:
         header = ["시점", "유효", "결측", "합계", "평균", "최저(대상=값)", "최고(대상=값)"]
     caption = "\n".join(lines)
     tables = []
+    extra = []
     # Each operand spans ≤76 digits. Leave room for sums, differences, and
     # rounding the final quotient even with a very small starting value.
     with localcontext() as ctx:
@@ -164,16 +219,29 @@ def summarize(rows, group, *, pages, conditions) -> dict:
                 label += _total_change(by_key)
             values = [_summary(k, observations, series) for k, observations in sorted(by_key.items())]
             tables.append(dict(label=label, columns=header, rows=values))
-            lines.extend([label, " | ".join(header)])
-            lines.extend(" | ".join(cell.replace("|", "｜") for cell in row) for row in values)
-    body = "\n".join(lines)
-    if len(body) > 12_000:
+            if compare and series:
+                extra.extend(_comparisons(label, unit, by_key))
+    body = "\n".join([caption, *_render(tables)])
+    if len(body) > _MAX_BODY:
         raise ValueError("statistics_size")
+    if extra:
+        # Preserve the full standard summary on large datasets. Never expose
+        # an arbitrary prefix of a period series as a complete comparison.
+        details = "\n".join(_render(extra))
+        if len(body) + len(details) + 1 <= _MAX_BODY:
+            tables.extend(extra)
+            body += "\n" + details
+        else:
+            note = "\n시점별 비교표가 길어 요약만 표시합니다. 중간 시점은 집계 원자료에서 확인하세요."
+            if len(body) + len(note) <= _MAX_BODY:
+                body += note
 
     columns = list(_COLUMNS)
     normalized = json.dumps([columns, evidence], ensure_ascii=False, separators=(",", ":")).encode()
     stats = dict(group=group, conditions=conditions, count=count, pages=pages, missing=missing, columns=columns, rows=evidence,
                  digest=hashlib.sha256(normalized).hexdigest(), caption=caption, tables=tables)
+    if compare and series:
+        stats["comparison"] = True
     indicators = {key[1] for key in groups}
     prefix = next(iter(indicators))[:40] + " · " if len(indicators) == 1 else ""
     return dict(title=f"{prefix}{mode} · {count}건", body=body, statistics=stats)

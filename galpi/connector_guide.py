@@ -36,11 +36,17 @@ def registration_guide(templates, *, internet=False):
         spec = templates[template]
         if internet:
             address = spec["endpoint"]
-            if template == "law-cases":
+            if template == "law":
+                note += " 기본 커넥터에서 ‘행정절차법 제21조를 2018년 1월 1일과 2024년 12월 31일 기준으로 비교해 줘’처럼 요청할 수 있습니다."
+            elif template == "law-cases":
                 values = dict(values, query="부당해고")
-                note = "사건명을 검색해 판결문을 조회합니다. 본문을 제공하지 않는 판례는 목록에서 제외됩니다."
+                note = "사건명을 검색해 판결문을 조회합니다. 기본 커넥터에서는 ‘행정절차법 제21조’처럼 참조 조문으로도 찾을 수 있습니다."
+            elif template == "law-interpretations":
+                note += " 기본 커넥터에서 ‘행정절차법 제22조와 관련된 법제처 해석례를 찾아 줘’처럼 요청할 수 있습니다."
             elif template == "public-data":
-                note = "공공데이터포털의 공개 목록과 상세 설명을 확인합니다. 실제 데이터 행이나 파일은 받지 않습니다."
+                note = "연결 시험에서는 목록과 이용 안내를 확인합니다. 기본 커넥터에서는 ‘전국 주차장 표준데이터의 공영·민영별 주차구획수 합계를 구해 줘’처럼 파일 분석을 요청하거나 주소 기준 시도별로 집계할 수 있습니다."
+            elif template == "kosis-data":
+                note += " 기본 커넥터에서는 ‘2022년부터 2024년까지 서울·부산의 연말 주민등록인구와 증감률을 비교해 줘’처럼 요청할 수 있습니다."
         else:
             route = dict(endpoint=address, ip=ip)
             if route not in routes:

@@ -16,7 +16,7 @@ from . import connector_ca, shared, web_access, market_access, tool_market_store
 from .backend.postgres import StorageUnavailable
 from .backend.request_models import MAX_CONNECTOR_PICKS
 from .backend.store import digest, dump, now
-from . import connector_aggregate as aggregate, connector_kosis, institution_oidc, oauth_sessions
+from . import connector_aggregate as aggregate, connector_datagokr as portal, connector_kosis, institution_oidc, oauth_sessions
 from .connector_projection import project
 from . import connector_operations as operations
 from .connector_adapter import fetch, request_bytes
@@ -42,6 +42,12 @@ UNAVAILABLE = "이 자료원을 이용할 수 없습니다. 이용 대상과 연
 STALE = "설정이 변경되었습니다. 목록을 새로 열어 주세요."
 EXPIRED = "선택한 자료가 만료되었거나 이용 범위가 바뀌었습니다. 다시 검색해 주세요."
 MESSAGES = {
+    "file_unavailable": "인증 없이 내려받을 수 있는 포털 파일이 아닙니다. 원문에서 이용 조건을 확인하세요.",
+    "file_format": "공개 파일의 형식이나 전체 행을 확인하지 못했습니다.",
+    "file_limit": "파일 크기나 행 수가 분석 범위를 초과했습니다.",
+    "table_format": "표에 중복된 열 이름이나 지원되지 않는 형식이 있습니다.",
+    "table_options": "분석할 열 이름과 조건을 확인하세요. 개인정보가 포함된 항목은 분석할 수 없습니다.",
+    "table_limit": "표 크기나 그룹 수가 분석 범위를 초과했습니다.",
     "public_offline": "외부 자료원에 연결할 수 없습니다. 복구되면 다시 이용할 수 있습니다.",
     "not_public": "공개 HTTPS 주소로 연결할 수 없습니다.",
     "remote_timeout": "자료원의 응답 시간이 초과되었습니다.",
@@ -474,6 +480,8 @@ class Registry:
             if "_profile" in row or row.get("_retired") or (row.get("_builtin") and not self.configuration.permitted(row)):
                 continue
             item = {k:v for k,v in row.items() if not k.startswith("_")}
+            if portal.can_download(row):
+                item["description"] = portal.FILE_DESCRIPTION
             item.update(managed="_managed" in row, builtin=bool(row.get("_builtin")),
                         internal=self.network.internal(row["endpoint"]),
                         supports_statistics=bool(aggregate.available(row, self.network)),
@@ -595,11 +603,67 @@ class Registry:
             else:
                 headers = (self.configuration.declarations[item["id"]].headers if "_managed" in item
                            else self.vault.headers(item))
+            retried = False
+
+            def read_once_more_if_interrupted(read):
+                # At most one repeat per lookup, including all codebook pages.
+                # A failed permission, malformed response or partial result is final.
+                nonlocal retried
+                try:
+                    return read()
+                except (httpx.ReadTimeout, httpx.RemoteProtocolError, httpx.HTTPStatusError) as exc:
+                    if (retried or not check or not item.get("_builtin") or headers or item["auth"] != "none"
+                            or item.get("template") not in ("kosis-search", "kosis-data")
+                            or item["endpoint"] != operations.KOSIS_ENDPOINT
+                            or isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code not in (502, 503, 504)):
+                        raise
+                    check()
+                    retried = True
+                    return read()
+
             if action == "aggregate":
-                return aggregate.collect(value, transport_for, headers, check), ""
+                return read_once_more_if_interrupted(lambda: aggregate.collect(value, transport_for, headers, check)), ""
+            law_plan = value if action == "consult_law" else None
+            if (action == "search" and scope is not None and item.get("_builtin")
+                    and item.get("template") in ("law-cases", "law-interpretations") and not value.get("full_text")):
+                from .connector_law_links import reference_query
+                law_plan = reference_query(item["template"], value["query"])
+            if law_plan is not None:
+                from . import connector_law_links, connector_openlaw
+                if (not item.get("_builtin") or item["template"] != law_plan["template"]
+                        or item["endpoint"] != connector_openlaw.ENDPOINT or item["auth"] != "none"
+                        or headers or not check or item.get("personal")):
+                    raise ValueError("invalid_endpoint")
+                return connector_law_links.execute(law_plan, headers, transport_for(item["endpoint"]), check), ""
+            if action == "analyze_file":
+                if not portal.can_download(item) or headers or not check or not selected:
+                    raise ValueError("invalid_endpoint")
+                cache, options = value
+                return [cache.analyze(selected, options, transport_for, check)], ""
+            if action == "table_codes":
+                # Only an admitted built-in can inspect the public table codebook.
+                # Never use an operator-supplied endpoint, tool name or credentials.
+                from . import connector_kosis_dimensions
+                from .connector_adapter import tool_output
+                endpoint = operations.KOSIS_ENDPOINT
+                if (not item.get("_builtin") or item["template"] != "kosis-data" or item["endpoint"] != endpoint
+                        or item["auth"] != "none" or headers or not check or scope is not None):
+                    raise ValueError("invalid_endpoint")
+                org, table = value
+                connector_kosis._url(org, table)
+
+                def request_page(page):
+                    params = dict(orgId=org, tblId=table, type="ITM", pageSize=connector_kosis_dimensions.PAGE_SIZE)
+                    if page > 1:
+                        params["page"] = page
+                    return read_once_more_if_interrupted(
+                        lambda: tool_output(endpoint, "kosis_table_info", params, {}, transport_for(endpoint)))
+
+                return [connector_kosis_dimensions.collect(table, request_page, check)], ""
             if "operations" in item:
                 endpoint = item["operations"][action]["endpoint"]
-                return operations.execute(item,action,value,headers,transport_for(endpoint),preview,selected=selected), ""
+                return read_once_more_if_interrupted(
+                    lambda: operations.execute(item,action,value,headers,transport_for(endpoint),preview,selected=selected)), ""
             transport = connector_ca.transport(self, item, item["endpoint"])
             return fetch(item, action, value, headers=headers, transport=transport, scope=scope), ""
         except Problem:
@@ -877,7 +941,8 @@ class Registry:
                 eligible = [c for c in _all(db) if self.allowed(c, uid, model)]
                 result: dict = dict(items=[
                     dict(id=c["id"], revision=c["revision"], name=c["name"],
-                         description=c["description"], host=self.network.endpoint(c["endpoint"]).host,
+                         description=portal.FILE_DESCRIPTION if portal.can_download(c) else c["description"],
+                         host=self.network.endpoint(c["endpoint"]).host,
                          kind=c["kind"], can_read=self._can_read(c),
                          **logins.state(self,db,uid,c), fixed=c["kind"]=="get" and not c["search_param"], **self._conditions(c))
                     for c in sorted(eligible, key=lambda c:c["name"]) if not self.network.offline(c["endpoint"])
@@ -927,14 +992,31 @@ class Registry:
                     value = aggregate.plan(item, self.network, data)
                 except operations.InvalidInput as exc:
                     raise Problem(str(exc)) from None
-            elif action == "read":
+            elif action in ("read", "analyze_file", "consult_law"):
                 key, revision, hit = self._result(db, data.get("token"), scope, model)
                 if (key,revision) != (item["id"],logins.claim(item)) or not self._can_read(item) or not hit.get("locator"):
                     raise Problem(EXPIRED, 409)
                 if item.get("_clovanote") and hit.get("stage") != "search":
                     raise Problem(EXPIRED, 409)
-                value = (_arguments(item,action,data.get("values",{}),hit["locator"])
-                         if "operations" in item else hit["locator"])
+                if action == "consult_law":
+                    from .connector_law_links import manual_request
+                    if not item.get("_builtin") or item.get("template") != "law":
+                        raise Problem(UNAVAILABLE, 403)
+                    try:
+                        value = manual_request(data.get("values"), hit["locator"])
+                    except ValueError:
+                        raise Problem("조문은 제3조 또는 제3조의2처럼 입력하고, 두 기준일은 날짜순으로 지정하세요. 검색어는 2~40자로 입력하세요.") from None
+                elif action == "analyze_file":
+                    from .connector_auto_inputs import analysis_options
+                    if not portal.can_download(item) or not portal.file_locator(hit):
+                        raise Problem(UNAVAILABLE, 403)
+                    try:
+                        value = portal.TurnFile(), analysis_options(data.get("values", {}))
+                    except ValueError:
+                        raise Problem(MESSAGES["table_options"]) from None
+                else:
+                    value = (_arguments(item,action,data.get("values",{}),hit["locator"])
+                             if "operations" in item else hit["locator"])
             else:
                 raise Problem("요청을 확인하세요.")
 
@@ -946,11 +1028,13 @@ class Registry:
                     raise Problem(UNAVAILABLE, 403)
                 if logins.claim(self._source(db, data, uid, model)) != logins.claim(item):
                     raise Problem(EXPIRED, 409)
+                if action in ("analyze_file", "consult_law"):
+                    self._result(db, data.get("token"), scope, model)
 
         # Never hold a database transaction open over a network call.
         operation = "attendees" if roster else "read" if action == "select" else action
         records, error = self._remote(item, operation, value, scope, check=recheck,
-                                      selected=hit if action=="read" else None)
+                                      selected=hit if action in ("read", "analyze_file") else None)
         if cancelled and cancelled.is_set():
             raise Problem("조회가 취소되었습니다.", 409)
         with self.store.db() as db:
@@ -960,7 +1044,7 @@ class Registry:
             current = self._source(db, data, uid, model)
             if logins.claim(current) != logins.claim(item):
                 raise Problem(EXPIRED, 409)
-            if action in ("read", "select"):
+            if action in ("read", "select", "analyze_file", "consult_law"):
                 self._result(db, data.get("token"), scope, model)
                 if action == "select" and not error and (not records or _reference(records[0]) != _reference(hit)):
                     raise Problem("녹취록이 변경됐습니다. 다시 미리보기 후 선택하세요.", 409)
@@ -968,6 +1052,9 @@ class Registry:
                 # Built-ins retry on demand, without a background health check.
                 # A temporary outage must not turn into a failed operator test.
                 raise Problem(error, 503)
+            if error and action in ("analyze_file", "consult_law"):
+                # A missing edition or unsupported file does not disable the source.
+                raise Problem(error, 422)
             if error and current.get("personal"):
                 if error in (MESSAGES["secret_missing"],"자료원 응답 오류 (HTTP 401)","자료원 응답 오류 (HTTP 403)"):
                     retired = logins.revoke(db,current["id"],uid)
@@ -1009,6 +1096,8 @@ class Registry:
         if "operations" not in item:
             return info
         ops = item["operations"]
+        if item.get("_builtin") and item.get("template") == "law":
+            info["lawTools"] = True
         info["inputs"] = operations.public_inputs(ops["search"])
         if ops.get("read", {}).get("profile", "").endswith("-detail"):
             info["guidance"] = True
@@ -1047,6 +1136,11 @@ class Registry:
                         scope.epoch, expires, dump(payload)))
             response.append(dict(_reference(record), token=token, can_read=readable, expires=expires,
                                  selection_id=_selection_id(item["id"], item["revision"], record)))
+            if readable and portal.can_download(item) and portal.file_locator(record):
+                response[-1]["can_analyze"] = True
+            if action == "analyze_file":
+                response[-1]["analysis_columns"] = record["analysis_columns"]
+                response[-1]["analysis_groups"] = record.get("analysis_groups", [])
             if "statistics" in record:
                 response[-1]["statistics"] = {k:v for k,v in record["statistics"].items()
                                               if k in ("count", "pages", "missing", "tables", "caption")}

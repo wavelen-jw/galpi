@@ -64,6 +64,23 @@ def test_mixed_fixed_and_varying_fields():
     assert [(r["indicator"], r["value"]) for r in items] == [("등록", "1"), ("신청", "2")]
 
 
+def test_labelled_units_require_an_exact_indicator_match():
+    text = DATA.replace("단위**: 건", "단위**: (신고건수) 건 (건수) 주민 1천 명당 건")
+    items = normalize("kosis-data", text, ARGS, aggregate=True)["items"]
+    assert len(items) == 4 and all(r["unit"] == "주민 1천 명당 건" for r in items)
+    assert "신고건수" not in items[0]["body"]
+    assert "(신고건수) 건 (건수) 주민 1천 명당 건" in normalize("kosis-data", text, ARGS)["items"][0]["body"]
+
+
+@pytest.mark.parametrize("units", [
+    "(신고건수) 건", "(건수) 건 (건수) 천건", "(건수) 건 (기타) 미상", "(건수) -",
+    "(건수) 미확인", "(건수) 건, (기타) %", "(건수) 건 (기타 명", "(건수) 건 https://example.org",
+])
+def test_ambiguous_or_untrusted_unit_list_is_not_aggregated(units):
+    with pytest.raises(ValueError, match="statistics_format"):
+        normalize("kosis-data", DATA.replace("단위**: 건", "단위**: " + units), ARGS, aggregate=True)
+
+
 def test_single_observation_without_unit_is_visible_but_never_aggregated():
     text = """## 예시 [DT_TEST_123] (1건)
 - **분류1**: 가람
@@ -102,6 +119,30 @@ def test_same_response_can_use_the_standard_aggregate(monkeypatch):
     assert record["statistics"]["count"] == 4
     assert record["url"] == "https://kosis.kr/statHtml/statHtml.do?orgId=123&tblId=DT_TEST_123"
     assert "가람 | 2 | 0 | 2023=3 | 2024=6 | 3 | 100" in record["body"]
+    assert "2023 | 가람=3 | 나래=1 | 2 | —" in record["body"]
+    assert "2024 | 가람=6 | 나래=0 | 6 | 4" in record["body"]
+
+
+def test_explicit_kosis_query_preserves_subjects_and_middle_periods_in_mixed_questions(monkeypatch):
+    from galpi.connector_projection import project
+
+    op = connector_kosis.templates()["kosis-data"]["operations"]["search"]
+    op["endpoint"] = "https://statistics.internal/mcp"
+    plan = connector_aggregate.plan(dict(kind="mcp", operations=dict(search=op)), None,
+                                    dict(values=dict(ARGS, startPrdDe="2022")))
+    text = (DATA.replace("건수", "합계지표").replace("(4건)", "(6건)")
+            .replace("| 가람 | 2023", "| 가람 | 2022 | 2 |\n| 가람 | 2023")
+            .replace("| 나래 | 2023", "| 나래 | 2022 | 5 |\n| 나래 | 2023"))
+    monkeypatch.setattr(connector_operations, "tool_output", lambda *args, **kwargs: text)
+    record, = connector_aggregate.collect(plan, lambda _: None, {}, lambda: None)
+    question = "2020년 개정 법령과 2022~2024년 가람·나래의 합계지표 증감률 비교"
+    body = project(dict(record, _automatic=True), question)
+    assert body == record["body"]
+    assert "2023 | 3 (1, 50) | 1 (-4, -80)" in body and "격차 증감(2022→2024) 3" in body
+    assert "자료에 없는 시점" not in body and "합계 증감" not in body
+    # A manually attached snapshot may still be narrowed for a later question.
+    scoped = project(record, "가람의 2023년과 2024년 합계지표 증감률")
+    assert "가람 | 2023=3 | 2024=6 | 3 | 100" in scoped and "나래" not in scoped
 
 
 @pytest.mark.parametrize("change", [
