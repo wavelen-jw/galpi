@@ -4,6 +4,7 @@
 
 ## 3.0.0
 
+- `9b16e930c861` `Guard optional context and verify attachment policy and Studio help in host tests`
 - `28553074ef3c` `Adapt PLUGIN HWPX help to current Studio, personal templates and sharing limits`
 - `cae259a82032` `Review OnAI beta capacity and verify process-local collaboration channel routing`
 - `e9a34dfd0796` `Integrate public source analysis with scoped approvals and lookup limits`
