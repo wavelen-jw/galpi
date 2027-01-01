@@ -396,6 +396,9 @@ def _completed_lookup(items):
     return [*items[:pos], dict(items[pos], content=[part, *items[pos]["content"]])]
 
 
+_DELETION_STATUS = "\n갈피 서버 처리 결과 · 직전 요청의 기억 삭제 완료. 해당 변경 건에 한정한 기록이며 전체 기억 목록은 아님."
+
+
 class Run(engine.Run):
     access: Access
     writing: Lookup | None
@@ -496,8 +499,15 @@ class Run(engine.Run):
         config = self.config or instruction_settings.DEFAULTS
         self.base_guide = config["base"]
         self.common_guide = self.base_guide + "\n" + config["citation"]
+        self.defer_author_defaults = False
+        general = bool(managed and automatic and self.light_menu and not context and not self.limit)
+        self.evidence.system_status = general
+        if self.evidence.system_status and getattr(self.store, "memory_event", None):
+            self.overhead += limits(_DELETION_STATUS)
         if managed:
-            extra = config[cast(Model, profile).id]
+            model_id = cast(Model, profile).id
+            extra = config[model_id]
+            self.defer_author_defaults = general and extra == instruction_settings.DEFAULTS[model_id]
             self.instruction_suffix = "\n" + extra if extra else ""
         compact = profile and profile.compact_first and guide and automatic and (self.light_menu or self.limit)
         if managed or compact:
@@ -507,8 +517,7 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide + self.instruction_suffix
             self.overhead += limits(self.provider.instructions) - limits(guide)
             self.conditional_citations = self.light_menu
-            if (managed and automatic and self.light_menu and not context and not self.limit
-                    and getattr(self.store, "rows", ()) and config["dialogue"]):
+            if general and getattr(self.store, "rows", ()) and config["dialogue"]:
                 self.dialogue_guide = "\n" + config["dialogue"]
                 self.overhead += limits(self.dialogue_guide)
         writing = self.writing
@@ -682,7 +691,8 @@ class Run(engine.Run):
             self.writing.annotate(frames, document=bool(context))
         if self.light_menu:
             from .reference_scope import plain_history
-            plain_history(self.store, self.params, frames)
+            plain_history(self.store, self.params, frames,
+                          branch_only=self.only_conversations and self.evidence.branch_only)
         self.context_seconds += time.monotonic() - start
         return frames
 
@@ -707,15 +717,19 @@ class Run(engine.Run):
             menu = [t for t in menu if t.get("name") != "prepare_works"]
         if self.access.plan:
             menu = [t for t in menu if t.get("name") != "prepare_collection"]
-        from .reference_scope import recall_requested, self_contained
+        from .reference_scope import address_requested, recall_requested, self_contained
+        complete_branch = False
         if (not self.evidence.lookup_store and self.local_collections_only
                 and self_contained(self.store, self.params, items)):
             menu = [t for t in menu if t.get("name") not in {"search", "search_in", "read", "related"}]
-        elif (self.only_conversations and self.evidence.branch_only and self_contained(self.store, self.params, items)
+        elif (self.only_conversations and self.evidence.branch_only
+              and not (self.params.target or self.params.correction or self.params.onedit)
+              and not address_requested(self.params.text)
               and _complete_dialogue(self.store, items) and self.access.tool_menu
               and "sources" not in self.access.tool_menu.opened):
             # The sole searchable text is already in the request. Keep the sources
             # group available, e.g. for a subsequent request for timestamps.
+            complete_branch = True
             menu = [t for t in menu if t.get("name") != "search"]
         if self.access.live_connection:
             menu = [tool for tool in menu if tool.get("name") != "search_web" and tool.get("type") != "web_search"]
@@ -741,6 +755,7 @@ class Run(engine.Run):
             if reading is None and items:
                 reading = Reading(items[-1], self.evidence.readable_files)
             menu = self.access.tool_menu.select(menu, unread=self.deferred_files or bool(reading and reading.summary()),
+                                                complete_branch=complete_branch,
                                                 last=self.tool_round >= 3 and bool(self.setup_rounds))
         return menu
 
@@ -778,6 +793,10 @@ class Run(engine.Run):
                 proof = next(iter(applied.values()))
         return bool(proof) and proof.get("style") == "press" and proof.get("delivery") not in ("revision", "multiple")
 
+    def _use_model_guidance(self):
+        # Resolve again after a writing method is delivered within this turn.
+        return not self.defer_author_defaults or bool(self.writing and (self.writing.returned or self.writing.delivered))
+
     async def measure(self, items, caps, bound, *, formatting=False):
         if formatting and (self.managed or getattr(self.store, "document_editor", None)):
             # The per-turn adapter copy keeps author-only additions out of editing.
@@ -786,12 +805,14 @@ class Run(engine.Run):
             self.provider.instructions = self.common_guide if self.evidence.refs or not self.conditional_citations else self.base_guide
         elif self.conditional_citations:
             guide = self.common_guide if self.evidence.refs else self.base_guide
+            if self.evidence.deletion_confirmed:
+                guide += _DELETION_STATUS
             # Check the packed messages on every attempt. Never carry this
             # guidance into a selected method or a turn without visible history.
             if (self.dialogue_guide and not (self.writing and (self.writing.returned or self.writing.delivered))
                     and any(item.get("role") == "assistant" and item.get("content") for item in items)):
                 guide += self.dialogue_guide
-            self.provider.instructions = guide + self.instruction_suffix
+            self.provider.instructions = guide + (self.instruction_suffix if self._use_model_guidance() else "")
         if caps.exact_count:
             return await super().measure(items, caps, bound)
         media = [p for item in items if isinstance(item.get("content"), list)

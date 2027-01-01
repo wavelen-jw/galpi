@@ -27,6 +27,10 @@ def timestamp(value):
 
 
 class Library(Sources):
+    # Only a committed, unambiguous deletion can use this channel. Never pass
+    # quotes, user-supplied fields or record IDs into the system instructions.
+    system_status: bool = False
+    deletion_confirmed: bool = False
     document_only: bool = False
     conversation_only: bool = False
     include_drafts: bool = True
@@ -335,7 +339,11 @@ class Library(Sources):
                 if not no_topic(self, row["question"]) and (
                         event.immediate and "forget" in event.actions
                         or self.store.retry_change or stated(row["question"])):
-                    records.insert(0, change_status(self.store))
+                    if (self.system_status and not self.store.retry_change and event.immediate
+                            and event.actions == ["forget"]):
+                        self.deletion_confirmed = True
+                    else:
+                        records.insert(0, change_status(self.store))
             if row["workspace"]:
                 from .work_memo import load
                 note = load(db, self.owner, row["workspace"])["text"]

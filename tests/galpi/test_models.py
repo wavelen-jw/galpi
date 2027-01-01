@@ -260,7 +260,8 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             assert "request_tools" in first[1] and "search_web" not in first[1]
             assert "personal_memory" not in first[1]
             base = settings["base"] + ("\n" + settings[spec.id] if settings[spec.id] else "")
-            assert first[0] == base
+            general = base if custom else settings["base"]
+            assert first[0] == general
             assert adapter.instructions == COMMON_INSTRUCTIONS + adapter.instruction_suffix
             assert draft[0] == base
             assert final[0] == settings["base"] + "\n" + settings["citation"]
@@ -335,7 +336,7 @@ def test_first_call_contract_on_all_three_member_routes(site, monkeypatch, tmp_p
             first, follow, isolated = adapter.trace[start:]
             rule = settings["dialogue"]
             assert rule not in first[0] and rule not in isolated[0]
-            assert follow[0].count(rule) == 1 and follow[0].replace("\n" + rule, "") == base
+            assert follow[0].count(rule) == 1 and follow[0].replace("\n" + rule, "") == general
             assert rule not in str(adapter.inputs[start:])
             turns = [item for item in adapter.inputs[start + 1] if item.get("role") in ("user", "assistant")]
             assert [item["role"] for item in turns] == ["user", "assistant", "user"]
@@ -399,7 +400,7 @@ def test_report_system_at_adapter_request(site, monkeypatch, tmp_path, model):
     assert ("분석한 내용을 종합하여" in base) == (model == "inkling")
     assert ("일반적인 개선 방향을 제시하는" in base) == (model == "solar")
     draft = base
-    assert [batch[0]["content"] for batch in sent] == [base, draft, COMMON_INSTRUCTIONS, draft, COMMON_INSTRUCTIONS]
+    assert [batch[0]["content"] for batch in sent] == [COMMON_INSTRUCTIONS, draft, COMMON_INSTRUCTIONS, draft, COMMON_INSTRUCTIONS]
     for batch in sent:
         assert [m["role"] for m in batch].count("system") == 1
         assert batch[0]["role"] == "system" and DRAFT_ROLE not in str(batch[1:])

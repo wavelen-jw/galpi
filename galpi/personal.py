@@ -289,11 +289,14 @@ def change_status(store):
     return result
 
 
-def _delivery(access):
+def _delivery(access, rows):
     # No success text is visible until commit and publication both succeed.
     changes = access.changes
+    # Addresses survive across turns. A superseded version is not a second,
+    # unchanged preference. Reuse the authorized snapshot checked by stage().
+    active = {row["id"] for row in rows}
     refs = {r["source"]: f"S{i}" for i, r in enumerate(access.evidence.refs, 1)
-            if r["location"] == "record"}
+            if r["location"] == "record" and r["source"] in active}
     return {"반영": [{"작업": {"save": "저장", "update": "수정", "forget": "삭제"}[op],
                     **({"ref": refs[key]} if key in refs else {}),
                     **({"내용": body} if op != "forget" else {})}
@@ -332,8 +335,13 @@ def stage(access, args):
             or not isinstance(quote, str) or not quote.strip() or len(quote) > 4000
             or quote not in access.row["question"]):
         return {"error": "literal_current_user_quote_required"}
-    if account and action!="forget" and quote not in recurrence.durable(access.row["question"]):
-        return {"error": "temporary_instruction"}
+    if account and action != "forget":
+        question = access.row["question"]
+        eligible = recurrence.memory_text(question)
+        if eligible and quote == question and question != eligible:
+            quote = eligible
+        if quote not in eligible:
+            return {"error": "temporary_instruction"}
     if (account and action != "forget" and (decision or kind in (*WORK_FACTS, "fact"))
             and not recurrence.asserted(access.row["question"], quote, decision=decision)):
         return {"error": "explicit_user_statement_required"}
@@ -399,7 +407,7 @@ def stage(access, args):
             return {"status": "already_remembered"}
     access.changes.append((key, action, scope, kind, quote, prior))
     if account:
-        return _delivery(access)
+        return _delivery(access, rows)
     return {"status": "on_completion", "action": action, "scope": scope}
 
 

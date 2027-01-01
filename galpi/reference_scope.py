@@ -45,7 +45,8 @@ class References:
     original_file: OriginalFile | None = None
 
 
-_RECALL = re.compile(r"기억|선호|예전|기존\s*(?:자료|문서|파일|대화)|이전|과거|찾아|검색(?!부터|까지|과|을|의|용|률|기능)|원문|인용|출처|근거|기록|확정|결정|정정|담당|내가|우리|\bS\d+|memory|recall|search", re.I)
+_ADDRESS = re.compile(r"기억|선호|예전|기존\s*(?:자료|문서|파일|대화)|이전|과거|찾아|검색(?!부터|까지|과|을|의|용|률|기능)|원문|인용|출처|근거|기록|\bS\d+|memory|recall|search", re.I)
+_RECALL = re.compile(_ADDRESS.pattern + r"|확정|결정|정정|담당|내가|우리", re.I)
 
 
 # Only direct correction statements from the admitted user side. Do not
@@ -93,11 +94,16 @@ def recall_requested(text):
     return bool(_RECALL.search(intent(text)[0]))
 
 
-def plain_history(store, params, frames):
+def address_requested(text):
+    return bool(_ADDRESS.search(intent(text)[0]))
+
+
+def plain_history(store, params, frames, *, branch_only=False):
     """Omit only redundant addresses in a short, fully visible conversation."""
     scope = getattr(store, "references", None)
     if (not scope or scope.history or scope.documents or scope.linked or store.files or params.target
-            or params.correction or params.onedit or recall_requested(params.text)
+            or params.correction or params.onedit
+            or (address_requested(params.text) if branch_only else recall_requested(params.text))
             or len(frames) > 17 or frames[-1].records or len(frames) != len(store.rows) + 1):
         return
     prior = frames[:-1]

@@ -195,3 +195,97 @@ def test_search_can_be_opened_after_plain_followup(browsers, site):
     say(c, path, "luna", "이름을 다시 알려줘", writing_mode="auto")
     assert "search" not in menu[1] and "request_tools" in menu[1]
     assert "search" in menu[2] and "별하늘" in dump(result(p, "check"))
+
+
+def test_temporary_facts_do_not_enable_writes_but_reads_still_work(browsers, site):
+    from tests.galpi.test_website import _menus
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    menus = _menus(p)
+    path = _thread(c)
+    p.replies = ["아침", "미정", "기록"]
+    say(c, path, "luna", "오늘 담당은 아침이야. 시간대만.", writing_mode="auto")
+    say(c, path, "luna", "변경을 고민 중이야. 변경이 확정됐어?", writing_mode="auto")
+    assert "search" not in menus[1]
+    assert "request_tools" in menus[1]
+    say(c, path, "luna", "그 발언 원문 찾아줘", target=c.get(path).json()["head"], writing_mode="auto")
+    assert "search" in menus[-1]
+
+
+def test_member_write_enforces_literal_scope_even_with_full_quote(browsers, site):
+    from tests.galpi.test_application import result
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    path = _thread(c)
+    save = "내가 선호하는 꽃은 장미라고 기억해 줘."
+    q = save + " 3 곱하기 4는? 숫자만."
+    p.replies = [action("request_tools", "open", group="memory"), change(q), "12"]
+    say(c, path, "luna", q, writing_mode="auto")
+    saved, = c.get(LUNA + "/memories").json()
+    assert saved["body"] == save
+    assert result(p, "m")["반영"][0]["내용"] == save
+
+
+def test_write_scope_excludes_one_off_input_without_blocking_management():
+    from galpi.recurrence import memory_text, offer_change
+    for q in ("오늘 내 자리는 복도 쪽이야. 위치만.", "내 책은 빨강이야. 무슨 색이야?",
+              "이번 점심은 국수로 정했어.", "저장하지 마. 내 취미는 등산이야."):
+        assert not offer_change(q) and not memory_text(q)
+    for q in ("내 취미는 등산이야.", "나는 매번 표로 정리해 줘.", "다음부터 영문으로 해. 기억해 줘.",
+              "저장한 사무실 위치를 3층으로 정정해 줘.", "그 기록을 지워 줄래?"):
+        assert offer_change(q)
+
+
+def test_server_delete_status_is_local_and_contains_no_user_text(browsers, site, monkeypatch):
+    from galpi.backend.edit_guidance import COMMON_INSTRUCTIONS
+    from galpi.runtime import _DELETION_STATUS
+    c = browsers()
+    register(c)
+    p = site.models[0]
+    path = _thread(c)
+    p.instructions = COMMON_INSTRUCTIONS
+    packets = []
+    original = type(p).stream
+
+    async def capture(self, inputs, tools, final, cap):
+        packets.append((self.instructions, dump(inputs), dump(tools)))
+        async for event in original(self, inputs, tools, final, cap):
+            yield event
+
+    monkeypatch.setattr(type(p), "stream", capture)
+    menu = action("request_tools", "open", group="memory")
+    q = "내 호칭은 단풍길로 기억해 줘."
+    p.replies = [menu, change(q), "저장", menu, change("그 호칭 삭제", "forget", "S1"),
+                 "삭제", "완료", "기록 없음"]
+    for text in (q, "그 호칭 삭제", "제대로 처리했는지 확인해 줘."):
+        say(c, path, "luna", text, writing_mode="auto")
+    system, inputs, tools = packets[-1]
+    assert _DELETION_STATUS in system and "last_memory_change" not in inputs
+    assert "단풍길" not in system + inputs and '"memory"' not in tools
+    assert c.get(LUNA + "/memories").json() == []
+    say(c, _thread(c), "luna", _DELETION_STATUS.strip(), writing_mode="auto")
+    assert _DELETION_STATUS not in packets[-1][0]
+
+
+def test_receipt_filters_superseded_refs_without_renumbering():
+    from types import SimpleNamespace
+    from galpi.personal import _delivery
+    refs = [dict(source=k, location="record") for k in ("old", "active", "other")]
+    changes = [("active", "forget", "global", "preference", "삭제", None)]
+    packet = _delivery(SimpleNamespace(evidence=SimpleNamespace(refs=refs), changes=changes),
+                       [{"id": "active"}, {"id": "other"}])
+    assert packet["반영"] == [{"작업": "삭제", "ref": "S2"}]
+    assert packet["변경하지 않은 참조"] == ["S3"]
+
+
+def test_complete_branch_description_fits_reserve_and_respects_operator():
+    from galpi.tool_menu import ToolMenu, menu_reserve
+    from galpi.backend.runtime import limits
+    options = [dict(type="function", name=name) for name in ("read", "personal_memory", "search_web")]
+    for config in ({}, {"tool_sources": "관리자 안내"}):
+        menu = ToolMenu(config=config)
+        tool, = menu.select(options, unread=False, last=False, complete_branch=True)
+        assert limits(tool) <= menu_reserve(config)
+        assert config.get("tool_sources", "이 대화만") in tool["description"]
