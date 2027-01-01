@@ -506,7 +506,9 @@ def test_layout_budget_is_scoped_to_the_report_finisher(luna, mode, single):
     assert guide.count(writing.REPORT_SHAPE if mode == "public" else writing.POLICY_SHAPE) == 1
     assert SOURCE_RULES not in guide and POLICY_CONTENT not in guide
     assert "한 쪽" not in guide
-    assert "문서의 분량과 내용에 따라 ### 장 제목과 □ **대제목**을 필요한 수준으로 활용한다." in guide
+    expected = ("문서의 분량과 내용에 따라 ### 장 제목과 □ **대제목**을 필요한 수준으로 활용한다."
+                if mode == "public" else "첫 줄은 ## 문서 제목으로 쓰고, ### 장 제목과 □ **대제목**은 필요한 만큼 활용한다.")
+    assert expected in guide
     assert last(luna)["receipts"][-1].get("onePage", False) == single
     if mode == "public":
         assert not any(r.get("writingSkill") for r in last(luna)["receipts"])
