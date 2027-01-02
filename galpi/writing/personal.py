@@ -491,6 +491,20 @@ def copy_material(db, a):
     return material
 
 
+def _copy_title(db, owner, title):
+    # Within the personal-copy write transaction, include unregistered copies too.
+    taken = {row["title"] for row in db.execute(
+        "SELECT title FROM galpi_writing_skills WHERE owner=?", (owner,))}
+    taken.add(title)
+    for i in range(1, len(taken) + 2):
+        suffix = " (사본)" if i == 1 else f" (사본 {i})"
+        # HTML maxlength counts UTF-16 code units. Never leave half a surrogate.
+        stem = title.encode("utf-16-le")[:2 * (80 - len(suffix))].decode("utf-16-le", "ignore")
+        candidate = stem.rstrip() + suffix
+        if candidate not in taken:
+            return candidate
+
+
 def _action(db, owner, name, d, store=None):
     if not db.in_transaction:
         db.execute("BEGIN" if name in ("personal-get", "personal-list") else "BEGIN IMMEDIATE")
@@ -512,6 +526,7 @@ def _action(db, owner, name, d, store=None):
     item = _read(db, owner, request.key, request.sha256)
     if name == "personal-copy":
         fields = {key: item[key] for key in ("title", "description", "tags", "documentStyle", "outputType", "connection") if key in item}
+        fields["title"] = _copy_title(db, owner, item["title"])
         fields["prompt"] = _content(db, item)["prompt"]
         return _save(db, owner, Save.model_validate(fields), copy_from=item)
     if isinstance(request, Automatic) and (item["owned"] or item["added"]):

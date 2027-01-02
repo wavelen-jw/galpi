@@ -1,3 +1,4 @@
+import {useTextLimit} from "./useTextLimit";
 import {compilation} from "./nativePlugin";
 import {SkillControls} from "./SkillControls";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
@@ -272,15 +273,17 @@ function Publish({catalog,item,submit,busy}:FormProps){
 }
 function Report({item,busy,submit}:Omit<FormProps,"catalog">){
   const [reason,setReason]=useState("");
+  const limit=useTextLimit(reason,500);
   return <form className="tm-stack" onSubmit={e=>{
     e.preventDefault();
     if(!busy&&reason.trim())submit({action:"market.report",reason:reason.trim()});
   }}>
     <h3>{item.name} · {version(item,item.marketVersion)}</h3>
     <label className="tm-field">신고 사유
-      <textarea required maxLength={500} rows={5} value={reason} onChange={e=>setReason(e.target.value)}
+      <textarea required {...limit.input} rows={5} value={reason} onChange={e=>setReason(e.target.value)}
         placeholder="게시된 도구에서 발견한 문제를 500자 이내로 알려 주세요."/>
     </label>
+    {limit.hint}
     <p>관리자가 확인합니다. 개인정보나 내부 자료를 입력하지 마세요.</p>
     <div className="tm-actions"><button className="primary" disabled={busy||!reason.trim()}>신고 제출</button></div>
   </form>;
@@ -453,9 +456,10 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
   const [page,open]=useState<Page>(entry?.notifications?"notifications":"list");
   const [boardFilter,setBoardFilter]=useState("all");
   const [selection,select]=useState(()=>entry&&!entry.notifications?(entry.plugin?"plugin/"+entry.plugin:"bundle/"+entry.bundle):"");
-  const [busy,wait]=useState(true);
+  const [pendingLabel,wait]=useState("검색 중…");
+  const busy=!!pendingLabel;
   const [message,notify]=useState("");
-  const [error,fail]=useState("");
+  const [failure,setFailure]=useState<{criteria:string;message:string}>();
   const current=useRef<AbortController|null>(null);
   const body=useRef<HTMLDivElement>(null);
   const backTo=useRef("");
@@ -466,6 +470,10 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
   const item=catalogItem(catalog,selection,fromBundle.current);
   const filters={term,tab,type,owned,pinned,order,field};
   const criteria=JSON.stringify(filters);
+  const error=failure?.criteria===criteria?failure.message:"";
+  function fail(message:string){
+    setFailure(message?{criteria,message}:undefined);
+  }
   const offset=catalog?.criteria===criteria?catalog.offset??0:0;
   const size=catalog?.pageSize??0;
   const stale=page==="list"&&!catalog?.toolBundles&&criteria!==catalog?.criteria;
@@ -493,7 +501,8 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
     current.current?.abort();
     const controller=new AbortController();
     current.current=controller;
-    wait(true);fail("");notify("");
+    wait(data.action==="market.list"&&!detailKey?"검색 중…":"권한 확인 중…");
+    fail("");notify("");
     try {
       const partial=data.action==="market.list"&&page==="list"&&!full;
       const view=partial?{...filters,offset:position,detail:detailKey??selection}:undefined;
@@ -549,7 +558,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
       if(!controller.signal.aborted)fail(data.action==="market.list"?
         "업무도구에 연결할 수 없습니다. 다시 시도하세요.":"처리 결과를 확인할 수 없습니다. 다시 시도하기 전에 목록을 새로고침하세요.");
     }finally{
-      if(!controller.signal.aborted)wait(false);
+      if(!controller.signal.aborted)wait("");
     }
   });
   useEffect(()=>{
@@ -559,7 +568,14 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
       void send();
       pending=current.current;
     },term?180:0);
-    return ()=>{window.clearTimeout(timer);pending?.abort();};
+    return ()=>{
+      window.clearTimeout(timer);
+      // Clearing the query can return to the current catalog without another fetch.
+      if(pending&&pending===current.current){
+        pending.abort();
+        wait("");
+      }
+    };
   },[criteria,term,page,stale,send]);
   useEffect(()=>{
     if(entry?.notifications){open("notifications");void send(undefined,undefined,undefined,0,true);}
@@ -620,7 +636,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
     </>}>
     <div className="panel-body" ref={body} tabIndex={-1}>
       {error&&<div className="tm-notice" role="alert">{error}{" "}
-        {!catalog&&<button className="tm-link" disabled={busy} onClick={()=>void send()}>다시 시도</button>}</div>}
+        {(stale||!catalog)&&<button className="tm-link" disabled={busy} onClick={()=>void send()}>다시 시도</button>}</div>}
       {message&&<div className="tm-notice" role="status">{message}</div>}
       {busy&&!catalog&&<div className="tm-empty" role="status">업무도구를 불러오는 중입니다…</div>}
       {catalog&&page==="list"&&<>
@@ -667,7 +683,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
           {tab!=="나만 사용"&&<div className="tm-order" role="group" aria-label="도구 정렬">
             {orders.map(label=><button key={label} aria-pressed={order===label} onClick={()=>sort(label)}>{label}</button>)}
           </div>}
-          <span role="status">{busy||stale&&!error?"권한 확인 중…":(catalog.total??items.length)+"개 도구"}</span>
+          <span role="status">{error?"":stale?"검색 중…":pendingLabel||(catalog.total??items.length)+"개 도구"}</span>
           {filtered&&<button onClick={reset}>초기화</button>}
         </div>
         <div className={"tm-grid"+(tab==="내 도구"?" tm-personal":"")} aria-busy={busy||stale&&!error}>
@@ -688,7 +704,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
           <span aria-live="polite">{offset+1}–{offset+items.length} / {catalog.total}</span>
           <button className="secondary" disabled={busy||offset+size>=catalog.total!} onClick={()=>void send(undefined,undefined,undefined,offset+size)}>다음 페이지</button>
         </nav>}
-        {!items.length&&!busy&&!stale&&<div className="tm-empty">
+        {!error&&!items.length&&!busy&&!stale&&<div className="tm-empty">
           <Icon name={filtered?"search":"book"} size={29}/>
           <b>{filtered?"조건에 맞는 도구가 없습니다.":tab==="나만 사용"?"나만 사용하는 스킬이나 플러그인이 없습니다.":tab==="공유받음"?"직접 공유받은 도구가 없습니다.":"표시할 도구가 없습니다."}</b>
           {tab==="내 도구"&&<button className="primary" onClick={()=>{
