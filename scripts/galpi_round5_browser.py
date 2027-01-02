@@ -130,6 +130,26 @@ def verify(p, code, out, solar, luna):
         expanded = view.bounding_box()["height"]
         print("QA5 touch compact", height, "expanded", expanded)
         assert height > expanded
+        p.set_viewport_size(dict(width=1280, height=712))
+        status = p.locator(".editor-status")
+        btn(status, "저장").click()
+        expect(dialog).to_be_visible()
+        name.fill("가상 업무.hwpx")
+        btn(dialog, "저장").click()
+        expect(dialog).to_have_count(0, timeout=25000)
+        btn(status, "저장 옵션").click()
+        btn(status, "이름 변경").click()
+        rename = p.get_by_role("dialog", name="이름 변경", exact=True)
+        field = rename.get_by_label("파일명")
+        field.fill("bad/name")
+        expect(btn(rename, "저장")).to_be_disabled()
+        p.screenshot(path=out / "rename.png")
+        field.fill("교육 일지.hwpx")
+        btn(rename, "저장").click()
+        expect(rename).to_have_count(0, timeout=25000)
+        expect(status).to_contain_text("교육 일지.hwpx")
+        expect(status).not_to_contain_text(".hwpx.hwpx")
+        print("QA5 rename valid extension and reject bad name")
 
 
 def tabs(p, out):
@@ -162,3 +182,18 @@ def tabs(p, out):
     b.screenshot(path=out / "tabs.png")
     b.close()
     print("QA5 memo sync and conflict protection")
+
+    path = ["다중 탭 업무"]
+    for child in ("하위 1팀", "하위 2파트 장기 사업관리 자료와 기타 계획서"):
+        btn(p, "업무공간 옵션").click()
+        btn(p, "하위 업무공간 만들기").click()
+        form = p.get_by_role("dialog", name="새 업무공간")
+        form.get_by_label("업무공간 이름").fill(child)
+        btn(form, "만들기").click()
+        expect(p.locator(".desk-heading h3")).to_contain_text(child)
+        path.append(child)
+    leaf = btn(p.locator("#chat-sidebar"), path[-1])
+    expect(leaf).to_have_attribute("title", " › ".join(path))
+    expect(leaf).to_have_attribute("aria-description", " › ".join(path))
+    p.screenshot(path=out / "tree.png")
+    print("QA5 nested workspace breadcrumb")
