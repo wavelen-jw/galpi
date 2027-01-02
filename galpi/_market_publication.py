@@ -43,6 +43,11 @@ def publish(registry, db, uid, data, item, *, admin=False):
     scope = data.get("scope")
     org = (data.get("org") if admin else registry.organizations.get(uid)) if scope == "org" else ""
     field = data.get("field")
+    # A client that predates secondary fields must not silently erase them.
+    extras = _strings(data.get("extraFields", item["fields"][1:]), len(FIELDS), 32)
+    if any(value not in FIELDS for value in extras):
+        raise Problem("업무 분야를 확인하세요.")
+    extras = [value for value in extras if value != field]
     example = data.get("example", "")
     assets = _strings(data.get("assets", []), personal.MAX_MATERIALS, 64)
     tags = _strings(data.get("tags", []), 8, 24)
@@ -68,20 +73,20 @@ def publish(registry, db, uid, data, item, *, admin=False):
         skill_versions.capture(db,uid,key,item["version"],assets)
     if kind in ("plugin", "bundle", "skill") and approval:
         request: dict = dict(status=status, submitted=now(), version=item["version"], scope=scope, org=org,
-                            field=field, tags=tags, example=example.strip())
+                            field=field, extra_fields=extras, tags=tags, example=example.strip())
         if edition:
             request["edition"] = edition
         if kind == "skill":
             request["assets"] = assets
         if _queue_update(registry, db, uid, kind, key, request):
             return
-    db.execute(f"""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,tags,
-        example,assets,created) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?)
+    db.execute(f"""INSERT INTO galpi_market(kind,source,owner,version,revision,status,scope,org,field,extra_fields,tags,
+        example,assets,created) VALUES(?,?,?,?,1,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(kind,source) DO UPDATE SET version=excluded.version,owner=excluded.owner,
         revision=galpi_market.revision+1,status=excluded.status,scope=excluded.scope,org=excluded.org,
-        field=excluded.field,tags=excluded.tags,example=excluded.example,assets=excluded.assets,
+        field=excluded.field,extra_fields=excluded.extra_fields,tags=excluded.tags,example=excluded.example,assets=excluded.assets,
         created=excluded.created,recommended=false,feedback='',{review_column(kind)}=NULL""",
-        (kind, key, uid, item["version"], status, scope, org, field, tags, example.strip(), assets,
+        (kind, key, uid, item["version"], status, scope, org, field, extras, tags, example.strip(), assets,
          time_ns() // 1_000_000))
     if kind == "bundle":
         db.execute("UPDATE galpi_market SET bundle_edition=?::jsonb WHERE kind='bundle' AND source=?",

@@ -1,7 +1,7 @@
 """Host-owned operations. Never resolve an uploaded package, URL or client-supplied handler."""
 
 from collections.abc import Callable
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class HostOperation(TypedDict):
@@ -9,6 +9,7 @@ class HostOperation(TypedDict):
     operation: str
     name: str
     field: str
+    extra_fields: NotRequired[list[str]]
     short: str
     tags: list[str]
     description: str
@@ -30,7 +31,7 @@ def _compilation_version(key, operation):
 OPERATIONS: dict[str, HostOperation] = {
     "weekly-compilation": HostOperation(
         version=_compilation_version,
-        operation="compile-hwpx", name="파일 합치기", field="업무 자동화",
+        operation="compile-hwpx", name="파일 합치기", field="업무 자동화", extra_fields=["보고서·문서작성"],
         short="한글 문서(HWPX)를 순서대로 합칩니다", tags=["한글 문서", "HWPX", "병합"],
         description="HWPX 파일을 원하는 순서로 합쳐 내려받거나 업무공간에 저장합니다. 첫 쪽 요약은 선택 사항입니다.",
         example="계획서와 참고 자료를 한 문서로 합칩니다.",

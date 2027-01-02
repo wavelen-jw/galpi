@@ -49,7 +49,7 @@ def test_skill_change_pins_public_prompt_and_only_selected_replacements(four):
     v2 = act(a, "save", **pin(v1), title=SKILL["title"], prompt="표에 출처를 표시하세요.",
              outputType="검토 보고서", attachments=[
                  dict(id=v1["attachments"][0]["id"], role="example"), dict(source=new, role="template")]).json()
-    publish(a, find(a, key), assets=[v2["attachments"][1]["id"]])
+    publish(a, find(a, key), extraFields=["인사·복무"], assets=[v2["attachments"][1]["id"]])
     assert act(a, "save", **pin(v2), title="PRIVATE TITLE", prompt="PRIVATE DRAFT").is_success
     pending = find(admin, key, ops=True)
     assert find(b, key)["version"] == v1["sha256"]
@@ -60,6 +60,8 @@ def test_skill_change_pins_public_prompt_and_only_selected_replacements(four):
     diff = result["comparison"]
     changes = {f["label"]: f for f in diff["fields"]}
     assert changes["지침"]["before"] == SKILL["prompt"] and changes["지침"]["after"] == result["instructions"]
+    assert changes["업무 분야"]["after"] == "예산·회계 / 인사·복무"
+    assert find(b, key)["fields"] == ["예산·회계"]
     assert changes["출력 형식"]["after"] == "검토 보고서"
     replacement, = diff["files"]
     assert replacement["name"] == "budget.txt" and replacement["action"] == "교체"
@@ -70,6 +72,8 @@ def test_skill_change_pins_public_prompt_and_only_selected_replacements(four):
                   file=replacement["index"], offset=replacement["offset"])
     assert "SECOND RELEASE" in page["text"] and "FIRST RELEASE" not in page["text"]
     assert "FIRST RELEASE" not in str(market(admin, ops=True))
+    market(admin, "approve", pending, ops=True)
+    assert find(b, key)["fields"] == ["예산·회계", "인사·복무"]
 
 
 def test_changes_to_selected_skill_materials_can_reuse_the_same_pin(four):

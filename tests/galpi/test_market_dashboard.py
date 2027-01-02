@@ -18,7 +18,7 @@ def entry(**fields):
 def market_screen(items, update, reports=None):
     data = example()
     data["items"][0].update(enabled=True, audience="all", revision=3)
-    state = dict(items=items, reports=reports or [], fields=["예산·회계"], orgs=["가상 기관"], approval=False)
+    state = dict(items=items, reports=reports or [], fields=["예산·회계", "인사·복무"], orgs=["가상 기관"], approval=False)
     requests = []
 
     def serve(route):
@@ -56,6 +56,7 @@ def test_market_connector_requires_review_and_only_sends_selected_metadata():
         page.select_option("#market-scope", "org")
         page.select_option("#market-org", "가상 기관")
         page.select_option("#market-field", "예산·회계")
+        page.get_by_role("group", name="추가 업무 분야").get_by_label("인사·복무").check()
         page.fill("#market-tags", "예산, 자료, 예산")
         page.check("#market-confirm")
         page.fill("#market-example", "기간별 내역 찾기")
@@ -66,7 +67,7 @@ def test_market_connector_requires_review_and_only_sends_selected_metadata():
         page.click("#market-publish")
         page.wait_for_selector("#market-stop")
         assert requests[-1] == dict(action="market.publish", id="example", kind="connector", version="3",
-                                    revision=0, field="예산·회계", tags=["예산", "자료"], scope="org",
+                                    revision=0, field="예산·회계", extraFields=["인사·복무"], tags=["예산", "자료"], scope="org",
                                     org="가상 기관", example="기간별 내역 찾기", confirm=True)
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         page.once("dialog", lambda dialog: dialog.accept())

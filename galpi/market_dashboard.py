@@ -46,10 +46,14 @@ MARKET_CSS = """
 #market-panel #market-list .connection{overflow-wrap:anywhere}
 #market-panel .market-filters{display:grid;gap:6px;grid-template-columns:repeat(2,minmax(0,1fr))}
 #market-panel .market-filters select{padding-inline:6px}
+#market-area:not([hidden])+#market-filter{grid-column:1/-1}
 #market-panel article{margin:0}
 #market-list{margin:10px 0;overflow:auto;max-height:68vh}
 #market-list [aria-current=true]{box-shadow:inset 3px 0 var(--accent)}
 #market-editor{display:block}
+#market-more-fields{display:flex;flex-wrap:wrap;gap:6px 14px;padding:6px 0}
+#market-more-fields label:not([hidden]){display:flex;align-items:center;gap:6px}
+#market-more-fields input{width:auto}
 #market-editor .line:has(input[type=checkbox]){margin:14px 0}
 #market-panel dd{white-space:pre-line}
 #market-title{overflow-wrap:anywhere}
@@ -149,11 +153,12 @@ def market_panel():
 <div class="line split"><h2><span id="market-section">업무도구</span> <span id="market-count"></span></h2>
 <button class="secondary" id="market-refresh">새로고침</button></div>
 <small class="block" id="market-count-scope" hidden></small>
-<input type="search" id="market-search" aria-label="게시 도구 찾기" placeholder="이름, 등록자, 키워드 검색">
+<input type="search" id="market-search" aria-label="게시 도구 찾기" placeholder="이름, 등록자, 분야, 키워드 검색">
 <div class="market-filters">
 <select id="market-kind" aria-label="도구 유형">
 <option value="">전체 유형</option><option value="skill">스킬</option><option value="plugin">플러그인</option>
 <option value="connector">커넥터</option>{option}<option value="policy" hidden>정책</option></select>
+<select id="market-area" aria-label="업무 분야"></select>
 <select id="market-filter" aria-label="처리 상태"></select>
 </div>
 <div id="market-history-tools" hidden>
@@ -250,8 +255,9 @@ def market_panel():
 <h3>커넥터 게시 정보</h3>
 <p>이름과 설명, 이용 조건을 확인하세요. 사용 예에는 공개 가능한 정보만 입력하세요.</p>
 <div class="fields">
-<label>업무 분야<select id="market-field" required></select></label>
+<label>대표 업무 분야<select id="market-field" required></select></label>
 <label>키워드<input id="market-tags" placeholder="쉼표로 구분 · 8개까지" maxlength="256"></label>
+<div class="span">추가 업무 분야 · 선택<div id="market-more-fields" role="group" aria-label="추가 업무 분야"></div></div>
 <label class="span">사용 예<input id="market-example" required maxlength="300" placeholder="연도별 예산 집행 자료 찾기"></label>
 <label>게시 범위<select id="market-scope" required>
 <option value="">범위 선택</option><option value="org">특정 기관</option><option value="all">온AI 전체</option>
@@ -317,9 +323,11 @@ MARKET_SCRIPT = r"""
     get('section').textContent = tabs[tab];
     for (const id of Object.keys(tabs)) get(id+'-tab').setAttribute('aria-pressed',String(tab===id));
     get('search').value = get('kind').value = '';
+    get('area').value = '';
+    get('area').hidden = tab!=='items';
     get('kind').hidden = tab==='editions';
     get('kind').querySelector('[value=policy]').hidden = tab!=='history';
-    get('search').placeholder = {items:'이름, 등록자, 키워드 검색', reports:'도구 이름, 신고 사유 검색',
+    get('search').placeholder = {items:'이름, 등록자, 분야, 키워드 검색', reports:'도구 이름, 신고 사유 검색',
       editions:'앱 이름, 버전, 등록자 검색',history:'이름, 처리자, 처리 사유 검색'}[tab];
     const menu = get('filter');
     menu.replaceChildren(new Option(tab==='history'?'전체 처리':'전체 상태',''));
@@ -361,15 +369,17 @@ MARKET_SCRIPT = r"""
   function matches() {
     const query = get('search').value.toLocaleLowerCase().trim();
     const kind = get('kind').value;
+    const area = tab==='items' && get('area').value;
     const filter = get('filter').value;
     return (catalogue[tab] || []).filter(item=>{
+      if (area && !(item.fields||[item.field]).includes(area)) return false;
       if (kind && item.kind!==kind) return false;
       const state = tab==='reports' ? (item.resolved?'resolved':'open') : tab==='editions' ?
         (item.blocked?'blocked':'allowed') : tab==='history' ? item.action : item.status;
       const flagged=tab==='items'&&filter&&issues(item).includes(filter);
       if (!flagged && (filter==='recommended' ? !item.recommended : filter && filter!==state && !(filter==='public' && item.published)))
         return false;
-      const values = [item.name,item.live?.name,item.author,item.description,item.field,...(item.tags||[]),
+      const values = [item.name,item.live?.name,item.author,item.description,...(item.fields||[item.field]),...(item.tags||[]),
         item.actor,item.action,item.reason,item.feedback,item.scope,item.version?'v'+item.version:'',item.source,item.id];
       return values.join(' ').toLocaleLowerCase().includes(query);
     });
@@ -745,7 +755,7 @@ MARKET_SCRIPT = r"""
     }
     if (item.status!=='private') line(item.live?'신청 범위':'게시 범위',scopeLabel(item));
     if (!connector) {
-      line('업무 분야',item.field);
+      line('업무 분야',(item.fields||[item.field]).join(' / '));
       line('키워드',item.tags.join(' · '));
       line('사용 예',item.example);
     }
@@ -776,7 +786,7 @@ MARKET_SCRIPT = r"""
     get('inspection').hidden = !item.inspectable;
     get('approve').disabled = !item.available || !!item.blocked || !!item.inspectable;
     get('recommend').hidden = readOnly || !published || !!item.blocked;
-    get('recommend').textContent = item.recommended?'추천 해제':'관리자 추천';
+    get('recommend').textContent = item.recommended?'추천 해제':'추천';
     get('recommend').setAttribute('aria-pressed',String(!!item.recommended));
     get('unavailable').hidden = item.available && !item.blocked;
     get('unavailable').textContent = item.blocked ? '이 버전은 긴급 차단 중입니다.' :
@@ -785,6 +795,26 @@ MARKET_SCRIPT = r"""
     editor.hidden = !connector || !item.available;
     editor.reset();
     options('field',catalogue.fields,item.field,'분야 선택');
+    const holder = get('more-fields');
+    holder.replaceChildren();
+    for (const value of catalogue.fields) {
+      const box = node('input');
+      box.type='checkbox';
+      box.value=value;
+      box.checked=!!item.fields?.slice(1).includes(value);
+      const label=node('label');
+      label.append(box,value);
+      holder.append(label);
+    }
+    const syncFields = () => {
+      for (const box of holder.querySelectorAll('input')) {
+        box.disabled=box.value===get('field').value;
+        box.parentElement.hidden=box.disabled;
+        if (box.disabled) box.checked=false;
+      }
+    };
+    get('field').onchange=syncFields;
+    syncFields();
     get('tags').value = item.tags.join(', ');
     get('example').value = item.example;
     get('scope').value = item.status==='private' ? '' : item.scope;
@@ -808,6 +838,7 @@ MARKET_SCRIPT = r"""
         return updated;
       }
       catalogue = updated;
+      options('area',updated.fields||[],get('area').value,'모든 업무 분야');
       controls(updated);
       operations(updated);
       if(tab==='items'&&updated.storageStats&&!get('filter').querySelector('[value="담당자 확인"]')){
@@ -1006,7 +1037,7 @@ MARKET_SCRIPT = r"""
     if (dirty) renderList(matches());
     else view(currentItem);
   };
-  for (const id of ['kind','filter']) get(id).onchange = get('search').oninput;
+  for (const id of ['kind','area','filter']) get(id).onchange = get('search').oninput;
   get('earlier').onclick = async()=>{
     const data=catalogue;
     if(busy||!data?.history)return;
@@ -1095,7 +1126,8 @@ MARKET_SCRIPT = r"""
     if (tags.length>8 || tags.some(tag=>Array.from(tag).length>24)) return notice('키워드는 24자 이내로 8개까지 입력하세요.',true);
     if (!example) return notice('사용 예를 입력하세요.',true);
     const scope = get('scope').value;
-    request('publish',{...reference(currentItem),field:get('field').value,tags,example,scope,
+    const extraFields = Array.from(get('more-fields').querySelectorAll('input:checked'),box=>box.value);
+    request('publish',{extraFields,...reference(currentItem),field:get('field').value,tags,example,scope,
       ...(scope==='org'?{org:get('org').value}:{}),confirm:get('confirm').checked},'마켓에 게시했습니다.');
   };
   get('stop').onclick = () => {
