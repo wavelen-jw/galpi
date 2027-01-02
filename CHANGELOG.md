@@ -2,6 +2,14 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.5
+
+- `056bae619634` `Keep direct grants separate from market listings and verify focus and manual scope changes`
+- `df913f413843` `Merge commit '7c09951' into integration/chat2-qa6`
+- `b98875837f22` `Merge commit '18a9126' into integration/chat2-qa6`
+- `a34f817e6d90` `Restore borrowed document search scope, separate private tools and offer explicit subtree discovery and shortcut help`
+- `6e7de32e1654` `Integrate multi-field market search and retain previous QA browser checks`
+
 ## 3.0.4
 
 - `2057d25a7de0` `Keep legacy collection draft fields optional and verify restored recipient approvals`
