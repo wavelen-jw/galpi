@@ -2522,6 +2522,11 @@ def run(root, browser):
             return page
 
         p = visit()
+        if dest := os.getenv("CHECK_ROUND3"):
+            from scripts.galpi_round3_browser import verify
+            verify(p, invite_code, Path(dest))
+            assert not issues, issues
+            return
         if dest := os.getenv("CHECK_STUDIO_SHARING"):
             from scripts.galpi_studio_sharing_browser import verify
             verify(p, visit, invite_code, luna, Path(dest), save_doc)

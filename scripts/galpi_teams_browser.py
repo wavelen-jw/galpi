@@ -1251,6 +1251,7 @@ def run(kit, host, code, site, browser):
                 file_action(row,"버전 관리").click()
                 expect(btn(row,"새 버전 추가")).to_be_disabled()
                 btn(row,"보관").click()
+                btn(a.get_by_role("dialog", name="문서를 보관할까요?"),"보관").click()
                 expect(row).to_contain_text("보관")
                 b.bring_to_front()
                 find(b,frame,"Peer17")
@@ -1317,10 +1318,10 @@ def run(kit, host, code, site, browser):
             file_action(file,"버전 관리").click()
             expect(file.locator(".version-metadata")).to_contain_text("검토 완료")
             expect(file.locator(".version-metadata")).to_contain_text("김하늘")
-            a.protect_private=True
             btn(file,"보관").click()
-            a.protect_private=False
-            assert "기존 공유 대상" in a.private_prompt
+            archive = a.get_by_role("dialog", name="문서를 보관할까요?")
+            expect(archive).to_contain_text("기존 공유 대상")
+            btn(archive,"취소").click()
             b.bring_to_front()
             btn(b,"공유 문서함 새로고침").click()
             expect(b.locator(".team-title")).to_contain_text("확정 v1")
