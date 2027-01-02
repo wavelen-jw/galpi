@@ -7,6 +7,8 @@ import {answerView,citedNumbers,reportCopy} from "../web/citations.ts";
 const fixture=JSON.parse(readFileSync(new URL("../tests/galpi/citation_cases.json",import.meta.url),"utf8"));
 const {refs}=fixture;
 const buildOut=await build({
+  // Resolve the shared reader's SDK from the installed kit, as in the web build.
+  alias:{"onedit-ai-host-sdk":"./.onedit/current/sdk/dist/index.js"},
   stdin:{resolveDir:process.cwd(),loader:"tsx",contents:
     'import {renderToStaticMarkup} from "react-dom/server";\n'+
     'import {Transcript,warmMarkdown} from "./web/messages";\n'+
