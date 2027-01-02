@@ -103,7 +103,7 @@ def _check_counts(site, model, count):
 
 def _task(page, host):
     page.goto(host + "/")
-    btn(page.locator("#chat-sidebar"), "주간업무보고").click()
+    _weekly(page)
     card = page.locator('.weekly-task[data-kind="schedule"]')
     expect(card).to_have_count(1)
     return card
@@ -156,7 +156,9 @@ def verify_auto(browser, host, code, site, out):
                        login_form=out / "00-login.png")
         try:
             page.set_viewport_size({"width": 1440, "height": 1000})
-            btn(page, "업무공간").click()
+            panel = _weekly(page)
+            btn(panel, "내 다음 주 계획 작성").click()
+            btn(panel, "업무공간 열기").click()
             folder(page, SPACE, {BASE: prior, MEMO: memo, EXCLUDED: excluded})
             page.on("filechooser", lambda _: uploads.append(True))
             _schedule(page, host, out)
@@ -214,6 +216,10 @@ def verify_auto(browser, host, code, site, out):
                 modelCalls=len(model.calls), firstRun=first.isoformat(), secondRunAfterRestart=True,
                 pausedThrough=clock.isoformat(), submissions=0, reuploads=len(uploads), documents=documents,
             ), ensure_ascii=False, indent=2) + "\n")
+        except Exception:
+            if not page.is_closed():
+                page.screenshot(path=out / "failed.png")
+            raise
         finally:
             if not page.is_closed():
                 page.context.close()
