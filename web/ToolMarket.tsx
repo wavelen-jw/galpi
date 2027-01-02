@@ -135,14 +135,15 @@ function DirectoryRow({item,personal,continued,busy,show,change,automatic}:{
   </div>;
 }
 
-function sections(items:MarketItem[]){
+function sections(items:MarketItem[]):[string,MarketItem[]][]{
   const groups=new Map<string,MarketItem[]>();
+  if(!items.some(item=>item.showcase))return [["",items]];
   for(const item of items){
     const title=item.showcase??"다른 도구";
     if(!groups.has(title))groups.set(title,[]);
     groups.get(title)!.push(item);
   }
-  return groups.size===1&&groups.has("다른 도구")?[["",items] as [string,MarketItem[]]]:Array.from(groups);
+  return Array.from(groups);
 }
 
 function Tags({item}:{item:MarketItem}){
@@ -622,10 +623,14 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
       {catalog&&page==="list"&&<>
         <div className="tm-tabs" role="group" aria-label="업무도구 탐색">
           {tabs.map(label=><button key={label} aria-pressed={tab===label}
-            onClick={()=>{if(label===tab)return;
-              if(label==="나만 사용"||tab==="나만 사용")reset();
-              if(label==="공유받음")onlyMine(false);
-              changeTab(label);}}>{label}</button>)}
+            onClick={()=>{
+              if(label==="나만 사용"){
+                if(type!=="skill"&&type!=="plugin")filter("");
+                sort("기본순");
+              }
+              if(label==="공유받음"||label==="나만 사용")onlyMine(false);
+              changeTab(label);
+            }}>{label}</button>)}
         </div>
         {tab==="내 도구"&&<small>등록하거나 즐겨찾기에 추가한 도구와 직접 만든 도구입니다.</small>}
         {tab==="나만 사용"&&<small>내 스킬과 플러그인 중 직접 공유, 마켓 게시, 승인 대기 중인 도구는 제외합니다.</small>}
@@ -656,9 +661,9 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
         </div>
         </div>
         <div className="tm-results">
-          <div className="tm-order" role="group" aria-label="도구 정렬">
+          {tab!=="나만 사용"&&<div className="tm-order" role="group" aria-label="도구 정렬">
             {orders.map(label=><button key={label} aria-pressed={order===label} onClick={()=>sort(label)}>{label}</button>)}
-          </div>
+          </div>}
           <span role="status">{busy||stale&&!error?"권한 확인 중…":(catalog.total??items.length)+"개 도구"}</span>
           {filtered&&<button onClick={reset}>초기화</button>}
         </div>

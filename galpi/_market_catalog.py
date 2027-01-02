@@ -270,9 +270,10 @@ def visible_tools(registry, db, uid, model, rows, detail=None):
     if hasattr(registry.site.work.state, "onedit"):
         for app in native_plugins.registered(db, uid):
             removed = not app["installed"]
+            extras = app.get("extra_fields")
             items.append(entry("plugin", app["id"], app["version"], app["name"], app["description"],
                                app["author"], builtin=True, installed=not removed, removed=removed, revision=int(removed),
-                               fields=[app["field"], *app.get("extra_fields", [])],
+                               fields=[app["field"], *extras] if isinstance(extras, list) else [app["field"]],
                                aliases=["주간업무보고 취합"] if app["id"] == "weekly-compilation" else [],
                                **{k: app[k] for k in ("operation", "field", "tags", "short", "example",
                                                       "permissions", "conditions")}))
