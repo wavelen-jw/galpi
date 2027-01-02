@@ -651,8 +651,10 @@ def test_panel_account_edit_and_export_contract(panel_host, site, delivery, code
     failures.update(delivery=delivery, code=code)
     assert join(c, "view").status_code == 409
     session = join(b, "s").json()
+    assert session["canCopySaved"] is True
     assert session["role"] == "editor" and "owner-key" not in json.dumps(session)
-    assert join(c, "v").json()["role"] == "viewer"
+    view = join(c, "v").json()
+    assert view["role"] == "viewer" and not view["canCopySaved"]
     checkpoint = doc + "/panel/checkpoint"
     assert b.post(checkpoint, json={"sessionId": "v"}).status_code == 403
     assert c.post(checkpoint, json={"sessionId": "v"}).json() == {}

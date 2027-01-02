@@ -20,8 +20,12 @@
   display:block;margin-top:5px;font-size:12px;color:var(--sub);line-height:1.5;word-break:keep-all;white-space:normal;
 }
 @container composer (max-width:555px) {
-  .toolbar.direct:has(.composer-scope) > .composer-scope {order:1;flex-basis:calc(100% - 56px);max-width:calc(100% - 56px);margin:0}
-  .composer-scope + .send {order:2;margin-left:auto}
+  .toolbar.direct:has(.composer-scope) {flex-wrap:nowrap}
+  .toolbar.direct:has(.composer-scope) > .composer-scope {flex:0 0 auto;margin-left:auto}
+  .composer-scope .scope-trigger span,.composer-scope .scope-trigger svg:last-child {display:none}
+  .toolbar.direct .work-model {min-width:0;flex-shrink:1}
+  .toolbar.direct .work-model > span {min-width:0;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+  .composer-scope + .send {margin-left:0}
 }
 .scope-menu .scope-heading {display:block;font-size:16px;padding:10px 11px;color:var(--ink)}
 .scope-spaces {min-width:0}
@@ -41,3 +45,4 @@
 :is(.scope-connectors,.scope-spaces) input[role=switch]:checked::before {transform:translateX(15px)}
 :is(.scope-connectors,.scope-spaces) input:disabled {opacity:.45;cursor:default}
 @media(forced-colors:active){:is(.scope-connectors,.scope-spaces) input[role=switch]{appearance:auto}:is(.scope-connectors,.scope-spaces) input[role=switch]::before{display:none}}
+.composer-scope .scope-trigger strong {background:var(--tint);border-radius:12px;padding:2px 7px;font-size:12px}

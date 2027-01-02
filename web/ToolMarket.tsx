@@ -103,7 +103,10 @@ function DirectoryRow({item,personal,continued,busy,show,change,automatic}:{
   const group=item.sourceGroup;
   const source=automatic?.settings?.groups.find(g=>g.id===group);
   const pin=()=>change({action:"market.pin",pinned:!item.pinned,sourceGroup:group});
-  const setting=item.kind==="skill"&&item.installed&&!item.operation?
+  const native=item.kind==="plugin"&&item.builtin&&item.operation==="compile-hwpx";
+  const setting=native?
+    {label:"사용",on:item.installed,toggle:()=>change({action:"market.pluginRegistration",enabled:!item.installed})}:
+    item.kind==="skill"&&item.installed&&!item.operation?
     {label:"자동 선택",on:!!item.automatic,toggle:()=>change({action:"market.skillAutomatic",enabled:!item.automatic})}:
     item.kind==="connector"&&source&&group&&automatic?.settings?.consent==="granted"?
       {label:"자동 검색",on:source.enabled,toggle:()=>void automatic.update({group,enabled:!source.enabled})}:
@@ -120,7 +123,7 @@ function DirectoryRow({item,personal,continued,busy,show,change,automatic}:{
         <span className="tm-description">{summary(item)}</span>
       </span>
     </button>
-    {personal&&setting&&item.available&&<button type="button" role="switch" className="tm-switch"
+    {(personal||native)&&setting&&item.available&&<button type="button" role="switch" className="tm-switch"
       aria-label={item.name+" "+setting.label} aria-checked={setting.on} disabled={busy||!!automatic?.saving}
       onClick={setting.toggle}>{setting.label}<i/></button>}
     {personal||add?<button className="icon-btn" disabled={busy} aria-label={item.name+(add&&!personal?" 추가 방법 보기":" 상세 보기")}
@@ -323,9 +326,9 @@ function Detail({mergeBlock,automatic,collections,account,item,continued,catalog
       {manage&&<button className="tm-link" onClick={()=>act("manage",kind,item)}>
         {newer(item)?"업데이트 검토":labels[kind]+" 관리"}</button>}
       {native&&<>
-        <button className={item.installed?"secondary":"primary"} disabled={busy}
+        <button role="switch" aria-checked={item.installed} aria-label={item.name+" 사용"} className="tm-switch" disabled={busy}
           onClick={()=>submit({action:"market.pluginRegistration",enabled:!item.installed})}>
-          {item.installed?"내 도구에서 제거":"내 도구에 등록"}
+          {item.installed?"사용 중":"사용 안 함"}<i/>
         </button>
         {item.installed&&<button className="primary" disabled={!usable||!!mergeBlock} onClick={()=>act("run",kind,item)}>{item.name}</button>}
       </>}
@@ -362,7 +365,7 @@ function Detail({mergeBlock,automatic,collections,account,item,continued,catalog
         ?"제거해도 반복 일정은 계속됩니다. 중지하려면 ‘일정·지난 보고’에서 ‘반복 중지’를 선택하세요."
         :"제거해도 진행 중인 요청과 제출 자료는 남습니다."}</small>}
     {item.sourceGroup&&automatic&&<AutoMarketSettings auto={automatic} id={item.sourceGroup}/>}
-    {native&&item.installed&&<small>제거해도 저장한 문서와 요약은 남습니다.</small>}
+    {native&&item.installed&&<small>끄면 대화의 + 메뉴에서 사라집니다. 저장한 문서와 요약은 남습니다.</small>}
     {canPublish&&<div className="tm-owner" inert={busy}>
       <div><strong>마켓 게시</strong><p>{kind==="bundle"?"직접 공유한 동료·조직과 마켓 공개 범위는 따로 관리합니다.":
         "직접 공유는 ‘"+labels[kind]+" 관리’에서 설정하세요."}</p></div>
@@ -522,6 +525,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
       }
       if(partial)result.criteria=criteria;
       load(result);
+      if(data.action==="market.read")window.dispatchEvent(new Event("market-inbox-changed"));
       if(data.action==="market.read"&&!detailKey){
         if(!data.notification)notify("알림을 모두 읽음으로 표시했습니다.");
         return;

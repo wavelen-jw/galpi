@@ -519,7 +519,9 @@ def install(app, routes, auth, account):
             items = rows(db, user)
             if before is not None:
                 return history_page(items, (before, key))
-            return [dict(d, recent=i < 50, more=i == 49 and len(items) > 50) for i,d in enumerate(items)
+            more = len(items) > 50 and not items[50].get("fileOnly")
+            return [dict(d, recent=not d.get("fileOnly") and i < 50, more=i == 49 and more)
+                    for i,d in enumerate(items)
                     if i < 50 or d["pinned"] or d["bucket"] not in (None,"recent") or focus in d["chats"]]
 
     @routes.put("/teams/recent-documents/{key}")
@@ -527,9 +529,16 @@ def install(app, routes, auth, account):
         from .recent_documents import rows
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
-            items = rows(db,user)
-            require(any(d["key"]==key for d in items),404)
-            pins = [d["key"] for d in items if (pinned if d["key"]==key else d["pinned"])]
+            source = key.removeprefix("source-") if key.startswith("source-") else None
+            items = rows(db, user, source)
+            if source:
+                key = next((d["key"] for d in items if d.get("source") == source), "")
+            require(any(d["key"] == key for d in items), 404)
+            chosen = [d for d in items if (pinned if d["key"] == key else d["pinned"])]
+            pins = [d["key"] for d in chosen]
+            anchors = [d["source"] for d in chosen if d.get("source")]
+            db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
+                       ("galpi.docanchors."+user, json.dumps(anchors)))
             db.execute("INSERT OR REPLACE INTO settings VALUES (?,?)",
                        ("galpi.docpins."+user,json.dumps(pins)))
         return {}

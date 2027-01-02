@@ -395,6 +395,8 @@ def install(app):
 
     # Static collection and review paths must precede the dynamic /teams/{team} routes.
     user_auth = Depends(team_account)
+    from . import experience
+    experience.install(routes, store, user_auth)
     collection.install(app, routes, user_auth)
     work_review.install(routes, store, user_auth)
     teams.install(app, routes, authenticated, team_account)

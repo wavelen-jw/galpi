@@ -29,7 +29,7 @@ type Live = {
 };
 type Admission = Pick<Live,"role"|"room"|"edition"> & {
   collection?:CollectionInfo;
-  canFinalize?:boolean; previousOperation?:string; savedPoint?:number; savedRevision?:number;
+  canCopySaved?:boolean; canFinalize?:boolean; previousOperation?:string; savedPoint?:number; savedRevision?:number;
   previousApply?:"committed"|"unknown";
   generation:string;linkGeneration:number;ticket:string;sessionProof:string;
 };
@@ -137,6 +137,7 @@ export class SharedEditor {
   hostOpen=false;
   get printAllowed(){return !!(this.target.hostOpen&&this.target.allowPrint&&!this.target.downgraded);}
   submission?:SubmissionSession;
+  canCopySaved=false;
   canSave=false;
   canFinalize=false;
   previousOperation?:string;
@@ -384,6 +385,7 @@ export class SharedEditor {
         && caps.notes.includes("live-apply-v1") && ["captureSelection","readSelection","releaseSnapshot","previewEdits",
           "applyProposal","discardProposal","getOperation"].every(m=>caps.methods.some(x=>x===m));
       this.canSave=phase>=3 && info.role==="editor" && caps.notes.includes("live-server-export-v1");
+      this.canCopySaved=this.canSave && !!info.canCopySaved && !info.collection;
       if(info.collection&&this.canSave){
         this.submission={
           collection:info.collection,sessionId:this.sessionId,client,access:this.access,
@@ -405,6 +407,18 @@ export class SharedEditor {
       if(this.error===staleMessage)this.error="공동편집 연결에 실패했습니다. 잠시 후 다시 시도해 주세요.";
       this.client?.close();await this.release();this.redraw();
     }
+  }
+  async downloadSavedCopy(source:string,number:number){
+    if(!this.ready||!this.canCopySaved||this.ended)return;
+    await this.job(async()=>{
+      const blob=await request(this.access,this.path+"/"+source+"/download");
+      if(this.ended||this.closing||!blob.size)throw Error("공유 문서를 다시 열어 주세요.");
+      const link=document.createElement("a");
+      link.href=URL.createObjectURL(blob);
+      link.download=this.target.doc.name.replace(/\.hwpx$/i,"")+" 사본 v"+number+".hwpx";
+      document.body.append(link);link.click();link.remove();
+      setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+    });
   }
   get savedSource(){return this.version;}
   async lockForReturn(){
@@ -800,6 +814,7 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
     return ()=>{document.removeEventListener("visibilitychange",visibleAgain);clearInterval(timer);controller.abort();window.removeEventListener("online",check);window.removeEventListener("focus",check);};
   },[e,expired,disconnected,pending]);
   const original=useRef({editor:e,version:e.savedVersion});
+  const [copy,showCopy]=useState<{source:string;number:number}>();
   const [savedToast,announceSave]=useState("");
   useLayoutEffect(()=>{
     const old=original.current;
@@ -881,6 +896,8 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
         {savedToast&&<span className="action-toast" role="status">{savedToast}</span>}
         {!e.ended&&e.canSave&&<div className="doc-save-group">
           <button className="primary" aria-label="버전 저장" title={e.synchronizedSave?"변경사항이 모두 저장되었습니다.":"공동 작업본을 새 버전으로 저장"} disabled={saveDisabled||e.synchronizedSave} onClick={save}>정식 저장</button>
+          {e.canCopySaved&&<button className="icon-btn" aria-label="저장 옵션" title="저장 옵션 · 사본으로 저장" disabled={saveDisabled}
+            onClick={()=>showCopy({source:e.savedSource,number:e.savedVersion})}><Icon name="down" size={16}/></button>}
         </div>}
         {controls}
       </div>
@@ -894,6 +911,15 @@ export function TeamPanel({editor:e,sharing,controls,visible,busy,hide,focus,lea
           {(e.ended||e.error)&&<button className="secondary" onClick={leave}>공유 문서함으로 돌아가기</button>}</div>}
       </div>
     </aside>
+    {copy&&!expired&&!e.ended&&<Modal title="사본으로 저장" variant="organize" close={()=>showCopy(undefined)}>
+      <div className="panel-body">
+        <p>{e.target.doc.name} · 정식 저장본 v{copy.number}</p>
+        <p>이 판본을 내 기기에 내려받습니다. 공동 작업 중인 변경도 포함하려면 먼저 정식 저장하세요. 공유 문서와 권한은 그대로 유지됩니다.</p>
+        <div className="organize-actions">
+          <button className="secondary" data-initial-focus onClick={()=>showCopy(undefined)}>취소</button>
+          <button className="primary" disabled={saveDisabled} onClick={()=>{showCopy(undefined);void e.downloadSavedCopy(copy.source,copy.number);}}>사본으로 저장</button>
+        </div>
+      </div></Modal>}
     {e.review&&<Modal title="공동 문서 수정" close={()=>{if(!locked)void e.clear();}} variant="team-review">
       <div className="team-change"><small>선택 원문</small><p><RevisionText before={e.review.proposal.before} after={e.review.proposal.after} side="before"/></p>
         <small>수정안</small><p><RevisionText before={e.review.proposal.before} after={e.review.proposal.after} side="after"/></p>

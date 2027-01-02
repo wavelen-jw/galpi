@@ -166,3 +166,19 @@
 .file-drawer .panel-body [role=alert] {color:var(--danger)}
 .doc-preview img {display:block;width:94%;height:100%;margin:12px auto 0;object-fit:cover;object-position:top center;border-radius:4px 4px 0 0;box-shadow:0 2px 9px #142c4c22;background:white}
 .list .doc-preview img {display:none}
+
+.alert-center h3 {margin:18px 0 6px;font-size:14px;color:var(--strong)}
+.alert-center .notice-row {display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.alert-center .notice-row :is(.hub-line,span) {min-width:0;flex:1;text-align:left;overflow-wrap:anywhere}
+.alert-center .notice-row small {display:block;color:var(--sub);margin-top:4px}
+.alert-center .notice-row .secondary {flex:none}
+
+.document-tile {position:relative}
+.document-tile>.document-pin {position:absolute;top:6px;right:7px;width:29px;height:29px;background:var(--surface,white);border:1px solid var(--line);border-radius:50%}
+.document-tile:has(>.document-pin) .doc-preview strong {right:41px}
+.list .document-tile>.document-pin {position:static;flex:none;margin:4px}
+.list .document-tile:has(>.document-pin) .doc-preview strong {right:auto}
+.icon-btn.document-pin[aria-pressed=true] {color:var(--brand);background:var(--tint)}
+.document-pin[aria-pressed=true] svg {fill:currentColor}
+.recent-file[data-group=pinned] .row-pin {touch-action:none}
+.doc-preview[data-picture=true] img {object-fit:contain;object-position:center;width:100%;margin:0;border-radius:0;box-shadow:none}

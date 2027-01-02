@@ -369,3 +369,17 @@ def test_image_collection_reopens_distinct_assets_and_guides(tmp_path):
         if not mode:
             assert content==originals
     assert all(digest((tmp_path/k).read_bytes())==k for k in keys)
+
+
+def test_merge_without_text_index_respects_space_and_file_state(api, worker):
+    files = sources(api)
+    with api.app.state.store.db() as db:
+        db.execute("UPDATE sources SET status='empty' WHERE id=?", (files[0],))
+        workspace.connect(db,files[1],"team")
+    assert combine(api,files).status_code == 403
+    data = dict(workspace="team",files=list(map(entry, files)))
+    assert post(api,"weekly-compile",**data).json()["pages"] == 3
+    with api.app.state.store.db() as db:
+        db.execute("UPDATE sources SET status='failed' WHERE id=?", (files[0],))
+    assert post(api,"weekly-compile",**data).status_code == 422
+    assert not api.model.inputs

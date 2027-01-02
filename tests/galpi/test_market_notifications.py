@@ -25,6 +25,7 @@ def test_creator_feedback_stays_private_and_marks_are_bound_to_the_viewer(four):
     market(admin,"reject",target,ops=True,reason="관리자 원문",feedback=feedback)
     me = market(a)
     assert me["unread"] == 1 and "관리자 원문" not in str(me)
+    assert market(a, inboxOnly=True) == {"notifications": me["notifications"], "unread": 1}
     notice, = me["notifications"]
     assert notice["message"] == find(a,key)["feedback"] == feedback
     assert notice["version"] == skill["sha256"] and not notice["read"]

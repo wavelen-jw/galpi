@@ -106,3 +106,44 @@ def test_upgrade_keeps_existing_versions(tmp_path,schema_admin,monkeypatch):
         assert schema_admin.execute("SELECT count(*) FROM galpi_card_previews").fetchone()[0]==3
     finally:
         schema_admin.execute("RESET search_path")
+
+
+def test_media_cards(tmp_path, monkeypatch):
+    from hashlib import sha256
+    app = setup(tmp_path)
+    store = app.state.store
+    names = ["image.PNG","phone.jpg","photo.jpeg","art.webp","pages.pdf"]
+    with store.db() as db:
+        db.execute("DELETE FROM sources")
+        for i, name in enumerate(names):
+            buf = BytesIO()
+            im = Image.new("RGB", (1000, 600), "blue")
+            if i == 1:
+                exif = Image.Exif()
+                exif[274] = 6
+                im.save(buf, "JPEG", exif=exif)
+            elif i == 4:
+                im.save(buf, "PDF", save_all=True, append_images=[Image.new("RGB",im.size,"red")])
+            elif i == 0:
+                Image.new("RGBA", (1000,600), (255,0,0,0)).save(buf, "PNG")
+            else:
+                im.save(buf, ["PNG","JPEG","JPEG","WEBP","PDF"][i])
+            data = buf.getvalue()
+            key = sha256(data).hexdigest()
+            (store.file_dir / key).write_bytes(data)
+            db.execute("insert into sources values(?,?,?,?,?,?,?,?,?)",
+                       (name,"@account-alice",name,key,1,1,"ok","[]",stamp(0)-300))
+    monkeypatch.setattr(night,"now",lambda:stamp(12))
+    assert not asyncio.run(night.run_batch(app,3))[0]
+    monkeypatch.setattr(night,"now",lambda:stamp(1))
+    for n in [3,2,0]:
+        assert asyncio.run(night.run_batch(app,3))[0] == ["night"]*n
+    with TestClient(app) as client:
+        images = client.post("/account/library/previews",json={"ids":names}).json()["images"]
+    for name in names:
+        raw = b64decode(images[name])
+        assert len(raw) <= 65536
+        with Image.open(BytesIO(raw), formats=["WEBP"]) as card:
+            assert card.size == ((288,480) if name=="phone.jpg" else (480,240) if name=="pages.pdf" else (480,288))
+            r,g,b = card.getpixel((20,20))
+            assert b > 240 and (r > 240 if name=="image.PNG" else r < 15)

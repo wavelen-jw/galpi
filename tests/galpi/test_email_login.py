@@ -67,6 +67,7 @@ def test_join_and_admin(browsers, monkeypatch):
         )
         assert r.status_code == 200, r.text
         c.headers["X-Galpi-Workspace"] = c.get(SESSION).json()["workspace"]
+        assert c.get("/work/solar/api/experience").json()["installed"]
     monkeypatch.setenv("GALPI_OPS_ADMINS", a.headers["X-Galpi-Workspace"])
 
     def call(c, action, **kw):

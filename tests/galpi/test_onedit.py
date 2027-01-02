@@ -605,3 +605,24 @@ def test_question_cell_coordinates_are_scoped_to_ask(api):
     assert "rowSpan" in data and "columnSpan" in data and "snapshotId" not in data
     from galpi.onedit.review import question_cells
     assert question_cells(cells, word) == [dict(item, text=value) for item, value in zip(cells, word.split("\n"))]
+
+
+@pytest.mark.parametrize("distributed", [False, True])
+def test_editor_close_retires_only_owned_session_even_when_expired(api, distributed):
+    bridge = api.app.state.onedit
+    bridge.distributed = distributed
+    sid, _ = start(api)
+    if distributed:
+        with bridge.store.db() as db:
+            row = db.execute("SELECT data FROM editor_transient WHERE sid=?", (sid,)).fetchone()
+            data = json.loads(row[0])
+            data["session"]["expires"] = 1
+            db.execute("UPDATE editor_transient SET data=? WHERE sid=?", (json.dumps(data), sid))
+    else:
+        bridge.sessions[sid].expires = 1
+    assert api.post("/api/onedit/close",json={"sessionId":sid},headers={"Authorization":api.other}).status_code == 403
+    for _ in range(2):
+        assert post(api,"close",sessionId=sid).json() == {"closed":True}
+    assert sid not in bridge.sessions
+    with bridge.store.db() as db:
+        assert not db.execute("SELECT 1 FROM editor_transient WHERE sid=?", (sid,)).fetchone()

@@ -106,4 +106,4 @@ export type Demo = { liveOrigin?:string; enabled: boolean; examples: Example[]; 
 export type Me = { org: string; personalize: number; provider: string; onedit?: boolean;
   commonModels?:Model[]; previousPrivate?:boolean; autoMemory?:boolean;
   dailyMemory?:{pause?:"unavailable"|"connection";confirmation?:string;lastSuccess?:number|null;model:Model;slot:number;state:string;added:number;merged:number;skipped:number;calls:number}|null;
-  workspaces?:Space[]; direct_chat?: boolean; upload_bytes?: number };
+  experience?:boolean; workspaces?:Space[]; direct_chat?: boolean; upload_bytes?: number };

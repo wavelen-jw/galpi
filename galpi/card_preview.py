@@ -46,6 +46,18 @@ def render(store, assets, key, kind):
         return None
     with open_verified(path, key) as stream:
         data = stream.read()
+    if kind in {"png", "jpg", "jpeg", "webp"}:
+        with TemporaryFile() as output:
+            subprocess.run(
+                ["/usr/bin/nice", "-n", "10", "/usr/bin/prlimit", "--as=536870912", "--cpu=5",
+                 "--fsize=65536", "--core=0", "--", sys.executable, "-I",
+                 str(Path(__file__).with_name("card_image.py")), pdf_guard.__file__],
+                cwd="/", check=True, timeout=8, input=data,
+                env={"MALLOC_ARENA_MAX": "2", "LANG": "C.UTF-8", "HOME": "/nonexistent"},
+                stdout=output, stderr=subprocess.DEVNULL,
+            )
+            output.seek(0)
+            return output.read(65536) or None
     with TemporaryDirectory(prefix="galpi-card-") as folder:
         root = Path(folder)
         svg = None

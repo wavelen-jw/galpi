@@ -71,6 +71,7 @@ def verify(page, code, out):
     btn(studio, "임시저장").click()
     expect(studio).to_contain_text("임시저장했습니다.", timeout=6000)
     page.reload()
+    btn(page, "첨부").click()
     btn(page, "작성 스킬").click()
     btn(page, "스킬 만들기").click()
     expect(rule).to_have_value("일정부터 작성하세요.")

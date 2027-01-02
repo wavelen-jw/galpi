@@ -1,6 +1,7 @@
 """Local HTTPS origins intercepted by Playwright. No listener or live provider."""
 
 import os
+import re
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -1536,7 +1537,9 @@ def check_skill_wizard(page, solar, models, out):
             page.set_viewport_size({"width":width,"height":height})
             if width == 375 and case == "trial":
                 # The previous case just reloaded at desktop width. Do not reload to hide a stale sidebar.
+                btn(page,"첨부").click()
                 expect(btn(page, "작성 스킬")).to_be_visible()
+                page.keyboard.press("Escape")
                 expect(page.locator("#chat-sidebar")).to_have_count(0)
                 page.set_viewport_size({"width": 761, "height": height})
                 expect(page.locator("#chat-sidebar")).to_be_visible()
@@ -1703,7 +1706,9 @@ def check_personal_skills(page, visit, invite_code, luna, solar):
     expect(page.get_by_text("독서모임은 별관에서 엽니다.", exact=True)).to_be_visible()
     assert "독서모임 장소는 별관" in str(solar.inputs[-1])
     expect(btn(page, "복사")).to_be_enabled()
+    btn(page,"첨부").click()
     expect(btn(page, "작성 스킬")).to_be_enabled()
+    page.keyboard.press("Escape")
     composer.fill("/독서모임 제목 수정")
     expect(page.get_by_role("option",name=title)).to_be_visible()
     composer.press("Enter")
@@ -2350,7 +2355,9 @@ def check_report_copy(p, luna):
         expect(p.frame_locator("iframe").locator("#workspace-save-state")).to_be_hidden()
         expect(p.frame_locator("iframe").locator("#main-menu")).to_be_visible()
         expect(p.frame_locator("iframe").locator("#format-bar")).to_be_visible()
+        btn(p,"첨부").click()
         expect(btn(p, "작성 스킬")).to_be_in_viewport()
+        p.keyboard.press("Escape")
         metrics=msg.evaluate("""el=>({
           client:el.clientHeight, scroll:el.scrollHeight, line:parseFloat(getComputedStyle(el).lineHeight)
         })""")
@@ -2579,6 +2586,36 @@ def run(root, browser):
             expect(p.locator("#issued-password")).to_be_visible()
             assert not issues and not sends
             print("PASS mail and offline recovery buttons")
+            return
+        if dest := os.getenv("CHECK_MEDIA_CARDS"):
+            from scripts.galpi_media_browser import verify as verify_cards
+            verify_cards(p, invite_code, Path(dest), site)
+            assert not issues and not sends, issues
+            return
+        if dest := os.getenv("CHECK_PINS"):
+            from scripts.galpi_pins_browser import verify as verify_pins
+            verify_pins(p, invite_code, Path(dest), site, save_doc)
+            assert not issues and not sends, issues
+            return
+        if dest := os.getenv("CHECK_PRELOAD_CHANGE"):
+            from scripts.galpi_preload_browser import verify as verify_preload
+            verify_preload(p, invite_code, Path(dest), site, save_doc)
+            assert not issues and not sends, issues
+            return
+        if dest := os.getenv("CHECK_CHATUX"):
+            from scripts.galpi_chatux_browser import verify as verify_chatux
+            verify_chatux(p, invite_code, Path(dest), site, luna)
+            assert not issues, issues
+            return
+        if dest := os.getenv("CHECK_FOLLOW"):
+            from scripts.galpi_follow_browser import verify as verify_follow
+            verify_follow(p, invite_code, Path(dest), site, save_doc)
+            assert not issues and not sends, issues
+            return
+        if dest := os.getenv("CHECK_EXPERIENCE"):
+            from scripts.galpi_experience_browser import verify as verify_practice
+            verify_practice(p, visit, invite_code, Path(dest), site, luna)
+            assert not issues and len(sends) == 1, (issues, sends)
             return
         if dest := os.getenv("CHECK_ROUND910"):
             from scripts.galpi_round910_browser import verify as verify_round910
@@ -2994,8 +3031,6 @@ def run(root, browser):
             expect(p.locator(".side-library button")).to_have_text(["한글문서 편집","공동편집","서식 채우기","문서 취합","문서함","업무도구"])
             p.locator(".toolbar .attach").focus()
             p.keyboard.press("Tab")
-            expect(btn(composer,"작성 스킬")).to_be_focused()
-            p.keyboard.press("Tab")
             expect(model_picker).to_be_focused()
             assert model_picker.evaluate("e=>getComputedStyle(e.parentElement).outlineWidth==='2px'")
             p.locator(".library-trigger").focus()
@@ -3016,7 +3051,7 @@ def run(root, browser):
             expect(composer).not_to_contain_text("문서 편집 · Gemma 4")
             for width,height in ((1363,936),(390,844),(320,660)):
                 p.set_viewport_size(dict(width=width,height=height))
-                expect(quick.locator("button")).to_have_text(["회의록으로 보고서 초안","한글 문서 열어 수정","동료와 공동편집 시작"])
+                expect(quick.locator("button")).to_have_text(["회의록으로 보고서 초안","자료 핵심 요약","문안 검토"])
                 p.mouse.move(1,1)
                 p.wait_for_timeout(400)
                 assert quick.evaluate("e=>getComputedStyle(e).overflowY==='visible' && e.scrollHeight<=e.clientHeight+1")
@@ -3079,7 +3114,8 @@ def run(root, browser):
                 expect(toggle).to_be_checked(checked=enabled)
             choose_space("가상기획",True)
             choose_space("예산 검토",True)
-            expect(scope.locator(".scope-trigger")).to_contain_text("2개 공간")
+            expect(scope.locator(".scope-trigger")).to_contain_text("선택")
+            expect(scope.locator(".scope-trigger")).to_have_attribute("title",re.compile(re.escape("2개 공간")))
             expect(btn(scope,"이 대화만")).to_have_count(0)
             scope.locator("summary").click()
             switches=scope.locator(".scope-connectors").get_by_role("switch")
@@ -3103,8 +3139,8 @@ def run(root, browser):
                 button.hover()
                 p.wait_for_timeout(350)
                 assert button.evaluate("b=>getComputedStyle(b,'::after').visibility==='visible'")
-            for label,title in [("한글 문서 열어 수정","불러오기"),("동료와 공동편집 시작","공동편집")]:
-                btn(quick,label).click()
+            for label,title in [("한글문서 편집","불러오기"),("공동편집","공동편집")]:
+                btn(rail,label).click()
                 dialog=p.get_by_role("dialog",name=title,exact=True)
                 expect(dialog).to_be_visible()
                 if title=="공동편집":
@@ -3134,9 +3170,11 @@ def run(root, browser):
             p.wait_for_timeout(750)
             scope.locator(".scope-trigger").click()
             expect(btn(scope,"대화 연결 변경")).to_have_count(0)
-            expect(scope.locator(".scope-trigger")).to_contain_text("2개 공간")
+            expect(scope.locator(".scope-trigger")).to_contain_text("선택")
+            expect(scope.locator(".scope-trigger")).to_have_attribute("title",re.compile(re.escape("2개 공간")))
             choose_space("예산 검토",False)
-            expect(scope.locator(".scope-trigger")).to_contain_text("가상기획")
+            expect(scope.locator(".scope-trigger")).to_contain_text("선택")
+            expect(scope.locator(".scope-trigger")).to_have_attribute("title",re.compile(re.escape("가상기획")))
             p.keyboard.press("Escape")
             assert len(sends)==1 and not issues
             print("PASS draft only, Enter sends once", flush=True)
@@ -3178,7 +3216,8 @@ def run(root, browser):
             box.fill("미전송 초안")
             scope.locator(".scope-trigger").click()
             choose_space("추진 실적",True)
-            expect(scope.locator(".scope-trigger")).to_contain_text("2개 공간")
+            expect(scope.locator(".scope-trigger")).to_contain_text("선택")
+            expect(scope.locator(".scope-trigger")).to_have_attribute("title",re.compile(re.escape("2개 공간")))
             expect(box).to_have_value("미전송 초안")
             p.screenshot(path=Path(dest)/"scope-chat.png")
             assert not issues, issues
@@ -4224,8 +4263,8 @@ def run(root, browser):
             runs.watch(db, owner, other, completed, {"mode":"compose"})
         phone.goto(SITE)
         expect(phone.get_by_label("메시지",exact=True)).to_be_enabled()
-        phone.locator(".task-updates").click()
-        expect(phone.locator(".task-entry").filter(has_text=title)).to_contain_text("답변 작성 중")
+        phone.locator(".desk-alert:visible").click()
+        expect(phone.locator(".notice-row").filter(has_text=title)).to_contain_text("답변 작성 중")
         phone.keyboard.press("Escape")
         btn(phone,"대화 목록").click()
         row=phone.locator(".thread-item").filter(has_text=title)

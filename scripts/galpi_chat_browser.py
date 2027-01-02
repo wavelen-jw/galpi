@@ -13,6 +13,7 @@ def button(page, name):
 
 
 def open_writing_skills(page):
+    button(page, "첨부").click()
     button(page, "작성 스킬").click()
 
 

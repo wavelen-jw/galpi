@@ -30,7 +30,9 @@ def claim(store, workers, before):
         rows = db.execute("""SELECT s.id,s.owner,s.hash,s.name,s.rowid FROM sources s
             LEFT JOIN galpi_card_previews p ON p.source=s.id AND p.owner=s.owner AND p.digest=s.hash
             WHERE s.rowid<? AND s.created<=? AND s.owner LIKE '@account-%'
-            AND (lower(s.name) LIKE '%.hwpx' OR lower(s.name) LIKE '%.pdf')
+            AND (lower(s.name) LIKE '%.hwpx' OR lower(s.name) LIKE '%.pdf'
+                 OR lower(s.name) LIKE '%.png' OR lower(s.name) LIKE '%.jpg'
+                 OR lower(s.name) LIKE '%.jpeg' OR lower(s.name) LIKE '%.webp')
             AND (p.source IS NULL OR (p.image IS NULL AND p.retry_at<=?
                 AND (p.attempts<3 OR p.lease IS NOT NULL)))
             ORDER BY s.rowid DESC LIMIT ?""", (before,stamp-60,stamp,workers)).fetchall()

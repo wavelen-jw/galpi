@@ -404,6 +404,8 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
             db.execute(
                 "DELETE FROM settings WHERE name=?", (access.key("invited", email),)
             )
+            from .experience import provision
+            provision(db, uid)
         write(db, "work.verified." + uid, "1")
         write(db, key, json.dumps(dict(sent=json.loads(read(db, key))["sent"])))
         if issued:

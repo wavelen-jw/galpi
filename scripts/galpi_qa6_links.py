@@ -11,6 +11,7 @@ def verify(page, code, out, store):
     page.set_default_timeout(12000)
     page.set_viewport_size(dict(width=1280, height=712))
     signup(page, code, "qa6-links@example.org", "가상교육")
+    btn(page, "첨부").click()
     btn(page, "작성 스킬").click()
     btn(page, "스킬 만들기").click()
     studio = page.locator("dialog.skill-studio")
@@ -62,7 +63,8 @@ def verify(page, code, out, store):
 
     def reopen():
         page.reload()
-        btn(page,"작성 스킬").click()
+        btn(page, "첨부").click()
+        btn(page, "작성 스킬").click()
         btn(page,"가상 안내").click()
         expect(details).to_be_visible()
     reopen()

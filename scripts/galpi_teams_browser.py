@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import re
 import sys
 import tempfile
 import subprocess
@@ -568,7 +569,7 @@ def run(kit, host, code, site, browser):
         )
         assert r == 201, r
         p.goto(host + "/", wait_until="domcontentloaded")
-        if existing or "--form-handoff" in sys.argv or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv or "--editor-drop" in sys.argv or "--stream-cancel" in sys.argv:
+        if existing or "--link7" in sys.argv or "--form-handoff" in sys.argv or "--hub" in sys.argv or "--recents" in sys.argv or "--coauthor" in sys.argv or "--mobile-save" in sys.argv or "--personal" in sys.argv or "--editor-drop" in sys.argv or "--stream-cancel" in sys.argv:
             return p
         launcher = btn(p, "업무공간")
         launcher.press("Enter")
@@ -1136,7 +1137,8 @@ def run(kit, host, code, site, browser):
             expect(panel.locator(".workspace-note")).to_contain_text("저장됨")
             btn(panel,"AI 대화 시작").click()
             scope=a.locator(".composer-scope")
-            expect(scope.locator(".scope-trigger")).to_contain_text("행정AX 추진")
+            expect(scope.locator(".scope-trigger")).to_contain_text("선택")
+            expect(scope.locator(".scope-trigger")).to_have_attribute("title",re.compile(re.escape("행정AX 추진")))
             scope.locator(".scope-trigger").click()
             expect(scope.get_by_role("switch",name="행정AX 추진 전용")).to_be_checked()
             a.keyboard.press("Escape")
@@ -1798,6 +1800,20 @@ def run(kit, host, code, site, browser):
             body=hwpx.read("Contents/section0.xml").decode()
             assert all(word in body for word in ("봄날","겨울","가을","GuestText","MemberText"))
         print("PASS concurrent save and download")
+        if os.getenv("CHECK_FOLLOW_COPY"):
+            expect(btn(other.locator(".shared-pane"),"저장 옵션")).to_have_count(0)
+            owner.bring_to_front()
+            btn(owner.locator(".shared-pane"),"저장 옵션").click()
+            copy=owner.get_by_role("dialog",name="사본으로 저장")
+            expect(copy).to_contain_text("정식 저장본")
+            owner.screenshot(path=OUT/"copy.png")
+            with owner.expect_download(timeout=15000) as received:
+                btn(copy,"사본으로 저장").click()
+            assert received.value.suggested_filename.endswith(".hwpx")
+            with ZipFile(received.value.path()) as hwpx:
+                assert not hwpx.testzip() and b"MemberText" in hwpx.read("Contents/section0.xml")
+            print("PASS member copy download and link-only restriction")
+            return
         guest.bring_to_front()
         btn(guest,"의견 작성").click()
         guest.get_by_label("의견",exact=True).fill("검토 완료")

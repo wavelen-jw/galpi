@@ -60,6 +60,7 @@ def verify(page, site, code, out):
     page.screenshot(path=out/"valid.png")
     print("PASS six invalid links blocked, denied link, corrected input and mocked packet")
     page.reload()
+    btn(page, "첨부").click()
     btn(page, "작성 스킬").click()
     btn(page, "스킬 만들기").click()
     studio = page.locator("dialog.skill-studio")

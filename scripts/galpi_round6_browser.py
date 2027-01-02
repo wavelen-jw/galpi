@@ -1,6 +1,7 @@
 """QA6 UI regression with synthetic workspaces and a local HWPX."""
 import os
 from pathlib import Path
+import re
 from playwright.sync_api import expect
 from scripts.galpi_studio_sharing_browser import btn, signup
 
@@ -50,10 +51,12 @@ def verify(p, code, out):
     p.locator('.file-drawer [aria-label^="온편집에서 열기"]').first.click()
     frame = p.frame_locator('iframe[title="온편집"]')
     expect(frame.locator("#pages .page").first).to_be_visible(timeout=30000)
-    expect(trigger).to_contain_text(leaf)
+    expect(trigger).to_contain_text("선택")
+    expect(trigger).to_have_attribute("title",re.compile(re.escape(leaf)))
     expect(btn(p,"문서 연결 해제")).to_be_enabled(timeout=30000)
     btn(p, "편집창 접기").click()
-    expect(trigger).to_contain_text(leaf)
+    expect(trigger).to_contain_text("선택")
+    expect(trigger).to_have_attribute("title",re.compile(re.escape(leaf)))
     for width, height in [(1280,712), (812,375), (640,360), (375,812)]:
         p.set_viewport_size(dict(width=width,height=height))
         expect(btn(p,"전송")).to_be_in_viewport()
@@ -78,7 +81,8 @@ def verify(p, code, out):
     card.locator(".tile-face").click()
     p.locator('.file-drawer [aria-label^="온편집에서 열기"]').first.click()
     expect(btn(p,"문서 연결 해제")).to_be_enabled(timeout=30000)
-    expect(trigger).to_contain_text(leaf)
+    expect(trigger).to_contain_text("선택")
+    expect(trigger).to_have_attribute("title",re.compile(re.escape(leaf)))
     btn(p,"문서 닫기").click()
     expect(trigger).to_contain_text("기본")
     print("QA6 close without detach")
@@ -95,23 +99,28 @@ def verify(p, code, out):
     p.screenshot(path=out/"group.png")
     print("QA6 three levels independent and grouped")
     p.keyboard.press("Escape")
-    expect(trigger).to_contain_text("3개 공간")
+    expect(trigger).to_contain_text("선택")
+    expect(trigger).to_have_attribute("title",re.compile(re.escape("3개 공간")))
     side = p.locator("#chat-sidebar")
     side.get_by_text("운영팀", exact=True).click()
     btn(library,"이 공간으로 AI 대화").click()
-    expect(trigger).to_contain_text("운영팀")
+    expect(trigger).to_contain_text("선택")
+    expect(trigger).to_have_attribute("title",re.compile(re.escape("운영팀")))
     for manual in (False, True):
         side.get_by_text(leaf, exact=True).click()
         card.locator(".tile-face").click()
         p.locator('.file-drawer [aria-label^="온편집에서 열기"]').first.click()
         expect(btn(p,"문서 연결 해제")).to_be_enabled(timeout=30000)
-        expect(trigger).to_contain_text(leaf)
+        expect(trigger).to_contain_text("선택")
+        expect(trigger).to_have_attribute("title",re.compile(re.escape(leaf)))
         if manual:
             trigger.click()
             p.locator(".scope-spaces").get_by_role("switch").click()
-            expect(trigger).to_contain_text("3개 공간")
+            expect(trigger).to_contain_text("선택")
+            expect(trigger).to_have_attribute("title",re.compile(re.escape("3개 공간")))
             p.keyboard.press("Escape")
         btn(p,"문서 닫기").click()
         expect(p.locator('iframe[title="온편집"]')).to_have_count(0)
-        expect(trigger).to_contain_text("3개 공간" if manual else "운영팀")
+        expect(trigger).to_contain_text("선택")
+        expect(trigger).to_have_attribute("title",re.compile(re.escape("3개 공간" if manual else "운영팀")))
         print("QA6 restored explicit selection", manual)

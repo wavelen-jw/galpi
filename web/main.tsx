@@ -1,3 +1,4 @@
+import {Experience} from "./Experience";
 import {WorkHistory} from "./WorkHistory";
 import {ConfirmAction} from "./ConfirmAction";
 import {IntakeClaim} from "./FormIntake";
@@ -27,7 +28,7 @@ import { Brand, ServiceLabel, WelcomeBook, Icon, Modal, Popover, useAction, type
 import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
-import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
+import { Sidebar, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
 import {clearFormTab} from "../scripts/form_lab/tabStorage";
 import {clearPluginWork} from "./PluginWork";
 import {flushPluginWork} from "./pluginAccount";
@@ -48,7 +49,7 @@ import { MEMORY_SECTIONS } from "./memoryImport";
 import "./style.css";
 import "./documents.css";
 import "./navigation.css";
-import {reportExample} from "./quickStart";
+
 import {QuickStart,SearchRow,SearchScope,searchableChats} from "./ChatDiscovery";
 import "./searchScope.css";
 import "./workInteractions.css";
@@ -166,7 +167,7 @@ function Progress({step,start,background=false}:{step:string;start:number;backgr
   return <span className="progress"><span role="status">{step}</span>
     {seconds>0 && <span aria-hidden="true"> · {seconds}초</span>}
     {background&&seconds>=15&&step!=="답변 수신 중"&&<span style={{display:"block",marginTop:4}}>
-      다른 대화로 이동해도 계속 작성합니다. 완료되면 상단 작업 알림에서 확인하세요.
+      다른 대화로 이동해도 계속 작성합니다. 완료되면 상단 알림함에서 확인하세요.
     </span>}</span>;
 }
 
@@ -307,6 +308,8 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const [acceptedChat,setAcceptedChat]=useState<string>();
   const approvedForSend = !offline && (demo?.enabled || directChat || approve);
   const [navigating, NV] = useState(false);
+  const [practice, showPractice] = useState<string>();
+  const startPractice = () => {setMobileOpen(false);showPractice(demo?.workspace??undefined);};
   const [settings, showSettings] = useState<"library" | "memories" | null>(null);
   const [openingInvite,setOpeningInvite]=useState(!!invitationDoc);
   const [coauthor,showCoauthor]=useState<boolean|"new">(false);
@@ -928,7 +931,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     library:docs.filter(d=>d.workspace!==null && ["extracted","partial"].includes(d.status)),
     saved:docs.filter(d=>/-작성스킬\.md$/i.test(d.name) && (d.approved || d.pending) &&
       d.workspace!==null && (!d.workspace || d.workspace===(chatScope||workspace).trim().toLowerCase())),
-    originals:docs.filter(d=>/\.hwpx$/i.test(d.name) && ["extracted","partial"].includes(d.status)
+    originals:docs.filter(d=>/\.hwpx$/i.test(d.name) && ["extracted","partial","empty"].includes(d.status)
       && (d.workspace==="" || d.workspace===(chatScope ?? workspace).trim().toLowerCase())),
   }),[docs,chatScope,workspace]);
   const weekly=React.useMemo(()=>({summaryIds:undefined as string[]|undefined,current:undefined as import("./WritingSkills").WeeklySession|undefined}),
@@ -1215,6 +1218,10 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     return ()=>{active=false;clearInterval(poll);document.removeEventListener("visibilitychange",revisited);window.removeEventListener("galpi-access-change",invalidate);window.removeEventListener("focus",reload);window.removeEventListener("storage",changed);};
   },[directory,libraryRevision,liveDoc,work.editor?.source,pinRevision,focusChat,navigation.version]);
   const documents=directory&&recentFiles?.client===directory?recentFiles.items:undefined;
+  const activeTeam=work.shared?.target.doc;
+  const pinSource=work.editor?.source;
+  const currentPin=activeTeam?documents?.find(r=>r.doc===activeTeam.id):
+    documents?.find(r=>r.source===pinSource&&!!pinSource);
   const linkedFiles=focusChat?documents?.filter(d=>d.chat===focusChat||d.chats?.includes(focusChat)):undefined;
   async function visitDocument(d:RecentDocument,pin?:boolean){
     if(!directory)return;
@@ -1234,7 +1241,8 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     }catch{E("문서 상태와 접근 권한을 확인해 주세요.");refreshPins(n=>n+1);}
   }
   const invitations=useInvitationCount(teams);
-  const alerts=useAlerts(teams,invitations.count);
+  const tasks=example?[]:navigation.activity??[];
+  const alerts=useAlerts(teams,invitations.count,tasks,hosted&&demo?.accountLogin?demo.workspace??"":"",model,sourceSpace);
   const libraryBody=useRef<HTMLDivElement>(null);
   const inTeam=!!teams && !!teamView;
   function switchLibrary(view:boolean|Doc,link?:typeof sharedVersion) {
@@ -1272,7 +1280,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const joined=busy && !!rid && lastTurn?.id===rid && lastTurn.status==="running";
   const savedTurns=useMemo(()=>joined ? visible?.turns.slice(0,-1) : visible?.turns,[joined,visible?.turns]);
   const finishEditor=useAction(work.afterSend);
-  const tasks=navigation.activity ?? [];
+
   const shownTask=!busy&&!navigating&&!example&&!gate&&!work.solo&&!(mobile&&(work.visible||mobileOpen))
     &&lastTurn&&lastTurn.status!=="running" ? tasks.find(t=>t.head===lastTurn.id&&t.head_status===lastTurn.status) : undefined;
   // A background tab receiving the final event has not shown the result yet.
@@ -2006,7 +2014,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       if(latest){remember([latest]);doc=latest;}
     }
     const version=doc?.version??r.version;
-    const label=r.source.startsWith("D") ? [doc&&workspaceTitle(me?.workspaces,doc.workspace),
+    const label=r.source.startsWith("D") ? ["S"+number,doc&&workspaceTitle(me?.workspaces,doc.workspace),
       version&&"v"+version,(doc?.final||doc?.confirmed===r.source)&&"확정본",doc?.newest===r.source&&"최신본"].filter(Boolean).join(" · ") : "";
     if (!(r.source.startsWith("D")&&r.location==="file") && "excerpt" in r && typeof r.excerpt === "string") {
       const range=/^(?:question|answer):(\d+)-(\d+)$/.exec(r.location);
@@ -2378,7 +2386,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   }:undefined;
   return <div className={browsing?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {hosted&&directChat&&!demo.enabled&&<WorkHistory
-      active={!!(settings||form||collections||tools.marketOpen||work.visible||searchOpen||work.chooser)}
+      active={!!(practice||settings||form||collections||tools.marketOpen||work.visible||searchOpen||work.chooser)}
       leave={()=>{
         if(toolPage){switchPage(()=>{});return;}
         if(docked){setSharedVersion(undefined);setTeamView(false);showSettings(null);return;}
@@ -2390,7 +2398,10 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     {hosted && directChat && !demo.enabled && !studio && !browsing && !work.visible && !settings && !(mobile&&sidebar) &&
       <HomeShortcut ready={empty && !!me && !signingIn && !navigating}/>}
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
-    {sidebar && <Sidebar shortcuts={()=>showShortcuts(true)} draftLabels={pendingLabels}
+    {practice&&practice===demo.workspace&&me?.experience!==undefined&&<Experience request={req}
+      sample={i=>fetch(apiRoot+"/experience/sample/"+i,{headers:auth,signal:AbortSignal.timeout(15000)})}
+      close={()=>showPractice(undefined)} changed={installed=>setMe(old=>old&&{...old,experience:installed})}/>}
+    {sidebar && <Sidebar experience={me?.experience?()=>switchPage(startPractice):undefined} shortcuts={()=>showShortcuts(true)} draftLabels={pendingLabels}
       toolPage={toolPage}
       returnEditor={browsing&&work.visible?()=>switchPage(()=>showSettings(null)):undefined}
       market={canConsult?()=>{if(toolPage!=="market")switchPage(()=>{setMobileOpen(false);showSettings(null);tools.openMarket();});}:undefined}
@@ -2419,7 +2430,12 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       close={closeSidebar} trash={directChat?()=>switchPage(openTrash):undefined}
       mobile={mobile}
     />}
-    {alerts.open&&teams&&<AlertCenter market={canConsult?()=>tools.openMarket({bundle:"",notifications:true}):undefined} alerts={alerts} invitations={invitations.count} client={teams} openTeam={link=>{
+    {alerts.open&&teams&&<AlertCenter tasks={tasks} busy={navigationBlocked}
+      openTask={task=>{alerts.show(false);openChat(task);}}
+      markTask={async task=>{
+        await req("/runs/"+task.head+"/seen","POST",undefined,task.storage);
+        setNavigation(old=>({...old,activity:old.activity?.filter(t=>t.head!==task.head)}));
+      }} alerts={alerts} invitations={invitations.count} client={teams} openTeam={link=>{
       alerts.show(false);openSettings("library",true);setSharedVersion(link);
     }}/>}
     <div className="work-panes" inert={browsing}>
@@ -2442,7 +2458,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
           {!browsing&&alerts.button}
           {!!linkedFiles?.length&&<LinkedFiles key={focusChat} files={linkedFiles} blocked={navigationBlocked}
             open={d=>void visitDocument({...d,chat:focusChat})}/>}
-          {!example&&tasks.length>0&&<TaskUpdates tasks={tasks} current={activeChat} load={openChat} blocked={navigationBlocked}/>}
+
           {work.enabled && !work.visible && <button className="icon-btn editor-toggle" disabled={blocked||web||work.starting}
             aria-expanded={false} onClick={work.toggle} aria-label="온편집 열기" data-hint="온편집(웹 한글 편집기) 열기">
             {work.starting ? <span className="action-toast document-opening" role="status">온편집에서 문서를 여는 중…</span> :
@@ -2773,14 +2789,13 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                     <Icon name="clip"/><span>파일 첨부<small>내 기기의 문서나 이미지를 질문에 추가</small></span></button>
                   <button aria-label="문서함에서 선택" onClick={()=>openSettings("library",false,true)}>
                     <Icon name="folder"/><span>문서함에서 선택<small>저장한 파일에서 필요한 버전을 첨부</small></span></button>
+                  {!offline&&skillAvailable&&(work.canPick||work.canSwitchToSkill)&&
+                    <button aria-label="작성 스킬" aria-haspopup="dialog" disabled={blocked} onClick={()=>{addMenu(null);work.pickSkill();}}>
+                      <Icon name="book"/><span>작성법 · {work.writing?"직접 선택":work.off?"끔":"자동"}
+                      <small>{work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성법 선택":"이번 질문에 적용할 작성 스킬 선택"}</small></span></button>}
                   {canConsult && !!plugins.installed?.length && <><hr/>{plugins.installed}</>}
                 </Popover>}
               </>}
-              {!offline && skillAvailable && (work.canPick || work.canSwitchToSkill) &&
-                <button className="writing-trigger" aria-label="작성 스킬" aria-haspopup="dialog"
-                  disabled={blocked} title={work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성 스킬 선택":"이번 요청의 작성법 선택"} onClick={work.pickSkill}>
-                  <Icon name="book" size={16}/><span>작성법</span>{!work.canSwitchToSkill&&<small>{work.writing ? "직접" : work.off ? "끔" : "자동"}</small>}
-                </button>}
               {offline ? <span className="model" title={OFFLINE_NOTICE}>{currentModel}</span> : hosted ? <><label className="model work-model" title={chatModelHint(model)+" · 다음 답변부터 적용됩니다."}>
                 <span aria-hidden="true">{modelOption(model)}</span>
                 <select aria-label="대화 모델" value={model} disabled={blocked || !!uploading}
@@ -2821,11 +2836,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
           {!comparing && (empty || (!busy && attachedForms.length>0)) && directChat && !demo.enabled && !web && !work.visible && !work.attached &&
             <QuickStart collections={openCollections} key={demo.workspace} disabled={blocked||work.blocked}
               draft={!!input||!!selected.length} hasForm={!!attachedForms.length}
-              report={offline?undefined:()=>{
-                I(reportExample);
-                requestComposerFocus(true);
-              }} open={work.enabled?()=>work.choose("open"):undefined}
-              join={teams?.openPanel?()=>{setMobileOpen(false);showCoauthor("new");}:undefined}/>}
+              report={offline?undefined:prompt=>{I(prompt);requestComposerFocus(true);}}/>}
           {empty && demo.enabled && !demo.archive && <div className="example-cards">
             {demo.examples.map(item => <button key={item.id} onClick={() => showExample(item)}>
               <b>{item.title}</b><span>{item.subtitle}</span>
@@ -2839,7 +2850,11 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       </footer>}
     </main>
     {work.visible && (work.frame||work.shared) && <DocumentDivider/>}
-    <Documents d={work} busy={busy||navigating} share={teams?link=>{openSettings("library",true);setSharedVersion(link);}:undefined}/>
+    <Documents pinButton={documents&&(currentPin||(!activeTeam&&pinSource&&/\.hwpx$/i.test(work.editor?.name??"")))&&
+      <button className="icon-btn document-pin" aria-pressed={!!currentPin?.pinned} disabled={sidebarBusy||work.blocked}
+        aria-label={currentPin?.pinned?"사이드바 고정 해제":"사이드바 고정"} title={currentPin?.pinned?"사이드바 고정 해제":"사이드바 고정"}
+        onClick={()=>void visitDocument(currentPin??{key:"source-"+pinSource,name:"",pinned:false,touched:0},!currentPin?.pinned)}>
+        <Icon name="pin" size={16}/></button>} d={work} busy={busy||navigating} share={teams?link=>{openSettings("library",true);setSharedVersion(link);}:undefined}/>
     </div>
       {work.otherTab&&<Modal title="다른 탭에서 편집 중" close={work.dismissOther} variant="organize">
         <div className="panel-body">
@@ -2973,7 +2988,8 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         </div>}
         {libraryState==="loading" ? <p role="status">목록을 불러오는 중…</p>
         : libraryState==="failed" ? <p role="alert">목록을 불러오지 못했습니다. <button className="secondary" onClick={()=>void fetchLibrary()}>다시 시도</button></p>
-        : settings === "library" ? <FileLibrary currentChat={chat?.head&&!studio?chat.id:undefined}
+        : settings === "library" ? <FileLibrary experience={me.experience!==undefined&&!picking&&<button className="secondary" onClick={startPractice}>
+            <Icon name="folder"/>{me.experience?"온AI 체험하기":"체험 업무공간 설치 · 보관 문서 보기"}</button>} currentChat={chat?.head&&!studio?chat.id:undefined}
           sharingChanged={()=>{notifyLibraryChanged();void refresh().catch(()=>E("공유 상태를 다시 불러와 주세요."));}}
           resumePlan={planLibrary&&!picking?workspace=>{
             showSettings(null);fromPlan(undefined);

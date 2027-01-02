@@ -1,11 +1,11 @@
 import type {Space} from "./workspace";
 import {ToolMark} from "./ToolMark";
-import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject} from "react";
+import {type ComponentProps, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject} from "react";
 import {createPortal} from "react-dom";
 import type {Doc} from "./chatTypes";
 import {explain, hostApi, type HostAccess, type WritingSpec} from "./onedit";
 import {Icon, Modal} from "./ui";
-import {SkillStudio, type StudioOptions} from "./SkillStudio";
+import type {StudioOptions} from "./SkillStudio";
 import type {TrialAnswer} from "./SkillTrial";
 import {audiences, PersonalSkill, skillChoice, skillUseLabel, type Skill,
   type PersonalCatalog, type PersonalSummary} from "./PersonalSkills";
@@ -15,6 +15,23 @@ type Method = {automatic?:boolean;key:string; sha256:string; title:string; descr
   short:string; field:string; aliases:string[]; example:string; styleTitle?:string; version?:number; operation?:string};
 export type WritingChoice = {spec:WritingSpec; connection?:MarketFields["connection"]; title:string; hint:string; files:string[]; weekly?:boolean; fromLibrary?:string; layoutPin?:string};
 export type WeeklySession = {order:string[]; skipped:string[]; review?:import("./WeeklyCompilation").Review; output?:File};
+type StudioScreen=typeof import("./SkillStudio").SkillStudio;
+function SkillStudio(props:ComponentProps<StudioScreen>){
+  const [Screen,setScreen]=useState<StudioScreen|null>();
+  useEffect(()=>{
+    let active=true;
+    void import("./SkillStudio").then(module=>{
+      if(active)setScreen(()=>module.SkillStudio);
+    },()=>{if(active)setScreen(null);});
+    return ()=>{active=false;};
+  },[]);
+  if(Screen)return <Screen {...props}/>;
+  return <Modal title="스킬 만들기" close={props.close}>
+    <div className="panel-body">{Screen===null?<p role="alert">스킬 만들기 화면을 불러오지 못했습니다. 닫은 뒤 다시 열어 주세요.</p>
+      :<p role="status">작성 화면을 여는 중…</p>}</div>
+  </Modal>;
+}
+
 export type WritingFiles = {
   openSkillMarket?:(query:string)=>void;
   loadLibrary?:()=>Promise<void>;

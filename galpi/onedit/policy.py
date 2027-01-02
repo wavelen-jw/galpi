@@ -117,10 +117,14 @@ def validate_access(db, s, store=None):
         if identify(db, s.web_session) != s.owner.partition("-")[2]:
             raise HostRejection("editor_access_changed","web_login_changed")
     if not s.chat:
-        # A warm frame has no document, chat or content access.
+        # Only the authenticated, empty Web preload may finish loading across
+        # a content revision. It cannot read a document or use a prior grant.
+        # bind-chat takes the first content snapshot after checking ownership.
         user = db.execute("SELECT epoch FROM users WHERE id=?", (s.owner,)).fetchone()
-        if not user or user["epoch"] != s.epoch:
-            raise HostRejection("editor_access_changed","epoch_changed" if user else "user_missing")
+        if not user:
+            raise HostRejection("editor_access_changed", "user_missing")
+        if user["epoch"] != s.epoch and not (s.web_session and s.empty_preload):
+            raise HostRejection("editor_access_changed", "epoch_changed")
         return
     row = db.execute('''SELECT u.epoch FROM users u JOIN active_chats c ON c.owner=u.id
                         WHERE u.id=? AND c.id=?''',(s.owner,s.chat)).fetchone()
@@ -162,6 +166,13 @@ class Session:
     operations: dict = field(default_factory=dict)
     observed: set = field(default_factory=set)
     released: dict | None = None
+
+    @property
+    def empty_preload(self):
+        return not self.chat and all(value is None for value in (
+            self.submission, self.active, self.draft, self.incoming, self.review,
+            self.permit, self.receipt, self.edit, self.targeting, self.form, self.released,
+        )) and not self.operations and not self.observed
 
     @property
     def source(self):

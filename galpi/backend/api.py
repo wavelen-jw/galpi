@@ -282,6 +282,9 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             if hasattr(app.state, "work"):
                 result["workspaces"] = app.state.work.catalog(db, o)
                 result.update(app.state.work.accounts.options(db, o))
+                if result.get("commonModels") and o.startswith("@account-"):
+                    from ..experience import enabled
+                    result["experience"] = enabled(db, o.removeprefix("@account-"))
             return result
 
     @app.get("/api/me")
@@ -504,12 +507,25 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             t = one(db, "turns", tid, o)
             epoch = db.execute("select epoch from users where id=?", (o,)).fetchone()[0]
             refs = json.loads(t["refs"])
-            if t["epoch"] != epoch or not 1 <= number <= len(refs):
+            if not 1 <= number <= len(refs):
                 raise HTTPException(404, "reference_unavailable")
             r = refs[number - 1]
             if not r["source"]:
                 raise HTTPException(404, "reference_unavailable")
             work = getattr(app.state, "work", None)
+            # A change elsewhere invalidates model replay for the entire account.
+            # A signed-in reader can still inspect their own exact attachment.
+            # Never reuse the old excerpt or bypass the current scope/permission checks.
+            if t["epoch"] != epoch:
+                from ..shared import Member
+                if not (work and isinstance(o, Member) and 0 <= t["epoch"] < epoch
+                        and r["source"].startswith("D")
+                        and r["source"] in json.loads(t["attachments"] or "[]")):
+                    raise HTTPException(404, "reference_unavailable")
+                attached = one(db, "sources", r["source"], o)
+                if attached["approved"] != 1:
+                    raise HTTPException(404, "reference_unavailable")
+                r = dict(source=r["source"], location=r["location"], title=attached["name"])
             if work and not work.reference(db, store, o, t, r, app.state.provider_for_owner(o).key):
                 raise HTTPException(404, "reference_unavailable")
             if work and r["source"].startswith("C."):

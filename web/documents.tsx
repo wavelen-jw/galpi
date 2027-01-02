@@ -16,7 +16,7 @@ import {useSelectionLink} from "./useSelectionLink";
 import {flushSync} from "react-dom";
 import {GuestLink} from "./Coauthor";
 import {bindShare,SharedReview,type TeamLink as SharingTarget} from "./Teams";
-type ShareAction={share?:(link:SharingTarget)=>void};
+type ShareAction={pinButton?:React.ReactNode;share?:(link:SharingTarget)=>void};
 import {friendly} from "./editorErrors";
 import {quotedChange} from "./composeHints";
 import {workspaceTitle,WorkspaceOptions, type Space} from "./workspace";
@@ -1315,7 +1315,7 @@ function Find({ d, e }: { d: Control; e: Editor }) {
   );
 }
 
-function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; busy: boolean }) {
+function WorkPanel({ d, e, busy,share,pinButton }: ShareAction & { d: Control; e: Editor; busy: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [saveName,setSaveName]=useState<string>();
   const [place,pickPlace]=useState("");
@@ -1556,6 +1556,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
               {!e.draftIssue && (!newer || e.working) && (notice || (!versionLabel && !e.draftLabel && !selected && !e.pin && "글을 선택하면 채팅에서 수정하거나 질문할 수 있습니다."))}
             </>}
           </EditorStatus>}
+          {!switching&&pinButton}
           {e.canReconnect&&!d.retryOpen&&<button className="secondary reconnect" disabled={!!(busy||e.working||e.reconnecting)}
             onClick={()=>void d.work(()=>e.reconnect())}>{e.reconnecting?"연결 확인 중":"재연결"}</button>}
           {d.retryOpen && <button className="secondary" disabled={busy||d.blocked}
@@ -1758,7 +1759,7 @@ function DocumentControls({d,closeDisabled,shared=false}:{d:Control;closeDisable
     </button>
   </div>;
 }
-export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: boolean }) {
+export function Documents({ d, busy,share,pinButton }: ShareAction & { d: Control; busy: boolean }) {
   if (!d.enabled) return null;
   const panel=d.shared??d.candidate;
   return (
@@ -1767,6 +1768,7 @@ export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: b
       {d.visible && !d.editor && !d.shared && !d.chooser && <DocumentChooser d={d}/>}
       {panel && <TeamPanel key={panel.sessionId} editor={panel}
         sharing={d.shared && !d.shared.ended && <>
+          {pinButton}
           {d.visible&&d.shared.live?.status==="online"&&<SharedReview key={d.shared.sessionId} client={d.teamClient} target={d.shared.target}/>}
           {d.shared.target.owner&&<GuestLink key={d.shared.target.doc.id} client={d.teamClient} target={d.shared.target}/>}
         </>}
@@ -1774,7 +1776,7 @@ export function Documents({ d, busy,share }: ShareAction & { d: Control; busy: b
         openFile={d.shared?.target.handoff&&!d.chooser?()=>d.choose("open"):undefined}
         hide={()=>d.show(false)} focus={d.focusShared} leave={()=>void d.leaveTeam()}
         retry={()=>void d.teamClient.openPanel?.(d.shared!.target)}/>}
-      {[d.editor,d.standby].map(frame=>frame&&<WorkPanel share={share} key={frame.session.sessionId} e={frame} d={d} busy={busy} />)}
+      {[d.editor,d.standby].map(frame=>frame&&<WorkPanel pinButton={frame===d.editor?pinButton:null} share={share} key={frame.session.sessionId} e={frame} d={d} busy={busy} />)}
     </>
   );
 }

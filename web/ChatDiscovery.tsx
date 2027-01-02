@@ -16,9 +16,9 @@ export function SearchScope({label,automatic,disabled,count,sources,children}:{
   const active=sources?.settings?.consent==="granted"?sources.enabled.filter(id=>!sources.selected||sources.selected.includes(id)).length:0;
   const value=label+(active?" · 외부 자료원 "+active+"개":"")+(!automatic?" · 업무공간 자동 검색 꺼짐":"")+(count?" · 자료 "+count+"건":"");
   return <div className="composer-scope">
-    <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} title={"AI 검색 범위 · "+value}
+    <button className="scope-trigger" aria-expanded={!!anchor} disabled={disabled} aria-label={"AI 검색 범위 · "+value} title={"AI 검색 범위 · "+value}
       onClick={e=>setAnchor(anchor?null:e.currentTarget)}>
-      <Icon name="search" size={16}/>AI 검색 범위 <strong>{value}</strong><Icon name="down" size={14}/>
+      <Icon name="search" size={16}/><span>AI 검색 범위 </span><strong>{label==="기본"&&!active&&!count&&automatic?"기본":"선택"}</strong><Icon name="down" size={14}/>
     </button>
     {anchor&&<Popover anchor={anchor} close={()=>setAnchor(null)} label="AI 검색 범위" variant="scope-menu" align="end">
       <strong className="scope-heading">AI 검색 범위</strong>
@@ -40,8 +40,8 @@ export function SearchScope({label,automatic,disabled,count,sources,children}:{
   </div>;
 }
 
-export function QuickStart({report,open,join,collections,disabled,draft,hasForm}:{
-  report?:()=>void;open?:()=>void;join?:()=>void;collections?:()=>void;disabled:boolean
+export function QuickStart({report,collections,disabled,draft,hasForm}:{
+  report?:(prompt:string)=>void;collections?:()=>void;disabled:boolean
   draft:boolean;hasForm:boolean
 }) {
   if(draft){
@@ -52,11 +52,11 @@ export function QuickStart({report,open,join,collections,disabled,draft,hasForm}
       <Icon name="report" size={16}/>기관 문서 취합<small>{hint}</small><Icon name="right" size={14}/>
     </button>;
   }
-  const actions={editor:open,report,coauthor:join};
+  if(!report)return null;
   return <nav className="quick-start" aria-label="빠른 시작">
     <div className="quick-actions">
-      {quickStarts.map(({id,icon,label,description})=>actions[id]&&
-        <button key={label} disabled={disabled} onClick={actions[id]} aria-description={description}>
+      {quickStarts.map(({icon,label,prompt})=>
+        <button key={label} disabled={disabled} onClick={()=>report(prompt)} aria-description="예시 질문을 입력합니다. 내용을 확인하고 전송하세요.">
           <Icon name={icon} size={17}/>{label}
         </button>)}
     </div>

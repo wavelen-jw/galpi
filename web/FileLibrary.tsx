@@ -75,7 +75,7 @@ export type SpaceDrop={
 type Props = {
   spaceDrop?:React.Ref<SpaceDrop>;
   operationError?:string;
-  currentChat?:string;
+  experience?:ReactNode; currentChat?:string;
   sharingChanged:()=>void;
   createDocument?:(space:string)=>void;
   ask:(space:string,task?:NoteTask)=>void;
@@ -726,7 +726,8 @@ export function FileLibrary(p: Props) {
       {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
       {countError&&<button className="team-link" onClick={()=>retryCount(n=>n+1)}>대화 수 다시 불러오기</button>}
       {failed&&pageError}
-      {!spaces?.length&&<p className="files-empty">아직 업무공간이 없습니다. 새 업무공간을 만들어 보세요.</p>}
+      {p.experience}
+      {!spaces?.length&&!p.experience&&<p className="files-empty">아직 업무공간이 없습니다. 새 업무공간을 만들어 보세요.</p>}
       <div className="space-grid">{spaces?.map(w=><article key={w.name}>
         <button className="space-open" onClick={()=>p.navigate(w.name)}>
           <Icon name={w.shared?"people":"folder"} size={26}/>
@@ -1163,11 +1164,12 @@ function DocumentCard(props:DetailProps & {hit?:LibraryHit;error:string;inspecti
   const state=d.final?"확정본":d.archived?"보관":d.sharedTeam?"공유 중":d.reviewing?"검토 중":older?"이전 버전":d.confirmed?"이전 버전 확정":"";
   const warning=fileStatus(d).detail;
   const modified=d.created?shortDate.format(d.created*1000):"";
+  const picture=/\.(png|jpe?g|webp)$/i.test(d.name);
   const prior=p.historyFiles?.find(r=>r.source===d.id||!!r.team&&r.team===d.sharedTeam&&r.doc===d.sharedDoc);
   return <article className="document-tile" data-final={!!d.final} draggable={props.canMove}
     onDragStart={ev=>props.dragStart(ev,d)} onDragEnd={props.dragEnd}>
     <button className="tile-face" onClick={props.open} aria-haspopup="dialog" aria-label={d.name+" v"+d.version+" 상세 정보 및 관리"}>
-      <span className="doc-preview" aria-hidden="true"><CardPreview key={d.id} id={/\.(hwpx|pdf)$/i.test(d.name)?d.id:""} read={p.read}/><em>{ext}</em>{state&&<strong>{state}</strong>}</span>
+      <span className="doc-preview" data-picture={picture} aria-hidden="true"><CardPreview key={d.id} id={picture||/\.(hwpx|pdf)$/i.test(d.name)?d.id:""} read={p.read}/><em>{ext}</em>{state&&<strong>{state}</strong>}</span>
       <span className="tile-data">
         <strong title={d.name}>{d.name}</strong>
         <span><span title={location}><Icon name="folder" size={14}/>{location}</span>
@@ -1176,6 +1178,12 @@ function DocumentCard(props:DetailProps & {hit?:LibraryHit;error:string;inspecti
         {warning&&<small className="tile-warning" title={warning}>⚠ 원본 확인 필요</small>}
       </span>
     </button>
+    {!p.picking&&p.historyFiles&&/\.hwpx$/i.test(d.name)&&(prior||(!older&&!d.sharedTeam))&&
+      <button className="icon-btn document-pin" disabled={p.blocked} aria-pressed={!!prior?.pinned}
+        aria-label={d.name+(prior?.pinned?" 사이드바 고정 해제":" 사이드바 고정")}
+        title={prior?.pinned?"사이드바 고정 해제":"사이드바 고정"}
+        onClick={()=>p.pinRecent(prior??{key:"source-"+d.id,name:d.name,pinned:false,touched:0},!prior?.pinned)}>
+        <Icon name="pin" size={16}/></button>}
     <div className="tile-foot">
       <button className="ai-grant" data-limited={restricted||!!d.pending} onClick={props.open}
         title={reason||"AI 사용 범위 확인"}>{restricted?"AI 차단":d.pending?"첨부 시 허용":"AI 허용"}</button>

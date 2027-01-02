@@ -76,7 +76,11 @@ def _editions(store, owner, files, workspace, session, cover=None):
             check(space in ("", workspace), "different_work_scope")
             check(type(entry["version"]) is int and row["version"] == entry["version"],
                   "editor_weekly_changed", 409)
-            check(row["status"] in ("extracted", "partial") and row["name"].lower().endswith(".hwpx"),
+            # A personal HWPX may contain only layout or pictures. Merging
+            # checks original bytes and rendering, not searchable passages.
+            eligible = row["status"] in ("extracted", "partial") or (
+                row["status"] == "empty" and cover is None)
+            check(eligible and row["name"].lower().endswith(".hwpx"),
                   "editor_weekly_file", 422)
             editions.append((sid, sha(row["hash"]), space, row["version"]))
         check(len({e[1] for e in editions}) == len(editions), "editor_weekly_duplicate", 422)

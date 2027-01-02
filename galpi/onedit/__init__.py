@@ -204,19 +204,49 @@ class Bridge(Policy):
                     if head and head["id"]!=link["id"] and not head["archived"]:
                         link["latest"]={k:head[k] for k in ("id","name","version","final")}
             return links
+        if name == "close":
+            # Only retire this capability. No content read, renewal, save or
+            # checkpoint removal, even when the source has since disappeared.
+            exact(d, "sessionId")
+            sid = ident(d["sessionId"])
+            if self.distributed:
+                db._write()
+                row = db.execute("SELECT data FROM editor_transient WHERE sid=? FOR UPDATE", (sid,)).fetchone()
+                if not row:
+                    return {"closed": True}
+                stored = json.loads(row[0]).get("session", {})
+                bound_owner, bound_login = stored.get("owner"), stored.get("web_session")
+            else:
+                target = self.sessions.get(sid)
+                if not target:
+                    return {"closed": True}
+                bound_owner, bound_login = target.owner, target.web_session
+            if bound_owner != owner:
+                raise HostRejection("editor_session", "owner_mismatch")
+            if bound_login and bound_login != login:
+                raise HostRejection("editor_access_changed", "web_login_changed")
+            if self.distributed:
+                db.execute("DELETE FROM editor_transient WHERE sid=?", (sid,))
+            else:
+                target.clear_form()
+                target.edit = None
+                self.sessions.pop(sid, None)
+            return {"closed": True}
         if name == "renew" and login and d.get("resumeBinding"):
             s=self.get(db,d['sessionId'],owner,login=login,current=d["resumeBinding"])
         else:
             s=self.get(db,d['sessionId'],owner)
         if name == "bind-chat":
             exact(d, "sessionId chat")
-            check(not s.chat and s.connected and s.current and not s.active)
+            check(s.empty_preload and s.connected and s.current)
+            check(not s.web_session or s.web_session == login, "editor_access_changed")
             cid = ident(d["chat"])
-            check(db.execute("SELECT 1 FROM active_chats WHERE owner=? AND id=?", (owner,cid)).fetchone(),
-                  "editor_access_changed")
-            s.chat = cid
+            current = db.execute("""SELECT u.epoch FROM users u JOIN active_chats c ON c.owner=u.id
+                                    WHERE u.id=? AND c.id=?""", (owner, cid)).fetchone()
+            check(current and (s.web_session or current["epoch"] == s.epoch), "editor_access_changed")
+            s.epoch, s.chat = current["epoch"], cid
             return {"ok": True}
-        check(s.chat or name in ("close", "renew"))
+        check(s.chat or name == "renew")
         if name=='checkpoint-start':
             return checkpoints.attach(db,s,d)
         if name=='checkpoint-place':
@@ -229,13 +259,6 @@ class Bridge(Policy):
             return download(self.store, db, s, d)
         if name=='checkpoint-open':
             return checkpoints.download(db,s,d)
-        if name=='close':
-            s.clear_form()
-            s.edit=None
-            if self.distributed:
-                setattr(s,"retired",True)
-            self.sessions.pop(s.sid,None)
-            return {'closed':True}
         if name=='renew':
             if not s.connected:
                 raise HostRejection('editor_denied','not_connected',s)

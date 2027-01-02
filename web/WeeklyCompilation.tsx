@@ -89,6 +89,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
   useEffect(()=>{ if(output) actions.current?.scrollIntoView({block:"nearest"}); },[output]);
   const busy=!!progress || files.pending;
   const originals=new Map(files.originals.map(f=>[f.id,f]));
+  const available=files.originals.filter(f=>!order.includes(f.id));
   const missing=order.some(id=>!originals.has(id));
   const restricted=order.some(id=>!originals.get(id)?.approved && !originals.get(id)?.pending);
   const partial=order.some(id=>originals.get(id)?.status!=="extracted");
@@ -142,13 +143,17 @@ export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
         if(items.length)void add(items);
       }}/>
       <button className="secondary" disabled={busy} onClick={()=>picker.current?.click()}><Icon name="clip" size={16}/>내 기기에서 추가</button>
-      <select aria-label="업무공간에서 추가" disabled={busy} value="" onChange={e=>{if(e.target.value)change([...order,e.target.value]);}}>
-        <option value="">업무공간에서 추가</option>
-        {files.originals.filter(f=>!order.includes(f.id)).map(f=><option key={f.id} value={f.id}>{f.name} · v{f.version}</option>)}
-        {!files.originals.some(f=>!order.includes(f.id)) && <option disabled>추가할 한글 문서가 없습니다</option>}
+      <select aria-label="업무공간에서 추가" disabled={busy||!available.length} value="" onChange={e=>{if(e.target.value)change([...order,e.target.value]);}}>
+        <option value="">{available.length?"저장한 한글 문서 추가":files.originals.length?"모두 추가했습니다":"선택 가능한 HWPX 없음"}</option>
+        {[true,false].map(scoped=>{
+          const rows=available.filter(f=>!!f.workspace===scoped);
+          return rows.length>0&&<optgroup key={String(scoped)} label={scoped?"현재 업무공간":"미분류"}>
+            {rows.map(f=><option key={f.id} value={f.id}>{f.name} · v{f.version}{f.status==="empty"?" · 본문 색인 없음":""}</option>)}
+          </optgroup>;
+        })}
       </select>
     </div>
-    <small className="merge-hint">기기에서 추가한 원본은 업무공간에 저장됩니다.</small>
+    <small className="merge-hint">{files.workspace?"현재 업무공간과 미분류의 개인 HWPX를 선택할 수 있습니다.":"미분류의 개인 HWPX가 표시됩니다. 다른 공간의 문서는 해당 공간에서 대화를 시작한 뒤 추가하세요."} 기기에서 추가한 원본은 업무공간에 저장됩니다.</small>
     <label>합치기 방식 <select disabled={busy} value={separate?"sections":"original"} onChange={e=>{setSeparate(e.target.value==="sections");change(order);}}>
       <option value="original">원본 유지 · 같은 용지와 여백</option>
       <option value="sections">구역별 합치기 · 문서마다 새 쪽에서 시작</option>
@@ -163,6 +168,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
           <span className="merge-number">{i+1}</span>
           <div className="merge-name"><b>{name}</b>
             <small>{f?"v"+f.version:"문서를 다시 선택하세요"}{!i&&!separate?" · 서식 기준":""}
+              {f?.status==="empty"&&" · 본문 색인 없음 · 원본 합치기만 가능"}
               {r && " · "+r.start+(r.pages>1?"–"+(r.start+r.pages-1):"")+"쪽"}</small>
           </div>
           <div className="weekly-order">

@@ -569,6 +569,7 @@ class Panel(Link):
         self.remember_entry(sid)
         return dict(
             **({"collection": collection} if collection else {}),
+            canCopySaved=bool(m["joined"] and role=="editor" and not collection),
             previousApply=last,
             previousOperation=previous[0]
             if self.extended and previous and last == "unknown"

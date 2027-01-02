@@ -23,10 +23,10 @@ export function exampleTitle(item: Example) {
 }
 export const shortcut = navigator.platform.includes("Mac") ? "⌘" : "Ctrl";
 type Project = { space?:string; parent?:string; id:string; title:string; collapsed?:boolean };
-type Activity = Chat & { head:string; head_status:string; kind:"compose"|"edit"|"answer"|"policy_content"|"policy_format"; started:number };
-export type Navigation = { version:number; projects:Project[]; manual:string[]; populatedCollapsed?:string[]; more?:string[]; cursor?:string; running?:boolean; activity?:Activity[] };
+export type Activity = Chat & { head:string; head_status:string; kind:"compose"|"edit"|"answer"|"policy_content"|"policy_format"; started:number };
+export type Navigation = { pinSlots?:[string,number][]; version:number; projects:Project[]; manual:string[]; populatedCollapsed?:string[]; more?:string[]; cursor?:string; running?:boolean; activity?:Activity[] };
 
-function taskLabel(task:Activity) {
+export function taskLabel(task:Activity) {
   const subject = task.kind.startsWith("policy_") ? "기획보고서" : task.kind==="answer" ? "답변" : task.kind==="edit" ? "수정안" : "문서 초안";
   switch (task.head_status) {
     case "running":
@@ -41,40 +41,6 @@ function taskLabel(task:Activity) {
   }
 }
 
-export function TaskUpdates({tasks, current, load, blocked}:{
-  tasks:Activity[]; current?:string; load:(chat:Chat)=>void; blocked:boolean;
-}) {
-  const [anchor, setAnchor]=useState<HTMLElement|null>(null);
-  const running=tasks.some(t=>t.head_status==="running");
-  const [now,tick]=useState(()=>Date.now());
-  useEffect(()=>{
-    if(!running)return;
-    const timer=setInterval(()=>tick(Date.now()),1000);
-    return ()=>clearInterval(timer);
-  },[running]);
-  const reports=tasks.filter(t=>t.kind.startsWith("policy_")&&t.head_status==="completed").length;
-  const label=tasks.length===1 ? taskLabel(tasks[0]) : reports ? "보고서 "+reports+"건 완료" : "작업 알림 "+tasks.length;
-  // Keep an open menu stable if a task finishes while the user is choosing.
-  if(!anchor && tasks.length===1 && tasks[0].id!==current){
-    const task=tasks[0];
-    const title=label+" · "+task.title+" 대화로 이동";
-    return <button className="task-updates" title={title} aria-label={title} disabled={blocked} onClick={()=>load(task)}>
-      <span role="status">{label}</span><Icon name="arrow" size={14}/>
-    </button>;
-  }
-  return <>
-    <button className="task-updates" aria-expanded={!!anchor} aria-label={"작업 내역 · "+label}
-      onClick={e=>setAnchor(anchor ? null : e.currentTarget)}>
-      <span role="status">{label}</span><Icon name="down" size={14}/>
-    </button>
-    {anchor && <Popover anchor={anchor} label="작업 내역" align="end" close={()=>setAnchor(null)}>
-      {tasks.map(t=><button className="task-entry" key={t.head} disabled={blocked} onClick={()=>load(t)}>
-        <small>{taskLabel(t)}{t.head_status==="running" && " · "+Math.max(0,Math.floor(now/1000)-t.started)+"초"}</small>
-        <span>{t.title}</span>
-      </button>)}
-    </Popover>}
-  </>;
-}
 export type Change =
   | {action:"collapseProject"; id:string; collapsed:boolean}
   | {action:"addProject"; title:string; id?:string}
@@ -99,7 +65,7 @@ type Props = {
   more:()=>void; trash?:()=>void;
   spaceDrop:React.RefObject<import("./FileLibrary").SpaceDrop|null>;
   shortcuts:()=>void;
-  receivedShares?:boolean; allSpaces:()=>void; libraryActive?:boolean; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
+  experience?:()=>void; receivedShares?:boolean; allSpaces:()=>void; libraryActive?:boolean; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
   close: () => void; mobile: boolean; search:()=>void;
   dark:boolean; theme:()=>void;
   listState:"loading"|"ready"|"failed"; reload:()=>void;
@@ -126,6 +92,7 @@ function dropAt(item:Drag, position:HTMLElement, y:number):Change|undefined {
   const {anchor, group:to, folder}=position.dataset;
   const rect=position.getBoundingClientRect();
   const after=y>rect.top+rect.height/2;
+  if(item.id.startsWith("doc:") && to!=="pinned")return;
   if(item.project) {
     if(folder && folder!==item.id) return {action:"moveProject",id:item.id,anchor:folder,after};
   } else if(to && anchor!==item.id) return {action:"move",id:item.id,to,anchor,after};
@@ -349,7 +316,17 @@ const SidebarView = memo(function SidebarView(p: Props) {
           disabled={p.blocked} onClick={()=>change({action:"resetOrder",id:key})}>최신순으로 복원</button>}
     </div>;
   }
-  const pinnedDocs=p.documents?.filter(d=>d.pinned)??[],pinnedChats=rows("pinned");
+  const pinnedDocs=p.documents?.filter(d=>d.pinned&&/\.hwpx$/i.test(d.name))??[],pinnedChats=rows("pinned");
+  const pinnedRows=pinnedChats.map(chatRow);
+  const unplaced=new Map(pinnedDocs.map(d=>["doc:"+d.key,d]));
+  for(const [key,count] of [...(p.navigation.pinSlots??[])].reverse()){
+    const doc=unplaced.get(key);
+    if(doc){
+      pinnedRows.splice(Math.min(count,pinnedChats.length),0,documentRow(doc));
+      unplaced.delete(key);
+    }
+  }
+  pinnedRows.unshift(...Array.from(unplaced.values(),documentRow));
   const discovered=new Set(p.me?.workspaces?.filter(w=>w.discoverable).map(w=>w.name));
   const branches=new Map<string,Project[]>();
   for(const f of projects){
@@ -358,12 +335,13 @@ const SidebarView = memo(function SidebarView(p: Props) {
     branches.get(key)!.push(f);
   }
   function documentRow(d:RecentDocument){
-    return <div key={d.key} className="thread-item recent-file">
+    const item={id:"doc:"+d.key,project:false};
+    return <div key={item.id} className="thread-item recent-file" data-group="pinned" data-anchor={item.id} {...dnd.row(item)}>
       <button className="chat-row" disabled={p.navigationBlocked} title={d.name} onClick={()=>p.visit(d)}>
         <Icon name="file" size={16}/><span>{d.name}</span>
         {d.team&&<span className="shared-mark" aria-label="공동편집" title="공동편집"><Icon name="people" size={15}/></span>}
       </button>
-      <button className="icon-btn row-pin" disabled={p.blocked} aria-pressed={d.pinned}
+      <button className="icon-btn row-pin" disabled={p.blocked} {...dnd.handle(item)} title="고정 해제 · 드래그로 순서 변경" aria-pressed={d.pinned}
         aria-label={d.name+(d.pinned?" 고정 해제":" 고정")} onClick={()=>p.visit(d,!d.pinned)}><Icon name="pin" size={16}/></button>
     </div>;
   }
@@ -537,7 +515,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         p.listState==="failed"? <button className="thread-hint" onClick={p.reload}>대화 목록 다시 불러오기</button>:<>
       {hosted && <>
           {title("pinned","고정됨")}
-          {!folded.has("pinned") && (pinnedChats.length||pinnedDocs.length ? <>{pinnedDocs.map(d=>documentRow(d))}{pinnedChats.map(chatRow)}{nextPage("pinned")}</> :
+          {!folded.has("pinned") && (pinnedChats.length||pinnedDocs.length ? <>{pinnedRows}{nextPage("pinned")}</> :
             <div className="thread-hint" data-group="pinned">대화나 문서 옆의 핀을 눌러 고정하세요</div>)}
         <div className="section-title">
           <button aria-expanded={!folded.has("sections")} onClick={()=>toggle("sections")}>
@@ -547,6 +525,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
           <button className="icon-btn" title="새 업무공간" aria-label="새 업무공간" disabled={p.blocked}
             onClick={()=>{reveal("sections");edit({type:"addProject"});}}><Icon name="plus" size={17}/></button>
         </div>
+        {!folded.has("sections")&&p.experience&&<button className="chat-row" disabled={p.blocked} onClick={p.experience}>
+          <Icon name="folder" size={16}/>온AI 체험하기 <small>예시</small></button>}
         {!folded.has("sections")&&branches.get("")?.map(child=>project(child,""))}
         {p.receivedShares&&!folded.has("sections")&&<button className="chat-row" disabled={p.blocked}
           onClick={()=>p.settings("library",true)}><Icon name="folder" size={16}/> 공유받은 공간과 문서</button>}

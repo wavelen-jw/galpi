@@ -717,3 +717,149 @@ def test_operator_trial_entry(browsers):
                           (details["workspace"]+":1",value)).rowcount == 1
     assert not c.get(SESSION).json()["workspace"]
     assert c.get(SIDEBAR).status_code == 401
+
+
+def test_private_practice_lifecycle(browsers):
+    from galpi.experience import _key
+    a, b = browsers(), browsers()
+    path = SOLAR + "/experience"
+    assert a.get(path).status_code in (401, 403)
+    password = register(a)
+    register(b, SECOND)
+    assert a.get(SOLAR + "/me").json()["experience"]
+    initial = a.get(path).json()
+    assert initial["installed"] and not initial["documents"]
+    data = dict(action="save", title="창작", body="only-in-practice", revision=initial["revision"])
+    doc = a.post(path, json=data).json()
+    assert a.post(path, json=data).status_code == 409
+    assert not b.get(path).json()["documents"]
+    assert b.post(path, json=dict(data, id=doc["documents"][0]["id"])).status_code == 404
+    assert a.post(path, json=dict(data, owner="other")).status_code == 422
+    for route in ("/me", "/memories", "/files", "/workspaces"):
+        result = a.get(SOLAR + route)
+        assert result.is_success and "only-in-practice" not in result.text
+    kept = a.post(path, json=dict(action="keep", revision=doc["revision"])).json()
+    assert not kept["installed"] and kept["documents"][0]["kept"]
+    assert not kept["samples"] and a.get(path+"/sample/0").status_code == 404
+    other = browsers()
+    login(other, password)
+    assert other.get(LUNA + "/experience").json() == kept
+    # Account created before rollout, with no installation marker.
+    uid = b.headers["X-Galpi-Workspace"]
+    with b.web.accounts.db() as db:
+        db.execute("DELETE FROM settings WHERE name=?", (_key(uid),))
+    assert b.get(path).json()["installed"] and b.get(SOLAR + "/me").json()["experience"]
+    assert b.get(path+"/sample/0").status_code == 200
+    removed = b.post(path, json=dict(action="keep", revision="")).json()
+    assert not b.get(path).json()["installed"] and not b.get(SOLAR + "/me").json()["experience"]
+    assert b.post(path, json=dict(action="install", revision=removed["revision"])).json()["installed"]
+
+
+def test_owned_attachment_rechecks_access_after_unrelated_change(browsers):
+    c = browsers()
+    register(c)
+    path = LUNA+'/chats/'+c.post(LUNA+'/chats').json()['id']
+
+    def upload(name):
+        return c.post(LUNA+'/files', headers={'x-filename':name+'.txt'}, content=name.encode()).json()['id']
+
+    doc = upload("citation_keep")
+
+    assert c.put(LUNA+'/files/'+doc+'/permission',json=dict(enabled=True)).is_success
+    turn = send(c,path,"질문",model="solar",files=[doc],use_attached=True)
+    ref = LUNA+'/turns/'+turn+'/references/'
+    assert c.get(ref+"1").is_success
+    with c.web.work.state.store.db() as db:
+        c.web.work.state.store.invalidate(db, "@account-"+c.headers["X-Galpi-Workspace"])
+    assert c.get(ref+"1").json()["source"] == doc
+    assert c.get(ref+"2").json()["excerpt"] == "citation_keep"
+    assert c.put(LUNA+'/files/'+doc+'/permission',json=dict(enabled=False)).is_success
+    assert c.get(ref+"1").status_code == c.get(ref+"2").status_code == 404
+
+
+@pytest.mark.parametrize("distributed", [False, True])
+def test_preload_revision(browsers, distributed):
+    from galpi.onedit.policy import SCOPES, WIRE
+    from tests.galpi.test_onedit import LOCAL
+
+    a, other, second = browsers(), browsers(), browsers()
+    password = register(a)
+    register(other, SECOND)
+    login(second, password)
+    editor = a.web.work.state.onedit
+    editor.distributed = distributed
+    own = a.post(LUNA+"/chats").json()["id"]
+    foreign = other.post(LUNA+"/chats").json()["id"]
+    owner = "@account-"+a.headers["X-Galpi-Workspace"]
+
+    def revision():
+        with editor.store.db() as db:
+            editor.store.invalidate(db, owner)
+
+    def preload():
+        grant = a.post(LUNA+"/onedit/session", json=dict(chat="", preload=True, release=STAMP)).json()
+        return grant, editor.admit(grant["ticket"], "")
+
+    grant, cookie = preload()
+    revision()
+    assert editor.has_asset_grant(cookie)
+    data = dict(**WIRE, sessionId=grant["sessionId"], sessionProof=grant["sessionProof"], origin=HOST)
+    assert editor.authorize(dict(data, method="connect", permissions=list(SCOPES)), cookie)
+    assert editor.authorize(dict(data, method="getState", binding=LOCAL), cookie)
+    assert not editor.authorize(dict(data, method="exportDocument", binding=LOCAL), cookie)
+
+    def bind(client, chat):
+        return client.post(LUNA+"/onedit/bind-chat", json=dict(sessionId=grant["sessionId"], chat=chat))
+
+    assert bind(a, foreign).status_code == 403
+    assert bind(second, own).status_code == 403
+    assert bind(a, own).is_success
+    assert editor.has_asset_grant(cookie)
+    revision()
+    assert not editor.has_asset_grant(cookie)
+    assert not editor.authorize(dict(data, method="getState", binding=LOCAL), cookie)
+    assert bind(a, own).status_code == 403
+
+    _, cookie = preload()
+    revision()
+    assert editor.has_asset_grant(cookie)
+    assert a.delete(SESSION).status_code == 204
+    assert not editor.has_asset_grant(cookie)
+
+
+def test_library_only_pin_and_mixed_sidebar(browsers):
+    from galpi.onedit.reading import render
+
+    a, other = browsers(), browsers()
+    register(a)
+    register(other, SECOND)
+    recent = LUNA + "/teams/recent-documents"
+    source = a.post(LUNA+"/files", headers={"x-filename":"meeting.hwpx"},
+                    content=render("회의 자료")).json()["id"]
+    text = a.post(LUNA+"/files", headers={"x-filename":"note.txt"}, content=b"note").json()["id"]
+    assert a.put(recent+"/source-"+text+"?pinned=true").status_code == 404
+    link = recent+"/source-"+source+"?pinned=true"
+    assert other.put(link).status_code == 404
+    assert a.put(link).is_success
+    doc, = a.get(recent).json()
+    assert doc["source"] == source and doc["pinned"] and not doc["recent"]
+    assert other.get(recent).json() == []
+    chat = a.post(LUNA+"/chats").json()["id"]
+
+    def move(item, anchor=None):
+        version = a.get(SIDEBAR).json()["version"]
+        return a.post(SIDEBAR,json=dict(version=version, action="move", id=item,
+                                       anchor=anchor, to="pinned", after=True))
+
+    assert move(chat).is_success
+    key = "doc:"+doc["key"]
+    assert move(key,chat).json()["pinSlots"] == [[key,1]]
+    second = a.post(LUNA+"/chats").json()["id"]
+    assert move(second,key).json()["pinSlots"] == [[key,1]]
+    assert a.post(SIDEBAR, json=dict(version=a.get(SIDEBAR).json()["version"],
+                                     action="unpin", id=chat)).json()["pinSlots"] == [[key,0]]
+    assert move("doc:missing",chat).status_code == 404
+    assert move(chat,key).json()["pinSlots"] == [[key,0]]
+    assert a.put(recent+"/"+doc["key"]+"?pinned=false").is_success
+    assert not a.get(recent).json()
+    assert move(key,chat).status_code == 404

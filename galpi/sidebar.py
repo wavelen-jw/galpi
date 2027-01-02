@@ -156,6 +156,44 @@ def _workspace_tree(db, owner, state, allowed):
     return upgrading or bool(migrated)
 
 
+def _move_pin(db, state, owners, home, item, anchor, after, *, remove=False):
+    """Keep chat ranks pageable. Each document occupies a gap after N chats."""
+    from .recent_documents import rows
+
+    docs = {"doc:"+d["key"]: 0 for d in rows(db, home.removeprefix("@account-")) if d["pinned"]}
+    for key, count in state.get("pinSlots", []):
+        if key in docs:
+            del docs[key]
+            docs[key] = count
+    chats = [r["id"] for r in db.execute(
+        _ROWS + " AND n.owner IN (SELECT value FROM json_each(?)) AND n.bucket=? ORDER BY n.pos,n.tie,n.chat",
+        (owners, PINNED))]
+    mixed = chats.copy()
+    for key, count in reversed(list(docs.items())):
+        mixed.insert(min(count, len(chats)), key)
+    if remove and item not in chats:
+        return
+    if item.startswith("doc:") and item not in docs:
+        raise HTTPException(404)
+    if remove:
+        mixed.remove(item)
+    else:
+        _insert(mixed, item, anchor, after)
+    slots = []
+    previous = None
+    count = 0
+    for key in mixed:
+        if key in docs:
+            slots.append([key, count])
+        else:
+            if key == item:
+                rank = _rank(db, owners, PINNED, item, previous, True)
+                db.execute("UPDATE chat_nav SET pin=? WHERE chat=?", (rank, item))
+            previous = key
+            count += 1
+    state["pinSlots"] = slots
+
+
 def _change(db, state, owners, op, home=None, storage=None):
     from . import workspace as ws
     if not isinstance(op, dict) or type(op.get("version")) is not int:
@@ -236,6 +274,14 @@ def _change(db, state, owners, op, home=None, storage=None):
             ).fetchone()
         )
 
+    if home and action == "move" and op.get("to") == PINNED:
+        anchor = op.get("anchor")
+        if anchor is not None and (not isinstance(anchor, str) or anchor == item):
+            raise HTTPException(404)
+        if item.startswith("doc:") or (anchor and anchor.startswith("doc:")) or state.get("pinSlots"):
+            if not item.startswith("doc:") and not visible(item):
+                raise HTTPException(404)
+            return _move_pin(db, state, owners, home, item, anchor, op.get("after") is True)
     if not visible(item):
         raise HTTPException(404)
     if action == "rename":
@@ -243,6 +289,8 @@ def _change(db, state, owners, op, home=None, storage=None):
             "UPDATE chats SET title=? WHERE id=?", (_name(op.get("title")), item)
         )
         return
+    if home and state.get("pinSlots") and action in ("unpin", "move"):
+        _move_pin(db, state, owners, home, item, None, False, remove=True)
     if action == "unpin":
         db.execute("UPDATE chat_nav SET pin=NULL WHERE chat=?", (item,))
         return

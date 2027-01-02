@@ -31,6 +31,10 @@ export async function workspaceRequest(
     body: body === undefined ? undefined : JSON.stringify(body),
   }).catch(failure);
   if (!r.ok) {
+    if(path==="/experience"){
+      if(r.status===409)throw Error("다른 창에서 체험 자료가 변경됐습니다. 편집 중인 내용을 내려받고 다시 열어 주세요.");
+      if(r.status===413)throw Error("보관 문서를 포함해 20개까지 저장할 수 있습니다. 불필요한 문서를 지워 주세요.");
+    }
     if (method==="GET" && [502,503,504].includes(r.status) && path.startsWith("/chats/"))
       throw new TemporaryReadFailure("저장된 대화에 연결하지 못했습니다. 잠시 후 다시 확인해 주세요.");
     if (r.status===503 && (await r.clone().json().catch(()=>null))?.detail==="storage_unavailable")

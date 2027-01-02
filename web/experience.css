@@ -1,0 +1,21 @@
+dialog.panel.practice {width:min(760px,96vw);max-width:96vw;color:var(--text)}
+.practice .panel-body {overflow:auto;min-height:0;padding:16px 24px 24px}
+.practice fieldset {border:0;padding:0;margin:0;min-width:0}
+.practice h3 {font-size:23px;margin:6px 0}
+.practice h4 {font-size:15px;margin:12px 0}
+.practice p {line-height:1.65;font-size:14px;margin:6px 0 14px;word-break:keep-all;overflow-wrap:anywhere}
+.practice .practice-banner {border-radius:16px;background:linear-gradient(110deg,#1647b3,#1067ba);padding:20px 24px;color:#fff}
+dialog.practice .practice-banner :is(h3,p,small) {color:#fff}
+dialog.practice .practice-banner h3 {font-size:21px}
+.practice-banner p:last-child {margin-bottom:0}
+.practice-tasks,.practice-actions,.practice-files {display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0}
+.practice-tasks button,.practice-files button {display:flex;align-items:center;gap:6px;font-size:14px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;overflow-wrap:anywhere}
+.practice-tasks button {flex:auto;justify-content:center;white-space:nowrap}
+.practice-tasks button[aria-pressed=true],.practice-files button:hover,.practice-tasks button:hover {background:#eaf2ff;color:#1545b0;border-color:#86acfa}
+.practice-step {padding:8px 18px 18px;border-radius:14px;background:rgba(80,136,222,.08);border:1px solid var(--line)}
+.practice label {display:block;margin:14px 0}
+.practice label :is(input,textarea),.practice select {display:block;padding:10px;border-radius:10px;border:1px solid var(--line);margin:8px 0;width:100%;font:inherit;color:inherit;background:transparent}
+.practice label textarea {min-height:30vh;line-height:1.7;resize:vertical}
+.practice .practice-note {font-size:13px;color:var(--muted);margin:16px 0 0}
+.practice [role=status] {color:var(--accent)}
+@media(max-width:600px){.practice .panel-body{padding:12px}.practice .practice-banner{padding:15px}.practice-tasks{gap:5px}.practice-tasks button{font-size:13px;padding:9px 6px}}

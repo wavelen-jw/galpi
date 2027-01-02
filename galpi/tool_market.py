@@ -29,10 +29,12 @@ def user(registry, db, uid, model, data):
             raise Problem("검색 조건을 확인하세요.")
         return paginate(catalog.for_member(registry, db, uid, model, view.get("detail", "")), view)
     payload = catalog.for_member(registry, db, uid, model, grouped=action in ("market.list", "market.read"))
-    if action == "market.list":
+    if action in ("market.list", "market.read"):
+        if action == "market.read":
+            payload = market_inbox.mark(db, uid, payload, data)
+        if data.get("inboxOnly") is True:
+            return {"notifications": payload["notifications"], "unread": payload["unread"]}
         return payload
-    if action == "market.read":
-        return market_inbox.mark(db, uid, payload, data)
     if action.startswith("market.bundle."):
         target = None if action == "market.bundle.create" else catalog.target(payload, data)
         key = tool_bundles.change(db, uid, payload, data, target)

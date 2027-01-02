@@ -395,6 +395,9 @@ class Accounts:
                    (uid, now, replacement or verifier, email))
         shared.ensure(db, uid, self.models.for_workspace(db,uid))
         token = secrets.token_urlsafe(32)
+        if match["first_login"] is None:
+            from .experience import provision
+            provision(db, uid)
         age = REGISTERED_AGE if match["signup_browser"] == access.key("signup", device) else LOGIN_AGE
         self._issue(db, current, token, device, uid, now, age)
         return token, device, age

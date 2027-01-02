@@ -5,7 +5,8 @@ from . import editions
 from .backend.store import digest
 
 
-def rows(db, user):
+def rows(db, user, extra_source=None):
+    """Resolve file-only pins against the same live, owner-scoped edition view as history."""
     owner = "@account-" + user
     pins = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.docpins."+user,)).fetchone()
     pinned = json.loads(pins[0]) if pins else []
@@ -24,16 +25,23 @@ def rows(db, user):
     by_source = {}
     for r in personal:
         by_source.setdefault(r["source"], []).append(r)
-    if by_source:
-        for group in editions.families(db, owner, anchors=list(by_source)):
+    saved = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.docanchors."+user,)).fetchone()
+    anchors = set(json.loads(saved[0]) if saved else [])
+    if extra_source:
+        anchors.add(extra_source)
+    if by_source or anchors:
+        for group in editions.families(db, owner, anchors=list(anchors.union(by_source))):
             doc = group[0]
             if not doc["name"].lower().endswith(".hwpx"):
                 continue
             links = sorted((link for v in group for link in by_source.get(v["id"], ())),
                            key=lambda x:x["touched"], reverse=True)
-            if not links:
-                continue
             key = doc["series"] or doc["id"], doc["workspace"]
+            if not links:
+                if any(v["id"] in anchors for v in group):
+                    items[key] = dict(name=doc["name"], source=doc["id"], touched=0, fileOnly=True,
+                                      chats=[], bucket=None, chat=None)
+                continue
             chats = list(dict.fromkeys(l["chat"] for l in links if l["head"]))
             items[key] = dict(name=doc["name"], source=doc["id"], touched=links[0]["touched"],
                               chat=chats[0] if chats else None, chats=chats,
@@ -52,6 +60,8 @@ def rows(db, user):
         WHERE a.account=? AND a.kind IN ('participant','viewer')
         AND NOT EXISTS (SELECT 1 FROM team_members m WHERE m.team=d.team AND m.account=a.account AND m.joined=1)
     """,(user,user)):
+        if not r["name"].lower().endswith(".hwpx"):
+            continue
         key = (r["series"],r["space"]) if r["owner"]==owner else (r["id"],None)
         old = items.get(key,{})
         items[key] = dict(chats=old.get("chats",[]),bucket=old.get("bucket"),name=r["name"],team=r["team"],doc=r["id"],chat=old.get("chat"),
@@ -62,7 +72,8 @@ def rows(db, user):
         if key[1]:
             item["bucket"] = bucket(key[1])
         ident = digest(json.dumps(key).encode())
-        result.append(dict(item,key=ident,pinned=ident in pinned))
+        if not item.get("fileOnly") or ident in pinned or item.get("source") == extra_source:
+            result.append(dict(item,key=ident,pinned=ident in pinned))
     return sorted(result, key=position, reverse=True)
 
 
@@ -71,5 +82,5 @@ def position(doc):
 
 
 def history_page(items, after):
-    older = [d for d in items if position(d) < after]
+    older = [d for d in items if not d.get("fileOnly") and position(d) < after]
     return [dict(d, more=i == 9 and len(older) > 10) for i, d in enumerate(older[:10])]
