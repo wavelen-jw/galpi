@@ -2580,6 +2580,11 @@ def run(root, browser):
             assert not issues and not sends
             print("PASS mail and offline recovery buttons")
             return
+        if dest := os.getenv("CHECK_ROUND910"):
+            from scripts.galpi_round910_browser import verify as verify_round910
+            verify_round910(p, invite_code, Path(dest), luna)
+            assert not issues, issues
+            return
         if dest := os.getenv("CHECK_ROUND8"):
             from scripts.galpi_round8_browser import verify as verify_round8
             verify_round8(p, visit, invite_code, Path(dest), luna)

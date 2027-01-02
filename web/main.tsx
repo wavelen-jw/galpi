@@ -380,6 +380,12 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const noteTask=useRef<(NoteTask & {space:string})|undefined>(undefined);
   const [noteReview,setNoteReview]=useState<{turn:string;revision:string}>();
   const [workspace, setWorkspace] = useState("");
+  function cancelMemoryEdit(){
+    if(!editingMemory||blocked)return;
+    const trigger="memory-"+(editingMemory==="new"?"new":editingMemory.id);
+    resetMemory();
+    requestAnimationFrame(()=>document.getElementById(trigger)?.focus());
+  }
   function resetMemory(){setEditingMemory(null);MB("");showMemoryImport(false);reportImport("");}
   const stick = useRef(true);
   const sidebarButton = useRef<HTMLButtonElement>(null);
@@ -2945,7 +2951,13 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         if(settings==="library"&&picking)requestAnimationFrame(()=>attachButton.current?.focus());
         resetMemory();if(importsOnly)viewMemories(false);setSharedVersion(undefined);setTeamView(false);showSettings(null);
       }} variant={"settings "+settings+(settings==="library"&&!picking?" hub-full":"")}>
-      <div className="panel-body" ref={libraryBody} key={settings}>
+      <div className="panel-body" ref={libraryBody} key={settings} onKeyDown={e=>{
+        if(!editingMemory||e.key!=="Escape"||e.defaultPrevented||e.nativeEvent.isComposing)return;
+        if(e.target instanceof Element&&e.target.closest("dialog")!==e.currentTarget.closest("dialog"))return;
+        e.preventDefault();
+        e.stopPropagation();
+        cancelMemoryEdit();
+      }}>
         {notice}
         {settings==="library"&&picking&&<small className="attach-notice">{materialNotice} 공유받은 문서는 개인 대화에 직접 첨부할 수 없습니다.</small>}
         {settings==="library"&&openingFile&&<div role="status">온편집에서 여는 중… {openingFile.name} · v{openingFile.version}</div>}
@@ -3104,7 +3116,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
               <small>지정한 범위의 대화에서만 참고합니다. 내 기억은 업무공간 구성원과 공유되지 않습니다.</small>
             </> : <small>{editingMemory==="new"?"이 계정의 모든 업무에 적용할 선호만 적어 주세요.":
               "적용 범위 · "+memoryScope(editingMemory,me.workspaces)}</small>}
-            <div className="organize-actions"><button className="secondary" type="button" onClick={()=>{resetMemory();requestAnimationFrame(()=>document.getElementById("memory-"+(editingMemory==="new"?"new":editingMemory.id))?.focus());}}>취소</button>
+            <div className="organize-actions"><button className="secondary" type="button" disabled={blocked} onClick={cancelMemoryEdit}>취소</button>
               <button className="primary" disabled={blocked||!memoryBody.trim()}>저장</button></div>
           </form>:viewingImports?
             <p>{me.personalize?"수정에서 활용 방식과 업무공간을 바꿀 수 있습니다. 내 기억은 나에게만 보입니다.":

@@ -54,7 +54,7 @@ def verify(p, code, out):
     expect(btn(p,"문서 연결 해제")).to_be_enabled(timeout=30000)
     btn(p, "편집창 접기").click()
     expect(trigger).to_contain_text(leaf)
-    for width, height in [(1280,712), (812,375), (375,812)]:
+    for width, height in [(1280,712), (812,375), (640,360), (375,812)]:
         p.set_viewport_size(dict(width=width,height=height))
         expect(btn(p,"전송")).to_be_in_viewport()
         p.screenshot(path=out/f"scope-{width}.png")
