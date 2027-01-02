@@ -4,6 +4,7 @@
 
 ## 3.0.2
 
+- `fa9d9729187d` `test: exercise both database gates and candidate checks in release fixture`
 - `e5ad74c1182c` `Verify connector metrics migrations, cutover permissions and offline recovery`
 - `03212dbcd8ff` `Integrate connector analysis and hourly metrics with QA3`
 - `284295f8c6ae` `Assert empty-account workspace entry, JSON fallback, archive cancellation and typing after cancelled reload`
