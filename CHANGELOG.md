@@ -2,6 +2,11 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.8
+
+- `57f89f3cb269` `온AI 신규 QA 개선, 일반 로그인 만료 기준 및 개인 편집 연결 복구와 체험 자료 보완`
+- `ce77b549ee37` `Merge QA307 AGENT recipient checks and PLUGIN skill draft copies with accessible document picker`
+
 ## 3.0.7
 
 - `77778a9bc4aa` `체험 공간의 저장 상태와 문서 출처 자료형 명시`
