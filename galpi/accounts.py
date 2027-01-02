@@ -15,7 +15,7 @@ from . import shared, web_access as access
 from .account_mail import AccountError, address, MailDelivery as MailDelivery, MAIL_AGE
 
 COOKIE = "__Host-galpi-account"
-LOGIN_AGE = 8 * 3600
+LIMITED_LOGIN_AGE = 8 * 3600  # Institution and trial credentials only.
 REGISTERED_AGE = access.DEVICE_AGE
 # Four groups of five unambiguous, independently random characters.
 _ALPHABET = "".join(c for c in string.ascii_letters + string.digits if c not in "0O1Il")
@@ -52,6 +52,11 @@ def _matches(value, password):
     # Spend the same work for unknown addresses. Keep the cost server-controlled.
     salt = bytes.fromhex(value.split("$")[4]) if value else None
     return hmac.compare_digest(_verifier(password, salt), value or "")
+
+
+def login_age(now: int) -> int:
+    """Seconds until 01:00 on the next calendar day in Korea (UTC+9)."""
+    return 25 * 3600 - (now + 9 * 3600) % 86400
 
 
 def _session(token, device, binding=""):
@@ -131,7 +136,7 @@ class Accounts:
                 raise AccountError(401, "institution_unavailable")
             shared.ensure(db, uid, self.models.for_workspace(db,uid))
             now = int(time.time())
-            age = min(LOGIN_AGE, expires_at - now)
+            age = min(LIMITED_LOGIN_AGE, expires_at - now)
             if age <= 0:
                 raise AccountError(401, "institution_unavailable")
             self._issue(db, current, token, device, uid, now, age, binding)
@@ -386,7 +391,7 @@ class Accounts:
                     or read(db, "work.verified." + workspace)):
                 raise AccountError(401, "credentials")
             token = secrets.token_urlsafe(32)
-            age = min(LOGIN_AGE, remaining)
+            age = min(LIMITED_LOGIN_AGE, remaining)
             self._issue(db, current, token, device, workspace, now, age)
             return token, device, age
         uid = _claim(db, device, match["claim"]) if match["claim"] else workspace
@@ -398,7 +403,7 @@ class Accounts:
         if match["first_login"] is None:
             from .experience import provision
             provision(db, uid)
-        age = REGISTERED_AGE if match["signup_browser"] == access.key("signup", device) else LOGIN_AGE
+        age = REGISTERED_AGE if match["signup_browser"] == access.key("signup", device) else login_age(now)
         self._issue(db, current, token, device, uid, now, age)
         return token, device, age
 

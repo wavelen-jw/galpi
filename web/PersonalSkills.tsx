@@ -96,7 +96,7 @@ export function SkillMaterials({attachments,files,update,run,sharing=false,draft
   const change=(index:number,patch:Partial<Attachment>)=>update(attachments.map((a,i)=>i===index?{...a,...patch}:a));
   return <div className="skill-materials">
     <div className="skill-subheading"><b>{draft?"초안에 쓸 자료":"참고 자료"} · {attachments.length}/{MAX_MATERIALS}</b>
-      <input type="file" hidden ref={picker} onChange={e=>{
+      <input type="file" aria-label="스킬 자료 첨부" hidden ref={picker} onChange={e=>{
         const file=e.target.files?.[0];e.target.value="";if(file)upload(file);
       }}/>
       <button className="secondary" disabled={attachments.length>=MAX_MATERIALS} onClick={()=>picker.current?.click()}>

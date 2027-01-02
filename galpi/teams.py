@@ -493,15 +493,28 @@ def install(app, routes, auth, account):
                     JOIN galpi_accounts a ON a.workspace=creator.account
                     WHERE m.account=?""", (user,)).fetchone()
                 return {"count": count, "received": bool(received)}
+            from .team_access import member_tag
+            def directory_item(row):
+                item = dict(row)
+                identity = item.pop("identity")
+                if item.pop("duplicate"):
+                    item["creator"] += "-" + member_tag(db, item["id"], identity)
+                return item
+
             return [
-                dict(r)
+                directory_item(r)
                 for r in db.execute(
                     """SELECT t.id,t.title,m.role,m.joined,m.grant_id AS grantId,
                  CASE WHEN b.doc IS NOT NULL THEN 'file' WHEN b.team IS NOT NULL THEN 'workspace' END AS kind,
                  pm.team AS parent, b.doc,
                  CASE WHEN m.role='owner' AND b.doc IS NOT NULL
                       THEN coalesce(w.title,nullif(b.space,''),'미분류') END AS location,
-                 coalesce(nullif(a.display_name,''),a.email) AS creator FROM teams t
+                 coalesce(nullif(a.display_name,''),a.email) AS creator,creator.account AS identity,
+                 m.joined=1 AND EXISTS (
+                     SELECT 1 FROM team_members other JOIN galpi_accounts peer ON peer.workspace=other.account
+                     WHERE other.team=t.id AND other.account<>creator.account AND (other.joined=1 OR m.role='owner')
+                     AND coalesce(nullif(peer.display_name,''),peer.email)=coalesce(nullif(a.display_name,''),a.email)
+                 ) AS duplicate FROM teams t
                  JOIN team_members m ON m.team=t.id JOIN team_members creator ON creator.team=t.id
                  JOIN galpi_accounts a ON creator.account=a.workspace
                  LEFT JOIN galpi_shares b ON b.team=t.id

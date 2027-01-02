@@ -3,6 +3,13 @@ import {Icon,Modal} from "./ui";
 import {ConfirmDialog,type Confirmation} from "./ConfirmAction";
 import "./experience.css";
 
+// First-page crops from experience.sample_file via card_preview.render.
+const previews:Record<string,string>={
+  "시범 운영 계획":new URL("./practice-plan.webp",import.meta.url).href,
+  "만족도 조사":new URL("./practice-survey.webp",import.meta.url).href,
+  "예산 집행 내역":new URL("./practice-budget.webp",import.meta.url).href,
+};
+
 type Draft={title:string;body:string;id?:string;kept?:boolean};
 type Desk={installed:boolean;revision:string;documents:Draft[];samples:Draft[]};
 type Props={
@@ -73,7 +80,11 @@ function Practice({edit,files}:{edit:(d:Draft)=>void;files:Draft[]}){
       </>}
     </section>
     <h4>예시 자료 · 원본은 그대로 유지됩니다</h4>
-    <div className="practice-files">{files.map(d=><button key={d.title} onClick={()=>edit(d)}><Icon name="file"/>{d.title}.hwpx</button>)}</div>
+    <div className="practice-files practice-samples">{files.map(d=>
+      <button key={d.title} onClick={()=>edit(d)}>
+        {previews[d.title]&&<img src={previews[d.title]} width="480" height="240" alt=""/>}
+        <span><Icon name="file"/>{d.title}.hwpx</span>
+      </button>)}</div>
   </>;
 }
 

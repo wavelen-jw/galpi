@@ -19,3 +19,9 @@ dialog.practice .practice-banner h3 {font-size:21px}
 .practice .practice-note {font-size:13px;color:var(--muted);margin:16px 0 0}
 .practice [role=status] {color:var(--accent)}
 @media(max-width:600px){.practice .panel-body{padding:12px}.practice .practice-banner{padding:15px}.practice-tasks{gap:5px}.practice-tasks button{font-size:13px;padding:9px 6px}}
+
+.practice-files.practice-samples {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,185px),1fr));gap:12px;align-items:stretch}
+.practice-files.practice-samples button {min-width:0;flex-direction:column;padding:0;overflow:hidden;gap:0}
+.practice-samples img {width:100%;height:auto;display:block;border-bottom:1px solid var(--line)}
+.practice-samples span {display:flex;align-items:center;gap:6px;padding:12px;text-align:left;width:100%;font-weight:600}
+.practice-samples svg {flex:none;color:var(--accent)}

@@ -1,7 +1,7 @@
 import {useTextLimit} from "./useTextLimit";
 import {compilation} from "./nativePlugin";
 import {SkillControls} from "./SkillControls";
-import {useEffect,useLayoutEffect,useRef,useState} from "react";
+import {useId,useEffect,useLayoutEffect,useRef,useState} from "react";
 import {MarketExamples} from "./MarketExamples";
 import {Icon,Modal,Popover,useAction} from "./ui";
 import {recentWork} from "./pluginDraft";
@@ -112,15 +112,17 @@ function DirectoryRow({item,personal,continued,busy,show,change,automatic}:{
       {label:"자동 검색",on:source.enabled,toggle:()=>void automatic.update({group,enabled:!source.enabled})}:
     item.kind==="agent"&&item.installed?{label:"왼쪽 메뉴",on:item.pinned,toggle:pin}:null;
   const add=item.available&&!mine(item)&&!item.pinned&&item.kind!=="bundle";
+  const description=useId();
   const canPin=!item.removed&&item.kind!=="bundle";
   return <div className="tm-row">
     <button className="tm-card" aria-label={item.name}
-      aria-description={labels[item.kind]+" · "+summary(item)} data-key={identity(item)}
+      aria-describedby={description} data-key={identity(item)}
       disabled={busy} onClick={show}>
       <Badge kind={item.kind} name={item.name} sourceGroup={group}/>
       <span className="tm-summary">
         <span className="tm-name"><b>{item.name}</b><small>{labels[item.kind]}</small><CardState item={item} continued={continued}/></span>
         <span className="tm-description">{summary(item)}</span>
+        <span hidden id={description}>{labels[item.kind]} · {summary(item)}</span>
       </span>
     </button>
     {(personal||native)&&setting&&item.available&&<button type="button" role="switch" className="tm-switch"
@@ -274,8 +276,7 @@ function Publish({catalog,item,submit,busy}:FormProps){
       {approval?"게시 승인 요청":"게시하기"}</button></div>
   </form>;
 }
-function Report({item,busy,submit}:Omit<FormProps,"catalog">){
-  const [reason,setReason]=useState("");
+function Report({item,busy,submit,reason,setReason}:Omit<FormProps,"catalog">&{reason:string;setReason:(value:string)=>void}){
   const limit=useTextLimit(reason,500);
   return <form className="tm-stack" onSubmit={e=>{
     e.preventDefault();
@@ -457,6 +458,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
   const [field,setField]=useState("");
   const [expanded,expand]=useState(false);
   const [page,open]=useState<Page>(entry?.notifications?"notifications":"list");
+  const [reports,setReports]=useState<Record<string,string>>({});
   const [boardFilter,setBoardFilter]=useState("all");
   const [selection,select]=useState(()=>entry&&!entry.notifications?(entry.plugin?"plugin/"+entry.plugin:"bundle/"+entry.bundle):"");
   const [pendingLabel,wait]=useState("검색 중…");
@@ -555,7 +557,10 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
       if(data.action==="market.pin")notify(data.kind==="bundle"?
         (data.pinned?"내 도구에 묶음을 추가했습니다. 각 도구의 권한은 유지됩니다.":"내 도구에서 묶음을 제거했습니다. 개별 도구는 유지됩니다."):data.pinned?"즐겨찾기에 추가했습니다.":"즐겨찾기에서 제외했습니다.");
       if(data.action==="market.addSelected")notify("선택한 도구를 내 도구에 추가했습니다. 로그인은 실행 시 진행합니다.");
-      if(data.action==="market.report")notify("신고를 접수했습니다. 관리자가 검토합니다.");
+      if(data.action==="market.report"){
+        setReports(old=>({...old,[selection]:""}));
+        notify("신고를 접수했습니다. 관리자가 검토합니다.");
+      }
       if(data.action==="market.stop")notify("마켓 게시를 중지했습니다. 직접 공유 설정은 유지됩니다.");
       if(data.action==="market.withdraw")notify("신청을 취소했습니다. 현재 게시 중인 버전과 범위가 유지됩니다.");
     }catch{
@@ -613,7 +618,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
     go(page==="detail"?origin.current:page==="manage"||page==="notifications"||page==="create"?"list":"detail");
   }
   return <Modal docked={docked} title={headings[page]} variant={"tool-market tm-"+page+(docked?" tool-page":"")}
-    close={close} navigation={<>
+    close={close} back={page==="list"?undefined:()=>{if(!busy)back();}} navigation={<>
       {page!=="list"&&<button className="icon-btn tm-back" aria-label="뒤로" disabled={busy} onClick={back}><Icon name="arrow"/></button>}
       {page==="detail"&&item?<span className="tm-crumb">업무도구<Icon name="right" size={15}/><b>{item.name}</b></span>:
         <span className="tm-head">{headings[page]}</span>}
@@ -753,7 +758,8 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
           const read=target&&catalog.notifications?.find(n=>n.id===notification)?.read;
           void send(read?undefined:{action:"market.read",notification},target);
         }}/>}
-      {item&&page==="report"&&<Report {...{item,busy}} submit={mutate}/>}
+      {item&&page==="report"&&<Report {...{item,busy}} submit={mutate}
+        reason={reports[selection]??""} setReason={value=>setReports(old=>({...old,[selection]:value}))}/>}
       {catalog&&item&&page==="detail"&&<Detail mergeBlock={mergeBlock} {...{automatic,account,catalog,item,skills,busy,collections}} start={question=>void send(undefined,selection,question)}
         submit={mutate} open={go} continued={continued(item)} act={onAction}
         showMember={tool=>{fromBundle.current=selection;void send(undefined,identity(tool));}}/>}

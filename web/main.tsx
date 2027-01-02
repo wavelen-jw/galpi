@@ -307,6 +307,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const [streaming,setStreaming]=useState(false);
   const [acceptedChat,setAcceptedChat]=useState<string>();
   const approvedForSend = !offline && (demo?.enabled || directChat || approve);
+  const [scopeSaving,setScopeSaving]=useState(false);
   const [navigating, NV] = useState(false);
   const [practice, showPractice] = useState<string>();
   const startPractice = () => {setMobileOpen(false);showPractice(demo?.workspace??undefined);};
@@ -1460,7 +1461,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   },[input]);
   const messageLimit=200000;
   const tooLong=messageLength>messageLimit;
-  const canSend = !tooLong && !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
+  const canSend = !scopeSaving && !tooLong && !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
 
   function closeSidebar() {
     if (mobile) setMobileOpen(false);
@@ -1594,7 +1595,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     if(text===input && tooLong)return;
     if(!retry && awaitingPermission)return;
     if (!retry && text===input && plugins.select()) return;
-    if (studio || !approvedForSend || !me || !text.trim() || sessions.current || busy || navigating || backgroundTurn) return;
+    if (scopeSaving || studio || !approvedForSend || !me || !text.trim() || sessions.current || busy || navigating || backgroundTurn) return;
     if(!retry && tools.autoSaving){E("자동 검색 설정을 저장한 뒤 다시 보내세요.");return;}
     if(!retry && skillSource && (wrongSource || (skillSource.required && !selectedSources.length))) {
       if(canConsult) showSources();
@@ -2296,11 +2297,15 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   // Sidebar membership and the scope sent to the model are independent.
   const assignedProject=chat ? list.find(c=>c.id===chat.id)?.project : newProject;
   const homeProject=!example && assignedProject ? navigation.projects.find(p=>p.id===assignedProject) : undefined;
-  const scopeLabel=(scope:string)=>scope?workspaceTitle(me?.workspaces,scope):"기본 대화";
+  const searchProjects=new Map(navigation.projects.map(project=>[project.id,project]));
+  const scopeLabel=(id:string)=>{
+    const folder=searchProjects.get(id);
+    return folder?.space ? workspaceTitle(me?.workspaces,folder.space) : folder?.title || (id?"업무공간":"기본 대화");
+  };
   const matches=searchOpen&&found?searchableChats(found,pendingLabels):undefined;
-  const searchScopes=Array.from(new Set((matches??[]).map(row=>row.scope??"")));
+  const searchScopes=Array.from(new Set((matches??[]).map(row=>row.project??"")));
   if(searchFilter!==null&&!searchScopes.includes(searchFilter))searchScopes.push(searchFilter);
-  const results=matches?.filter(row=>searchFilter===null||(row.scope??"")===searchFilter);
+  const results=matches?.filter(row=>searchFilter===null||(row.project??"")===searchFilter);
   const recentSearch=searchOpen&&!query?searchableChats(list,pendingLabels).sort((a,b)=>(b.updated??0)-(a.updated??0)):[];
   const searchSpace=chat?.head ? chatScope ?? "" : workspace.trim();
   const activeSpaces=me?.workspaces?.filter(space=>space.discoverable)??[];
@@ -2331,19 +2336,33 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     !automaticSearch ? "업무공간 자동 검색이 꺼져 있습니다. 필요한 파일은 ＋에서 첨부하세요." :
     searchSpace ? "선택한 업무공간에서 AI 사용이 허용된 자료를 검색합니다." :
     "미분류와 기본 대화에서 검색을 허용한 업무공간을 살펴봅니다.";
+  function updateScope(change:()=>Promise<void>){
+    if(scopeSaving)return;
+    setScopeSaving(true);
+    void act(change).finally(()=>setScopeSaving(false));
+  }
   const workspaceControl=<ChatScope spaces={me?.workspaces??[]} current={searchSpace}
-    disabled={blocked} automatic={automaticSearch&&!sourceLimit}
+    disabled={blocked||scopeSaving} automatic={automaticSearch&&!sourceLimit}
     locked={!!(chat?.head&&work.editor)} help={scopeHelp}
     clear={()=>{
-      if(chat?.head)return saveLink("/chats/"+chat.id+"/workspace","PUT",{workspace:"",previous:searchSpace,head:chat.head});
+      if(chat?.head)return updateScope(async()=>{
+        await req("/chats/"+chat.id+"/workspace","PUT",{workspace:"",previous:searchSpace,head:chat.head});
+        const result:Chat=await req(recentChatPath(chat.id));
+        setChat(old=>old?.id===chat.id&&old.head===chat.head?result:old);
+      });
       borrowed.current=null;setWorkspace("");
     }}
-    toggle={(name,enabled,descendants)=>void act(()=>manageWorkspace("/workspaces/discovery","PUT",{workspace:name,enabled,descendants}))}/>;
+    toggle={(name,enabled,descendants)=>updateScope(async()=>{
+      const save=()=>req("/workspaces/discovery","PUT",{workspace:name,enabled,descendants});
+      const spaces:Space[]=await (enabled?save():work.changeFileAccess(save));
+      setMe(old=>old&&old.workspaces===me?.workspaces?{...old,workspaces:spaces}:old);
+      notifyLibraryChanged();
+    })}/>;
   const scopeControl=me?.workspaces && !web && !studio && <details className="file-options scope-options" key={(chat?.id??"new")+":"+searchSpace}>
     <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 업무공간 자동 검색 꺼짐"}</summary>
     <div className="scope-workspace">{workspaceControl}</div>
   </details>;
-  const scopeActions=<SearchScope key={chat?.id??"new"} disabled={blocked}
+  const scopeActions=<SearchScope key={chat?.id??"new"} disabled={blocked||scopeSaving}
     label={searchLabel} automatic={automaticSearch} count={selectedSources.length}
     sources={canConsult&&!sourceLimit?tools.automatic:undefined}>
     {workspaceControl}
@@ -2439,7 +2458,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       alerts.show(false);openSettings("library",true);setSharedVersion(link);
     }}/>}
     <div className="work-panes" inert={browsing}>
-    <main id="chat-workspace" className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
+    <main id="chat-workspace" tabIndex={-1} className={"workspace" + (empty ? " landing" : "")} inert={mobile && sidebar}
       aria-hidden={mobile && sidebar ? true : undefined}>
       <header className="topbar">
         {reader ? <button className="to-summary" onClick={()=>showExample(null)}>← {example?.kind==="reference"?"정답지 대화":"답변 비교"}</button> : (!sidebar || mobile) && toggleList}
@@ -2899,7 +2918,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         {query && searchFailed ? <p role="alert">대화를 검색하지 못했습니다. 연결 상태를 확인하세요. <button onClick={()=>retrySearch(n=>n+1)}>다시 검색</button></p>
           : <p role="status">{query?results?results.length?"검색 결과 "+results.length+"건":"일치하는 대화가 없습니다.":"검색 중…":recentSearch.length?"최근 대화":"최근 대화가 없습니다."}</p>}
         {(query?results??[]:recentSearch).map(c=>
-          <SearchRow key={c.id} row={c} space={query?scopeLabel(c.scope??""):undefined} disabled={navigationBlocked} open={()=>void openChat(c)}/>)}
+          <SearchRow key={c.id} row={c} space={query?scopeLabel(c.project??""):undefined} disabled={navigationBlocked} open={()=>void openChat(c)}/>)}
       </div>
     </Modal>}
     {trashOpen&&<Modal title="휴지통" variant="organize trash-panel" close={()=>setTrashOpen(false)}>

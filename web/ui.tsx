@@ -105,8 +105,8 @@ export function WelcomeBook() {
 // A page can defer sidebar navigation while it confirms unsaved input.
 export type LeaveTool = (next:()=>void)=>void;
 
-export function Modal({ docked=false, title, navigation, close, children, variant = "", closeLabel = "닫기" }: {
-  docked?:boolean; title: string; navigation?: ReactNode; close: () => void; children: ReactNode; variant?: string; closeLabel?: string;
+export function Modal({ docked=false, title, navigation, close, back, children, variant = "", closeLabel = "닫기" }: {
+  docked?:boolean; title: string; navigation?: ReactNode; close: () => void; back?:()=>void; children: ReactNode; variant?: string; closeLabel?: string;
 }) {
   const el = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -159,7 +159,7 @@ export function Modal({ docked=false, title, navigation, close, children, varian
           e.preventDefault();(e.shiftKey?stops.at(-1):stops[0])?.focus();
         }
       }}
-      onCancel={e => {e.preventDefault(); e.stopPropagation(); close();}}
+      onCancel={e => {e.preventDefault(); e.stopPropagation(); (back??close)();}}
       onClick={e => { if (e.target === e.currentTarget) close(); }}>
       <div className="panel-inner">
         <header className="panel-head">

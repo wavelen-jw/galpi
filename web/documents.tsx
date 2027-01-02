@@ -586,6 +586,11 @@ export function useDocuments(o: Options) {
   }
   async function download() {
     if (!e) return;
+    const rescue=e.rescueCopy;
+    if(rescue){
+      o.download(new Blob([rescue],{type:"application/hwp+zip"}),"편집본.hwpx");
+      return;
+    }
     await work(async () => {
       const x = await e.export("download");
       let delivered=false;
@@ -1139,7 +1144,7 @@ function OpenDocument({d}:{d:Control}){
       {!library ? <>
         {d.shared&&<p>선택한 문서를 개인 편집으로 엽니다. 다른 참여자는 계속 공동편집할 수 있습니다.</p>}
         {d.importLocal&&<>
-          <input ref={input} hidden type="file" accept=".hwp,.hwpx" onChange={ev=>{
+          <input ref={input} hidden type="file" aria-label="한글 문서 열기" accept=".hwp,.hwpx" onChange={ev=>{
             const file=ev.target.files?.[0];ev.target.value="";if(file)void local(file);
           }}/>
           {d.dropped&&<button className="doc-line" disabled={uploading} onClick={()=>{if(d.dropped)void local(d.dropped);}}>
@@ -1360,6 +1365,7 @@ function WorkPanel({ d, e, busy,share,pinButton }: ShareAction & { d: Control; e
   },[toast,e.lastSaved]);
   const stem=saveName?.trim().replace(/\.hwpx?$/i,"").trimEnd()??"";
   const nameIssue=saveName===undefined||e.pendingSave?"":!stem||stem==="."||stem===".."?"파일명을 입력하세요.":
+    /\.hwpx?$/i.test(stem)?"한글 문서 확장자는 한 번만 입력하세요.":
     Array.from(stem).length>195?"파일명은 확장자를 제외하고 195자까지 입력하세요.":
     /[/\\<>:"|?*\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(stem)?
     '파일명에서 특수문자( / \\ : * ? " < > | )와 제어 문자를 지워 주세요.':"";
@@ -1579,7 +1585,7 @@ function WorkPanel({ d, e, busy,share,pinButton }: ShareAction & { d: Control; e
           {e.name && !e.caps?.notes.includes("host-open-request-v1") && <button className="icon-btn" aria-label="불러오기" title="불러오기" disabled={locked} onClick={()=>d.choose("open")}>
             <Icon name="folder" size={16}/>
           </button>}
-          <button className="icon-btn receive" aria-label="한글 파일 받기" title="한글 파일 받기" disabled={locked} onClick={()=>void d.download()}>
+          <button className="icon-btn receive" aria-label="한글 파일 받기" title="한글 파일 받기" disabled={locked && !(e.rescueCopy && !busy && !d.blocked)} onClick={()=>void d.download()}>
             <Icon name="download" size={16}/>
           </button>
           {share&&<button className="icon-btn" aria-label="파일 공유" title={e.pendingSave?"저장 결과를 먼저 확인하세요":"파일 공유"}

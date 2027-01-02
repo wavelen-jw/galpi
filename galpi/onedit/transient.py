@@ -3,7 +3,7 @@
 from dataclasses import fields
 import json
 from ..shared import Member
-from .policy import HostRejection, may_resume, expiry, Session, check, ms, validate_access, digest, matches
+from .policy import HostRejection, resumable, may_resume, expiry, Session, check, ms, validate_access, digest, matches
 
 
 def encode(bridge, s):
@@ -12,6 +12,7 @@ def encode(bridge, s):
     data["observed"] = sorted(s.observed)
     return json.dumps(
         dict(
+            resumable=resumable(s),
             session=data,
             model=getattr(s.owner, "model", None),
             env=[bridge.release, bridge.config.host, bridge.config.editor],

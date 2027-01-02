@@ -340,7 +340,7 @@ def test_named_save_preserves_existing_versions_and_rejects_collisions(api):
     sid,gate,b=create(c)
     data,raw,save=fake_export(c,sid,b)
     assert gate("exportDocument",binding=b)
-    for name in (None, "", "../other", ".hwpx", "bad\nname"):
+    for name in (None, "", "../other", ".hwpx", "bad\nname", ".hwpx.hwpx", "보고.HWPX.hwpx", "보고.hwp .hwpx"):
         response=save(fileName=name)
         assert response.status_code==422
         assert response.json()["detail"]=="editor_filename"

@@ -765,13 +765,20 @@ def test_suspended_tab_only_renews_same_authorized_working_copy(draft, distribut
     with c.web.db() as db:
         s.web_session=db.execute("SELECT name FROM settings WHERE starts_with(name,'work.account-session.') AND value LIKE ?",
                                  (str(s.owner).partition('-')[2]+':%',)).fetchone()[0]
-        s.expires=ms()-(RESUME_WINDOW+100 if case=="too_late" else 468000)
+        s.expires=ms()-(RESUME_WINDOW+100 if case=="too_late" else 1410988)
         if case=="revoked":
             s.epoch+=1
         if case=="pending":
             s.receipt={"pending":True}
         if distributed:
             transient.track(bridge,db,s)
+    # A different tab starting a new session must not destroy dormant frames.
+    if distributed:
+        from galpi.onedit.policy import prune_transient
+        with c.web.db() as db:
+            prune_transient(db)
+    else:
+        bridge.prune()
     current=dict(s.current,mutationRevision=7)
     if case=="other_frame":
         current["documentInstanceId"]="foreign"

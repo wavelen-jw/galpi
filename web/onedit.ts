@@ -200,8 +200,21 @@ export class Editor {
       }
     });
   }
+  // Only the latest personal working copy, in this tab. Never offer stale
+  // bytes, a shared editor export or a file after an access denial.
+  private localCopy?:Pick<DraftWrite,"bytes"|"binding">;
+  private lostLease=false;
+  get rescueCopy(){
+    const copy=this.localCopy;
+    return (this.lostLease || this.interrupted) && copy && this.state && !this.state.composition &&
+      !this.closed && !this.disconnected && !this.releaseChanged && !this.pendingSave && !this.operation &&
+      same(copy.binding,this.state.binding) ? copy.bytes : undefined;
+  }
   private async putDraft(draft:DraftWrite,signal:AbortSignal) {
     const context=this.draftLocation;
+    if(this.session.checkpoints && !this.templateCopy && this.state && !this.state.readonly &&
+        !this.closed && same(draft.binding,this.state.binding))
+      this.localCopy={bytes:draft.bytes,binding:draft.binding};
     const unchanged=this.versionBase && !this.needsSave && !!this.source &&
       draft.binding.hostVersion===this.source && draft.sha256===this.sourceHash;
     try {
@@ -255,7 +268,7 @@ export class Editor {
             // Only a transport interruption before a write is eligible. In
             // particular a lost acknowledgement is never a retryable write.
             this.mayResumeDraft=["TIMEOUT","DRAFT_IO_ERROR","CONNECTION_FAILED"].includes(notice.code);
-            if(this.mayResumeDraft && this.connected)this.interrupted=true;
+            if(this.mayResumeDraft && this.connected){this.interrupted=true;this.scheduleReconnect();}
             const last=this.draftConfirmedAt ? "마지막 임시 저장 확인 "+this.draftConfirmedAt+" · " : "";
             this.draftIssue=last+(notice.code==="DRAFT_CONFLICT" ? this.draftIssue||friendly.DRAFT_CONFLICT :
               "임시 저장 중지 · 최신 입력의 저장을 확인하지 못했습니다. 문서를 저장하거나 다운로드하세요.");
@@ -329,6 +342,22 @@ export class Editor {
   private releaseChanged = false;
   private renewedAt = 0;
   private renewWarning = "";
+  private retryTimer?:number;
+  private retryDelay=1500;
+  private scheduleReconnect(){
+    if(!this.session.checkpoints || !this.chat || !this.interrupted || this.closed ||
+       this.disconnected || this.retryTimer!==undefined || this.releaseChanged)return;
+    this.retryTimer=window.setTimeout(()=>{
+      this.retryTimer=undefined;
+      if(!this.interrupted || this.closed || document.hidden)return;
+      if(this.working || this.renewing || !this.canReconnect){
+        this.scheduleReconnect();
+        return;
+      }
+      void this.reconnect().catch(()=>this.scheduleReconnect());
+    },this.retryDelay);
+    this.retryDelay=Math.min(this.retryDelay*2,60000);
+  }
   private renewAbort?: AbortController;
   private interrupted=false;
   private disconnected=false;
@@ -371,6 +400,8 @@ export class Editor {
       this.observe(result);
       this.renewedAt=Date.now();
       this.connected=true;
+      this.lostLease=false;
+      this.retryDelay=1500;
       this.interrupted=false;
       this.invalid=this.renewWarning="";
       this.message="연결을 다시 확인했습니다.";
@@ -389,9 +420,13 @@ export class Editor {
       // A second refusal for the same lost session cannot restore that
       // session. Keep this frame and let the user recover the last draft.
       // A timeout or a proxy error alone does not confirm a lost session.
-      if(checkingLostSession && error instanceof Error && error.message==="editor_session"){
+      if(checkingLostSession && this.state && !this.state.readonly && !this.review &&
+         error instanceof Error && error.message==="editor_session"){
+        this.lostLease=true;
         this.interrupted=false;
-        this.invalid="편집 연결이 종료됐습니다. 최근 입력을 복사해 두세요. 마지막 임시본은 업무공간에서 복원할 수 있습니다.";
+        this.invalid=this.rescueCopy
+          ? "편집 연결이 종료됐습니다. 한글 파일 받기로 현재 문서를 보관하세요."
+          : "편집 연결이 종료됐습니다. 최근 입력을 복사해 두세요. 문서함에서 마지막 임시본을 확인할 수 있습니다.";
         return;
       }
       this.interrupted=this.retryable(error);
@@ -413,6 +448,10 @@ export class Editor {
   get trace(){return this.auth.headers["X-Galpi-Trace"];}
   private offline = () => this.clearSavedMatch();
   private resume = () => {
+    if(!document.hidden && this.canReconnect && !this.working && this.session.checkpoints){
+      void this.reconnect().catch(()=>this.scheduleReconnect());
+      return;
+    }
     if (document.visibilityState === "visible" && this.connected && (this.unchanged || Date.now()-this.renewedAt >= 60000)) {
       measureOps(this.auth.headers,"editor.resume",{dirty:this.unsaved});
       void this.keepAlive();
@@ -446,7 +485,7 @@ export class Editor {
       // afresh on open without retrying renewal in the background.
       const deniedPreload=!this.chat && ((error as {code?:string})?.code || (error as Error)?.message)==="editor_denied";
       if (deniedPreload || this.connectionLost(error)) {
-        window.clearInterval(this.clock);
+        if(!this.interrupted)window.clearInterval(this.clock);
         this.connected = false;
         this.invalid = explain(error);
       } else if (!this.invalid) {
@@ -455,7 +494,10 @@ export class Editor {
       this.changed();
     } finally {
       this.renewing = false;
-      if(!this.closed && this.interrupted)this.changed();
+      if(!this.closed && this.interrupted){
+        this.scheduleReconnect();
+        this.changed();
+      }
     }
   }
   private finish?: (e?: Error) => void;
@@ -650,6 +692,8 @@ export class Editor {
   close() {
     if (this.closed) return this.retiring;
     this.closed = true;
+    this.localCopy=undefined;
+    window.clearTimeout(this.retryTimer);
     this.renewAbort?.abort();
     void this.pause().catch(()=>{});
     this.finish?.(Error("편집 연결이 취소됐습니다."));
@@ -674,6 +718,7 @@ export class Editor {
   }
   private observe(state: State) {
     if (this.closed) return;
+    if(this.localCopy && !same(state.binding,this.localCopy.binding))this.localCopy=undefined;
     if(this.comparedAt && (!same(state.binding,this.comparedAt) || state.composition))
       this.comparedAt=this.identicalAt=undefined;
     if (this.state && (!same(state.binding, this.state.binding) ||
@@ -733,12 +778,13 @@ export class Editor {
       if ((e as {code?:string}).code === "PERMISSION_DENIED" || (e as Error).message === "PERMISSION_DENIED") {
         // Distinguish a revoked/expired host session from a denied editor operation.
         // Never repeat the denied operation or replace the current working copy.
-        try { await this.call("renew"); }
+        try { await this.renew(); }
         catch (failure) { error=failure; }
       }
       if (this.connectionLost(error)) {
         this.connected=false;
         this.interrupted=this.retryable(error);
+        this.scheduleReconnect();
       }
       if ((error as {code?:string}).code === "RECOVERY_REQUIRED" ||
           (error as Error).message === "RECOVERY_REQUIRED") this.recoveryRequired=true;
@@ -1542,6 +1588,7 @@ export class Editor {
   async export(purpose: "snapshot" | "download" = "snapshot", preview=false): Promise<Export> {
     const previous=this.state?.binding;
     if (!previous) throw Error("STALE_DOCUMENT");
+    if(purpose==="download" && this.session.checkpoints && Date.now()-this.renewedAt>=60000)await this.renew();
     if (this.unusedExport) await this.releaseExport(this.unusedExport);
     return exportBoundDocument(this.client, previous, purpose, () => this.sync(), x => this.releaseExport(x), preview);
   }

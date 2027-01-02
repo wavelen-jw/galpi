@@ -209,8 +209,13 @@ def _change(db, state, owners, op, home=None, storage=None):
         if home:
             if len(project["title"])>200:
                 raise HTTPException(422)
-            entry = ws.create_space(db, home, ws.WorkspaceCreate(title=project["title"]))
+            parent = op.get("parent")
+            if parent is not None and not any(p.get("space") == parent for p in projects):
+                raise HTTPException(404)
+            entry = ws.create_space(db, home, ws.WorkspaceCreate(title=project["title"], parent=parent))
             project.update(id=ws.bucket(entry["name"]),space=entry["name"])
+            if parent:
+                project["parent"] = ws.bucket(parent)
             ws._save_order(db,home,[p["space"] for p in projects]+[entry["name"]])
         projects.append(project)
         if "id" not in op:

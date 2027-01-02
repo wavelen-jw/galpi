@@ -335,6 +335,16 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             matched = store.matching_heads(db, o, heads, needle)
             results = [r | {"match": titles.get(r["id"]) or matched.get(r["head"])}
                        for r in ordered if r["id"] in titles or r["head"] in matched]
+            # Folder moves affect navigation only. Keep the historical scope
+            # independent, even for pinned chats or chats without a turn.
+            if results:
+                folders = dict(db.execute(
+                    """SELECT chat,section FROM chat_nav WHERE owner=? AND section<>'recent'
+                       AND chat IN (SELECT value FROM json_each(?))""",
+                    (o, dump([r["id"] for r in results])),
+                ))
+                for row in results:
+                    row["project"] = folders.get(row["id"])
             # Use the same head as the result, even if a different branch is updated
             # while searching. Only fetch a short excerpt for title matches.
             ids = [r["head"] for r in results if r["head"]]

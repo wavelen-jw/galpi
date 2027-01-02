@@ -30,7 +30,8 @@ SCOPE = {name: scope for scope, names in METHODS.items() for name in names.split
 WRITE = {'create': 'commitPreparedDocument', 'open': 'openDocument', 'edit': 'applyProposal'}
 TTL = 15 * 60_000
 # Keep a closed lease briefly for reauthentication, never for ordinary access.
-RESUME_WINDOW = 10 * 60_000
+RESUME_WINDOW = 25 * 3600_000  # Dormant personal frames only, never an access grant.
+PURGE_DELAY = 10 * 60_000
 RESTART_KEY = 'editor.restart.v1'
 
 def ms():
@@ -91,12 +92,25 @@ def binding(v) -> dict:
 def edition(b):
     return {k: b[k] for k in ('documentId','workingCopyId','hostVersion')}
 
+def resumable(s):
+    return bool(s.web_session and s.current and s.active and s.connected and s.chat
+                and not s.submission and not s.receipt and not s.permit and not s.incoming
+                and not s.review and not s.form)
+
+
+def prune_transient(db):
+    now = ms()
+    # Only explicit dormant candidates survive ordinary cleanup. Actual access
+    # still expires at the original 15-minute timestamp, including asset access.
+    db.execute("""DELETE FROM editor_transient WHERE expires<=?
+                  AND (expires<=? OR NOT starts_with(data, ?))""",
+               (now-PURGE_DELAY, now-RESUME_WINDOW, '{"resumable": true,'))
+
+
 def may_resume(s, now, login, current):
     # Only a logged-in member with this exact live frame can renew. A ticket,
     # asset cookie, guest, preload, stale approval or pending write cannot.
-    if not (login and login == s.web_session and current and s.current and s.active
-            and s.connected and s.chat and not s.submission and not s.receipt
-            and not s.permit and not s.incoming and not s.review and not s.form
+    if not (login and login == s.web_session and current and resumable(s)
             and 0 <= now - s.expires < RESUME_WINDOW):
         return False
     observed = binding(current)
@@ -381,7 +395,7 @@ class Policy:
         entries=[]
         with self.store.db() as db:
             for s in self.sessions.values():
-                if not (isinstance(s.owner, Member) and s.web_session and s.connected and
+                if expiry(s,ms()) or not (isinstance(s.owner, Member) and s.web_session and s.connected and
                         s.current and s.active and s.cookie and not s.incoming and not s.receipt):
                     continue
                 try:
@@ -450,6 +464,8 @@ class Policy:
             if expired:
                 if requested == k:
                     removed = (s, expired)
+                if not self.distributed and resumable(s) and expired[1] < RESUME_WINDOW:
+                    continue
                 s.clear_form()
                 self.sessions.pop(k,None)
             elif s.form and s.form.expires<=ms():
@@ -470,7 +486,7 @@ class Policy:
         if self.distributed:
             from .transient import track
             db._write()
-            db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms()-RESUME_WINDOW,))
+            prune_transient(db)
             track(self,db,s)
         self.sessions[s.sid]=s
         from ..shared import Member
@@ -514,7 +530,7 @@ class Policy:
         self.prune()
         with self.store.db() as db:
             for s in self.sessions.values():
-                if not matches(cookie,s.cookie):
+                if expiry(s,ms()) or not matches(cookie,s.cookie):
                     continue
                 try:
                     validate_access(db,s)
@@ -528,7 +544,7 @@ class Policy:
             from .transient import admit
             return admit(self,ticket,cookie)
         self.prune()
-        s=next((s for s in self.sessions.values() if matches(ticket,s.ticket)),None)
+        s=next((s for s in self.sessions.values() if not expiry(s,ms()) and matches(ticket,s.ticket)),None)
         if s is None:
             raise HTTPException(403, 'editor_denied')
         with self.store.db() as db:
@@ -552,7 +568,7 @@ class Policy:
                     s=load(self,db,sid)
                 else:
                     s=self.sessions.get(sid)
-                if s is None:
+                if s is None or expiry(s,ms()):
                     return False
                 check(matches(cookie,s.cookie) and matches(data.get('sessionProof'),s.proof)
                     and all(data.get(k)==v for k,v in WIRE.items()) and data.get('origin')==self.config.host)

@@ -420,6 +420,7 @@ class Bridge(Policy):
                 if name.lower().endswith(('.hwp','.hwpx')):
                     name=name.rsplit('.',1)[0].rstrip()
                 check(bool(name) and name not in ('.','..') and len(name)<=195 and
+                      not name.lower().endswith(('.hwp','.hwpx')) and
                       not any(c in '/\\<>:"|?*' or ord(c)<32 or 127<=ord(c)<=159
                               or c in '\u061c\u200e\u200f' or '\u202a'<=c<='\u202e'
                               or '\u2066'<=c<='\u2069' or '\ud800'<=c<='\udfff' for c in name),

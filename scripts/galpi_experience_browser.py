@@ -22,6 +22,12 @@ def verify(p, visit, code, out, site, luna):
         signup(p, code, "practice1@example.org", "체험 담당")
         before = counts()
         enter(p)
+        cards = p.locator(".practice-samples img")
+        expect(cards).to_have_count(3)
+        for card in cards.all():
+            expect(card).to_be_visible()
+            expect(card).to_have_js_property("naturalWidth", 480)
+        assert len(set(cards.evaluate_all("imgs => imgs.map(i => i.currentSrc)"))) == 3
         p.screenshot(path=out/"desktop.png")
         for tab, action in (("보고서 작성", "예시 답변 열고 다듬기"), ("공동편집", "의견 반영해 편집하기"),
                             ("서식 채우기", "채운 서식 열기"), ("문서 취합", "취합본 열기"), ("파일 합치기", "본문 합치기")):

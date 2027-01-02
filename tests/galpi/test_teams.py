@@ -1217,3 +1217,13 @@ def test_end_room_is_bound_to_the_current_starter_grant(browsers):
                    (team, editor))
         end_authority(db, team, doc, editor)
     assert b.get(path).json()["docs"][0]["canEnd"]
+
+
+def test_directory_creator_matches_visible_roster(browsers):
+    owner, editor, reader, path = group(browsers)
+    for client in (owner, editor, reader):
+        item = client.get(API).json()[0]
+        members = client.get(path).json()["members"]
+        creator = next(m for m in members if m["role"] == "owner")
+        assert item["creator"] == creator["name"] and "-" in item["creator"]
+        assert "identity" not in item and "duplicate" not in item

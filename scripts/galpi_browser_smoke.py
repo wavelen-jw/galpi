@@ -2617,6 +2617,11 @@ def run(root, browser):
             verify_practice(p, visit, invite_code, Path(dest), site, luna)
             assert not issues and len(sends) == 1, (issues, sends)
             return
+        if dest := os.getenv("CHECK_QA307"):
+            from scripts.galpi_qa307_browser import verify as verify_qa307
+            verify_qa307(p, invite_code, Path(dest), luna, save_doc)
+            assert not issues, issues
+            return
         if dest := os.getenv("CHECK_ROUND910"):
             from scripts.galpi_round910_browser import verify as verify_round910
             verify_round910(p, invite_code, Path(dest), luna)

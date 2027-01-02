@@ -328,3 +328,32 @@ test("a lost SDK save response requires the new host edition before clearing dir
   assert.equal(editor.source,hostVersion);
   assert.equal(seen("save").length,1);
 });
+
+test("only a second lost-session response ends recovery, and only the same revision is downloadable", async t=>{
+  const {editor,host,move,seen}=await fixture(t,{checkpoints:true});
+  editor.connected=false;
+  editor.interrupted=true;
+  editor.localCopy={binding:editor.state.binding,bytes:file.buffer};
+  host.renew=()=>{throw new TypeError("offline");};
+  await assert.rejects(editor.reconnect(),/offline/);
+  assert.doesNotMatch(editor.invalid,/종료/);
+  assert.ok(editor.canReconnect);
+  host.renew=()=>denied("editor_session");
+  await editor.reconnect();
+  assert.match(editor.invalid,/종료/);
+  assert.equal(editor.rescueCopy,file.buffer);
+  move({mutationRevision:9});
+  await editor.sync();
+  assert.equal(editor.rescueCopy,undefined);
+  assert.equal(seen("save").length,0);
+});
+
+test("a revoked login cannot expose the temporary download", async t=>{
+  const {editor,host}=await fixture(t,{checkpoints:true});
+  editor.interrupted=true;
+  editor.localCopy={binding:editor.state.binding,bytes:file.buffer};
+  host.renew=()=>denied("editor_access_changed");
+  await assert.rejects(editor.reconnect(),/editor_access_changed/);
+  assert.equal(editor.canReconnect,false);
+  assert.equal(editor.rescueCopy,undefined);
+});

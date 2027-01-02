@@ -477,8 +477,8 @@ export function LinkedDocuments({items,open,busy}:{items:LinkedDocument[];open:(
 }
 
 type SpaceChat={model:string;modelLabel:string;goChat:(id:string)=>void};
-type Props=SpaceChat & {backToSearch?:()=>void;pins:{id:string}[];changed:()=>void;client:TeamClient;invitations:ReturnType<typeof useInvitationCount>;publish?:Doc;link?:TeamLink};
-export function Teams({model,modelLabel,goChat,backToSearch,pins,changed,client,publish,link,invitations:{update,panel}}:Props){
+type Props=SpaceChat & {cancelPublish?:()=>void;backToSearch?:()=>void;pins:{id:string}[];changed:()=>void;client:TeamClient;invitations:ReturnType<typeof useInvitationCount>;publish?:Doc;link?:TeamLink};
+export function Teams({model,modelLabel,goChat,backToSearch,cancelPublish,pins,changed,client,publish,link,invitations:{update,panel}}:Props){
   const [teams,list]=useState<Team[]>([]);
   const [loaded,markLoaded]=useState(false);
   const [id,select]=useState(link?.token?"":link?.team??"");
@@ -614,6 +614,7 @@ export function Teams({model,modelLabel,goChat,backToSearch,pins,changed,client,
           })}>수락</button>
         </div>)}
         {publish&&!sent&&<>
+          <button className="secondary" disabled={busy} onClick={cancelPublish}>취소</button>
           <p>{publish.name} · v{publish.version} 사본을 추가할 공간을 선택하세요.</p>
           <button className="secondary" onClick={()=>setNewSpace("")}>새 공유 공간 만들기</button>
           {newSpace!==undefined&&<Modal title="새 공유 공간" variant="organize" close={()=>{if(!busy)setNewSpace(undefined);}}>

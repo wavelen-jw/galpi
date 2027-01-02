@@ -19,7 +19,7 @@ from .accounts import (
     _TOKEN,
     _verifier,
     REGISTERED_AGE,
-    LOGIN_AGE,
+    login_age,
 )
 
 
@@ -183,7 +183,6 @@ def _password_login(accounts, email, data, device, current, peer, agent):
     uid, verifier = row
     token = secrets.token_urlsafe(32)
     device = device if _TOKEN.fullmatch(device) else secrets.token_urlsafe(32)
-    age = REGISTERED_AGE if data.get("remember") is True else LOGIN_AGE
     with accounts.db() as db:
         db.execute("BEGIN IMMEDIATE")
         # Recheck the same permanent credential after the expensive password check.
@@ -202,7 +201,9 @@ def _password_login(accounts, email, data, device, current, peer, agent):
                 raise AccountError(401, "credentials")
         elif read(db, "work.local-id." + uid) != "1":
             raise AccountError(401, "credentials")
-        _start(accounts, db, current, token, device, uid, int(time.time()), age, agent)
+        now = int(time.time())
+        age = REGISTERED_AGE if data.get("remember") is True else login_age(now)
+        _start(accounts, db, current, token, device, uid, now, age, agent)
         accounts._success(db, buckets)
     return {"ok": True}, (token, device, age)
 
@@ -366,7 +367,6 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
         verifier = row[1]
     token = secrets.token_urlsafe(32)
     device = device if _TOKEN.fullmatch(device) else secrets.token_urlsafe(32)
-    age = REGISTERED_AGE if data.get("remember") is True else LOGIN_AGE
     with accounts.db() as db:
         db.execute("BEGIN IMMEDIATE")
         check(db)
@@ -413,6 +413,8 @@ def login(accounts, action, data, device, current, peer, agent="", *, audit=None
                 revoke(db, uid)
                 db.execute("UPDATE galpi_accounts SET verifier=? WHERE workspace=?", (verifier, uid))
             write(db, "work.password-enabled." + uid, "1")
+        now = int(time.time())
+        age = REGISTERED_AGE if data.get("remember") is True else login_age(now)
         _start(accounts, db, current, token, device, uid, now, age, agent)
     if audit is not None:
         audit["result"] = "login" if row else "signup"

@@ -40,8 +40,12 @@ export function HomeShortcut({ready}:{ready:boolean}) {
       field.removeEventListener("blur",touched);
     };
   },[ready]);
-  return <a className="skip-chat" ref={link} href="#chat-message" onClick={e=>{
+  return <><a className="skip-chat" ref={link} href="#chat-message" onClick={e=>{
     e.preventDefault();
     document.getElementById("chat-message")?.focus();
-  }}>입력창으로 건너뛰기</a>;
+  }}>입력창으로 건너뛰기</a>
+    <a className="skip-chat" href="#chat-workspace" onClick={e=>{
+      e.preventDefault();
+      document.getElementById("chat-workspace")?.focus();
+    }}>본문 바로가기</a></>;
 }

@@ -191,7 +191,7 @@ export function SkillTrial({model,models,setModel,fields,turns,files,trial,linke
           <option value="">업무공간에서 시험 자료 선택</option>
           {options.map(d=><option key={d.id} value={d.id}>{edition(d)}</option>)}
         </select>
-        <input type="file" hidden ref={picker} onChange={e=>{
+        <input type="file" aria-label="시험 자료 첨부" hidden ref={picker} onChange={e=>{
           const file=e.target.files?.[0];e.target.value="";if(file)void upload(file);
         }}/>
         <button type="button" className="secondary" onClick={()=>picker.current?.click()}>

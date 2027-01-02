@@ -5,7 +5,7 @@ from fastapi import HTTPException
 from .backend.store import digest
 from .backend.extraction import MAX_UPLOAD
 from .onedit import transient
-from .onedit.policy import RESUME_WINDOW, Session, check, fingerprint, ident, matches, ms, sha
+from .onedit.policy import prune_transient, Session, check, fingerprint, ident, matches, ms, sha
 from .web_access import identify
 from . import form_agent, weekly_handoff
 
@@ -72,7 +72,7 @@ def command(bridge,user,login,action,data,*,exercise=False,reader=False):
             s=Session("@submission-"+secrets.token_hex(16),"submission",0,digest(token.encode()),digest(ticket.encode()),
                       permissions=scopes,submission=ref,web_session=login)
             validate(db,s,store)
-            db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms()-RESUME_WINDOW,))
+            prune_transient(db)
             check(db.execute("SELECT count(*) FROM editor_transient WHERE expires>? AND data LIKE ?",
                              (ms(),'%@submission-%')).fetchone()[0]<128,"busy",429)
             destination=dict(documentId=secrets.token_hex(16),workingCopyId=secrets.token_hex(16),

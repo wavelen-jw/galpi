@@ -335,9 +335,17 @@ def test_signout_and_session_expiration_reach_editor(browsers):
     assert c.cookies.get(web_access.COOKIE)
     c=browsers()
     assert login(c,pw)==uid
-    with patch.object(time,'time',return_value=time.time()+accounts.LOGIN_AGE+30):
+    with patch.object(time,'time',return_value=time.time()+accounts.login_age(int(time.time()))+30):
         assert not c.get(SESSION).json()['workspace']
         assert c.get(SOLAR+'/me').status_code==401
+
+
+def test_login_cutoff_is_next_calendar_day_at_one_kst():
+    from datetime import datetime, timedelta, timezone
+    korea = timezone(timedelta(hours=9))
+    for h, m, sec in [(0,0,0), (0,59,59), (1,0,0), (20,24,38), (23,59,59)]:
+        now = int(datetime(2026,12,31,h,m,sec,tzinfo=korea).timestamp())
+        assert now + accounts.login_age(now) == datetime(2027,1,1,1,tzinfo=korea).timestamp()
 
 
 def test_signup_auto_login_is_persistent_only_on_signup_browser(browsers,site):
@@ -349,7 +357,7 @@ def test_signup_auto_login_is_persistent_only_on_signup_browser(browsers,site):
     other=browsers()
     assert other.get(SESSION).json()["workspace"] is None
     assert login(other,pw)==uid
-    for client,age in ((original,accounts.REGISTERED_AGE),(other,accounts.LOGIN_AGE)):
+    for client,age in ((original,accounts.REGISTERED_AGE),(other,accounts.login_age(int(now)))):
         expires=next(cookie.expires for cookie in client.cookies.jar if cookie.name==accounts.COOKIE)
         assert abs(expires-now-age)<10
     # Restore only the browser's persistent cookies after a process restart.
@@ -547,7 +555,7 @@ def test_cleared_browser_cannot_recover_a_session_with_only_an_invitation(browse
     assert login(c,pw)==uid
     check_data(c,data)
     expires=next(item.expires for item in c.cookies.jar if item.name==accounts.COOKIE)
-    assert abs(expires-time.time()-accounts.LOGIN_AGE)<10
+    assert abs(expires-time.time()-accounts.login_age(int(time.time())))<10
 
 
 def test_old_invitation_does_not_auto_sign_in_a_mail_account_before_activation(browsers):
@@ -863,3 +871,41 @@ def test_library_only_pin_and_mixed_sidebar(browsers):
     assert a.put(recent+"/"+doc["key"]+"?pinned=false").is_success
     assert not a.get(recent).json()
     assert move(key,chat).status_code == 404
+
+
+def test_search_folder_independent_of_turn_scope(browsers):
+    a, other = browsers(), browsers()
+    register(a)
+    register(other, SECOND)
+    cid, _ = example_data(a)
+    project = a.get(SIDEBAR).json()["projects"][0]
+    path = SOLAR+"/chats?q=original"
+    row, = a.get(path).json()
+    assert row["id"] == cid and row["project"] == project["id"]
+    assert not row["scope"]
+    assert other.get(path).json() == []
+    for target in ("pinned", "recent"):
+        assert a.post(SIDEBAR, json=dict(version=a.get(SIDEBAR).json()["version"],
+                      action="move", id=cid, to=target)).is_success
+        row, = a.get(path).json()
+        assert row["project"] == (project["id"] if target=="pinned" else None)
+        assert not row["scope"]
+
+
+def test_sidebar_child_created_in_own_tree(browsers):
+    a, b = browsers(), browsers()
+    register(a)
+    register(b, SECOND)
+
+    def add(account, title, **options):
+        return account.post(SIDEBAR, json=dict(action="addProject", title=title,
+            version=account.get(SIDEBAR).json()["version"], **options))
+
+    parent = add(a, "온누리사업").json()["projects"][-1]
+    assert add(b, "다른 계정", parent=parent["space"]).status_code == 404
+    for title in ["실무팀", "분과", "세부과제"]:
+        tree = add(a, title, parent=parent["space"]).json()["projects"]
+        child = next(item for item in tree if item["title"] == title)
+        assert child["parent"] == parent["id"]
+        assert child in a.get(SIDEBAR).json()["projects"]
+        parent = child

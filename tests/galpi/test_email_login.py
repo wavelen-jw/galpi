@@ -479,3 +479,28 @@ def test_managed_enrollment_codes(browsers, monkeypatch):
     ident = manage("members").json()["codes"][0]["id"]
     assert manage("discard-code", id=ident).is_success
     assert other.post(BASE+"register", json=dict(form,email="third_test",code=revoked)).status_code == 403
+
+
+def test_ordinary_password_and_email_sessions_expire_at_next_one_kst(browsers, monkeypatch):
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    korea = timezone(timedelta(hours=9))
+    today = datetime.now(korea) + timedelta(days=1)
+    clock = int(today.replace(hour=0, minute=30, second=0, microsecond=0).timestamp())
+    cutoff = clock + 24 * 3600 + 1800
+    a, b = browsers(), browsers()
+    mail = enable(a)
+    monkeypatch.setattr(time, "time", lambda: clock)
+    args = dict(verify(a, EMAIL, mail), name="시험", code=a.invite, issuePassword=True)
+    email = a.post(BASE+"complete", json=args)
+    assert "max-age=88200" in email.headers["set-cookie"].lower()
+    clock = cutoff - 3601
+    password = b.post(BASE+"login", json=dict(email=EMAIL, password=email.json()["password"], method="password"))
+    assert "max-age=3601;" in password.headers["set-cookie"].lower()
+    clock = cutoff - 1
+    for client in (a,b):
+        assert client.get(SESSION).json()["workspace"]
+    clock = cutoff
+    for client in (a,b):
+        assert not client.get(SESSION).json()["workspace"]

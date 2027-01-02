@@ -138,7 +138,7 @@ export function WeeklyCompilation({files,auth,open,download,pick,backToChat}:{
   return <div className="weekly-compile">
     <p className="merge-lead">한글 문서(HWPX)를 2개 이상 선택하세요.</p>
     <div className="merge-sources">
-      <input ref={picker} type="file" hidden multiple accept=".hwpx" onChange={e=>{
+      <input ref={picker} type="file" aria-label="합칠 한글 문서 추가" hidden multiple accept=".hwpx" onChange={e=>{
         const items=Array.from(e.target.files||[]);e.target.value="";
         if(items.length)void add(items);
       }}/>

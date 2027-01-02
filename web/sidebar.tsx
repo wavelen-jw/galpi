@@ -43,7 +43,7 @@ export function taskLabel(task:Activity) {
 
 export type Change =
   | {action:"collapseProject"; id:string; collapsed:boolean}
-  | {action:"addProject"; title:string; id?:string}
+  | {action:"addProject"; parent?:string; title:string; id?:string}
   | {action:"renameProject"|"rename"; id:string; title:string}
   | {action:"deleteProject"|"unpin"|"resetOrder"; id:string}
   | {action:"moveProject"; id:string; anchor:string; after:boolean}
@@ -73,7 +73,7 @@ type Props = {
 };
 
 type Menu = {anchor:HTMLElement} & ({type:"account"} | {type:"chat"; row:Chat} | {type:"project"; row:Project});
-type Form = {type:"addProject"; chatId?:string} | {type:"renameProject"|"deleteProject"; row:Project} | {type:"rename"|"move"; row:Chat};
+type Form = {type:"addProject"; parent?:string; chatId?:string} | {type:"renameProject"|"deleteProject"; row:Project} | {type:"rename"|"move"; row:Chat};
 type Drag = {id:string; project:boolean};
 const avatarColors = ["#80659b","#506f94","#477971","#996078","#926649","#666e94","#63764b"];
 function Avatar({name}:{name:string}) {
@@ -290,6 +290,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
   function change(op:Change){
     if(p.blocked)return;
     if(op.action==="addProject" || (op.action==="move" && projects.some(f=>f.id===op.to)))reveal("sections");
+    if(op.action==="addProject"&&op.parent){const parent=projects.find(f=>f.space===op.parent);if(parent)reveal(parent.id);}
     if(op.action==="move"||op.action==="unpin"){
       const dest=op.action==="move"?op.to:p.list.find(c=>c.id===op.id)?.project??"recent";
       reveal(dest);
@@ -436,6 +437,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
       const row=m.row;
       return <>
         <button onClick={()=>p.start(row)}><Icon name="compose"/>업무공간에서 새 대화</button>
+        {row.space&&<button onClick={()=>edit({type:"addProject",parent:row.space})}><Icon name="plus"/>하위 업무공간 만들기</button>}
         <button onClick={()=>edit({type:"renameProject",row})}><Icon name="pen"/>이름 변경</button>
         {manual.includes(row.id)&&<button onClick={()=>change({action:"resetOrder",id:row.id})}><Icon name="clock"/>최신순으로 복원</button>}
         <hr/><button className="danger" onClick={()=>edit({type:"deleteProject",row})}><Icon name="trash"/>업무공간 삭제</button>
@@ -570,7 +572,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
           e.preventDefault();
           const title=(e.currentTarget.elements.namedItem("title") as HTMLInputElement).value.trim();
           if(!title || form.type==="move" || form.type==="deleteProject")return;
-          if(form.type==="addProject")change({action:form.type,id:form.chatId,title});
+          if(form.type==="addProject")change({action:form.type,id:form.chatId,parent:form.parent,title});
           else change({action:form.type,id:form.row.id,title});
         }}>
           <label>{form.type==="rename"?"대화 이름":"업무공간 이름"}
