@@ -66,7 +66,7 @@ def test_publication_and_copy_never_disclose_private_proof(browsers, site):
     assert notebook(recipient, "load", key=key).status_code == 403
     assert notebook(recipient, "checkpoint", key=key, revision=work["revision"], snapshot=state).status_code == 403
     seed = notebook(owner, "load", **pin(item))
-    assert seed.json() == dict(**PUBLIC, tags=[], outputType="")
+    assert seed.json() == dict(PUBLIC, title=PUBLIC["title"]+" (사본)", tags=[], outputType="")
     assert notebook(recipient, "load", **pin(item)).status_code == 403
     assert notebook(owner, "load", **pin(item), audience="all").status_code == 422
     assert notebook(owner, "load", key=key, sha256="0"*64).status_code == 409

@@ -491,8 +491,8 @@ def copy_material(db, a):
     return material
 
 
-def _copy_title(db, owner, title):
-    # Within the personal-copy write transaction, include unregistered copies too.
+def copy_title(db, owner, title):
+    # Both draft and immediate copies include unregistered titles in the check.
     taken = {row["title"] for row in db.execute(
         "SELECT title FROM galpi_writing_skills WHERE owner=?", (owner,))}
     taken.add(title)
@@ -526,7 +526,7 @@ def _action(db, owner, name, d, store=None):
     item = _read(db, owner, request.key, request.sha256)
     if name == "personal-copy":
         fields = {key: item[key] for key in ("title", "description", "tags", "documentStyle", "outputType", "connection") if key in item}
-        fields["title"] = _copy_title(db, owner, item["title"])
+        fields["title"] = copy_title(db, owner, item["title"])
         fields["prompt"] = _content(db, item)["prompt"]
         return _save(db, owner, Save.model_validate(fields), copy_from=item)
     if isinstance(request, Automatic) and (item["owned"] or item["added"]):

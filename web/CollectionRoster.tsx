@@ -4,6 +4,29 @@ import {request,type TeamClient} from "./Teams";
 import {failure,agency,type Recipient} from "./CollectionMail";
 import type {Doc} from "./chatTypes";
 
+// Match collection_roster.parts for free text. Only the server knows which
+// spreadsheet cells contain recipients rather than notes or contact details.
+const brackets=new Map([["(",")"],["（","）"],["[","]"],["【","】"]]);
+const closing=new Set(brackets.values());
+export function bracketError(text:string){
+  const lines=text.split(/\r\n?|\n/);
+  const header=lines.find(line=>line.trim())??"";
+  if(text.includes("\t")||header.includes(",")&&header.split(",").some(cell=>
+    /^(?:기관명?|대상기관명?|제출기관명?|수신기관|부서명?|소속기관|수신처|수신자|담당자|이메일)$/.test(cell.replace(/[\s"]/g,""))
+  ))return "";
+  for(const [index,line] of lines.entries()){
+    const stack:string[]=[];
+    for(const char of line){
+      const end=brackets.get(char);
+      if(end)stack.push(end);
+      else if(closing.has(char)&&stack.pop()!==char)
+        return `${index+1}번째 줄의 닫는 괄호 ‘${char}’가 맞지 않습니다.`;
+    }
+    if(stack.length)return `${index+1}번째 줄에 닫는 괄호 ‘${stack[stack.length-1]}’가 필요합니다.`;
+  }
+  return "";
+}
+
 export type PriorForm={id:string;file:string;title:string};
 type Job={id:string;title:string;deadline:string;total:number};
 export type Source="previous"|"document"|{paste:string;typed?:boolean};
@@ -29,6 +52,8 @@ export function RosterPicker({client,existing,files,source,excluded,hasForm,appl
           const list=await request(client,"/collections");
           if(active)setJobs(list);
         }else{
+          const issue=bracketError(source.paste);
+          if(issue){fail(issue+" 명단을 고친 뒤 다시 붙여 넣으세요.");return;}
           const form=new FormData();
           form.set("text",source.paste);
           const rows=await request(client,"/collections/roster","POST",form);
@@ -86,7 +111,7 @@ export function RosterPicker({client,existing,files,source,excluded,hasForm,appl
         <p>공문의 ‘수신’ 또는 ‘수신처’와 표의 ‘기관명’ 열을 찾습니다. 작성 서식은 그대로 유지됩니다.</p>
         {files.map(doc=><button className="collection-job" key={doc.id} disabled={loading} onClick={()=>void choose(doc)}>
           대화 첨부 · {doc.name}</button>)}
-        <input type="file" ref={file} hidden accept=".hwpx" onChange={e=>{
+        <input type="file" aria-label="공문·명단 HWPX 선택" ref={file} hidden accept=".hwpx" onChange={e=>{
           const selected=e.target.files?.[0];e.target.value="";if(selected)void choose(selected);
         }}/>
         <button className="secondary" disabled={loading} onClick={()=>file.current?.click()}>공문·명단 HWPX 선택</button>

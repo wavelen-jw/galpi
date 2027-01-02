@@ -77,6 +77,7 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,close,
   // Step zero is the full editor. Only the author's private notebook stores this preference.
   const [step,setStep]=useState(original?0:1);
   const wizard=step>0;
+  const selectCopyTitle=useRef(!!copyFrom);
   const returnStep=useRef(1);
   const panel=useRef<HTMLDivElement>(null);
   const [expand,setExpand]=useState(!original);
@@ -94,6 +95,10 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,close,
     const selector=step===1?"input[required]":step===3?"textarea[aria-label='시험 질문']":"h3";
     const target=wizard?node?.querySelector<HTMLElement>(selector):setup.current;
     target?.focus({preventScroll:true});
+    if(step===1 && selectCopyTitle.current && target instanceof HTMLInputElement){
+      target.select();
+      selectCopyTitle.current=false;
+    }
   },[step,ready,original,wizard]);
   const active=useRef<AbortController|null>(null);
   useEffect(()=>()=>active.current?.abort(),[]);
@@ -209,7 +214,7 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,close,
       const {key,sha256}=copyFrom;
       const seed=await hostApi<MarketFields & Pick<Skill,"title"|"description"|"prompt"> & {
         layoutMap?:LayoutMap;layoutUnavailable?:boolean}>(auth,"studio-load",{key,sha256});
-      edit({...initial(seed),title:seed.title.slice(0,77).trimEnd()+" 사본"});
+      edit(initial(seed));
       setMarket({tags:seed.tags,outputType:seed.outputType,documentStyle:seed.documentStyle});
       mapLayout(seed.layoutMap);
       warnLayout(!!seed.layoutUnavailable);

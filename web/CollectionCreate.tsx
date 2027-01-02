@@ -12,7 +12,7 @@ import {workspaceTitle} from "./workspace";
 import type {Board,Props} from "./Collections";
 import {MailPicker,Recipients,agency,attachmentName,failure,mappings,staleSelection,type Sent} from "./CollectionMail";
 import {MailStart,type Mailbox,type Provider} from "./WorksMail";
-import {RosterPicker,type PriorForm,type Source} from "./CollectionRoster";
+import {bracketError,RosterPicker,type PriorForm,type Source} from "./CollectionRoster";
 import {Directory} from "./CollectionDirectory";
 import {firstThursday,WeeklyTime} from "./WeeklyReports";
 import "./CollectionCreate.css";
@@ -138,6 +138,7 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
   const suggested=nextBusinessDay(!deadline||past?today:deadline);
   const entries=text.split(/\r?\n/).map(agency).filter(Boolean);
   const pending=text.includes("\t")||entries.some(name=>!confirmed.has(name)&&structured(name));
+  const issue=pending?bracketError(text):"";
   function reviewInput(){
     // Preserve quoted CSV names containing literal separators on later edits.
     const paste=text.split(/\r?\n/).map(line=>confirmed.has(agency(line))?
@@ -161,7 +162,7 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
   const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",weeklyToday&&!clock&&"제출 시각",!names.length&&"대상 기관"].filter(Boolean);
   const [pendingContacts,stageContacts]=useState(false);
   const ready=!pending&&!pendingContacts&&!stale&&!past&&!missing.length;
-  const hint=pending?"입력한 수신처를 확인한 뒤 반영하세요.":pendingContacts?"입력한 이메일을 확인해 명단에 추가하거나 비워 주세요.":missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
+  const hint=issue?"괄호를 고친 뒤 수신처를 확인하세요.":pending?"입력한 수신처를 확인한 뒤 반영하세요.":pendingContacts?"입력한 이메일을 확인해 명단에 추가하거나 비워 주세요.":missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
     missing[0]==="대상 기관"?(weeklyToday?"제출할 담당자나 부서를 한 줄씩 입력하세요.":"대상 기관을 선택하거나 붙여 넣으세요.") :
     missing.length?missing[0]+"을 입력해 주세요.":
     mail?"기존 회신부터 자동으로 모읍니다. 요청 메일은 다시 보내지 않습니다.":
@@ -246,7 +247,7 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
   const count=pending?<span>명단 확인 필요</span>:<span aria-live="polite">{names.length}{weeklyToday?"건":"곳"}{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
   const merged=duplicates.size>0&&<small className="collection-duplicates">한 곳으로 합칠 기관명 · {[...duplicates].join(", ")}</small>;
   const extra=<><label>{weeklyToday?"제출할 담당자·부서":mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
-    <textarea required={!recipients.length} aria-label={weeklyToday?"제출할 담당자·부서":"대상 기관"} value={text} onChange={e=>write(e.target.value)}
+    <textarea aria-invalid={!!issue} aria-describedby={issue?"roster-bracket-error":undefined} required={!recipients.length} aria-label={weeklyToday?"제출할 담당자·부서":"대상 기관"} value={text} onChange={e=>write(e.target.value)}
       onPaste={e=>{
         const paste=e.clipboardData.getData("text");
         if(structured(paste)||/[@\n]/.test(paste.trim())){
@@ -255,7 +256,8 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
       }}
       rows={text?3:1} placeholder={weeklyToday?"이름이나 부서명을 한 줄씩 입력하거나 명단을 붙여 넣으세요.":"기관명은 줄바꿈, 쉼표, 세미콜론으로 구분하세요. 괄호 안은 한 기관으로 봅니다."}/>
   </label>
-    {pending&&<button type="button" className="secondary" onClick={reviewInput}>수신처 확인</button>}
+    {issue&&<small id="roster-bracket-error" role="alert">{issue}</small>}
+    {pending&&<button type="button" className="secondary" disabled={!!issue} onClick={reviewInput}>수신처 확인</button>}
   </>;
   const rosterActions=<div className="roster-actions">
     <button type="button" className="secondary" onClick={()=>setDirectory(true)}>주소록·수신처 그룹</button>
