@@ -2,6 +2,14 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.4
+
+- `1d1c29dee04e` `Cover nested workspace labels and saved document rename in Chrome`
+- `429affddca6e` `Merge commit 'd8b16c1' into integration/chat2-round5`
+- `105d6cf9742c` `Merge commit '12f04f2' into integration/chat2-round5`
+- `69d46c115474` `Exercise standalone recovery links alongside QA5 layout`
+- `88b3fe94946a` `QA5: print chat across pages, protect tab drafts and adapt to short screens with Onedit preview`
+
 ## 3.0.3
 
 - `4ddaaa5928b8` `test: avoid shadowing imported action in version confirmation regression`
