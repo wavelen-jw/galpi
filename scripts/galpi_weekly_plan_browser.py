@@ -10,7 +10,7 @@ from zipfile import ZipFile
 
 from playwright.sync_api import expect
 
-from galpi import collection_text, collection_weekly
+from galpi import collection, collection_text, collection_weekly
 from galpi.onedit.weekly_plan import render
 from galpi_collection_browser import _rendered
 from galpi_collection_review_browser import _native, _REOPEN
@@ -68,7 +68,9 @@ def examples(bridge):
 
 
 def folder(page, name, docs):
-    library = page.get_by_role("dialog", name="업무공간", exact=True)
+    if btn(page.locator("#library"), "내 업무공간").is_visible():
+        btn(page.locator("#library"), "내 업무공간").click()
+    library = page.locator("#library")
     btn(library, "새 업무공간").click()
     library.get_by_label("업무공간 이름", exact=True).fill(name)
     btn(library, "만들기").click()
@@ -79,7 +81,7 @@ def folder(page, name, docs):
         dict(name=key, mimeType="application/hwp+zip", buffer=value) for key, value in docs.items()
     ])
     for key in docs:
-        expect(library.locator(".file-entry").filter(has_text=key)).to_be_visible()
+        expect(library.get_by_text(key, exact=True)).to_be_visible()
 
 
 def check_document(path, assets):
@@ -97,6 +99,46 @@ def check_document(path, assets):
     assert not any(word in compact for word in ("지역축제", "출입증", "성과발표회", "발대식", "협의회"))
     pages = _native(assets, _REOPEN, raw)
     return dict(sha256=sha256(raw).hexdigest(), pages=len(pages), lines=lines)
+
+
+def _request(page, host, out, template, open_weekly):
+    panel = open_weekly()
+    btn(panel, "담당자·부서에 제출 요청").click()
+    with page.expect_file_chooser() as chooser:
+        btn(panel, "기기에서 선택").click()
+    chooser.value.set_files(dict(name="교통 주간보고.hwpx", mimeType="application/hwp+zip", buffer=template))
+    names = ["김가람", "교통정책과"]
+    panel.get_by_label("제출할 담당자·부서", exact=True).fill("\n".join(names))
+    panel.get_by_label("제출 시각", exact=True).fill("15:30")
+    page.screenshot(path=out / "request.png")
+    btn(panel, "주간보고 시작").click()
+    board = panel.locator(".collection-board")
+    expect(board.locator(".collection-total")).to_have_text("0/2")
+    expect(board).to_contain_text("15:30")
+
+    def links():
+        result = []
+        for name in names:
+            row = board.locator(".collection-row").filter(has_text=name)
+            page.evaluate("navigator.clipboard.writeText('')")
+            btn(row, "링크 복사").click()
+            expect(board.locator(".collection-notice")).to_contain_text(name + " 링크를 복사했습니다")
+            link = page.evaluate("navigator.clipboard.readText()")
+            assert link.startswith(host + "/#join=")
+            result.append(link)
+        page.evaluate("navigator.clipboard.writeText('')")
+        assert len(set(result)) == len(names)
+        return result
+
+    original = links()
+    page.reload()
+    panel = open_weekly()
+    btn(panel.locator('.weekly-task[data-kind="manage"]'), "제출 현황").click()
+    expect(board.locator(".collection-total")).to_have_text("0/2")
+    expect(board).to_contain_text("15:30")
+    page.screenshot(path=out / "request-reopened.png")
+    assert links() == original
+
 
 
 def verify_weekly_plan(browser, host, code, site, out):
@@ -124,10 +166,19 @@ def verify_weekly_plan(browser, host, code, site, out):
     def open_weekly():
         btn(page, "문서 취합").click()
         btn(panel, "주간업무보고").click()
+        return panel
 
-    with patch.object(collection_weekly, "today", lambda: date.fromisoformat(PERIOD["today"])):
+    today = date.fromisoformat(PERIOD["today"])
+    with patch.object(collection_weekly, "today", return_value=today), patch.object(collection, "today", return_value=today):
         page.set_viewport_size({"width": 1440, "height": 1000})
+        if not model.live:
+            _request(page, host, out, files[BASE], open_weekly)
+            passed("weekly staff and department links and deadline persisted after reload")
+            assert not model.calls
+            page.reload()
         open_weekly()
+        if not model.live:
+            panel.locator(".weekly-other summary").first.click()
         btn(panel, "내 다음 주 계획 작성").click()
         btn(panel, "업무공간 열기").click()
         if model.live:
@@ -234,16 +285,22 @@ def verify_weekly_plan(browser, host, code, site, out):
         passed("personal Onedit manual edit saved as v2")
 
         page.reload()
-        btn(page, "업무공간").click()
-        library = page.get_by_role("dialog", name="업무공간", exact=True)
+        page.locator("#chat-sidebar .chat-row").filter(has_text=SPACE).first.click()
+        library = page.locator("#library")
+        btn(library, f"{name} v2 상세 정보 및 관리").click()
+        drawer = page.locator("dialog.file-drawer")
         with page.expect_download() as download:
-            btn(library, f"원본 다운로드 · {name} v2").click()
+            btn(drawer, f"원본 다운로드 · {name} v2").click()
+        page.keyboard.press("Escape")
         edited = out / "edited.hwpx"
         download.value.save_as(edited)
         after = check_document(edited, bridge.assets)
         assert MARK.strip() in " ".join(after["lines"]) and after["sha256"] != generated["sha256"]
+        btn(library, f"{BASE} v1 상세 정보 및 관리").click()
+        drawer = page.locator("dialog.file-drawer")
         with page.expect_download() as download:
-            btn(library, f"원본 다운로드 · {BASE} v1").click()
+            btn(drawer, f"원본 다운로드 · {BASE} v1").click()
+        page.keyboard.press("Escape")
         assert download.value.path().read_bytes() == files[BASE]
         passed("original previous plan still byte-identical after draft and edit")
         btn(library, f"온편집에서 열기 · {name} v2").click()
