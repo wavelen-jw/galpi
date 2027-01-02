@@ -1,6 +1,6 @@
 import {Delivery} from "./Delivery";
 import {decide} from "./decide";
-import {api,host,collect,type Link,type Invitation} from "./member";
+import {api,host,collect,type Link} from "./member";
 import {useEffect,useRef,useState} from "react";
 import {explain} from "../../web/onedit";
 
@@ -98,18 +98,26 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
   }
   const [receiving,setReceiving]=useState(false);
 
-  async function accept(auth?:Invitation){
+  const [linkError,setLinkError]=useState("");
+  async function accept(){
     if(receiving||busy)return;
-    setReceiving(true);fail("");
+    const value=url.trim();
+    const parsed=URL.canParse(value)?new URL(value):undefined;
+    if(parsed&&parsed.origin!==location.origin){
+      setLinkError("다른 사이트에서 발급한 링크입니다. 이 사이트에서 받은 취합 작성 링크를 입력하세요.");
+      return;
+    }
+    const match=parsed&&/^#join=(T[a-f0-9]{16})\.([a-f0-9]{64})$/.exec(parsed.hash);
+    if(!match||value!==location.origin+"/"+match[0]){
+      setLinkError("취합 작성 링크 형식이 올바르지 않습니다. 담당자에게 받은 주소 전체를 붙여 넣으세요.");
+      return;
+    }
+    const auth={doc:match[1],token:match[2],password};
+    setReceiving(true);setLinkError("");fail("");
     try{
-      if(!auth){
-        const u=new URL(url),match=/^#join=(T[a-f0-9]{16})\.([a-f0-9]{64})$/.exec(u.hash);
-        if(u.origin!==location.origin||!match)throw Error();
-        auth={doc:match[1],token:match[2],password};
-      }
       await api("/receive",auth);
       host.invitation=auth;
-    }catch{fail("취합 작성 링크와 암호, 제출 권한을 확인하세요. 주간업무보고는 전용 메뉴에서 작성하세요.");}
+    }catch{setLinkError("작성 링크를 열지 못했습니다. 링크 유효기간, 암호와 제출 권한을 확인하세요. 주간업무보고는 전용 메뉴에서 작성하세요.");}
     finally{setReceiving(false);}
   }
   if(host.invitation)return <Delivery auth={host.invitation} receive={receive}/>;
@@ -133,9 +141,11 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
     <p>한글 파일과 근거자료를 함께 넣으세요. 칸을 지정하지 않아도 서식에 맞춰 초안을 작성합니다.</p>
     {!host.trial&&<details className="invitation-choice"><summary>취합 작성 링크로 열기</summary>
       <p>담당자에게 받은 링크로 열면 작성 후 바로 제출할 수 있습니다.</p>
-      <div className="actions"><input aria-label="취합 작성 링크" placeholder="받은 작성 링크" autoComplete="off" value={url} onChange={e=>link(e.target.value)}/>
-      <input aria-label="작성 링크 암호" type="password" autoComplete="off" placeholder="암호가 있는 경우" value={password} onChange={e=>secret(e.target.value)}/>
-      <button className="secondary" disabled={!url||busy||receiving} onClick={()=>void accept()}>작성 링크 열기</button></div></details>}
+      <form className="actions" onSubmit={e=>{e.preventDefault();void accept();}}>
+      <input aria-label="취합 작성 링크" aria-invalid={!!linkError} aria-describedby={linkError?"link-error":undefined} disabled={receiving} placeholder="받은 작성 링크" autoComplete="off" value={url} onChange={e=>{link(e.target.value);setLinkError("");}}/>
+      <input aria-label="작성 링크 암호" type="password" autoComplete="off" placeholder="암호가 있는 경우" value={password} disabled={receiving} aria-describedby={linkError?"link-error":undefined} onChange={e=>{secret(e.target.value);setLinkError("");}}/>
+      <button className="secondary" type="submit" disabled={!url.trim()||busy||receiving}>작성 링크 열기</button></form>
+      {linkError&&<p id="link-error" role="alert">{linkError}</p>}</details>}
     <label className={"drop-form"+(over?" dragging":"")}
       onDragOver={e=>{e.preventDefault();drag(true);}} onDragLeave={()=>drag(false)}
       onDrop={e=>{e.preventDefault();drag(false);attach(Array.from(e.dataTransfer.files));}}>

@@ -23,7 +23,7 @@ import "./skillStudio.css";
 
 export type StudioOptions={model:string; models:ModelInfo[];account:string};
 type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:PersonalSummary[];
-  original?:Skill;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
+  copyFrom?:PersonalSummary;original?:Skill;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
 type SkillPin=Pick<PersonalSummary,"key"|"sha256"|"title">;
 const pin=({key,sha256,title}:SkillPin)=>({key,sha256,title});
 const turnPin=({chat,id,role}:SelectedTurn)=>({chat,id,role});
@@ -40,7 +40,7 @@ const body=(d:Draft)=>d.rules.map(ruleText).join("\n").trim();
 const metadata=(s?:Skill):MarketFields=>({documentStyle:s?.documentStyle,tags:s?.tags,outputType:s?.outputType,connection:s?.connection});
 type Task="create"|"trial"|"saving"|"loading";
 
-export function SkillStudio({auth,files,options,catalog,original,back,saved,openTrial}:Props) {
+export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,saved,openTrial}:Props) {
   const {models,account}=options;
   const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
   const [trialModel,chooseTrial]=useState(()=>models.find(m=>m.id==="luna")?.id??model);
@@ -52,6 +52,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const [materials,attach]=useState<Material[]>([]);
   const [draft,edit]=useState(()=>initial(original));
   const savedLayout=useRef<LayoutMap|undefined>(undefined);
+  const [layoutUnavailable,warnLayout]=useState(false);
   const [layoutMap,mapLayout]=useState<LayoutMap>();
   const [editing,reviewFile]=useState<string>();
   const [market,setMarket]=useState(()=>metadata(original));
@@ -203,6 +204,17 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   async function restore(){
     const book=await hostApi<Book>(auth,"studio-load",{key});
     revision.current=book.revision;
+    if(copyFrom&&!original){
+      const {key,sha256}=copyFrom;
+      const seed=await hostApi<MarketFields & Pick<Skill,"title"|"description"|"prompt"> & {
+        layoutMap?:LayoutMap;layoutUnavailable?:boolean}>(auth,"studio-load",{key,sha256});
+      edit({...initial(seed),title:seed.title.slice(0,77).trimEnd()+" 사본"});
+      setMarket({tags:seed.tags,outputType:seed.outputType,documentStyle:seed.documentStyle});
+      mapLayout(seed.layoutMap);
+      warnLayout(!!seed.layoutUnavailable);
+      changed();
+      return;
+    }
     const legacy=!book.snapshot && storage.read(slot);
     const pending=book.snapshot ?? (legacy?JSON.parse(legacy) as Snapshot:undefined);
     savedLayout.current=book.saved?.layoutMap;
@@ -296,7 +308,10 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     setMarket(metadata(original));setSelection(undefined);test(blankTrial);setExpand(true);returnStep.current=1;changed();
   }
   const cancel=()=>active.current?.abort();
-  const identity=<SkillIdentity draft={draft} change={change}/>;
+  const identity=<>
+    {layoutUnavailable&&!layoutMap&&<p role="alert">원본의 개인 서식을 확인할 수 없어 제외했습니다. 상세 편집에서 다시 선택하세요.</p>}
+    <SkillIdentity draft={draft} change={change}/>
+  </>;
   const materialPicker=(
     <div className="studio-materials">
       <SkillMaterials draft files={allowed} attachments={materials}

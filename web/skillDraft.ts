@@ -21,7 +21,7 @@ export function validReport(text:string){
     .every((name,i)=>parts[2*i+1]===name&&parts[2*i+2].trim());
 }
 
-export function initial(item?:Skill):Draft {
+export function initial(item?:Pick<Skill,"title"|"description"|"prompt"|"documentStyle">):Draft {
   if(item?.documentStyle==="spoken" && item.prompt.startsWith("## 1차 집필\n")){
     const prompt=item.prompt.replace(/^## 1차 집필\n/,"").replace(/^## 2차 편집\s[\s\S]*?(?=^## 출력 서식$)/m,"");
     return {title:item.title,description:item.description,rules:sections(prompt),sources:{}};

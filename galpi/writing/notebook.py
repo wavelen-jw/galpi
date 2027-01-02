@@ -19,6 +19,26 @@ def _load(db, owner, key) -> dict:
     return json.loads(row[0]) if row else {"revision": ""}
 
 
+def _draft_seed(store, db, owner, data):
+    # Read the saved edition, never a notebook snapshot or a market/shared grant.
+    from ..onedit.layout_map import validate
+    pin = personal.Pin.model_validate(data)
+    item = personal._read(db, owner, pin.key, pin.sha256)
+    check(item["owned"] and not item["removed"], "editor_skill_access", 403)
+    seed = {k: item[k] for k in ("title", "description", "tags", "outputType", "documentStyle") if k in item}
+    seed["prompt"] = personal._content(db, item)["prompt"]
+    row = db.execute("SELECT value FROM settings WHERE name=?", ("studio.layout."+pin.key,)).fetchone()
+    if row:
+        layout = json.loads(row[0])
+        try:
+            validate(store, db, owner, layout)
+        except (HTTPException, FileNotFoundError):
+            seed["layoutUnavailable"] = True
+        else:
+            seed["layoutMap"] = layout
+    return seed
+
+
 def _put(db, owner, key, work):
     work.update(revision=uid(), updated=now())
     db.execute("""INSERT INTO settings(name,value) VALUES(?,?)
@@ -146,6 +166,8 @@ def action(db, owner, name, data, *, store=None):
     if not db.in_transaction:
         db.execute("BEGIN IMMEDIATE" if name in ("personal-save", "studio-checkpoint") else "BEGIN")
     if name == "studio-load":
+        if "sha256" in data:
+            return _draft_seed(store, db, owner, data)
         exact(data, "key")
         return _load(db, owner, ident(data["key"]))
     if name == "studio-checkpoint":

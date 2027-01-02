@@ -47,7 +47,12 @@ def test_private_link_saved_only_after_review(browsers,site):
     assert call(c,"templates",workspace="").json()[0]["bindings"][key]==layout
     assert call(other,"templates",workspace="").json()==[]
     assert handle not in act(other,"get",key=key).text
+    source_pin = dict(key=key, sha256=saved.json()["sha256"])
+    assert notebook(c, "load", **source_pin).json()["layoutMap"] == layout
+    assert notebook(other, "load", **source_pin).status_code == 403
     call(c,"template-remove",handle=handle).raise_for_status()
+    seed = notebook(c, "load", **source_pin)
+    assert seed.json()["layoutUnavailable"] and handle not in seed.text
     assert call(c,"templates",workspace="").json()==[]
 
 
