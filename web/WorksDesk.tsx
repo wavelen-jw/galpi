@@ -8,7 +8,7 @@ import "./worksDesk.css";
 export type WorksDraft={feature:string;target?:string;title?:string;body?:string;day?:string;start?:string;end?:string};
 type Menu={features:Record<string,string>;boards:string[];channels:string[];executives:string[]};
 type Row={eventId?:string;description?:string;level?:string;position?:string;telephone?:string;name?:string;unit?:string;email?:string;id?:string;title?:string;start?:string;end?:string;sender?:string;location?:string};
-type Detail={sender?:string;title:string;body:string;cursor?:string;files:{id:string;name:string;size:number;timed?:boolean;cursor?:string}[]};
+type Detail={analysis?:string;sender?:string;title:string;body:string;cursor?:string;files:{id:string;name:string;size:number;timed?:boolean;cursor?:string}[]};
 type Props={client:TeamClient;menu:Menu;draft:WorksDraft;docs:Doc[];close:()=>void;insert:(text:string)=>void;collections?:()=>void};
 
 export function useWorksMenu(client?:TeamClient){
@@ -161,13 +161,30 @@ export function WorksDesk({client,menu,draft,docs,close,insert,collections}:Prop
         </>}
         {detail.files.map(f=>{
           const feature=op==="posts"?"post_download":f.timed?"big_download":"download";
-          return <p key={f.id}><span>{f.name} ({f.size} B)</span>
+          const table=/\.(csv|xlsx)$/i.test(f.name);
+          return <div key={id+"-"+f.id}><span>{f.name} ({f.size} B)</span>
           {menu.features[feature]&&<button onClick={()=>void perform(async()=>{
           const r=await call(feature,{id,board:data.board,attachment:f.id,cursor:f.cursor});
           const a=document.createElement("a");
           a.href=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))],{type:"application/octet-stream"}));
           a.download=f.name.replace(/[\\/\p{Cc}]/gu,"_");a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);
-        })}>{f.name} 내려받기{f.timed?" (기한부)":""}</button>}</p>;})}
+        })}>{f.name} 내려받기{f.timed?" (기한부)":""}</button>}
+          {table&&menu.features[feature]&&f.size<=8*1024*1024&&<>
+            <label>수치 열 (선택)<input id={"numeric-"+f.id}/></label>
+            <label>그룹 열 (선택)<input id={"group-"+f.id}/></label></>}
+          {menu.features[feature]&&f.size<=8*1024*1024&&/\.(txt|md|csv|xlsx|tsv|json|hwp|hwpx|docx|pptx|pdf)$/i.test(f.name)&&
+          <button onClick={()=>void perform(async()=>{
+            show({...detail,analysis:undefined});
+            const column=(key:string)=>table?(document.getElementById(key+f.id) as HTMLInputElement).value.trim():undefined;
+            const r=await call(feature,{id,board:data.board,attachment:f.id,cursor:f.cursor,
+              numeric_column:column("numeric-"),group_by:column("group-")},{analyze:true});
+            const source=op==="posts"?"게시판 · "+data.board:"메일";
+            const lines=r.excerpts.map((b:{location:string;text:string})=>"["+b.location+"] "+b.text);
+            show({...detail,analysis:[source+" · "+detail.title,"첨부 문서 · "+r.filename+
+              (r.partial?" (일부만 추출됨)":""),...lines].join("\n")});
+          })}>{f.name} 내용 분석</button>}</div>;})}
+        {detail.analysis&&<section><strong>첨부 내용 미리보기</strong><pre>{detail.analysis}</pre>
+          <button onClick={()=>insert(detail.analysis!)}>첨부 내용을 대화 입력란에 넣기</button></section>}
         <button onClick={()=>insert(detail.title+"\n"+detail.body)}>본문을 대화 입력란에 넣기</button>
       </article>}
       {write&&<>

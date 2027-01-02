@@ -120,6 +120,25 @@ def act(store,user,login,request,*,expected=None):
     op=request["feature"]
     if op not in p.features or op not in READ|WRITE or request.get("consent") is not True:
         raise HTTPException(403,"works_denied")
+    from . import connector_metrics
+    with connector_metrics.measure(store,p.org,"works/"+op) as outcome:
+        try:
+            result=_perform(store,user,login,request,p,op)
+        except (ValueError,KeyError,TypeError,StopIteration):
+            outcome[0]="입력·응답 형식"
+            raise
+        except auth.Limited:
+            outcome[0]="호출 제한"
+            raise
+        except auth.WorksError:
+            outcome[0]="연결 실패"
+            raise
+        if result.get("state")=="결과 확인 필요":
+            outcome[0]="실행 결과 미확인"
+        return result
+
+
+def _perform(store,user,login,request,p,op):
     data=request["data"]
     api.require(isinstance(data,dict))
     session=None
@@ -134,6 +153,13 @@ def act(store,user,login,request,*,expected=None):
     if op in READ:
         token=session.access() if session else api.token(p,op)
         result=read(p,op,data,token)
+        if request.get("analyze") is True:
+            from .works_analysis import DOWNLOADS, analyze
+            api.require(op in DOWNLOADS)
+            with store.db() as db:
+                check(store,user,login,p,db,session)
+            options={k:data[k] for k in ("numeric_column","group_by") if data.get(k)}
+            result=analyze(result,options)
         with store.db() as db:
             check(store,user,login,p,db,session)
         return result

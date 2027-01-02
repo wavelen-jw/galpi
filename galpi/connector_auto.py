@@ -202,7 +202,8 @@ class PublicLookup:
 
         def fetch():
             check()
-            return self.registry._remote(item, action, value, selected=selected, check=check)
+            tracked=dict(item,_metrics_org=self.registry.organizations.get(self.scope[0]))
+            return self.registry._remote(tracked, action, value, selected=selected, check=check)
 
         try:
             async with asyncio.timeout(deadline - time.monotonic()):

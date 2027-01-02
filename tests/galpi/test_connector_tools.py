@@ -118,3 +118,69 @@ def test_default_contract(browsers,site,monkeypatch):
          model="solar",consent=True,status=409)
     assert not calls
     assert call(c,public,dict(query=QUERY))["records"] and len(calls)==1
+
+
+def test_file_analysis(tools):
+    from galpi import connector_metrics
+    g=tools
+    activate(g)
+    avail=listing(g.c)
+    timed=next(f["id"] for f in call(g.c,avail["works_body"],dict(id="7"))["files"] if f.get("timed"))
+    for op,values in [("download",dict(id="7",attachment="2")),
+                      ("big_download",dict(id="7",attachment=timed)),
+                      ("post_download",dict(board="공지",id="9",attachment="F1"))]:
+        tool=avail["works_analyze_"+op]
+        call(g.c,tool,values,403,False)
+        result=call(g.c,tool,values)
+        assert result["excerpts"]==[dict(location="line 1",text="abc")] and not result["partial"]
+        assert "data" not in result
+        call(g.c,tool,dict(values,attachment="unknown"),422)
+    labels={"works/download":"메일"}
+    with g.c.web.db() as db:
+        rows=connector_metrics.report(db,g.config["profiles"][0]["org"],labels)
+        assert len(rows)==1 and rows[0]["calls"]==2 and rows[0]["success"]==1,rows
+        assert not connector_metrics.report(db,"foreign",labels)
+    assert g.c.post(MAIL+"/works/disconnect").is_success
+    call(g.c,avail["works_analyze_download"],dict(id="7",attachment="2"),403)
+
+
+def test_analysis_limits():
+    import base64
+    import pytest
+    from fastapi import HTTPException
+    from galpi.works_analysis import analyze
+    def run(name,raw):
+        return analyze(dict(filename=name,data=base64.b64encode(raw)))
+    from io import BytesIO
+    from openpyxl import Workbook
+    book=Workbook()
+    for row in [["area","total"],["A",42],["B",8]]:
+        book.active.append(row)
+    buffer=BytesIO()
+    book.save(buffer)
+    for name,raw in [("demo.csv",b"area,total\nA,42\nB,8"),("demo.xlsx",buffer.getvalue())]:
+        result=analyze(dict(filename=name,data=base64.b64encode(raw)),{"numeric_column":"total"})
+        assert "합계 50" in result["excerpts"][0]["text"]
+    assert run("long.txt",b"x"*17000)["partial"]
+    for name,raw in [("invalid.exe",b"x"),("bad.txt",b"\xff"),("big.txt",b"x"*(8*1024*1024+1))]:
+        with pytest.raises(HTTPException):
+            run(name,raw)
+
+
+def test_metric_categories_and_isolation(operator):
+    import httpx
+    from galpi import connector_metrics
+    c=operator
+    item,_=setup(c)
+    uid=c.headers["X-Galpi-Workspace"]
+    c.web.connectors.organizations[uid]="synthetic-org"
+    user(c,"search",item,query="do-not-log")
+    c.web.connectors.transport=lambda endpoint:httpx.MockTransport(lambda req:httpx.Response(429))
+    user(c,"search",item,query="do-not-log",status=502)
+    with c.web.db() as db:
+        labels={item["id"]:"test"}
+        rows=connector_metrics.report(db,"synthetic-org",labels)
+        assert len(rows)==1 and rows[0]["calls"]==2 and rows[0]["success"]==1
+        assert rows[0]["errors"]=={"호출 제한":1}
+        assert not connector_metrics.report(db,"other",labels)
+        assert "do-not-log" not in str(db.execute("SELECT * FROM galpi_connector_metrics").fetchall())

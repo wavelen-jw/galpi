@@ -72,6 +72,22 @@ const el = id => document.getElementById(id);
 const root = el('manager'), form = el('editor'), detail = el('detail');
 let data = JSON.parse(root.dataset.initial), current, dirty = false, busy = false;
 root.removeAttribute('data-initial');
+if(data.metrics===null){
+  el('connector-metrics').hidden=false;
+  el('connector-metrics').append('커넥터 DB 갱신과 웹 역할의 집계 테이블 권한을 확인하세요.');
+}
+if(data.metrics){
+  el('connector-metrics').hidden=false;
+  for(const m of data.metrics){
+    const row=document.createElement('tr');
+    const errors=Object.entries(m.errors).map(([k,v])=>k+' '+v+'건').join(', ');
+    for(const value of [m.name,m.calls+'건',(100*m.success/m.calls).toFixed(1)+'%',m.ms+' ms',errors||'없음']){
+      const cell=document.createElement('td');cell.textContent=value;row.append(cell);
+    }
+    el('metric-rows').append(row);
+  }
+  if(!data.metrics.length)el('connector-metrics').append('집계된 요청이 없습니다.');
+}
 const labels = {openapi:'OpenAPI 명세', worldbank:'세계은행 지표 API', learn:'Microsoft Learn MCP', get:'GET API', json:'표준 JSON API', mcp:'일반 MCP'};
 const templates=data.templates||{};
 const guideOnly=!!data.internet_defaults && !data.allow_public;
@@ -696,6 +712,8 @@ def dashboard(uid: str, data: dict) -> str:
             state["internalTemplates"] = template_options(False)
             state["internetGuide"] = registration_guide(state["templates"], internet=True)
         state["guide"] = registration_guide(state.get("internalTemplates", state["templates"]))
+    if "metrics" in data:
+        state["metrics"]=data["metrics"]
     if data.get("worksAdmin"):
         state["worksAdmin"] = True
     if data.get("office"):
@@ -728,6 +746,10 @@ def dashboard(uid: str, data: dict) -> str:
 <noscript>커넥터를 관리하려면 자바스크립트를 켜세요.</noscript>
 <div role="status" id="notice" aria-live="polite"></div>
 <main id="manager" data-uid="{escape(uid)}" data-initial="{initial}">
+<details id="connector-metrics" hidden><summary>커넥터 이용 현황 · 최근 24개 시간대</summary>
+<p>현 소속에서 실행한 조회·분석·실행 요청 기준입니다. 성공률은 요청 처리 기준이며 답변의 정확도나 수신 완료를 뜻하지 않습니다. 새로고침하면 갱신됩니다.</p>
+<div style="overflow:auto"><table><thead><tr><th>커넥터</th><th>요청</th><th>성공률</th><th>평균 응답</th><th>실패 원인별 건수</th></tr></thead>
+<tbody id="metric-rows"></tbody></table></div></details>
 <div id="source-panel" class="connector-grid">
 <aside>
 <div class="line split"><h2>등록한 커넥터 <span id="count"></span></h2><button id="new">＋ 새 커넥터</button></div>

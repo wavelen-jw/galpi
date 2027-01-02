@@ -62,6 +62,8 @@ def test_auto_public_lookup_and_read_have_distinct_persistent_citations(member):
     c.primary.replies = [SEARCH, READ, "공영주차장 데이터 [S1] [S2]"]
     turn = say(c, _thread(c), "luna", QUESTION, writing_mode="auto")
     assert "search_public" in c.menus[0]
+    with c.web.db() as db:
+        assert db.execute("SELECT sum(calls) FROM galpi_connector_metrics WHERE outcome='성공'").fetchone()[0]==2
     assert len(c.calls) == 2 and len(c.menus) == 3
     assert dict(c.calls[0].url.params) == {"keyword": QUERY}
     assert all(r.url.host == "www.data.go.kr" and "authorization" not in r.headers for r in c.calls)
