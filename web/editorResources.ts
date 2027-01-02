@@ -31,7 +31,7 @@ export function networkHint(){
 export function canIdleLive(){
   const device=navigator as Device;
   if(!canPrepareEditor() || (device.hardwareConcurrency||4)<4 ||
-     !matchMedia("(min-width:961px)").matches)return false;
+     !matchMedia("(min-width:1101px)").matches)return false;
   const type=networkHint()?.effectiveType;
   if(type==="3g")return canWarmInParallel() && fastEntryTransfer();
   return type!=="2g" && type!=="slow-2g";

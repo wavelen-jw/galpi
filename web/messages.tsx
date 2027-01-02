@@ -322,6 +322,9 @@ function Message(p: Props) {
       </details>}
       {congestion && <small role="status">모델 요청 한도로 중단됐습니다. {congestion.retryAfter ? "당시 권장 대기 시간 "+Math.ceil(congestion.retryAfter)+"초. " : ""}다시 요청할 수 있습니다.</small>}
       {(!congestion || formatFailure) && t.status !== "completed" && <span className="notice" role={t.status==="running" ? "status" : undefined}>{formatFailure ? policyFormatNotice(formatFailure.error,t) : stopped && stopped!=="stopped" ? responseNotice(stopped) : statusText[t.status] ?? t.status}</span>}
+      {!!t.refs.length&&<ol className="print-references" aria-label="참고한 자료">
+        {t.refs.map((r,i)=><li key={i}>[S{i+1}] {referenceLabel(r,p.files.get(r.source))}</li>)}
+      </ol>}
       <div className="references">
         {!p.readOnly && <SourceComparison turn={t} source={p.source}/>}
         {p.memories && t.status === "completed" && !!changes?.length &&
@@ -405,6 +408,14 @@ function Message(p: Props) {
           {editorCopy!==original && editorCopy.trim() && <>
             <button onClick={()=>p.save(editorCopy,"온편집용.md")} title="출처 번호를 제외한 온편집 가져오기용 파일">온편집용 텍스트(.md)</button>
           </>}
+          {t.status==="completed"&&<button onClick={event=>{
+            const article=event.currentTarget.closest("article");
+            if(!article)return;
+            const reset=()=>article.classList.remove("print-answer");
+            article.classList.add("print-answer");
+            window.addEventListener("afterprint",reset,{once:true});
+            window.print();
+          }}>이 답변 인쇄</button>}
           <button title="마크다운 원문 다운로드" aria-label="텍스트 저장(.md)" onClick={() => p.save(original)}>
             <Icon name="download" size={18}/> 텍스트 저장(.md)
           </button>

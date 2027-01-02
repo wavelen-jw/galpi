@@ -129,7 +129,7 @@ function modelName(provider?: string) {
   return SERVICE_SHORT_NAME;
 }
 
-const mobileWidth = window.matchMedia("(max-width: 800px)");
+const mobileWidth = window.matchMedia("(max-width: 800px), (max-height: 420px) and (max-width: 1100px)");
 const welcomeMessages = [
   "오늘은 어떤 보고서를 작성할까요?",
   "정책 아이디어를 보고서로 구체화할까요?",
@@ -1529,6 +1529,13 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
   }, [dark]);
+  useEffect(()=>{
+    const sync=(event:StorageEvent)=>{
+      if(event.key==="galpi-theme" && event.storageArea===localStorage)setDark(initialDark());
+    };
+    window.addEventListener("storage",sync);
+    return ()=>window.removeEventListener("storage",sync);
+  },[]);
   useEffect(() => {
     if (!copied) return;
     const timeout = window.setTimeout(() => setCopied(null), 2000);

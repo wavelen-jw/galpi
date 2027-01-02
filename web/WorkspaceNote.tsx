@@ -11,6 +11,8 @@ const report="이 업무공간의 메모와 관련 자료를 바탕으로 한글
 type Target={space:string}|{team:string};
 type Note={text:string;revision:string;writable:boolean;shared:boolean};
 const limit=4000;
+// Publish an invalidation only. Each tab reads its own authorized target.
+const noteSignal="onai-note-changed";
 const conflict="다른 곳에서 먼저 수정했습니다.";
 async function request(client:TeamClient,target:Target,update?:Pick<Note,"text"|"revision">):Promise<Note>{
   const response=await fetch(client.apiRoot+"/workspace-note",{
@@ -18,7 +20,11 @@ async function request(client:TeamClient,target:Target,update?:Pick<Note,"text"|
     body:JSON.stringify({...target,...update}),keepalive:!!update
   });
   if(!response.ok)throw new Error(response.status===409?conflict:response.status===403||response.status===404?"업무공간 권한을 확인하세요.":"메모를 저장하지 못했습니다.");
-  return response.json();
+  const saved=await response.json();
+  if(update){
+    try{localStorage.setItem(noteSignal,crypto.randomUUID());}catch{/* Optional in private browsing. */}
+  }
+  return saved;
 }
 
 export async function appendNote(client:TeamClient,space:string,selection:string){
@@ -74,13 +80,45 @@ export function WorkspaceNote({client,target,ask}:{client:TeamClient;target:Targ
       render(d,d.error?"":d.note.text===d.text?"저장됨":"저장 중…");
       if(!d.error&&d.note.text!==d.text)void flush(d);
     }
+    let refresh:undefined|(()=>Promise<void>);
+    let generation=0;
+    const onStorage=(event:StorageEvent)=>{
+      if(event.key!==noteSignal)return;
+      generation++;
+      void refresh?.();
+    };
+    window.addEventListener("storage",onStorage);
     async function start(){
       const cached=cache.get(key);
       while(cached?.pending)await cached.pending;
       if(!alive)return;
       const d:Draft=cache.get(key)??await request(client,target).then(note=>({note,text:note.text}));
       if(!alive)return;
+      refresh=async()=>{
+        const stamp=generation;
+        const revision=d.note.revision;
+        if(d.pending)await d.pending;
+        if(!alive||generation!==stamp)return;
+        try{
+          const latest=await request(client,target);
+          if(!alive||stamp!==generation||d.pending||revision!==d.note.revision)return;
+          if(latest.revision===d.note.revision&&latest.writable===d.note.writable)return;
+          if(d.error||d.text!==d.note.text){
+            clearTimeout(timer);
+            d.error=conflict;
+            cache.set(key,d);
+            render(d,"");
+            return;
+          }
+          d.note=latest;
+          d.text=latest.text;
+          render(d,"다른 탭에서 저장한 메모를 불러왔습니다.");
+        }catch{
+          if(alive&&stamp===generation)setStatus("최신 메모를 확인하지 못했습니다.");
+        }
+      };
       render(d,"");
+      if(generation)void refresh();
       save.current=async()=>{
         await flush(d);
         while(d.pending)await d.pending;
@@ -100,7 +138,7 @@ export function WorkspaceNote({client,target,ask}:{client:TeamClient;target:Targ
     void start().catch(()=>{if(alive)setStatus("메모를 불러오지 못했습니다.");});
     const onHide=()=>save.current();
     window.addEventListener("pagehide",onHide);
-    return ()=>{alive=false;window.removeEventListener("pagehide",onHide);save.current();save.current=async()=>undefined;};
+    return ()=>{alive=false;window.removeEventListener("storage",onStorage);window.removeEventListener("pagehide",onHide);save.current();save.current=async()=>undefined;};
   },[identity,key,retry]);
   const change=useRef<(text:string)=>void>(()=>{});
   useLayoutEffect(()=>{

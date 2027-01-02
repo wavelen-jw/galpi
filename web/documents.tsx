@@ -1356,6 +1356,11 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
     const timer=setTimeout(()=>say(""),3200);
     return ()=>clearTimeout(timer);
   },[toast,e.lastSaved]);
+  const stem=saveName?.trim().replace(/\.hwpx?$/i,"").trimEnd()??"";
+  const nameIssue=saveName===undefined||e.pendingSave?"":!stem||stem==="."||stem===".."?"파일명을 입력하세요.":
+    Array.from(stem).length>195?"파일명은 확장자를 제외하고 195자까지 입력하세요.":
+    /[/\\<>:"|?*\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/u.test(stem)?
+    '파일명에서 특수문자( / \\ : * ? " < > | )와 제어 문자를 지워 주세요.':"";
   const renamed=e.versionBase && saveName!==undefined &&
     saveName.trim().replace(/\.hwpx?$/i,"").trimEnd()+".hwpx"!==e.name;
   useEffect(() => {
@@ -1671,7 +1676,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           ev.preventDefault();
           if(e.working)return;
           if(folderTitle!==undefined){await addFolder();return;}
-          if(saveMode!=="first" && !renamed && !e.pendingSave)return;
+          if(nameIssue||(saveMode!=="first" && !renamed && !e.pendingSave))return;
           const original=separate&&openAfterCopy?e.source:undefined;
           if(await d.save(saveName,renamed && !separate,d.importLocal&&saveMode!=="rename"?{workspace:place,shared:sharedPlace}:undefined)){
             setRetrySave(false);
@@ -1685,9 +1690,10 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
             }else if(sharingAfterSave)await inviteSaved();
           }
         }}>
-          <label>파일명<input data-initial-focus required maxLength={200} value={saveName}
+          <label>파일명<input data-initial-focus required maxLength={200} value={saveName} aria-invalid={!!nameIssue} aria-describedby={nameIssue?"filename-error":undefined}
             disabled={e.working || !!e.pendingSave} onChange={ev=>setSaveName(ev.target.value)}
             onFocus={ev=>ev.target.select()}/></label>
+          {nameIssue&&<small role="alert" id="filename-error">{nameIssue}</small>}
           {d.importLocal&&saveMode!=="rename"&&<>
             <label>저장 위치<select className="save-location" value={place} disabled={e.working||!!e.pendingSave||e.templateCopy||creatingFolder}
               onChange={ev=>pickPlace(ev.target.value)}><WorkspaceOptions spaces={d.spaces??[]}/></select></label>
@@ -1711,7 +1717,7 @@ function WorkPanel({ d, e, busy,share }: ShareAction & { d: Control; e: Editor; 
           {e.saving?<p role="status">{e.saving}</p>:e.invalid && <p role="alert">{e.invalid}</p>}
           <div className="organize-actions">
             <button className="secondary" type="button" disabled={e.working||creatingFolder} onClick={()=>setSaveName(undefined)}>취소</button>
-            <button className="primary" type="submit" disabled={folderTitle!==undefined||e.working || !saveName.trim() || (saveMode!=="first" && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
+            <button className="primary" type="submit" disabled={folderTitle!==undefined||e.working || !!nameIssue || (saveMode!=="first" && !renamed && !e.pendingSave)}>{e.pendingSave?"저장 확인":sharingAfterSave?"저장 후 공유":separate?"사본으로 저장":"저장"}</button>
           </div>
         </form>
       </Modal>}

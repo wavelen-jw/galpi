@@ -35,7 +35,7 @@ type WarmEditor = {
   cancel:()=>Promise<void>|undefined;
 };
 
-export const narrow = () => matchMedia("(max-width:960px)").matches;
+export const narrow = () => matchMedia("(max-width:1100px)").matches;
 
 // The standby frame is also used when staging a replacement. Only the
 // matching slot may attach, cancel or release an unclaimed preview.
@@ -143,7 +143,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
   const [solo, setSolo] = useState(false);
   useEffect(()=>{
     if (!solo) return;
-    const screen = matchMedia("(max-width:960px)");
+    const screen = matchMedia("(max-width:1100px)");
     const restore = () => { if (screen.matches) setSolo(false); };
     restore();
     screen.addEventListener("change",restore);

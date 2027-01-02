@@ -2536,7 +2536,7 @@ def run(root, browser):
             ctx = browser.new_context(
                 viewport=dict(width=390 if mobile else 1440, height=900),
                 is_mobile=mobile,
-                has_touch=mobile,
+                has_touch=mobile or bool(os.getenv("QA5_TOUCH")),
                 service_workers="block",
             )
             ctx.route("**/*", dispatch)
@@ -2549,6 +2549,11 @@ def run(root, browser):
             return page
 
         p = visit()
+        if dest := os.getenv("CHECK_ROUND5"):
+            from scripts.galpi_round5_browser import verify as verify_round5
+            verify_round5(p, invite_code, Path(dest), solar, luna)
+            assert not issues, issues
+            return
         if dest := os.getenv("CHECK_ROUND4"):
             from scripts.galpi_round4_browser import verify as verify_round4
             verify_round4(p, invite_code, Path(dest))

@@ -394,7 +394,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
       대화 더 보기</button>;
   }
   const [allItems,setAllItems]=useListGroups("project");
-  function project(f:Project):React.ReactNode{
+  function project(f:Project,path:string):React.ReactNode{
+    const breadcrumb=path?path+" › "+f.title:f.title;
     const item={id:f.id,project:true};
     const children=rows(f.id);
     const items=children;
@@ -417,7 +418,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
           onClick={()=>change({action:"collapseProject",id:f.id,collapsed:!f.collapsed})}>
           <Icon name="folder" size={16}/><Icon name={f.collapsed?"right":"down"} size={14}/>
         </button>:<span className="space-fold"><Icon name="folder" size={16}/></span>}
-        <button className="chat-row" aria-current={f.space&&f.space===p.activeSpace?"page":undefined} title={f.title} disabled={p.blocked} onClick={()=>f.space?p.openSpace(f.space):p.start(f)}>
+        <button className="chat-row" aria-current={f.space&&f.space===p.activeSpace?"page":undefined} title={breadcrumb} aria-description={path?breadcrumb:undefined} disabled={p.blocked} onClick={()=>f.space?p.openSpace(f.space):p.start(f)}>
           <span>{f.title}</span>{f.space&&discovered.has(f.space)&&<i className="auto-dot" role="img" aria-label="일반 대화에서도 자동 참조" title="일반 대화에서도 자동 참조"/>}
         </button>
         <button className="icon-btn row-more" title="업무공간 관리" aria-label={f.title+" 업무공간 메뉴"}
@@ -425,7 +426,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
           onClick={e=>option(e,{type:"project",anchor:e.currentTarget,row:f})}><Icon name="dots" size={17}/></button>
       </div>
       {!f.collapsed && <div className="section-threads" data-group={f.id}>
-        {branches.get(f.id)?.map(project)}
+        {branches.get(f.id)?.map(child=>project(child,breadcrumb))}
         {items.slice(0,full?items.length:3).map(chatRow)}
         {items.length>3&&<button className="nested-more" aria-expanded={full} onClick={()=>setAllItems(old=>{
           const next=new Set(old);if(!next.delete(f.id))next.add(f.id);return next;
@@ -544,7 +545,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
           <button className="icon-btn" title="새 업무공간" aria-label="새 업무공간" disabled={p.blocked}
             onClick={()=>{reveal("sections");edit({type:"addProject"});}}><Icon name="plus" size={17}/></button>
         </div>
-        {!folded.has("sections")&&branches.get("")?.map(project)}
+        {!folded.has("sections")&&branches.get("")?.map(child=>project(child,""))}
       </>}
       {title("recent","최근 대화")}
       {!folded.has("recent") && <>

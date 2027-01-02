@@ -155,7 +155,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .work-panes { display:flex; flex:1; min-width:0; min-height:0; }
 .with-document .workspace { flex:0 1 clamp(364px,39vw,640px); }
 .document-divider { display:none; }
-@media (min-width:961px) {
+@media (min-width:1101px) {
   .with-document .welcome h1 { word-break:keep-all; text-wrap:balance; font-size:26px; }
   .work-panes {
     --chat-min:320px;
@@ -211,7 +211,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .editor-status .use-selection { padding:4px 10px; min-height:29px; color:var(--strong); background:var(--tint); border-radius:18px; white-space:nowrap; font-weight:600; font-size:13px; }
 .editor-status .use-selection:hover:not(:disabled) { background:var(--brand); color:var(--canvas); }
 .mobile-back { display:none; }
-@media (max-width:960px) {
+@media (max-width:1100px) {
   .with-document .workspace { flex:1; visibility:hidden; pointer-events:none; }
   .onedit-pane { position:fixed; inset:0; z-index:30; border:0; padding-block:env(safe-area-inset-top) env(safe-area-inset-bottom); }
   .mobile-back { display:inline-flex; min-height:38px; padding:6px; }
@@ -393,7 +393,7 @@ body:has(.skill-shortcuts[data-side=above]) .landing .welcome { visibility:hidde
 .document-controls::before { content:""; height:16px; border-inline-start:1px solid var(--line); margin-inline-end:5px; }
 .document-controls .icon-btn { width:30px; height:29px; }
 .document-controls .doc-close:hover:not(:disabled) { color:var(--bad); background:var(--bad-bg); }
-@media (max-width:960px) {
+@media (max-width:1100px) {
   .document-controls { padding:0; }
   .document-controls::before, .document-controls .icon-btn:not(.doc-close) { display:none; }
   .document-controls .doc-close { width:36px; height:38px; }

@@ -418,7 +418,7 @@ article+article { margin-top:42px; }
   .topbar { padding:0 15px 0 20px; }
 
 }
-@media (max-width:800px) {
+@media (max-width:800px), (max-height:420px) and (max-width:1100px) {
   :root { --bar:56px; --edge:16px; }
   .entry { display:block; }
   .entry-art { height:clamp(214px,85vw,404px); border-radius:0; margin:0;
@@ -930,3 +930,34 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .library .panel.organize>.panel-inner>.panel-body {min-height:0;flex:auto;padding:16px 22px 20px}
 .library .panel.organize>.panel-inner>.panel-head {padding:14px 16px 12px 22px;border-bottom:1px solid var(--line)}
 .library .panel.organize>.panel-inner>.panel-head h2 {font-size:18px}
+
+.print-references {display:none}
+@media print {
+  /* Only print the visible chat, never an obscured workspace or a draft. */
+  html:has(#chat-workspace:not([inert]) .transcript), body:has(#chat-workspace:not([inert]) .transcript),
+  #root:has(.transcript), .shell:not(.browsing,.document-only):has(.transcript),
+  .work-panes:not([inert]):has(.transcript), #chat-workspace:not([inert]):has(.transcript),
+  #chat-workspace .reader, #chat-workspace .transcript, #chat-workspace .transcript .column {
+    position:static!important;display:block!important;overflow:visible!important;
+    height:auto!important;max-height:none!important;width:auto!important;
+    margin:0!important;padding:0!important;background:white!important;color:#111!important;
+    contain:none!important;transform:none!important;
+  }
+  .shell:not(.browsing,.document-only):has(#chat-workspace:not([inert]) .transcript) {
+    > :not(.work-panes), .work-panes > :not(#chat-workspace), #chat-workspace > :not(.reader),
+    .reader > :not(.transcript), .actions, .earlier-actions, .references, .older-history, .edit-question,
+    .copy-question, .question-status, article > button, .answer-check {display:none!important}
+    article, article * {color:#111!important;background:transparent!important;box-shadow:none!important;overflow-wrap:anywhere!important}
+    article {content-visibility:visible;contain:none}
+    .question {max-width:100%;font-weight:bold;border-bottom:1px solid #777}
+    .markdown :is(pre,.table-view), .question {overflow:visible;max-height:none;white-space:pre-wrap}
+    .markdown table {table-layout:fixed;width:100%;min-width:0;border-collapse:collapse}
+    .markdown .table-view :is(td,th){min-width:0;padding:4pt;position:static;border:1px solid #999}
+    tr {break-inside:avoid}
+    :is(h1,h2,h3,h4,.author){break-after:avoid}
+    .print-references {display:block;font-size:9pt;border-top:1px solid #aaa}
+    .transcript:has(article.print-answer) :is(article:not(.print-answer),.from-user,.example-intro) {display:none!important}
+    .transcript:has(article.print-answer) article {margin-top:0}
+    .transcript:has(.older-history):not(:has(.print-answer))::before {content:"현재 불러온 대화만 인쇄합니다.";font-size:9pt}
+  }
+}
