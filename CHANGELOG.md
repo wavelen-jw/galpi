@@ -2,6 +2,16 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.3
+
+- `88466aa4d5c5` `QA4: show recent roles, compact version confirmations and verify downloads through reopening`
+- `7953de3aec0a` `Integrate PLUGIN QA4 skill draft confirmations and HWPX export coverage`
+- `4153084e211f` `QA4: exercise invitation entry and verify stale preview rejection`
+- `3c8a412d64a8` `Integrate AGENT QA4 collection confirmations and submission regression checks`
+- `be11d5a148c0` `QA4: guard renamed versions and long questions, accept same-site collaboration invitations`
+- `4a1fc24a79e9` `QA4: create an empty shared space and confirm copying separately`
+- `2993b34e5370` `QA4: verify HWPX downloads, preview version grouping and surface recent collaboration`
+
 ## 3.0.2
 
 - `fa9d9729187d` `test: exercise both database gates and candidate checks in release fixture`
