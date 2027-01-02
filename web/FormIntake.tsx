@@ -1,3 +1,4 @@
+import {CollectionLinkDialog,type LinkQuestion} from "./CollectionLinkDialog";
 import {useEffect,useState} from "react";
 import {request,type TeamClient} from "./Teams";
 import {Modal} from "./ui";
@@ -13,12 +14,19 @@ export function IntakeControls({client,job,title,targets}:{client:TeamClient;job
   const [state,set]=useState<Access>(),[message,say]=useState(""),[busy,lock]=useState(false);
   const path="/forms/collection/"+job;
   const refresh=()=>request(client,path+"/access","POST",{action:"read"}) as Promise<Access>;
-  async function configure(action:string,file?:File){
+  const [question,ask]=useState<LinkQuestion>();
+  type Action="read"|"mode"|"issue"|"stop"|"replace";
+  function configure(action:Action,file?:File){
     if(busy)return;
-    const password=action==="issue"?prompt("공용 링크 입장 암호 (선택, 6자 이상)",""):"";
-    if(password===null||state?.group&&["stop","issue"].includes(action)&&
-        !confirm("이 공용 링크에서 발급한 개인 링크도 모두 회수합니다. 기존 제출 이력은 보존됩니다. 계속할까요?"))return;
-    if(file&&!confirm("아직 제출하지 않았고 공동편집을 시작하지 않은 대상에게 새 서식을 적용할까요? 기존 작성자는 사본을 보관한 뒤 새 서식을 열어야 합니다."))return;
+    if(action==="read"||action==="mode")return apply(action);
+    const label=file?"미제출자 서식 교체":action==="stop"?"공용 링크 회수":state?.group?"공용 링크 재발급":"공용 링크 발급";
+    const revoke="기존 공용 링크와 여기서 발급한 개인 링크를 모두 회수합니다. 제출 이력은 보존됩니다.";
+    ask({title:label,action:label,password:action==="issue",
+      description:file?file.name+" 서식을 미제출·공동편집 시작 전인 대상에게 적용합니다. 기존 작성자는 사본을 보관한 뒤 새 서식을 열어야 합니다.":
+        action==="stop"?revoke:(state?.group?revoke+" ":"")+"새 공용 링크는 7일간 유효합니다. 암호를 비우면 누구나 링크로 입장할 수 있습니다.",
+      apply:password=>void apply(action,file,password)});
+  }
+  async function apply(action:Action,file?:File,password=""){
     lock(true);say("");
     try{
       if(action==="read"){
@@ -53,6 +61,7 @@ export function IntakeControls({client,job,title,targets}:{client:TeamClient;job
       <button type="button" className="secondary" onClick={()=>show(true)}>제출자 화면 미리보기</button>
       <small>담당자별 ‘제출 화면’은 실제 참여 링크입니다.</small>
     </div>
+    {question&&<CollectionLinkDialog question={question} busy={busy} close={()=>ask(undefined)}/>}
     {preview&&<Modal title="제출자 화면 미리보기" variant="intake-preview" close={()=>show(false)}>
       <div className="panel-body">
         <strong>{title}</strong>
