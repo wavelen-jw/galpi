@@ -617,11 +617,11 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
             {all&&!missing?"전체 링크 복사":linked.length+"곳 링크 복사"}</button>
         </div>
       </details>}
+      {!board.weekly&&!!rows.length&&<div className="intake-row intake-head"><b>담당자</b><b>상태</b><b>제출 링크</b><b>합본 반영</b></div>}
       {board.weekly&&<div className="collection-heading" aria-hidden="true"><span>담당자·부서</span><span>상태</span><span>최근 제출 · 한국시간</span><span>자료 및 링크</span></div>}
     </div>
     {!rows.length&&<p className="collection-no-rows">{term?"조건에 맞는 기관이 없습니다.":"이 상태의 기관이 없습니다."}
       <button className="collection-more" onClick={()=>choose("all")}>전체 기관 보기</button></p>}
-    {!board.weekly&&!!rows.length&&<div className="intake-row intake-head"><b>담당자</b><b>상태</b><b>제출 링크</b><b>합본 반영</b></div>}
     {rows.map(t=>{
       const used=applied(t),latest=pending(t)??used;
       const candidates=board.candidates?.filter(c=>c.target===t.id).length;

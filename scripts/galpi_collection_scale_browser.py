@@ -14,6 +14,60 @@ from galpi_works_browser import _member
 from tests.galpi.test_form_volume import guest, raw
 
 
+def check_heading(page, board, out):
+    size = page.viewport_size
+    heading = board.locator(".intake-head")
+    controls = board.locator(".collection-controls")
+    rows = board.locator(".intake-row:not(.intake-head)")
+    search = board.get_by_label("기관명 검색")
+    status = board.get_by_label("상태별 보기")
+
+    def scroll(label):
+        box = board.bounding_box()
+        page.mouse.move(box["x"] + 20, box["y"] + box["height"] - 40)
+        page.mouse.wheel(0, 20000)
+        expect(controls).to_be_in_viewport()
+        expect(rows.last).to_be_in_viewport(ratio=0.5)
+        head = heading.bounding_box()
+        panel = controls.bounding_box()
+        print(label, "controls bottom", panel["y"] + panel["height"], "heading", head)
+        page.screenshot(path=out / (label + ".png"))
+        assert abs(head["y"] + head["height"] - panel["y"] - panel["height"]) < 1
+        columns = "el => [...el.children].map(cell => cell.getBoundingClientRect().x)"
+        assert heading.evaluate(columns) == rows.last.evaluate(columns)
+        assert heading.evaluate("""el => [...el.children].every(cell => {
+          const r = cell.getBoundingClientRect()
+          return cell.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+        })""")
+
+    try:
+        expect(rows).to_have_count(50)
+        expect(heading.locator("b")).to_have_text(["담당자", "상태", "제출 링크", "합본 반영"])
+        scroll("bottom")
+        board.locator(".collection-links summary").click()
+        status.select_option("waiting")
+        expect(status).to_have_value("waiting")
+        scroll("filtered")
+        search.fill("가상기관050")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("가상기관050")
+        btn(board, "전체 50").click()
+        expect(rows).to_have_count(50)
+        page.set_viewport_size({"width": 390, "height": 844})
+        expect(heading).to_be_hidden()
+        search.fill("가상기관049")
+        expect(rows).to_have_count(1)
+        expect(rows.first).to_contain_text("가상기관049")
+        search.scroll_into_view_if_needed()
+        page.screenshot(path=out / "mobile.png")
+        assert board.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        search.fill("")
+        expect(rows).to_have_count(50)
+        print("PASS heading, filter, mobile")
+    finally:
+        page.set_viewport_size(size)
+
+
 def verify_scale(browser, host, code, site, out):
     origin = urlsplit(host)
     assert origin.hostname == "galpi.test"
@@ -87,6 +141,8 @@ def verify_scale(browser, host, code, site, out):
             page.locator(".collection-job").filter(has_text=title).click()
             assert invitations() == auth
             print("PASS reopened", count)
+            if count == 50:
+                check_heading(page, board, out)
             hashes = []
             mark = monotonic()
             with httpx.Client(base_url=f"https://127.0.0.1:{origin.port}", verify=False,
