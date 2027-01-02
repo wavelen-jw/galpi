@@ -2,6 +2,17 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.6
+
+- `0c92d32ae4e9` `Integrate PLUGIN private skill copies, market feedback and accessible input limits`
+- `1a55461a0e40` `Protect mobile and modal market navigation on browser Back`
+- `fd21d33379d7` `Integrate AGENT weekly report request and reservation regression checks`
+- `e083e31b6056` `Keep preference Escape local, compact landscape shortcuts and exercise QA9–10 browser flows`
+- `7f9a24d923f3` `QA8: gate shared workspace contributions and scoped questions, clarify member roles and recovery`
+- `79dc9876887f` `Integrate QA7 persistent collection table headings`
+- `e0812ee8fa4e` `Integrate QA7 form tab preservation and wrapped field values`
+- `0fcd5e8ab7db` `Open immutable shared HWPX with a revocable read-only grant and improve discovery and trial entry`
+
 ## 3.0.5
 
 - `056bae619634` `Keep direct grants separate from market listings and verify focus and manual scope changes`
