@@ -2527,6 +2527,11 @@ def run(root, browser):
             verify(p, invite_code, Path(dest))
             assert not issues, issues
             return
+        if dest := os.getenv("CHECK_FORM_SESSION"):
+            from scripts.galpi_form_session_browser import verify
+            verify(p, SITE, invite_code, Path(dest))
+            assert not issues and not sends and not luna.inputs and not solar.inputs, issues
+            return
         if dest := os.getenv("CHECK_STUDIO_SHARING"):
             from scripts.galpi_studio_sharing_browser import verify
             verify(p, visit, invite_code, luna, Path(dest), save_doc)

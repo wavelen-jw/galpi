@@ -63,7 +63,8 @@ async function artwork(data:Uint8Array,format:string,w?:number,h?:number,limit?:
   }finally{port1.close();}
 }
 
-async function prepare(){
+async function prepare(id:number){
+  report(id,"문서 처리 도구를 불러오고 있습니다.");
   const [{loadPyodide},code]=await Promise.all([
     import(/* @vite-ignore */ base+"pyodide.mjs"),
     fetch(base+"forms.zip",{mode:"same-origin",redirect:"error",credentials:"omit"}).then(response=>{
@@ -73,6 +74,7 @@ async function prepare(){
     initRenderer(base+assets.js,base+assets.wasm)
   ]);
   // Package resolution stays on the same, pinned path even if a wheel is missing.
+  report(id,"한글 문서 분석 환경을 준비하고 있습니다.");
   const runtime:Python=await loadPyodide({indexURL:base,packageBaseUrl:base,packages:["lxml","pillow"],
     stdout:()=>{},stderr:()=>{},jsglobals:Object.create(null)});
   runtime.unpackArchive(code,"zip",{extractDir:"/lab"});
@@ -94,7 +96,8 @@ async function run({id,op,body,keep}:RequestItem){
     }catch{return "";}
   }
   if(op==="example"&&body instanceof File){
-    if(!python)await prepare();
+    if(!python)await prepare(id);
+    report(id,"예시 서식을 열고 있습니다.");
     const fn=python.globals.get("example_source");
     try{return fn(new Uint8Array(await body.arrayBuffer()),body.name.replace(/\.hwpx$/i,""));}
     finally{fn.destroy();}
@@ -107,7 +110,8 @@ async function run({id,op,body,keep}:RequestItem){
     }catch{return "{}";}
   }
   if((op==="import"||op==="extract")&&body instanceof File){
-    if(!python)await prepare();
+    if(!python)await prepare(id);
+    report(id,op==="import"?"공유 서식과 입력 위치를 확인하고 있습니다.":"참고자료에서 글자를 읽고 있습니다.");
     const fn=python.globals.get(op==="import"?"import_form":"extract");
     try{return fn(new Uint8Array(await body.arrayBuffer()));}
     finally{fn.destroy();}
@@ -119,8 +123,7 @@ async function run({id,op,body,keep}:RequestItem){
   }
   if(op==="reply-open"&&body instanceof File)received=body;
   if((op==="open"||op==="reply-open")&&body instanceof File){
-    report(id,"이 기기에서 문서 처리 도구를 준비합니다. 처음에는 시간이 걸릴 수 있습니다.");
-    if(!python)await prepare();
+    if(!python)await prepare(id);
     report(id,"선택한 서식의 표와 그림을 확인합니다.");
     const result=python.globals.get("open_source")(new Uint8Array(await body.arrayBuffer()),JSON.stringify(op==="reply-open"?{bounds:keep}:keep??null));
     const opened=JSON.parse(result);
@@ -140,7 +143,7 @@ async function run({id,op,body,keep}:RequestItem){
       return await python.runPythonAsync("await preview_picture(picture_index, picture_large, decode_artwork, decode_jpeg)");
     }catch{return "";}
   }
-  report(id,op==="template-check"?"이 기기에서 시험 사본 3종을 검사합니다.":op==="fill"?
+  report(id,op==="recipient"?"제목과 표에서 작성할 칸을 찾고 있습니다.":op==="template-check"?"이 기기에서 시험 사본 3종을 검사합니다.":op==="fill"?
     "이 기기에서 사본을 만듭니다.":"이 기기에서 문서 위치를 확인합니다.");
   const result=dispatch(op,body);
   if(op!=="template-check"&&op!=="template-preview")return result;

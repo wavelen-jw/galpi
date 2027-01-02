@@ -1,11 +1,12 @@
 import {useEffect,useState} from "react";
 import {draftAccessIssue,host,type Link} from "./member";
+import {tabKey} from "./tabStorage";
 import {decide} from "./decide";
 import {currentRevision,writeTab,prefix,draftScope,draftKey,drafts,persist,remove,ttl,valid,type Choice,type Draft,type Revision} from "./draftVault";
 import type {Inputs} from "./entry";
 
 type Writer={
-  scope:string;key?:CryptoKey;slot?:Revision;queue:Promise<void>;closed?:boolean;fork?:boolean;
+  scope:string;tab:string;key?:CryptoKey;slot?:Revision;queue:Promise<void>;closed?:boolean;fork?:boolean;
   preserveTab?:boolean;restored?:Draft;latest?:Draft;unsaved?:boolean;
 };
 const writers=new WeakMap<Link,Writer>();
@@ -37,7 +38,7 @@ export async function clearSubmissionDraft(link:Link){
     writers.delete(link);
   }
   if(w&&!w.preserveTab)try{
-    if(read(w.scope)?.version===link.version)sessionStorage.removeItem(w.scope);
+    if(read(w.tab)?.version===link.version)sessionStorage.removeItem(w.tab);
   }catch{/* Session storage disabled. */}
   return notice;
 }
@@ -68,13 +69,22 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
       if(!active)return;
       if(denial){block(denial);check(false);return;}
       const k=await scope(link);
-      const w:Writer={scope:k,queue:Promise.resolve()};
+      const account=host.trial||host.guest?undefined:host.account;
+      const w:Writer={scope:k,tab:tabKey(k,account),queue:Promise.resolve()};
       const saved:Choice[]=[];
       let issue="";
       try{
-        for(const name of Object.keys(sessionStorage))if(name.startsWith(prefix))read(name);
-        const tab=read(k);
-        if(tab)saved.push(tab);
+        const ownPrefix=tabKey(prefix,account);
+        for(const name of Object.keys(sessionStorage))if(name.startsWith(ownPrefix))read(name);
+        // Upgrade only the legacy key derived from this authorized link and account.
+        const tab=read(w.tab)??(w.tab!==k?read(k):undefined);
+        if(tab){
+          saved.push(tab);
+          if(w.tab!==k&&sessionStorage.getItem(k)!==null&&!sessionStorage.getItem(w.tab)){
+            writeTab(sessionStorage,w.tab,tab);
+            sessionStorage.removeItem(k);
+          }
+        }
       }catch{issue=tabError;}
       try{
         w.key=await draftKey(link,k);
@@ -102,7 +112,7 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
     const id=window.setTimeout(()=>{
       for(const c of choices)if(!valid(c)){
         if(c.slot)void remove(c.slot).catch(()=>{});
-        else try{read(writer.scope);}catch{/* Storage disabled. */}
+        else try{read(writer.tab);}catch{/* Storage disabled. */}
       }
       offer(current=>current.filter(c=>valid(c)));
     },Math.max(0,next-Date.now()));
@@ -123,13 +133,13 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
     const expiresIn=Math.max(0,d.expires-Date.now())+10;
     if(!persistent){
       try{
-        if(hasInput)writeTab(sessionStorage,writer.scope,d);
-        else sessionStorage.removeItem(writer.scope);
+        if(hasInput)writeTab(sessionStorage,writer.tab,d);
+        else sessionStorage.removeItem(writer.tab);
         writer.unsaved=false;
         note(hasInput?"입력값 임시 저장됨 · 이 탭에서 2시간":"이 탭에 입력값만 2시간 보관합니다. 온편집 수정은 사본으로 저장하세요.");
       }catch{note(tabError);}
       const id=window.setTimeout(()=>{
-        try{read(writer.scope);}catch{/* Storage disabled. */}
+        try{read(writer.tab);}catch{/* Storage disabled. */}
         if(hasInput){writer.unsaved=true;note("초안 보관 시간이 지났습니다. 다시 입력하면 저장합니다.");}
       },expiresIn);
       return ()=>window.clearTimeout(id);
@@ -147,7 +157,7 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
         await remove(writer.slot);
         writer.slot=undefined;
       }
-      if(!writer.preserveTab)try{sessionStorage.removeItem(writer.scope);}catch{/* No tab copy. */}
+      if(!writer.preserveTab)try{sessionStorage.removeItem(writer.tab);}catch{/* No tab copy. */}
       if(!active||writer.closed)return;
       writer.unsaved=false;
       note(hasInput?"이 PC에 암호화 저장됨 · 마지막 입력 후 2시간":"입력하면 이 PC에 2시간 암호화 저장합니다.");
@@ -178,6 +188,25 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
     if(!writer.unsaved)return true;
     return decide("최신 입력값이 저장되지 않았습니다.","닫으면 최근 입력을 잃을 수 있습니다. 계속 작성하려면 취소하고 사본을 내려받으세요.","저장하지 않고 닫기");
   }
+  async function clearActive(){
+    if(!writer||!link||previous||checking||blocked||busy)return false;
+    wait(true);
+    try{
+      await writer.queue;
+      if(!writer.preserveTab){
+        const tab=read(writer.tab);
+        if(tab?.version===link.version)sessionStorage.removeItem(writer.tab);
+      }
+      // remove() compares revision as well as id. Never delete a newer tab's work.
+      if(writer.slot)await remove(writer.slot);
+      writer.closed=true;
+      writers.delete(link);
+      return true;
+    }catch{
+      warn("이 기기의 임시저장본을 지우지 못했습니다. 입력은 유지됩니다. 브라우저 저장 권한을 확인하세요.");
+      return false;
+    }finally{wait(false);}
+  }
   async function toggle(){
     if(!writer||!link||busy)return;
     wait(true);
@@ -188,7 +217,7 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
           (writer.preserveTab?" 이 탭에 남겨둔 다른 입력값은 지금 내용으로 교체됩니다.":""),"저장 끄기"))return;
         await writer.queue;
         if(Object.values(values).some(v=>v.trim())){
-          try{writeTab(sessionStorage,writer.scope,{expires:Date.now()+ttl,version:link.version,values});}
+          try{writeTab(sessionStorage,writer.tab,{expires:Date.now()+ttl,version:link.version,values});}
           catch{warn("탭에 저장하지 못해 이 PC 저장을 유지했습니다. 기존 암호화 초안은 삭제하지 않았습니다.");return;}
         }
         const kept=writer.slot&&!await remove(writer.slot);
@@ -210,7 +239,7 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
       const denial=await draftAccessIssue(link);
       if(denial){offer([]);block(denial);return;}
       const latest=previous.slot?writer.key&&await currentRevision(previous.slot,writer.key):
-        JSON.stringify(read(writer.scope))===JSON.stringify(previous);
+        JSON.stringify(read(writer.tab))===JSON.stringify(previous);
       if(!latest||!valid(previous)){offer([]);check(true);refresh(true);reload(n=>n+1);return;}
     }catch{warn("초안의 최신 상태를 확인하지 못했습니다. 다시 시도하세요.");return;}
     finally{wait(false);}
@@ -227,12 +256,12 @@ export function useSubmissionDraft(link:Link|undefined,values:Inputs,sent:boolea
       if(!await decide("이전 입력값을 지울까요?","선택한 초안만 삭제합니다. 이미 제출한 문서는 유지됩니다.","초안 삭제"))return;
       if(previous.slot){
         if(!await remove(previous.slot)){reload(n=>n+1);return;}
-      }else sessionStorage.removeItem(writer.scope);
+      }else sessionStorage.removeItem(writer.tab);
       offer(current=>current.filter(c=>c!==previous));
     }catch{warn("초안을 삭제하지 못했습니다. 다시 시도하세요.");}
     finally{wait(false);}
   }
   return {previous,message,warning:warning||(changed?"다른 탭에서 바뀌었거나 보관이 끝난 초안입니다. 목록을 새로 확인했습니다.":""),canLeave,busy,checking,blocked,offline:accessIssue,persistent,ready:!!writer,choices,
-    toggle,discard,resume,retry:()=>reload(n=>n+1),
+    toggle,discard,resume,clearActive,retry:()=>reload(n=>n+1),
     select:(c:Choice)=>select(c.slot?.id??"tab")};
 }
