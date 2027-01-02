@@ -153,8 +153,8 @@ export function Modal({ docked=false, title, navigation, close, children, varian
     <dialog ref={el} aria-labelledby={id} className={"panel " + variant}
       onKeyDown={e=>{
         if(docked||e.key!=="Tab"||e.target instanceof Element&&e.target.closest("dialog")!==e.currentTarget)return;
-        const stops=Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button,input,textarea,select,a[href],[tabindex]"))
-          .filter(node=>node.tabIndex>=0&&!node.matches(":disabled")&&node.getClientRects().length);
+        const stops=Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button,input,textarea,select,a[href],summary,[tabindex]"))
+          .filter(node=>node.tabIndex>=0&&!node.matches(":disabled")&&!node.closest("[inert]")&&node.getClientRects().length);
         if(stops.length&&e.target===(e.shiftKey?stops[0]:stops.at(-1))){
           e.preventDefault();(e.shiftKey?stops.at(-1):stops[0])?.focus();
         }
@@ -201,12 +201,21 @@ export function Popover({ anchor, close, label, children, variant, align = "star
     const resize=new ResizeObserver(place);
     resize.observe(box);
     place();
-    box.querySelector<HTMLElement>("select:enabled, button:enabled, a[href]")?.focus({preventScroll:true});
+    const first=Array.from(box.querySelectorAll<HTMLElement>("select:enabled,button:enabled,input:enabled,summary,a[href]"))
+      .find(node=>node.tabIndex>=0&&node.getClientRects().length);
+    (first??box).focus({preventScroll:true});
+    const triggerEscape=(event:KeyboardEvent)=>{
+      if(event.key==="Escape"&&!event.isComposing&&event.target===anchor){
+        event.stopPropagation();onClose.current();
+      }
+    };
+    anchor.addEventListener("keydown",triggerEscape);
     document.addEventListener("pointerdown",dismiss,true);
     document.addEventListener("focusin",dismiss,true);
     window.addEventListener("resize",place);
     window.addEventListener("scroll",place,true);
     return ()=>{
+      anchor.removeEventListener("keydown",triggerEscape);
       resize.disconnect();
       document.removeEventListener("pointerdown",dismiss,true);
       document.removeEventListener("focusin",dismiss,true);
@@ -214,10 +223,10 @@ export function Popover({ anchor, close, label, children, variant, align = "star
       window.removeEventListener("scroll",place,true);
     };
   },[anchor,variant]);
-  return <div className={variant?"context-menu "+variant:"context-menu"} ref={ref} role="group" aria-label={label}
+  return <div className={variant?"context-menu "+variant:"context-menu"} ref={ref} tabIndex={-1} role="group" aria-label={label}
     onClick={e=>{if((e.target as Element).closest("button,a")) close();}}
     onKeyDown={e=>{
-      if(e.key==="Escape"){e.stopPropagation();close();anchor.focus();return;}
+      if(e.key==="Escape"&&!e.nativeEvent.isComposing){e.stopPropagation();close();anchor.focus();return;}
       if(!(e.target instanceof HTMLSelectElement)&&(e.key==="ArrowDown"||e.key==="ArrowUp")){
         e.preventDefault();
         const items=Array.from(e.currentTarget.querySelectorAll<HTMLElement>("button:enabled,a[href]"));

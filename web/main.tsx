@@ -1,3 +1,4 @@
+import {WorkHistory} from "./WorkHistory";
 import {ConfirmAction} from "./ConfirmAction";
 import {IntakeClaim} from "./FormIntake";
 import {FormAgent,useAgentPins,type FormStart} from "./FormAgent";
@@ -127,7 +128,7 @@ function modelName(provider?: string) {
   return SERVICE_SHORT_NAME;
 }
 
-const mobileWidth = window.matchMedia("(max-width: 760px)");
+const mobileWidth = window.matchMedia("(max-width: 800px)");
 const welcomeMessages = [
   "오늘은 어떤 보고서를 작성할까요?",
   "정책 아이디어를 보고서로 구체화할까요?",
@@ -2329,6 +2330,16 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     setMobileOpen(false);showSettings(null);showCollections("weekly");
   }:undefined;
   return <div className={browsing?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
+    {hosted&&directChat&&!demo.enabled&&<WorkHistory
+      active={!!(settings||form||collections||tools.marketPage||work.visible||searchOpen||work.chooser)}
+      leave={()=>{
+        if(toolPage){switchPage(()=>{});return;}
+        if(docked){setSharedVersion(undefined);setTeamView(false);showSettings(null);return;}
+        if(work.visible){
+          if(work.shared)void work.leaveTeam();
+          else void work.departure();
+        }
+      }}/>}
     {hosted && directChat && !demo.enabled && !studio && !browsing && !work.visible && !settings && !(mobile&&sidebar) &&
       <HomeShortcut ready={empty && !!me && !signingIn && !navigating}/>}
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
@@ -2616,7 +2627,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                   if(file)void navigate(()=>uploadBatch([file],item));
                 }}>다시 시도</button>:<><button type="button" disabled={blocked || web} aria-label={item.name+" 다시 선택"}
                   onClick={e=>e.currentTarget.parentElement?.querySelector("input")?.click()}>다시 선택</button>
-                  <input hidden type="file" onChange={e=>{
+                  <input hidden type="file" aria-label={item.name+" 첨부 다시 선택"} onChange={e=>{
                     const file=e.currentTarget.files?.[0];
                     e.currentTarget.value="";
                     if(file)void navigate(()=>uploadBatch([file],item));
@@ -2697,7 +2708,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
             </div>}
             <div className={directChat ? "toolbar direct" : "toolbar"}>
               {!demo.enabled && <>
-                <input type="file" ref={filePicker} hidden multiple disabled={blocked || web}
+                <input type="file" aria-label="첨부할 파일 선택" ref={filePicker} hidden multiple disabled={blocked || web}
                   onChange={e => {
                     const files = Array.from(e.currentTarget.files ?? []);
                     e.currentTarget.value = "";
@@ -2848,7 +2859,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       }}/>}
     {collections && directory && <Collections pageLeave={toolPage==="collections"?pageLeave:undefined} formAgent={(file,refs,accept,author)=>openForm(file,refs,accept?f=>{accept(f);setForm(undefined);}:undefined,author)} key={demo.workspace} drafts={collectionDraft} client={directory} close={()=>showCollections(false)}
       planActions={{
-        library:(space,level)=>{showCollections(false);openHub(space);fromPlan(level??"mine");},
+        library:(space,level)=>{showCollections(false);openHub(space,!space);fromPlan(level??"mine");},
         download:fileDownload,
         edit:work.enabled?async plan=>{
           showCollections(false);
@@ -3172,6 +3183,16 @@ function enterRoute(){
   if(hosted&&location.hash.startsWith("#intake=")){
     if(navigation){location.reload();return;}
     root.render(<IntakeClaim code={location.hash.slice(8)}/>);return;
+  }
+  if(hosted&&location.hash.startsWith("#invite=")&&!teamLocation()){
+    if(navigation){location.reload();return;}
+    history.replaceState(null,"",location.pathname+location.search);
+    root.render(<main className="guest-page"><section className="organize coauthor">
+      <h1>유효하지 않은 초대 링크입니다</h1>
+      <p>초대한 분에게 전체 링크를 다시 요청해 주세요.</p>
+      <a href="/">온AI 홈으로 돌아가기</a>
+    </section></main>);
+    return;
   }
   const code=hosted && location.hash.startsWith("#join=") ? location.hash.slice(6) : undefined;
   // The account app also accepts one-use member invitations and shared versions.

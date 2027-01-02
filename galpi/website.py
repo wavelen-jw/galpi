@@ -309,6 +309,30 @@ class Site:
                 or path in READERS or path.startswith("/work/") or archive_path):
             if host == self.config.editor[8:]:
                 return await Response(status_code=403)(scope, receive, send)
+            if (origin == self.config.host and req.method == "GET" and
+                    req.headers.get("sec-fetch-dest", "document") == "document" and
+                    "text/html" in req.headers.get("accept", "") and not path.startswith("/api/")):
+                # Preserve all existing archive routes and non-document responses.
+                replaced = False
+
+                async def missing_page(message):
+                    nonlocal replaced
+                    if message["type"] == "http.response.start" and message["status"] == 404:
+                        replaced = True
+                        await Response(
+                            '<!doctype html><html lang="ko"><meta charset="utf-8">'
+                            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                            '<title>페이지를 찾을 수 없습니다 · 온AI</title><main>'
+                            '<h1>페이지를 찾을 수 없습니다</h1><p>주소를 확인하거나 홈으로 돌아가세요.</p>'
+                            '<a href="/">온AI 홈으로 돌아가기</a></main></html>',
+                            status_code=404, media_type="text/html",
+                            headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+                                     "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'"},
+                        )(scope, receive, send)
+                    if not replaced:
+                        await send(message)
+
+                return await self.legacy(scope, receive, missing_page)
             return await self.legacy(scope, receive, send)
         if origin != self.config.host:
             return await Response(status_code=403)(scope, receive, send)

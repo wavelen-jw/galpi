@@ -944,7 +944,6 @@ export function FileLibrary(p: Props) {
       <div className={p.picking?"picker-results":"doc-grid "+layout}>
       {visible.map(history=><FileHistory key={history[0].historyToken??history[0].id} doc={history[0]} hit={page.hits?.[history[0].id]} versions={versions}
         library={{...p,operationError:error,batch:p.picking&&paged?{items:basket,toggle}:undefined,blocked,remove:id=>perform(()=>p.remove(id)),archiveFile:paged&&!p.picking?d=>void perform(async()=>{
-          if(!d.archived&&!confirm("보관해도 "+(d.sharedTeam?"기존 공유 대상의 접근 권한":"현재 접근 권한")+"과 AI 검색 "+(d.approved?"허용":"제한")+" 상태가 유지됩니다. 보관할까요?"))return;
           await p.manage("/workspace-hub/archive","PUT",{source:d.id,enabled:!d.archived});
           setNotice(d.archived?"보관 표시를 해제했습니다.":"보관으로 표시했습니다. 공유 및 AI 검색 설정은 유지됩니다.");
         }):undefined,inFolder:scope!==undefined,featured:summary?.pins,togglePin:home&&summary?d=>linkItem(d.id,undefined,!summary.pins.includes(d.series??d.id)):undefined,invite:p.teams?d=>d.sharedTeam?p.switchLibrary(true,{team:d.sharedTeam,doc:"",source:""}):openInvitation({source:d.id,name:d.name}):undefined,share:p.teams?d=>p.switchLibrary(d):undefined}} history={history} canMove={canMove} move={moveFile} dragStart={dragStart} dragEnd={clearDrag}/>)}
@@ -1264,7 +1263,10 @@ function ManageFile({doc:d,library:p,canMove,move,history,recent}:DetailProps & 
     {d.sharedTeam&&<button onClick={()=>p.switchLibrary(true,{team:d.sharedTeam!,doc:d.sharedDoc??"",source:d.id})}>공유 문서함 열기</button>}
     {recent&&recent.source===d.id&&<button disabled={p.blocked} onClick={()=>p.pinRecent(recent,!recent.pinned)}>{recent.pinned?"사이드바 고정 해제":"사이드바 고정"}</button>}
           {p.spaces && !d.sharedTeam && (!d.newest || d.newest===d.id) && <button aria-expanded={moving} onClick={()=>setMoving(!moving)}>이동</button>}
-          {p.archiveFile&&<button disabled={p.blocked} onClick={()=>p.archiveFile?.(d)}>{d.archived?"보관 해제":"보관"}</button>}
+          {p.archiveFile&&(d.archived?<button disabled={p.blocked} onClick={()=>p.archiveFile?.(d)}>보관 해제</button>:
+            <ConfirmAction key={"archive"+d.id} title="문서를 보관할까요?" action="보관" disabled={p.blocked}
+              description={d.name+" · v"+d.version+"을 보관해도 "+(d.sharedTeam?"기존 공유 대상의 접근 권한":"현재 접근 권한")+"과 AI 검색 "+(d.approved?"허용":"제한")+" 상태는 유지됩니다."}
+              run={()=>p.archiveFile?.(d)}>보관</ConfirmAction>)}
           {p.togglePin&&d.id===d.newest&&<button disabled={p.blocked} onClick={()=>p.togglePin?.(d)}>{p.featured?.includes(d.series??d.id)?"주요 문서 해제":"주요 문서 고정"}</button>}
           {p.share&&<button disabled={p.blocked} onClick={()=>p.share?.(d)}>팀 공간에 복사</button>}
         {moving && p.spaces && (!d.newest || d.newest===d.id) && <label className="file-workspace-move">업무공간 이동

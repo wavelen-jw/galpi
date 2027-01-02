@@ -345,6 +345,7 @@ export function GuestPage({code,open,fill}:{code:string;fill:(account:string,aut
         {!uploadOnly&&<small>빈 서식에서 개인 초안을 시작합니다. 공동편집 중인 내용은 가져오지 않으며 제출한 사본만 담당자에게 전달됩니다.</small>}</div>}
     </form>}
     {!account&&info&&<JoinAccount ready/>}
+    {note&&!info&&<a href="/">온AI 홈으로 돌아가기</a>}
     {note?<p role="alert">{note}</p>:needsPassword===undefined&&<p>링크 확인 중…</p>}
   </div></main>;
 }

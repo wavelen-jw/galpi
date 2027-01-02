@@ -6,7 +6,7 @@
   --ink: #142c4c;
   --body: #1e293b;
   --sub: #526780;
-  --muted: #64748b;
+  --muted: #55657b;
   --line: #e2e8f0;
   --border: #cbd5e1;
   --hover: #edf3fb;
@@ -418,7 +418,7 @@ article+article { margin-top:42px; }
   .topbar { padding:0 15px 0 20px; }
 
 }
-@media (max-width:760px) {
+@media (max-width:800px) {
   :root { --bar:56px; --edge:16px; }
   .entry { display:block; }
   .entry-art { height:clamp(214px,85vw,404px); border-radius:0; margin:0;
@@ -912,3 +912,13 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 [data-theme=dark] .workspace.landing .toolbar.direct .send.primary:disabled {opacity:1;background:#394b63;color:#d5e2f2}
 .team-comments fieldset {border:1px solid var(--border);border-radius:10px;min-width:0}
 .team-comments textarea {width:100%;min-height:68px;resize:vertical;color:var(--ink);background:var(--canvas)}
+
+/* Leave room for the controls when the browser is zoomed or a keyboard opens. */
+@media (max-height:420px) {
+  .workspace .composer-area {padding-block:4px;overflow-y:auto;max-height:68dvh}
+  .workspace.landing .composer-area {max-height:none}
+  .workspace .composer textarea {min-height:36px;max-height:16dvh}
+  .workspace .composer {padding-block:6px}
+  .workspace .welcome {margin-bottom:6px;gap:4px}
+  .workspace .welcome h1 {font-size:18px}
+}
