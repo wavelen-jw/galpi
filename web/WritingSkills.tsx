@@ -248,6 +248,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
 }) {
   const {methods,error,personal,personalError,reload}=useCatalog(auth);
   const [selected,select]=useState<PersonalSummary>();
+  const [copyFrom,setCopyFrom]=useState<PersonalSummary>();
   const [studio,enter]=useState<"new"|Skill|undefined>(resumeKey==="new"?"new":undefined);
   const [resuming,resume]=useState(!!detailKey || !!resumeKey && resumeKey!=="new");
   const [resumeError,failResume]=useState("");
@@ -292,9 +293,9 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
     <div className="panel-body" role="status">편집한 초안과 시험 결과를 불러오고 있습니다.</div>
   </Modal>;
   if(studio && files.studio && personal)return <SkillStudio auth={auth} files={files} options={files.studio}
-    catalog={personal.items.filter(m=>!m.removed)} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
-    back={()=>enter(undefined)} saved={item=>{select(item);enter(undefined);}}/>;
-  if(selected && personal)return <PersonalSkill auth={auth} activeSkill={activeSkill} selected={selected} library={personal} studio={files.studio?enter:undefined}
+    copyFrom={copyFrom} catalog={personal.items.filter(m=>!m.removed)} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
+    back={()=>{setCopyFrom(undefined);enter(undefined);}} saved={item=>{setCopyFrom(undefined);select(item);enter(undefined);}}/>;
+  if(selected && personal)return <PersonalSkill auth={auth} activeSkill={activeSkill} selected={selected} library={personal} duplicate={files.studio?s=>{setCopyFrom(s);enter("new");}:undefined} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
   const shelf=personal?.items.filter(m=>!m.removed)??[];
   const options=(values:string[])=>[...new Set(values)].sort((a,b)=>a.localeCompare(b,"ko"));

@@ -1,3 +1,4 @@
+import {ConfirmAction} from "./ConfirmAction";
 import {SkillControls} from "./SkillControls";
 import {lazy, Suspense, useEffect, useRef, useState} from "react";
 import type {Doc} from "./chatTypes";
@@ -142,9 +143,9 @@ function FormPicture({image,index,close}:{image:Blob;index:number;close:()=>void
   </Modal>;
 }
 
-export function PersonalSkill({auth,library,activeSkill,selected,files,back,close,pick,studio}:{
+export function PersonalSkill({auth,library,activeSkill,selected,files,back,close,pick,studio,duplicate}:{
   activeSkill?:string;
-  auth:HostAccess; library:PersonalCatalog; selected:PersonalSummary; studio?:(s:Skill)=>void; files:WritingFiles;
+  auth:HostAccess; library:PersonalCatalog; selected:PersonalSummary; studio?:(s:Skill)=>void; duplicate?:(s:PersonalSummary)=>void; files:WritingFiles;
   back:()=>void; close:()=>void; pick:(choice:WritingChoice)=>void;
 }) {
   const [skill,set]=useState<Skill>();
@@ -377,6 +378,9 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
             });
           }}><Icon name="trash" size={17}/></button>
           <button className="secondary" disabled={busy} onClick={()=>{editing(true);notify("");issue("");}}>수정</button>
+          {duplicate && !skill.removed && <ConfirmAction disabled={busy} title="비공개 새 초안으로 복제할까요?"
+            description="작성 중인 새 초안이 있으면 교체합니다. 저장한 지침과 사용 가능한 개인 서식만 가져옵니다. 첨부자료·연결·공유·게시 설정은 제외하며 원본은 유지됩니다."
+            action="새 초안으로 복제" run={()=>duplicate(skill)}>새 초안으로 복제</ConfirmAction>}
           {studio && <button className="secondary" disabled={busy || unavailable} onClick={()=>studio(skill)}>만들기에서 편집</button>}
         </>:<>
           <button className="secondary" disabled={busy} onClick={()=>void run(async()=>{
