@@ -99,7 +99,7 @@ type Props = {
   more:()=>void; trash?:()=>void;
   spaceDrop:React.RefObject<import("./FileLibrary").SpaceDrop|null>;
   shortcuts:()=>void;
-  allSpaces:()=>void; libraryActive?:boolean; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
+  receivedShares?:boolean; allSpaces:()=>void; libraryActive?:boolean; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
   close: () => void; mobile: boolean; search:()=>void;
   dark:boolean; theme:()=>void;
   listState:"loading"|"ready"|"failed"; reload:()=>void;
@@ -548,6 +548,8 @@ const SidebarView = memo(function SidebarView(p: Props) {
             onClick={()=>{reveal("sections");edit({type:"addProject"});}}><Icon name="plus" size={17}/></button>
         </div>
         {!folded.has("sections")&&branches.get("")?.map(child=>project(child,""))}
+        {p.receivedShares&&!folded.has("sections")&&<button className="chat-row" disabled={p.blocked}
+          onClick={()=>p.settings("library",true)}><Icon name="folder" size={16}/> 공유받은 공간과 문서</button>}
       </>}
       {title("recent","최근 대화")}
       {!folded.has("recent") && <>

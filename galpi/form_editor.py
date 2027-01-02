@@ -12,24 +12,37 @@ from . import form_agent, weekly_handoff
 SCOPES=("read","edit","lifecycle","save","release-export-v1")
 ALLOWED={"connect","getCapabilities","getState","openDocument","exportDocument","releaseExport"}
 
+def shared_version(db, ref):
+    # Same boundary as /download. A revoked grant cannot revive after re-invitation.
+    from .team_access import member, document, source_row
+    grant = member(db, ref["team"], ref["user"])
+    check(grant["grant_id"] == ref["grant"])
+    doc = document(db, ref["team"], ref["doc"])
+    row = source_row(db, ref["doc"], ref["stamp"])
+    check(doc["name"].lower().endswith(".hwpx") and row["hash"] == ref["hash"])
+    return doc["name"]
+
+
 def validate(db,s,store=None):
     ref=s.submission
     if s.web_session:
         check(identify(db,s.web_session)==ref["user"])
-    if ref.get("trial"):
+    if ref.get("team"):
+        shared_version(db, ref)
+    elif ref.get("trial"):
         from .form_trial import verify
         verify(db,ref)
     else:
         row,stamp=form_agent.target(db,ref["user"],SimpleNamespace(doc=ref["doc"]),ref["key"],store)
         check(not row["uploadOnly"] and ref["stamp"]==stamp,"changed",409)
 
-def command(bridge,user,login,action,data,*,exercise=False):
+def command(bridge,user,login,action,data,*,exercise=False,reader=False):
     require_trial = action=="start" and exercise
     check(isinstance(data,dict) and ("trial" in data)==require_trial)
     if require_trial:
         check(data["trial"] and not user and not login)
     store=bridge.store
-    if action=="start" and not data.get("trial"):
+    if action=="start" and not reader and not data.get("trial"):
         try:
             link=form_agent.Link.model_validate(data.get("link"))
         except ValueError:
@@ -41,26 +54,35 @@ def command(bridge,user,login,action,data,*,exercise=False):
         if action=="start":
             size=data.get("size")
             check(type(size) is int and 0<size<=MAX_UPLOAD,"size",413)
-            if data.get("trial"):
+            scopes = SCOPES
+            name = "작성본.hwpx"
+            if reader:
+                check(user and login and not exercise)
+                ref = dict(user=user, team=ident(data.get("team")), doc=ident(data.get("doc")),
+                           stamp=ident(data.get("source")), grant=ident(data.get("grant")),
+                           hash=sha(data.get("sha256")))
+                name = shared_version(db, ref)
+                scopes = ("read", "lifecycle")
+            elif data.get("trial"):
                 from .form_trial import scope
                 ref=scope(db,data["trial"])
             else:
                 ref=dict(doc=link.doc,user=user,key=key,stamp=link.version)
             token,ticket=secrets.token_urlsafe(32),secrets.token_urlsafe(32)
             s=Session("@submission-"+secrets.token_hex(16),"submission",0,digest(token.encode()),digest(ticket.encode()),
-                      permissions=SCOPES,submission=ref,web_session=login)
+                      permissions=scopes,submission=ref,web_session=login)
             validate(db,s,store)
             db.execute("DELETE FROM editor_transient WHERE expires<=?",(ms()-RESUME_WINDOW,))
             check(db.execute("SELECT count(*) FROM editor_transient WHERE expires>? AND data LIKE ?",
                              (ms(),'%@submission-%')).fetchone()[0]<128,"busy",429)
             destination=dict(documentId=secrets.token_hex(16),workingCopyId=secrets.token_hex(16),
-                             hostVersion="form-"+ref["stamp"][:24])
-            file=dict(sha256=sha(data.get("sha256")),byteLength=size,fileName="작성본.hwpx",
-                      format="hwpx",scope="edit",destination=destination)
+                             hostVersion=("shared-" if reader else "form-")+ref["stamp"][:24])
+            file=dict(sha256=sha(data.get("sha256")),byteLength=size,fileName=name,
+                      format="hwpx",scope="readonly" if reader else "edit",destination=destination)
             s.draft=dict(source=None,destination=destination,file=file,operationId=secrets.token_hex(16),expiresAt=ms()+180000)
             transient.track(bridge,db,s)
             return dict(sessionId=s.sid,sessionProof=token,ticket=ticket,editorOrigin=bridge.config.editor,
-                        permissions=SCOPES,**s.draft)
+                        permissions=scopes,**s.draft)
         sid=ident(data.get("sessionId"))
         if action=="close":
             # A successful submission invalidates the stamp immediately. Cleanup only,
@@ -76,6 +98,9 @@ def command(bridge,user,login,action,data,*,exercise=False):
             return {"ok":True}
         s=transient.load(bridge,db,sid)
         check(s.submission and s.submission.get("user","")==user and login==s.web_session and matches(data.get("sessionProof"),s.proof))
+        check(bool(s.submission.get("team")) == reader)
+        if reader and action == "check":
+            return {"ok": True}
         check(action=="approve")
         s.same(data.get("binding"))
         d=s.draft

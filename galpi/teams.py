@@ -300,6 +300,12 @@ def install(app, routes, auth, account):
     user_auth = Depends(account)
     store = app.state.store
 
+    @routes.post("/teams/reader/{action}")
+    def reader(user: Annotated[str, user_auth], action: Literal["start", "approve", "check", "close"],
+               data: dict, request: Request):
+        from .form_editor import command
+        return command(app.state.onedit, user, request.scope.get("galpi.session", ""), action, data, reader=True)
+
     @routes.post("/teams/member-search")
     def member_search(search:MemberSearch,user:Annotated[str,user_auth]):
         with store.db() as db:
@@ -480,12 +486,13 @@ def install(app, routes, auth, account):
         with store.db() as db:
             if invitation_count:
                 # Use the same membership and creator visibility as the directory.
-                count = db.execute("""SELECT count(*) FROM team_members m
+                count, received = db.execute("""SELECT count(*) FILTER (WHERE m.joined=0),
+                    count(*) FILTER (WHERE m.joined=1 AND m.role<>'owner') FROM team_members m
                     JOIN teams t ON t.id=m.team
                     JOIN team_members creator ON creator.team=t.id AND creator.role='owner'
                     JOIN galpi_accounts a ON a.workspace=creator.account
-                    WHERE m.account=? AND m.joined=0""", (user,)).fetchone()[0]
-                return {"count": count}
+                    WHERE m.account=?""", (user,)).fetchone()
+                return {"count": count, "received": bool(received)}
             return [
                 dict(r)
                 for r in db.execute(

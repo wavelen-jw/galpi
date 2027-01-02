@@ -2407,7 +2407,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         returnToEntry();
       })}
       show={async item => { if (await work.departure()) showExample(item); }}
-      spaceDrop={spaceDrop} openSpace={space=>switchPage(()=>openHub(space))} allSpaces={()=>switchPage(()=>openHub(undefined,true))} libraryActive={docked&&!hubSpace&&hubMode!=="spaces"}
+      receivedShares={invitations.received} spaceDrop={spaceDrop} openSpace={space=>switchPage(()=>openHub(space))} allSpaces={()=>switchPage(()=>openHub(undefined,true))} libraryActive={docked&&!hubSpace&&hubMode!=="spaces"}
       load={chat=>switchPage(()=>void openChat(chat))} start={project=>switchPage(()=>void startChat(project))}
       settings={(page,invites)=>switchPage(()=>page==="library"&&!invites?openHub():openSettings(page,invites))}
       close={closeSidebar} trash={directChat?()=>switchPage(openTrash):undefined}

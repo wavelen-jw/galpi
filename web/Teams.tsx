@@ -1,3 +1,4 @@
+import {SharedReader} from "./SharedReader";
 import {memoTime} from "./versionLabel";
 import {downloadBlob,downloadFile} from "./turnStream";
 import {checkPending} from "./liveTab";
@@ -101,7 +102,7 @@ export function SharedReview({client,target}:{client:TeamClient;target:PanelTarg
     {opened&&createPortal(<Modal title="공유 문서 의견" variant="organize team-comments" close={()=>open(false)}>
       <div className="panel-body">
         <div className="team-bar"><b>{target.doc.name}</b><button className="secondary" onClick={()=>reload(n=>n+1)}>새로고침</button></div>
-        <p>공유 문서함에 남긴 의견입니다. 파일 안의 검토 메모는 ‘메모로 수정’에서 확인하세요.</p>
+        <p>공유 문서함에 남긴 의견입니다. {review&&review.data.role!=="view"?"파일 안의 검토 메모는 ‘메모로 수정’에서 확인하세요.":"파일 안의 메모와 별도로 표시됩니다."}</p>
         {review&&doc&&review.data.role!=="view"&&<fieldset disabled={busy} className="team-bar">
           <legend>저장본 v{review.history.versions.find(v=>v.source===(base||doc.head))?.number}에 의견 남기기</legend>
           <textarea aria-label="검토 의견" maxLength={4000} value={comment} onChange={e=>{write(e.target.value);setBase(e.target.value?base||doc.head:"");}}/>
@@ -406,11 +407,12 @@ function AcceptLink({client,link,done}:{client:TeamClient;link:TeamLink;done:(id
   </div>;
 }
 
+const hasReceived=(rows:Team[])=>rows.some(t=>t.joined&&t.role!=="owner");
 export function useInvitationCount(client?:TeamClient){
-  const [result,set]=useState<{client:TeamClient;count:number}>();
+  const [result,set]=useState<{client:TeamClient;count:number;received:boolean}>();
   const [inPanel,panel]=useState(false);
-  const update=useCallback((count:number)=>{
-    if(client)set(old=>old?.client===client&&old.count===count?old:{client,count});
+  const update=useCallback((count:number,received:boolean)=>{
+    if(client)set(old=>old?.client===client&&old.count===count&&old.received===received?old:{client,count,received});
   },[client]);
   useEffect(()=>{
     // The open shared workspace already loads this directory on every refresh.
@@ -421,9 +423,9 @@ export function useInvitationCount(client?:TeamClient){
       if(document.hidden||expired||checking)return;
       checking=true;
       const current=++sequence;
-      request(scoped,"?invitation_count=true").then((data:{count:number}|Team[])=>{
+      request(scoped,"?invitation_count=true").then((data:{count:number;received?:boolean}|Team[])=>{
         // During a rolling upgrade the previous server still sends its directory.
-        if(active&&current===sequence)update(Array.isArray(data)?data.filter(t=>!t.joined).length:data.count);
+        if(active&&current===sequence)update(Array.isArray(data)?data.filter(t=>!t.joined).length:data.count,Array.isArray(data)?hasReceived(data):!!data.received);
       }).catch(()=>{}).finally(()=>{checking=false;});
     };
     check();
@@ -431,7 +433,7 @@ export function useInvitationCount(client?:TeamClient){
     const timer=window.setInterval(check,60000);
     return ()=>{active=false;clearInterval(timer);window.removeEventListener("focus",check);};
   },[client,inPanel,update]);
-  return {count:result?.client===client?result?.count??0:0,update,panel};
+  return {received:result?.client===client&&!!result?.received,count:result?.client===client?result?.count??0:0,update,panel};
 }
 
 // Link participation allows reentry for this document only. Never treat it as
@@ -526,7 +528,7 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
         const allowed=new Set(t.filter(row=>row.joined&&row.role!=="view").map(row=>row.grantId));
         for(const key of client.drafts.keys())if(!allowed.has(key.split("/")[0]))client.drafts.delete(key);
       }
-      markLoaded(true);list(t);update(t.filter(row=>!row.joined).length);
+      markLoaded(true);list(t);update(t.filter(row=>!row.joined).length,hasReceived(t));
       if(id&&!t.some(row=>row.id===id&&row.joined)){
         accessChanged();
         fail("공유가 종료되었거나 접근 권한이 변경되었습니다.");forgetTarget(undefined);setFilter("received");select("");
@@ -664,6 +666,8 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
 type DetailProps={childrenTeams:Team[];renderRow:(t:Team)=>React.ReactNode;client:TeamClient;team:Team;link?:TeamLink;revision:number;refreshTeam:()=>void;run:(action:()=>Promise<void>)=>Promise<void>;
   say:(v:string)=>void;fail:(v:string)=>void;back:()=>void};
 function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTeam,run,say,fail,back}:DetailProps){
+  const [preview,previewFile]=useState<FileRow>();
+  const callReader=useCallback((path:string,body?:object)=>request(client,path,body?"POST":"GET",body),[client]);
   const feedback=useVersionFeedback();
   const [ending,endDialog]=useState<FileRow>();
   const [decision,askVersion]=useState<{title:string;question:string;note:string;submit:()=>void}>();
@@ -841,6 +845,9 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
     }).catch(e=>fail(e.message));
   }
   return <>
+    {preview&&!edit&&createPortal(<SharedReader call={callReader} team={team.id} grant={team.grantId}
+      doc={preview.id} source={preview.head} name={preview.name+" · v"+preview.number}
+      close={()=>previewFile(undefined)}/>,document.body)}
     {feedback.toast}
     {decision&&createPortal(<Modal title={decision.title} close={()=>askVersion(undefined)} variant="organize">
       <div className="panel-body"><p>{decision.question}</p>
@@ -965,6 +972,8 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
             if(!open){expand(d.id);info(undefined);read("");}
             jump(d.id);
           }}>{/\.hwpx$/i.test(d.name)?"전체 의견 · ":""}미해결 의견 {d.notes}개</button>
+          {!edit&&!canJoin&&/\.hwpx$/i.test(d.name)&&<button className="primary"
+            onClick={()=>previewFile(d)}>저장본 열람</button>}
           {canJoin&&<div className="team-open-live">
             {!edit&&<small>읽기 전용</small>}
             <button className="primary" onClick={()=>live(d,"join")}>{joining===d.id?"공동편집 여는 중":edit?"공동편집":"문서 열람"}</button>
@@ -998,7 +1007,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
                 {reviewers.map(m=><option key={m.grantId} value={m.grantId}>{m.name}</option>)}</select>}
               <button className="secondary">검토 요청</button></>}
           </form>}
-          <b className="team-section">전체 의견</b><small>공유 문서함에 남긴 검토 의견입니다. 파일 안의 메모는 온편집(웹 한글 편집기)에서 ‘메모로 수정’을 열어 확인하세요.</small>
+          <b className="team-section">전체 의견</b><small>공유 문서함에 남긴 검토 의견입니다. {edit?"파일 안의 메모는 온편집에서 ‘메모로 수정’을 열어 확인하세요.":"파일 안의 메모는 원본을 내려받아 확인하세요."}</small>
           {detail.notes.some(n=>!n.done)&&<small>미해결 의견 · {Array.from(detail.notes.reduce((counts,n)=>{
             if(!n.done)counts.set(n.number,(counts.get(n.number)??0)+1);
             return counts;

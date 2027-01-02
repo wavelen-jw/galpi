@@ -57,7 +57,7 @@ def test_invitation_badge_matches_visible_pending_grants(browsers):
         directory = client.get(API).json()
         assert sum(not row["joined"] for row in directory) == expected
         r = client.get(OTHER+"?invitation_count=true")
-        assert r.json() == {"count":expected} and "no-store" in r.headers["cache-control"]
+        assert r.json() == {"count":expected, "received":any(row["joined"] and row["role"] != "owner" for row in directory)} and "no-store" in r.headers["cache-control"]
         return directory
 
     check(invited, 0)
@@ -1156,3 +1156,33 @@ def test_recent_coauthor_role_and_revocation(browsers):
     assert owner.put(path + "/members/" + grant, json={"action":"remove"}).is_success
     assert editor.get(API + "/coauthor").json() == []
     assert editor.get(path).status_code == 404
+
+
+def test_saved_reader_is_bound_to_grant_and_version(browsers):
+    from galpi.backend.store import digest
+    from tests.galpi.test_projection import package
+
+    owner, editor, viewer, path = group(browsers)
+    raw = package("<p><run><t>보존</t></run></p>")
+    item = owner.post(path + "/upload", headers={"X-Filename":"shared.hwpx"}, content=raw).json()
+    team = viewer.get(API).json()[0]
+    start = API + "/reader/start"
+    data = dict(team=team["id"], grant=team["grantId"], doc=item["doc"],
+                source=item["source"], sha256=digest(raw), size=len(raw))
+    assert editor.post(start, json=data).status_code == 403
+    assert viewer.post(start, json=dict(data,sha256="0"*64)).status_code == 403
+    assert viewer.post(start, json=dict(data,source="other")).status_code == 404
+    plan = viewer.post(start, json=data).json()
+    assert plan["file"]["scope"] == "readonly" and plan["permissions"] == ["read","lifecycle"]
+    proof = {k:plan[k] for k in ("sessionId","sessionProof")}
+    check = API + "/reader/check"
+    assert viewer.post(check, json=proof).is_success
+    assert editor.post(check, json=proof).status_code == 403
+    assert owner.put(path + "/members/" + data["grant"], json={"action":"remove"}).is_success
+    assert viewer.post(check, json=proof).status_code == 404
+    assert viewer.post(start, json=data).status_code == 404
+    assert owner.post(path + "/members",json=dict(email="reader@example.org",role="view")).is_success
+    grant = viewer.get(API).json()[0]["grantId"]
+    assert viewer.put(path + "/members/" + grant, json={"action":"accept"}).is_success
+    assert viewer.post(check, json=proof).status_code == 403
+    assert viewer.post(start, json=dict(data,grant=grant)).is_success
