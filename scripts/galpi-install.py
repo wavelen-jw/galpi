@@ -112,7 +112,19 @@ def prepare_forms(db, root, schema):
         check_form_schema(db)
 
 
+def prepare_connectors(db, root, schema):
+    """Apply the same idempotent DDL on a verified restore destination only."""
+    from galpi.pg_primary import CONNECTORS_FILE
+    from scripts.check_connector_schema import check_connector_schema
+
+    with db.transaction():
+        select_store(db, root, schema)
+        db.execute(CONNECTORS_FILE.read_text(encoding="utf-8"))
+        check_connector_schema(db)
+
+
 def verify_web(db, root, schema, role):
+    from scripts.check_connector_schema import check_connector_schema
     from scripts.check_form_schema import check_form_schema
 
     need(db.execute('SELECT current_user').fetchone() == (role,), '웹 계정 인증 오류')
@@ -120,6 +132,7 @@ def verify_web(db, root, schema, role):
     need(not db.execute("SELECT has_table_privilege('_galpi_primary','UPDATE')").fetchone()[0],
          '저장소 표식 변경 권한을 해제하세요.')
     check_form_schema(db)
+    check_connector_schema(db)
 
 
 def grants(db, schemas, role):
@@ -149,6 +162,12 @@ def provision(a, root):
     from scripts.check_form_schema import MIGRATION
 
     need(MIGRATION.is_file() and not MIGRATION.is_symlink(), '서식 DB 전환 파일이 없습니다.')
+
+    for artifact in ('galpi/connectors.sql', 'scripts/galpi_connectors_upgrade.sql',
+                     'scripts/check_connector_schema.py', 'docs/CONNECTORS.md', 'docs/CONNECTOR-TOOLS.md'):
+        path = app / artifact
+        need(not path.is_symlink() and path.is_file() and path.stat().st_size,
+             '커넥터 설치 파일을 확인하세요. ' + artifact)
 
     data = root / 'data'
     settings = dict(GALPI_HOME=str(data), GALPI_CLOSED_MODE='1', GALPI_OPS='1',
@@ -204,6 +223,7 @@ def provision(a, root):
                 pg_primary.initialize(data / 'work', db, work)
             pg_primary.initialize(data / 'preview', db, guest)
             prepare_forms(db, data / 'work', work)
+            prepare_connectors(db, data / 'work', work)
             grants(db, (work, guest), a.web)
             db.commit()
             os.environ.update(web)

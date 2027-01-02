@@ -10,11 +10,16 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from typing import BinaryIO, cast
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = {
     "galpi_docker_bundle.py": "scripts/galpi_docker_bundle.py",
     "LICENSE.md": "LICENSE.md",
+    "galpi_connectors_upgrade.sql": "scripts/galpi_connectors_upgrade.sql",
+    "connectors.sql": "galpi/connectors.sql",
+    "CONNECTORS.md": "docs/CONNECTORS.md",
+    "CONNECTOR-TOOLS.md": "docs/CONNECTOR-TOOLS.md",
     **{name: "deploy/compose/" + name for name in ("compose.yaml", "README.md", "haproxy.cfg")},
 }
 IMAGES = {"galpi": "GALPI_IMAGE", "galpi-proxy": "GALPI_PROXY_IMAGE"}
@@ -105,7 +110,7 @@ class ArchiveStream:
 def archive_file(path, mode="rb"):
     with path.open(mode) as stream:
         window = ArchiveStream(stream)
-        yield window
+        yield cast(BinaryIO, window)
         window.release(final=True)
 
 
@@ -149,7 +154,11 @@ def check_untagged(path, expected_id, *, stream=None):
                 continue
             require(name not in seen and member.isfile() and member.size <= 2**20, "invalid image metadata")
             seen.add(name)
-            data = json.load(archive.extractfile(member))
+            metadata = archive.extractfile(member)
+            if metadata is None:
+                raise ValueError("missing image metadata")
+            with metadata:
+                data = json.load(metadata)
             if name == "manifest.json":
                 require(isinstance(data, list) and len(data) == 1 and not data[0].get("RepoTags"),
                         "expected a single untagged image")
@@ -197,12 +206,12 @@ def pack(image, proxy_image, revision, output, *, db_image=None, link_image=None
             docker("save", "--output", str(path), image_id)
             check_untagged(path, image_id)
             hashes[path.name] = checksum(path)
-        manifest = dict(format=FORMAT, revision=revision, images=ids, sha256=hashes)
+        manifest: dict[str, object] = dict(format=FORMAT, revision=revision, images=ids, sha256=hashes)
         if profiles:
             manifest["profiles"] = sorted(profiles)
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         bundle = stage / "bundle.tar"
-        with archive_file(bundle, "xb") as out, tarfile.open(
+        with archive_file(bundle, "xb") as out, tarfile.TarFile(
                 fileobj=out, mode="w", copybufsize=1024**2) as tar:
             for name in sorted(members | {"manifest.json"}):
                 with archive_file(stage / name) as source:

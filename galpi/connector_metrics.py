@@ -42,9 +42,10 @@ def report(db,org,labels):
             to_regclass('galpi_connector_metrics'),'SELECT'),false)""").fetchone()[0]:
         return None
     rows={}
+    hour=now()//3600
     for source,state,count,total in db.execute("""SELECT source,outcome,sum(calls),sum(duration)
-            FROM galpi_connector_metrics WHERE org=? AND hour>=?
-            GROUP BY source,outcome ORDER BY source,outcome""",(org or "",now()//3600-23)):
+            FROM galpi_connector_metrics WHERE org=? AND hour BETWEEN ? AND ?
+            GROUP BY source,outcome ORDER BY source,outcome""",(org or "",hour-23,hour)):
         if source not in labels:
             continue
         row=rows.setdefault(source,dict(name=labels[source],calls=0,success=0,ms=0,errors={}))

@@ -280,18 +280,21 @@ OpenAPI와 MCP 모두 **전체 집계 허용**을 끈 상태로 등록합니다.
 새로 초기화한 PostgreSQL에는 테이블이 포함됩니다. 기존 설치는 회원 저장소를 백업하고 웹을 중지한 뒤 회원 스키마 소유자로 저장소 루트에서 실행하세요. 회원 스키마와 웹 역할 이름을 실제 값으로 바꿉니다. 같은 설치에 다시 실행해도 기존 등록을 보존합니다.
 
 ```sh
-psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_connectors_upgrade.sql
+psql -X -w -v ON_ERROR_STOP=1 -v web_role=galpi_web \
+  -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_connectors_upgrade.sql
 ```
 
-별도 웹 역할에는 다음 권한이 필요합니다.
+위 예시의 `galpi_work01`과 `galpi_web`을 대상 회원 저장소의 실제 스키마와 웹 역할로 바꾼다. 기존 DB에는 스키마와 기존 커넥터 테이블을 소유하거나 그 소유자 권한으로 작업할 수 있는 계정으로 접속한다. 다른 소유자의 테이블이 있다면 작업을 중단하고 DBA와 대상을 대조한다. 운영 중인 DB의 소유권을 임의로 바꾸지 않는다.
+
+`web_role`을 지정하면 신규 집계 테이블 권한까지 한 트랜잭션에서 반영한다. 웹 역할이 없거나 권한 부여가 실패하면 전체를 되돌린다. 동일한 이름의 기존 객체 구조가 다르면 자동 교체하지 않는다. 기존 DB 업그레이드는 설정·개인 인증·인용·설정 이력을 유지한다. 이전부터 별도 웹 역할을 쓰는 경우 아래 권한 중 없는 항목만 확인해 보완한다.
 
 ```sql
 GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connectors TO galpi_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_logins, galpi_work01.galpi_oauth TO galpi_web;
-GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_connector_results TO galpi_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_results TO galpi_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_metrics TO galpi_web;
-GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations TO galpi_web;
+GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations, galpi_work01.galpi_connector_history TO galpi_web;
 ```
 
 - 인증은 없음, Bearer 토큰, API 키 헤더를 지원합니다. URL에는 인증정보를 넣지 않습니다. 키는 회원 객체 저장소의 `connector-secrets`에 서비스 계정 전용 파일로 보관합니다. 디렉터리 권한은 0700, 파일 권한은 0600입니다. 파일을 읽을 수 있는 운영자는 값을 볼 수 있으므로 디스크와 서비스 계정 접근을 제한하세요. 웹 인스턴스마다 같은 보호 경로를 사용합니다. 주소나 인증 방식, 헤더를 바꿀 때는 값을 다시 입력합니다.
@@ -325,3 +328,29 @@ GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations TO galpi_web;
 등록 자료원의 회원 조회와 자동 검색, 네이버웍스 업무 화면 및 읽기 도구의 요청을 집계한다. 네이버웍스 미리보기와 확정은 각각 한 요청이다. 파일 분석 시간에는 다운로드와 추출이 포함된다. 연결 시험·도구 목록·전송 전 거부·취합 백그라운드 작업은 집계 범위에서 제외한다. 성공률은 처리 성공 건수의 비율이며 조회 결과가 없어도 정상 응답이면 성공이다. 최종 답변 품질과 발송 수신 여부는 별도 검증한다.
 
 기존 DB는 백업 후 회원 스키마 소유자가 `scripts/galpi_connectors_upgrade.sql`을 실행하고 위 웹 역할 권한을 적용한다. 집계는 `galpi_connector_metrics`에 기관·자료원·시간대·결과 유형별 건수와 누적 밀리초만 저장한다. 요청 원문, 파일명, 사용자 ID, 오류 원문은 저장하지 않는다. 다음 기록 시 168개 시간대보다 오래된 집계를 정리한다. 서버 비정상 종료나 집계 저장 장애로 일부 수치가 누락될 수 있다. 감사 기록은 별도로 확인한다.
+
+
+## 배포 및 폐쇄망 이관 확인
+
+1. 접속 대상과 회원 저장소 표식의 스키마를 대조하고 쓰기를 멈춘다. 승인된 백업과 복원 시험 결과를 확보한다. 인플레이스 갱신에는 원본 DB 복원 절차를 사용하지 않는다.
+2. 신규 설치는 `galpi/connectors.sql`을 사용한다. 폐쇄망 설치 도구의 `--apply`는 구 백업을 새 DB로 복원할 때도 회원 저장소를 검증하고 같은 DDL을 적용한 다음 실제 웹 역할로 구조와 권한을 확인한다. 원본과 백업은 변경하지 않는다.
+3. 기존 DB는 위 명령으로 갱신한다. Docker 이관 묶음에서는 추출된 디렉터리에서 다음 명령을 쓴다. 외부 DB를 사용할 때도 해당한다.
+
+```sh
+psql -X -w -v ON_ERROR_STOP=1 -v flat_bundle=1 -v web_role=galpi_web \
+  -c 'SET search_path TO galpi_work01,pg_temp' -f galpi_connectors_upgrade.sql
+```
+
+4. 웹 역할의 접속 환경에서 아래 조회로 확인한다. 테이블은 UNLOGGED(u), 시간 인덱스는 유효한 상태, 네 권한은 모두 참이어야 한다. 소스 설치는 저장소 루트에서 `.venv/bin/python -m scripts.check_connector_schema "$GALPI_WORK_DATA"`로 회원 표식과 실제 열·기본키까지 확인한다. 실패하면 웹 전환을 보류하고 기존 웹 버전을 유지한다. 새 집계 테이블은 임의로 삭제하지 않는다.
+
+```sql
+SET search_path TO galpi_work01,pg_temp;
+SELECT t.relpersistence, i.indisvalid, p, has_table_privilege(t.oid,p)
+FROM pg_class t JOIN pg_index i ON i.indrelid=t.oid
+CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS priv(p)
+WHERE t.oid='galpi_connector_metrics'::regclass
+  AND i.indexrelid='connector_metrics_hour'::regclass;
+```
+
+5. 이관 시 온AI의 논리 백업은 집계 테이블 정의만 보존한다. 일시적인 사용량, 개인 인증과 OAuth 상태는 이관하지 않는다. 새 서버에서 인증이 필요한 연결은 관리자 재시험 및 적용 후 사용자가 다시 인증한다. 별도 보관된 서버 인증정보는 승인 절차에 따라 재설정한다. PostgreSQL 비정상 종료나 대기 서버 승격 후에도 UNLOGGED 집계가 비어 있을 수 있다. 장기 감사 용도로 사용하지 않는다.
+6. 합성 자료로 커넥터 요청 후 관리자 화면에서 해당 기관의 집계와 실패 분류를 확인한다. 다른 기관의 내역과 질문·파일명이 나타나지 않는지 확인한다.

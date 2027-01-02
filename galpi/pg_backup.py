@@ -74,6 +74,7 @@ def _links(pg, links, quiesced):
 TRANSIENT = (
     "editor_transient",
     "galpi_connector_results",
+    "galpi_connector_metrics",  # ephemeral counters, never carry over to another installation
     "galpi_connector_logins",
     "galpi_oauth",
     "team_live_approvals",

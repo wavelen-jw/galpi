@@ -1,5 +1,7 @@
 # 갈피 Docker 폐쇄망 반입과 교체
 
+기존 회원 DB는 웹 전환 전에 이관 묶음의 `CONNECTORS.md`에 따라 백업하고 갱신한다. `galpi_connectors_upgrade.sql`과 `connectors.sql`을 같은 디렉터리에 유지하고 `-v flat_bundle=1`을 사용한다. 외부 PostgreSQL도 동일하다.
+
 이 구성은 한 Linux Docker 호스트에 웹 2개, 문서 작업자 2개, 정기 작업 후보 2개와 HAProxy 1개를 둔다. 기존 단일 서버와 Kubernetes 구성은 독립적으로 사용할 수 있다. 호스트 전체 장애, DB 이중화, 볼륨 복제 및 공동편집 서버 장애는 별도 대응이 필요하다.
 
 ## 버전별 Trivy 검사 비교

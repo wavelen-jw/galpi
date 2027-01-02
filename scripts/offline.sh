@@ -9,6 +9,10 @@ dest="$tmp/galpi"
 mkdir -p "$dest/.onedit/releases"
 git archive HEAD | tar -x -C "$dest"
 test -s "$dest/LICENSE.md"
+for file in scripts/galpi_connectors_upgrade.sql scripts/check_connector_schema.py galpi/connectors.sql docs/CONNECTORS.md docs/CONNECTOR-TOOLS.md; do
+    test -s "$dest/$file"
+    cmp "$file" "$dest/$file"
+done
 git diff --quiet HEAD -- LICENSE.md galpi scripts web ci/wheels requirements-link.txt requirements.lock package.json package-lock.json public vite.config.mjs index.html
 version=2.0.2
 if [[ -n "${GALPI_LINK_ARCHIVE:-}" ]]; then

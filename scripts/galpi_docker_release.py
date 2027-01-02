@@ -136,7 +136,9 @@ def package(args, tmp, rev):
     scan = tmp / "inputs"
     for path in ("galpi", "dist", "deploy/compose"):
         shutil.copytree(src / path, scan / path)
-    for path in [src / ".gitleaks.toml", src / "Dockerfile", *src.glob("scripts/galpi_docker*.py")]:
+    for path in [src / ".gitleaks.toml", src / "Dockerfile", *src.glob("scripts/galpi_docker*.py"),
+                 src / "scripts/galpi_connectors_upgrade.sql", src / "docs/CONNECTORS.md",
+                 src / "docs/CONNECTOR-TOOLS.md"]:
         shutil.copyfile(path, scan / path.name)
     run("gitleaks", "dir", "--redact", "--no-banner", "--config", ".gitleaks.toml", scan)
     tag = f"{version}-{rev[:12]}-{secrets.token_hex(5)}"
@@ -160,13 +162,18 @@ def package(args, tmp, rev):
     require(manifest["revision"] == rev and manifest["images"] == {
         "galpi": app_id, "galpi-link": link_id, "galpi-proxy": proxy, "galpi-db": db},
         "unexpected image provenance")
-    for path in (checker, "LICENSE.md", "deploy/compose/README.md"):
+    for path in (checker, "LICENSE.md", "deploy/compose/README.md",
+                 "scripts/galpi_connectors_upgrade.sql", "galpi/connectors.sql",
+                 "docs/CONNECTORS.md", "docs/CONNECTOR-TOOLS.md"):
         shutil.copyfile(src / path, transfer / Path(path).name)
     with archive_file(bundle) as raw, tarfile.open(fileobj=raw, mode="r:") as archive:
         for key in manifest["images"]:
             print("Inventory", key, flush=True)
             saved = src / (key + ".tar")
-            with archive.extractfile(saved.name) as image_tar, archive_file(saved, "xb") as out:
+            image_tar = archive.extractfile(saved.name)
+            if image_tar is None:
+                raise ValueError("missing image data")
+            with image_tar, archive_file(saved, "xb") as out:
                 shutil.copyfileobj(image_tar, out, 1024**2)
             report = evidence / (key + ".cdx.json")
             run("syft", "scan", "docker-archive:" + saved.name, "--quiet", "--parallelism", "1",

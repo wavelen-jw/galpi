@@ -22,6 +22,10 @@ def verify(directory, revision, version):
         raise ValueError("빌드와 온편집 런타임 불일치")
     editor = check_pair(kit)
     check_distribution(dist / "forms", kit=kit)
+    for item in ("scripts/galpi_connectors_upgrade.sql", "scripts/check_connector_schema.py",
+                 "galpi/connectors.sql", "docs/CONNECTORS.md", "docs/CONNECTOR-TOOLS.md"):
+        if not (app / item).is_file() or (app / item).read_bytes() != Path(item).read_bytes():
+            raise ValueError("커넥터 DB 갱신 파일 또는 관리자 안내서 불일치")
     for artifact in ("galpi_forms_upgrade.sql", "check_form_schema.py"):
         expected = Path("scripts") / artifact
         if (app / expected).read_bytes() != expected.read_bytes():
