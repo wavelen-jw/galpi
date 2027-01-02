@@ -173,23 +173,25 @@ export function WeeklyReports({initialPlan,client,jobs,busy,lock,home,visit,crea
       <span>내 다음 주 계획 작성<small>내 업무자료로 초안을 만들고, 검토 후 과에 제출합니다.</small></span>
       <Icon name="right" size={18}/>
     </button>}
-    {overview&&<details><summary>주간업무보고 예시 서식과 시작 방법</summary>
-      <p>개인별 계획을 작성한 뒤 과·국·실 순으로 모아 기관에 제출합니다. 제출 요청에서 보고 주간과 서식, 담당자를 지정하세요.</p>
-      <article><b>다음 주 업무계획 · 운영지원과</b><p>□ 민원 안내 개선 (담당 김주무관)</p>
-      <p>○ 이번 주 실적 · 안내문 3종 검토</p><p>○ 다음 주 계획 · 창구 의견 수렴 (수요일)</p><p>○ 협조 요청 · 각 부서 의견 제출 (금요일까지)</p></article>
-    </details>}
+    <b>부서 계획을 어떻게 모을까요?</b>
     {overview&&<button type="button" className="weekly-plan-start" aria-label="담당자·부서에 제출 요청"
       onClick={()=>create(overview.today,false)}>
       <Icon name="people" size={21}/>
-      <span>담당자·부서에 제출 요청<small>한글 서식과 명단으로 매주 취합합니다. 링크는 직접 전달합니다.</small></span>
+      <span>담당자·부서에 제출 요청<small>아직 받지 않았다면 한글 서식과 명단으로 매주 취합하세요. 만든 링크는 직접 전달합니다.</small></span>
       <Icon name="right" size={18}/>
     </button>}
     {overview&&!!jobs?.length&&<button type="button" className="collection-more" onClick={()=>create(overview.today,true)}>
       <Icon name="copy" size={15}/>이전 취합의 명단·서식 사용</button>}
     {planActions&&<div className="weekly-from-files">
-      <b>이미 받은 계획으로 작성</b>
+      <b>기존 문서 사용</b>
+      <small>이미 받은 계획이 있다면 작성 단위를 고르세요. 업무공간의 HWPX나 주간보고 회차의 반영본으로 제출 요청 없이 작성합니다.</small>
       <DepartmentStart busy={busy} open={level=>write({level})}/>
     </div>}
+    {overview&&<details><summary>주간업무보고 예시 서식과 시작 방법</summary>
+      <p>개인별 계획을 작성한 뒤 과·국·실 순으로 모아 기관에 제출합니다. 제출 요청에서 보고 주간과 서식, 담당자를 지정하세요.</p>
+      <article><b>다음 주 업무계획 · 운영지원과</b><p>□ 민원 안내 개선 (담당 김주무관)</p>
+      <p>○ 이번 주 실적 · 안내문 3종 검토</p><p>○ 다음 주 계획 · 창구 의견 수렴 (수요일)</p><p>○ 협조 요청 · 각 부서 의견 제출 (금요일까지)</p></article>
+    </details>}
   </fieldset>;
   const schedules=overview?.series??[];
   return <div className="panel-body weekly-reports weekly-home">

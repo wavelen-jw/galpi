@@ -523,6 +523,10 @@ def team_timings(p, fixture):
 
 
 def run(kit, host, code, site, browser):
+    if "--collection-entry" in sys.argv:
+        from galpi_collection_entry_browser import verify_entry
+        verify_entry(browser, host, code, site, OUT, FIXTURE)
+        return
     if {"--collection-reader", "--collection-reader-retry"}.intersection(sys.argv):
         from galpi_collection_reader_browser import verify_reader
         verify_reader(browser, host, code, site, OUT, FIXTURE, retry="--collection-reader-retry" in sys.argv)
