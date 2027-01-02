@@ -523,6 +523,10 @@ def team_timings(p, fixture):
 
 
 def run(kit, host, code, site, browser):
+    if "--collection-scale" in sys.argv:
+        from galpi_collection_scale_browser import verify_scale
+        verify_scale(browser, host, code, site, OUT)
+        return
     if "--collection-recipients" in sys.argv:
         from galpi_collection_recipients_browser import verify_recipients
         verify_recipients(browser, host, code, site, OUT, FIXTURE)
