@@ -188,7 +188,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled
       openLibrary={()=>{if(current()===scope){setSourceDialog(undefined);openLibrary();}}}
       selection={selectedSources} change={changeSources} review={sourceDialog.review} question={input}/>}
   </>;
-  return {plugins,bundleLink,bindDocument,openMarket,marketPage,leaveMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
+  return {plugins,bundleLink,bindDocument,openMarket,marketOpen,marketPage,leaveMarket,openSkillMarket,showSources,clearSources,selectedSources,skillSource,wrongSource,
     shortcuts,sources,dialogs,autoSources:automatic.draft,resetAutoSources:automatic.reset,
     restoreAutoSources:(space:string,groups?:SourceGroup[])=>automatic.restoreDraft(account,space,groups),
     automatic,autoSaving:automatic.saving,autoSaveFailed:automatic.saveFailed};

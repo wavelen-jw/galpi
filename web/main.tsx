@@ -2378,7 +2378,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   }:undefined;
   return <div className={browsing?"shell browsing":demo.enabled ? "shell preview" : work.solo ? "shell with-document document-only" : work.visible ? "shell with-document" : "shell"}>
     {hosted&&directChat&&!demo.enabled&&<WorkHistory
-      active={!!(settings||form||collections||tools.marketPage||work.visible||searchOpen||work.chooser)}
+      active={!!(settings||form||collections||tools.marketOpen||work.visible||searchOpen||work.chooser)}
       leave={()=>{
         if(toolPage){switchPage(()=>{});return;}
         if(docked){setSharedVersion(undefined);setTeamView(false);showSettings(null);return;}
