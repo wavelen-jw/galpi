@@ -541,12 +541,12 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
     finally{lock(false);}
   }
   const [sent,shared]=useState(false);
+  const [newSpace,setNewSpace]=useState<string>();
+  const [destination,setDestination]=useState<Team>();
   const linked=useLinkedDocuments(client,!id&&!target?.token&&(!publish||sent),revision);
   function choose(t:Team){
     if(publish&&!sent){
-      if(!confirm(t.title+"에 "+publish.name+" v"+publish.version+" 사본을 추가할까요? 미저장 변경과 개인 대화는 포함되지 않습니다. 개인 원본을 수정해도 팀 사본은 바뀌지 않습니다."))return;
-      void run(async()=>{await request(client,"/"+t.id+"/publish","POST",{source:publish.id});
-        shared(true);select(t.id);say("팀 문서 v1으로 공유했습니다. 개인 원본은 그대로 유지됩니다.");});
+      setDestination(t);
     }else{select(t.id);say("");fail("");}
   }
   if(target?.token)return <div className="team-panel"><AcceptLink client={client} link={target} done={next=>{
@@ -609,7 +609,40 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
             await request(client,"/"+t.id+"/members/"+t.grantId,"PUT",{action:"accept"});say("초대를 수락했습니다.");if(!publish||sent)select(t.id);
           })}>수락</button>
         </div>)}
-        {publish&&!sent&&<p>{publish.name} · v{publish.version} 사본을 기존 공유 공간에 추가합니다.</p>}
+        {publish&&!sent&&<>
+          <p>{publish.name} · v{publish.version} 사본을 추가할 공간을 선택하세요.</p>
+          <button className="secondary" onClick={()=>setNewSpace("")}>새 공유 공간 만들기</button>
+          {newSpace!==undefined&&<Modal title="새 공유 공간" variant="organize" close={()=>{if(!busy)setNewSpace(undefined);}}>
+            <form className="panel-body" onSubmit={e=>{
+              e.preventDefault();
+              if(!newSpace.trim())return;
+              void run(async()=>{
+                await request(client,"","POST",{title:newSpace.trim()});
+                setNewSpace(undefined);setFilter("mine");setSearch("");
+                say("공간을 만들었습니다. 아래에서 선택하면 사본을 추가할 수 있습니다.");
+              });
+            }}>
+              <label>공유 공간 이름<input data-initial-focus required maxLength={200} value={newSpace}
+                onChange={e=>setNewSpace(e.target.value)}/></label>
+              <p>나만 있는 빈 공간을 만듭니다. 문서는 따로 확인한 뒤 복사합니다.</p>
+              {error&&<p role="alert">{error}</p>}
+              <div className="organize-actions"><button type="button" disabled={busy} onClick={()=>setNewSpace(undefined)}>취소</button>
+              <button type="submit" className="primary" disabled={busy||!newSpace.trim()}>만들기</button></div>
+            </form>
+          </Modal>}
+          {destination&&<Modal title="공유 공간에 복사할까요?" variant="organize" close={()=>setDestination(undefined)}>
+            <div className="panel-body">
+              <p>{destination.title}에 {publish.name} v{publish.version} 사본을 추가합니다.</p>
+              <p>미저장 변경과 개인 대화는 포함되지 않습니다. 개인 원본을 수정해도 팀 사본은 바뀌지 않습니다.</p>
+              <div className="organize-actions"><button data-initial-focus onClick={()=>setDestination(undefined)}>취소</button>
+                <button className="primary" disabled={busy} onClick={()=>void run(async()=>{
+                  setDestination(undefined);
+                  await request(client,"/"+destination.id+"/publish","POST",{source:publish.id});
+                  shared(true);select(destination.id);say("팀 문서 v1으로 공유했습니다. 개인 원본은 그대로 유지됩니다.");
+                })}>사본 추가</button></div>
+            </div>
+          </Modal>}
+        </>}
         <div className="inbox-filters">
           <button aria-pressed={side==="received"} onClick={()=>setFilter("received")}>공유받음</button>
           <button aria-pressed={side==="mine"} onClick={()=>setFilter("mine")}>내가 공유함</button>
@@ -621,7 +654,7 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
           <LinkedDocuments items={linkRows} busy={busy} open={target=>void run(async()=>{await client.openPanel!(target);})}/>
         </>}
         {rows.map(row)}
-        {!rows.length&&(side==="mine"||(!linkRows.length&&!linked.error))&&<p className="team-empty">{term?"검색 결과가 없습니다.":side==="received"?"공유받은 파일이나 폴더가 없습니다.":"내 파일의 공동편집 버튼이나 업무공간 초대로 공유하세요."}</p>}
+        {!rows.length&&(side==="mine"||(!linkRows.length&&!linked.error))&&<p className="team-empty">{term?"검색 결과가 없습니다.":publish&&!sent?"복사할 수 있는 공간이 없습니다. 새 공유 공간을 만들거나 다른 탭을 확인하세요.":side==="received"?"공유받은 파일이나 폴더가 없습니다.":"내 파일의 공동편집 버튼이나 업무공간 초대로 공유하세요."}</p>}
       </>}
     </fieldset>
   </div>;
