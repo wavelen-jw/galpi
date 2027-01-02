@@ -2,6 +2,16 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.2
+
+- `e5ad74c1182c` `Verify connector metrics migrations, cutover permissions and offline recovery`
+- `03212dbcd8ff` `Integrate connector analysis and hourly metrics with QA3`
+- `284295f8c6ae` `Assert empty-account workspace entry, JSON fallback, archive cancellation and typing after cancelled reload`
+- `75e72a4ae2ac` `Integrate PLUGIN form recovery and shared PC isolation`
+- `0e5413fccc39` `Verify workspace return, draft protection, keyboard and archive confirmation in Chrome`
+- `1196d284c97f` `Merge commit '8d8b0d95cab3465d5431eb782d889c74fd9f7753' into integration/qa3-onai`
+- `891ba09917b0` `초대와 누락 경로 복귀, 작은 화면과 키보드 조작 및 업무화면 뒤로가기 보호`
+
 ## 3.0.1
 
 - `29c33a9f406f` `스킬 서식을 가상 원고 3종으로 검증하고 검토한 HWPX 사본만 판본별 공유`
