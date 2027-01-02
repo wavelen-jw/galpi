@@ -4,6 +4,29 @@ import {request,type TeamClient} from "./Teams";
 import {failure,agency,type Recipient} from "./CollectionMail";
 import type {Doc} from "./chatTypes";
 
+// Match collection_roster.parts for free text. Only the server knows which
+// spreadsheet cells contain recipients rather than notes or contact details.
+const brackets=new Map([["(",")"],["（","）"],["[","]"],["【","】"]]);
+const closing=new Set(brackets.values());
+export function bracketError(text:string){
+  const lines=text.split(/\r\n?|\n/);
+  const header=lines.find(line=>line.trim())??"";
+  if(text.includes("\t")||header.includes(",")&&header.split(",").some(cell=>
+    /^(?:기관명?|대상기관명?|제출기관명?|수신기관|부서명?|소속기관|수신처|수신자|담당자|이메일)$/.test(cell.replace(/[\s"]/g,""))
+  ))return "";
+  for(const [index,line] of lines.entries()){
+    const stack:string[]=[];
+    for(const char of line){
+      const end=brackets.get(char);
+      if(end)stack.push(end);
+      else if(closing.has(char)&&stack.pop()!==char)
+        return `${index+1}번째 줄의 닫는 괄호 ‘${char}’가 맞지 않습니다.`;
+    }
+    if(stack.length)return `${index+1}번째 줄에 닫는 괄호 ‘${stack[stack.length-1]}’가 필요합니다.`;
+  }
+  return "";
+}
+
 export type PriorForm={id:string;file:string;title:string};
 type Job={id:string;title:string;deadline:string;total:number};
 export type Source="previous"|"document"|{paste:string;typed?:boolean};
@@ -29,6 +52,8 @@ export function RosterPicker({client,existing,files,source,excluded,hasForm,appl
           const list=await request(client,"/collections");
           if(active)setJobs(list);
         }else{
+          const issue=bracketError(source.paste);
+          if(issue){fail(issue+" 명단을 고친 뒤 다시 붙여 넣으세요.");return;}
           const form=new FormData();
           form.set("text",source.paste);
           const rows=await request(client,"/collections/roster","POST",form);
