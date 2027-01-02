@@ -4,6 +4,7 @@
 
 ## 3.0.4
 
+- `2057d25a7de0` `Keep legacy collection draft fields optional and verify restored recipient approvals`
 - `1d1c29dee04e` `Cover nested workspace labels and saved document rename in Chrome`
 - `429affddca6e` `Merge commit 'd8b16c1' into integration/chat2-round5`
 - `105d6cf9742c` `Merge commit '12f04f2' into integration/chat2-round5`
