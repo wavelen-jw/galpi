@@ -6,14 +6,14 @@ import type {Doc} from "./chatTypes";
 
 export type PriorForm={id:string;file:string;title:string};
 type Job={id:string;title:string;deadline:string;total:number};
-export type Source="previous"|"document"|{paste:string};
+export type Source="previous"|"document"|{paste:string;typed?:boolean};
 type Result={rows:Recipient[];previous?:PriorForm};
 type Props={
-  client:TeamClient;files:Doc[];source:Source;excluded:Set<string>;hasForm:boolean;
+  client:TeamClient;existing:Set<string>;files:Doc[];source:Source;excluded:Set<string>;hasForm:boolean;
   close:()=>void;apply:(result:Result)=>void;
 };
 
-export function RosterPicker({client,files,source,excluded,hasForm,apply,close}:Props){
+export function RosterPicker({client,existing,files,source,excluded,hasForm,apply,close}:Props){
   const [jobs,setJobs]=useState<Job[]>();
   const [result,show]=useState<Result>();
   const [loading,lock]=useState(false);
@@ -56,7 +56,15 @@ export function RosterPicker({client,files,source,excluded,hasForm,apply,close}:
     finally{lock(false);}
   }
   const rows=result?.rows.filter(r=>!excluded.has(agency(r.name)))??[];
-  const names=new Set(rows.map(r=>agency(r.name)));
+  const groups=new Map<string,Set<string>>();
+  const duplicates=new Set<string>();
+  for(const row of rows){
+    const name=agency(row.name);
+    if(existing.has(name)||groups.has(name))duplicates.add(name);
+    if(!groups.has(name))groups.set(name,new Set());
+    if(row.email)groups.get(name)!.add(row.email);
+  }
+  const typed=typeof source==="object"&&source.typed;
   const addresses=rows.filter(r=>r.email);
   const previous=result?.previous;
   function accept(original?:PriorForm){
@@ -87,13 +95,14 @@ export function RosterPicker({client,files,source,excluded,hasForm,apply,close}:
       {error&&<p role="alert">{error}</p>}
       {result&&<>
         {previous&&<strong>{previous.title}</strong>}
-        {rows.length?<><b>대상 {names.size}곳{rows.length>names.size&&" · 중복 "+(rows.length-names.size)+"개 제외"}</b>
-          <ul>{rows.map(({name,email},i)=><li key={i}>{name} {email&&<small>{email}</small>}</li>)}</ul>
+        {rows.length?<><b>대상 {groups.size}곳</b>
+          {!!duplicates.size&&<small role="status">중복 기관은 한 곳으로 합칩니다 · {[...duplicates].join(", ")}</small>}
+          <ul>{[...groups].map(([name,emails])=><li key={name}>{name} {!!emails.size&&<small>{[...emails].join(", ")}</small>}</li>)}</ul>
           {!!addresses.length&&<label><input type="checkbox" checked={keep} onChange={e=>setKeep(e.target.checked)}/>
             메일 주소도 저장해 작성 링크와 함께 복사</label>}
-          <small>기존 명단에 추가합니다. 시작 전에 기관명을 수정할 수 있습니다.</small>
+          <small>{typed?"입력한 내용을 위 명단으로 정리합니다.":"기존 명단에 추가합니다."} 시작 전에 기관명을 수정할 수 있습니다.</small>
           <button className="primary" onClick={()=>accept(previous)}>
-            {previous&&!hasForm?"명단과 원본 서식 가져오기":"명단 가져오기"}</button>
+            {typed?"확인 후 반영":previous&&!hasForm?"명단과 원본 서식 가져오기":"명단 가져오기"}</button>
           {previous&&!hasForm&&<button className="secondary" onClick={()=>accept()}>명단만 가져오기</button>}
         </>:<p role="alert">가져올 기관이 없습니다. 기관명 열을 복사해 대상 기관에 붙여 넣으세요.</p>}
         {result.rows.length>rows.length&&<small>대화에서 제외한 기관은 가져오지 않습니다.</small>}

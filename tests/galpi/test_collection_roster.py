@@ -56,3 +56,31 @@ def test_commas_and_contact_columns():
     assert suggest("부서명\t담당자\t기관명\t메일\n담당팀\t홍길동\t가람시\tcity@example.org") == [
         {"name":"가람시","email":"city@example.org"}]
     assert suggest(form()) == []
+
+
+def test_recipient_separators_and_labels():
+    line = "수 신 처： 가람시(총무과, 기획과(법무; 회계)); 수신: 누리군（A，B；C）、다온구"
+    names = ["가람시(총무과, 기획과(법무; 회계))", "누리군（A，B；C）", "다온구"]
+    for source in (line, form(title=line), form(rows=[("수신자", line)]), "기관명\n" + line):
+        assert [row["name"] for row in suggest(source)] == names
+    assert suggest("수신기관장; 수신자문센터") == [
+        dict(name="수신기관장", email=""), dict(name="수신자문센터", email="")
+    ]
+
+
+def test_no_partial_roster_on_bad_brackets(manager):
+    path = JOBS + "/roster"
+    for line in ["수신: 가람시, 누리군(과;팀", "수신자: 가람시), 누리군", "수신처: 가람시（기획과)"]:
+        for response in [manager.post(path, data={"text": line}),
+                         manager.post(path, files={"file": ("test.hwpx", form(title=line))})]:
+            assert response.status_code == 422
+            assert response.json()["detail"] == "collection_roster_bracket"
+
+
+def test_quoted_csv_and_tabular_recipient_contacts():
+    assert suggest('\ufeff"기관명","담당자","이메일"\r\n"가람시, 동부","담당","a@example.org"') == [
+        dict(name="가람시, 동부", email="a@example.org")]
+    assert suggest("번호\t기관명\t이메일\n1\t가람시(과, 팀);누리군\ta@example.org") == [
+        dict(name="가람시(과, 팀)", email="a@example.org"), dict(name="누리군", email="a@example.org")]
+    assert [r["name"] for r in suggest('"가람시, 동부"\n수신처: 누리군; 서부청')] == [
+        "가람시, 동부", "누리군", "서부청"]
