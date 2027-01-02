@@ -137,6 +137,10 @@ test("blank chat survives opening a search hit and collection setup is independe
     assert.ok(collectionDrafts("one").save(setup));
     assert.equal(collectionDrafts("two").current,undefined);
     assert.deepEqual(JSON.parse(JSON.stringify(collectionDrafts("one").current)),setup);
+    const reviewed={...setup,text:"가상기관(총무과, 운영과)\n두번째기관"};
+    assert.ok(collectionDrafts("one").save({...reviewed,confirmed:["가상기관(총무과, 운영과)","제외한기관"]}));
+    assert.deepEqual(collectionDrafts("one").current.confirmed,["가상기관(총무과, 운영과)"]);
+    assert.equal(collectionDrafts("two").current,undefined);
     assert.ok(collectionDrafts("one").save());
     assert.equal(collectionDrafts("one").current,undefined);
     const blank=composerDrafts("one").restore("");

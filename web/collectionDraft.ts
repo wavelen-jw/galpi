@@ -21,7 +21,7 @@ export function collectionDrafts(account?:string|null){
        (!d.editedDeadline || (typeof d.editedDeadline==="string" && /^\d{4}-\d{2}-\d{2}$/.test(d.editedDeadline) && Number.isFinite(Date.parse(d.editedDeadline)))) &&
        [d.editedTitle,d.editedDeadline,d.reselect].every(s=>s===undefined||typeof s==="string") &&
        (!d.manual || (typeof d.manual.id==="string" && typeof d.manual.name==="string" && Number.isInteger(d.manual.version))))
-      current={...d,confirmed:Array.isArray(d.confirmed)?d.confirmed:[],mail:undefined,contacts:undefined,editedRecipients:undefined};
+      current={...d,confirmed:Array.isArray(d.confirmed)?d.confirmed.filter((name:unknown)=>typeof name==="string"):undefined,mail:undefined,contacts:undefined,editedRecipients:undefined};
   }catch{/* Storage unavailable. */}
   return {
     get current(){return current;},
