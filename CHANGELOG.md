@@ -4,6 +4,7 @@
 
 ## 3.0.6
 
+- `3d95dd3fc570` `Resolve the installed Onedit SDK in isolated citation rendering checks`
 - `ba5a1e7c7220` `Check reader scope within the validated submission guard`
 - `0c92d32ae4e9` `Integrate PLUGIN private skill copies, market feedback and accessible input limits`
 - `1a55461a0e40` `Protect mobile and modal market navigation on browser Back`
