@@ -40,3 +40,10 @@ CREATE TABLE IF NOT EXISTS galpi_connector_history (
     org text NOT NULL, revision bigint NOT NULL, changed bigint NOT NULL,
     config text NOT NULL, route text NOT NULL, PRIMARY KEY(connector, org, revision)
 );
+
+CREATE UNLOGGED TABLE IF NOT EXISTS galpi_connector_metrics (
+    org text NOT NULL, source text NOT NULL, hour bigint NOT NULL,
+    outcome text NOT NULL, calls bigint NOT NULL, duration bigint NOT NULL,
+    PRIMARY KEY(org,source,hour,outcome)
+);
+CREATE INDEX IF NOT EXISTS connector_metrics_hour ON galpi_connector_metrics(hour);

@@ -1,4 +1,5 @@
 """Only synthetic data, pinned connection and in-process WORKS mock."""
+import base64
 import json
 import os
 from datetime import date
@@ -27,6 +28,7 @@ def tools(government,monkeypatch):
     monkeypatch.setattr(socket,"getaddrinfo",block)
     from galpi import works_government as gov
     g.sent=[]
+    g.sample=g.post_file=b"abc"
     g.storage=[]
     g.location="https://files.example.test/approved/file"
     g.expire="2099-01-01T00:00:00+09:00"
@@ -40,7 +42,7 @@ def tools(government,monkeypatch):
         def getresponse(self):
             return self
         def read(self,size):
-            return b"abc"
+            return g.post_file if "approved" in g.storage[-1][2] else b"abc"
     monkeypatch.setattr(gov,"Pinned",FileServer)
     g.bad_file=False
     row=g.config["profiles"][0]
@@ -92,7 +94,7 @@ def tools(government,monkeypatch):
         if url.endswith("/posts/9"):
             return dict(boardId=11,postId=9,title="공고",body="<p>공고 내용</p>")
         if url.endswith("/posts/9/attachments"):
-            return dict(attachments=[dict(attachmentId="F1",fileName="test.txt",fileSize=3)])
+            return dict(attachments=[dict(attachmentId="F1",fileName="test.txt",fileSize=len(g.post_file))])
         if url.endswith("/permission"):
             return dict(visibility="PRIVATE")
         if url.endswith("/orgunits/search"):
@@ -124,10 +126,10 @@ def tools(government,monkeypatch):
             return {"mails":[{"mailId":7,"subject":"결과","from":{"email":"b@example.org"},"receivedTime":"12:10"}]}
         if url.endswith("/7"):
             return dict(mail={"mailId":7,"subject":"결과","body":"<p>시험 원문</p>","from":{"email":"friend@example.test"}},
-                        attachments=[dict(attachmentId=2,filename="sample.txt",size=3),
+                        attachments=[dict(attachmentId=2,filename="sample.txt",size=len(g.sample)),
                         dict(attachmentId=-1,filename="large.txt",size=3,bigFileExpireTime=g.expire,bigFileFid="secret-file&rl=1")])
         if url.endswith("/attachments/2"):
-            return dict(filename="sample.txt",data="YWJj" if not g.bad_file else "YQ==")
+            return dict(filename="sample.txt",data=base64.b64encode(g.sample).decode() if not g.bad_file else "YQ==")
         raise AssertionError(url)
     monkeypatch.setattr(auth,"request",mock)
     return g
@@ -267,6 +269,8 @@ createRoot(document.getElementById("app")).render(<Demo/>)
         click("본인 권한으로 조회")
         click("본문 열기")
         expect(page.locator("pre")).to_contain_text("시험 원문")
+        click("sample.txt 내용 분석")
+        expect(page.get_by_text("[line 1] abc",exact=False)).to_be_visible()
         shot("inbox")
         with page.expect_download() as download:
             page.get_by_role("button",name="sample.txt 내려받기").click()
@@ -300,6 +304,8 @@ createRoot(document.getElementById("app")).render(<Demo/>)
         expect(page.locator("pre")).to_have_text("공고 내용")
         click("첨부 목록 확인")
         expect(page.get_by_text("test.txt (3 B)",exact=True)).to_be_visible()
+        click("test.txt 내용 분석")
+        expect(page.get_by_text("[line 1] abc",exact=False)).to_be_visible()
         shot("posts")
         with page.expect_download() as download:
             click("test.txt 내려받기")
@@ -500,3 +506,22 @@ def test_bot_rechecks_room_after_token(tools,monkeypatch):
     monkeypatch.setattr(collection,"changed",observe)
     result=g.c.post(path,json=dict(mode="bot",keys=[row["key"]],generation=generation))
     assert issued and result.json()[row["key"]]=="skipped" and not g.sent
+
+
+@pytest.mark.skipif(not os.getenv("OFFICE_CHROME"),reason="requires local Chromium")
+def test_metrics_browser(tools,lab,tmp_path):
+    from playwright.sync_api import expect
+    g=tools
+    generation=activate(g)
+    for attachment,status in [("2",200),("999",422)]:
+        reply=g.c.post(PATH,json=dict(feature="download",generation=generation,consent=True,
+                        analyze=True,data=dict(id="7",attachment=attachment)))
+        assert reply.status_code==status
+    def exercise(page,ui,shot):
+        page.locator("#connector-metrics summary").click()
+        rows=page.locator("#metric-rows")
+        expect(rows).to_contain_text("50.0%")
+        expect(rows).to_contain_text("ms")
+        expect(rows).not_to_contain_text("sample.txt")
+        shot("metrics")
+    office_browser(lab,tmp_path,exercise)

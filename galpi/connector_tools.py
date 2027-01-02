@@ -5,6 +5,7 @@ from . import works_actions, works_auth, works_features, works_government
 from .backend.store import digest, dump, now
 from . import connector_logins, market_access
 from .connectors import Problem, UNAVAILABLE
+from .works_analysis import DOWNLOADS
 
 # Only these fields may originate in an agent. The trusted caller supplies the
 # account/session, consent, intended model, workspace and exact tool revision.
@@ -22,7 +23,7 @@ FIELDS = {
 }
 
 
-def schema(fields=(), names="", choices=None):
+def schema(fields=(), names="", choices=None) -> dict:
     properties = {}
     required = []
     for field in fields:
@@ -93,7 +94,22 @@ def works(store, uid):
             continue
         mode = "draft" if op in works_actions.WRITE else "file" if op in {"download","post_download","big_download"} else "read"
         generation = str(status["generation"]) if mail else ""
-        yield dict(source="works",name="works_"+op,operation=op,label=works_features.LABELS[op],
+        if op in DOWNLOADS:
+            origin={"download":"works_body의 files 중 timed가 없는 일반 파일",
+                    "big_download":"works_body의 files 중 timed가 true인 기한부 파일",
+                    "post_download":"works_post_files의 rows에 있는 게시글 파일"}[op]
+            spec=schema(names=FIELDS[op]+" numeric_column? group_by?",choices=choices)
+            spec["properties"]["numeric_column"]["description"]="CSV·XLSX의 합계와 평균을 계산할 실제 열 이름"
+            spec["properties"]["group_by"]["description"]="CSV·XLSX 그룹별 집계에 쓸 실제 열 이름"
+            spec["properties"]["attachment"]["description"]=origin+"의 id 문자열. 파일명이나 순번을 쓰지 않는다."
+            spec["properties"]["id"]["description"]="원본 게시글 ID" if op=="post_download" else "원본 메일 ID"
+            yield dict(source="works",name="works_analyze_"+op,operation=op,analyze=True,
+                       label=works_features.LABELS[op]+" 후 내용 분석",mode="read",
+                       revision=digest((profile.stamp+"|"+generation).encode()),
+                       inputSchema=spec)
+        yield dict(source="works",name="works_"+op,operation=op,
+                   label={"directory":"이름으로 구성원 부서·이메일 조회",
+                          "business_contact":"직급·직책·업무 전화가 명시적으로 필요할 때만 조회. 이메일은 works_directory 사용"}.get(op,works_features.LABELS[op]),
                    revision=digest((profile.stamp+"|"+generation).encode()), mode=mode,
                    inputSchema=schema(names=FIELDS[op],choices=choices))
 
@@ -192,7 +208,7 @@ def invoke_works(store,login,uid,tool,args):
                 works_actions.check(store,uid,login,p,db,session)
             return dict(status="confirmation_required",feature=op,data=args)
         return works_actions.act(store,uid,login,dict(feature=op,data=args,
-                                 consent=True,generation=generation),expected=p)
+                                 consent=True,generation=generation,analyze=tool.get("analyze",False)),expected=p)
     except HTTPException as exc:
         raise Problem(UNAVAILABLE,exc.status_code) from None
     except works_auth.Limited:

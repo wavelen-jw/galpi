@@ -290,6 +290,7 @@ GRANT USAGE ON SCHEMA galpi_work01 TO galpi_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connectors TO galpi_web;
 GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_logins, galpi_work01.galpi_oauth TO galpi_web;
 GRANT SELECT, INSERT, DELETE ON galpi_work01.galpi_connector_results TO galpi_web;
+GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_metrics TO galpi_web;
 GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations TO galpi_web;
 ```
 
@@ -316,3 +317,11 @@ GRANT SELECT, INSERT ON galpi_work01.galpi_connector_citations TO galpi_web;
 - CSV는 첫 행의 고유한 열 이름을 기준으로 매핑합니다. text/plain과 text/markdown 응답은 읽기 작업의 본문 경로를 비웁니다. 원문 TXT 저장은 현재 자료 접근 권한을 다시 확인하고 화면의 제목·출처·판본과 본문을 저장합니다. 텍스트·CSV는 UTF-8과 명시된 CP949·EUC-KR을 지원합니다.
 - 승인된 HTTP 원문 작업이 PDF 또는 HWPX 자체를 반환하면 파일 크기와 판본을 보고 원본을 저장하거나 일반 대화에 파일로 첨부할 수 있습니다. 조회 응답은 1,500,000바이트까지입니다. PDF와 HWPX 전용 Content-Type 및 기본 파일 구조를 확인하며 악성코드 검사나 문서 유효성 검사를 대신하지 않습니다. 임의 다운로드 링크나 MCP의 바이너리 응답은 지원하지 않습니다. 파일 저장·첨부 직전에 자료원 권한을 확인합니다. 직접 내려받거나 일반 첨부로 복사된 파일에는 이후 자료원 권한 회수가 소급 적용되지 않습니다.
 - 연결 수정 시 같은 관리자 화면에서 직전에 저장하기 전의 주소·작업 매핑을 다시 불러올 수 있습니다. 브라우저를 새로 고치면 사라집니다. 이용 대상과 인증은 현재 값으로 검토하며 인증정보는 복원하지 않습니다. 바뀐 설정을 저장하면 시험과 활성화가 필요합니다.
+
+## 커넥터 이용 현황
+
+커넥터 관리 권한이 있는 최고 관리자는 화면 상단의 **커넥터 이용 현황**에서 현재 시간대와 직전 23개 시간대의 요청 수, 성공률, 평균 소요 시간과 실패 원인별 건수를 본다. 화면을 다시 열면 갱신된다. 소속 기관 단위로 구분하며 소속이 없는 계정은 별도 집단으로 집계한다.
+
+등록 자료원의 회원 조회와 자동 검색, 네이버웍스 업무 화면 및 읽기 도구의 요청을 집계한다. 네이버웍스 미리보기와 확정은 각각 한 요청이다. 파일 분석 시간에는 다운로드와 추출이 포함된다. 연결 시험·도구 목록·전송 전 거부·취합 백그라운드 작업은 집계 범위에서 제외한다. 성공률은 처리 성공 건수의 비율이며 조회 결과가 없어도 정상 응답이면 성공이다. 최종 답변 품질과 발송 수신 여부는 별도 검증한다.
+
+기존 DB는 백업 후 회원 스키마 소유자가 `scripts/galpi_connectors_upgrade.sql`을 실행하고 위 웹 역할 권한을 적용한다. 집계는 `galpi_connector_metrics`에 기관·자료원·시간대·결과 유형별 건수와 누적 밀리초만 저장한다. 요청 원문, 파일명, 사용자 ID, 오류 원문은 저장하지 않는다. 다음 기록 시 168개 시간대보다 오래된 집계를 정리한다. 서버 비정상 종료나 집계 저장 장애로 일부 수치가 누락될 수 있다. 감사 기록은 별도로 확인한다.

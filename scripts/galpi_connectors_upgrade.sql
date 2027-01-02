@@ -5,6 +5,7 @@
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_logins, galpi_work01.galpi_oauth TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connectors TO galpi_web;
 -- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_results TO galpi_web;
+-- GRANT SELECT, INSERT, UPDATE, DELETE ON galpi_work01.galpi_connector_metrics TO galpi_web;
 -- GRANT SELECT, INSERT ON galpi_work01.galpi_connector_history, galpi_work01.galpi_connector_citations TO galpi_web;
 \set ON_ERROR_STOP on
 BEGIN;

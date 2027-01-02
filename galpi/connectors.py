@@ -575,6 +575,21 @@ class Registry:
         return records, error
 
     def _remote(self, item, action, value, scope=None, *, preview=None, check=None, selected=None):
+        from . import connector_metrics
+        if not scope and "_metrics_org" not in item:
+            return self._fetch(item,action,value,scope,preview=preview,check=check,selected=selected)
+        org=self.organizations.get(scope.owner.rsplit("-",1)[-1]) if scope else item["_metrics_org"]
+        with connector_metrics.measure(self.store,org,item["id"]) as outcome:
+            rows,error=self._fetch(item,action,value,scope,preview=preview,check=check,selected=selected)
+            if error:
+                match=re.fullmatch(r"자료원 응답 오류 \(HTTP ([0-9]{3})\)",error)
+                outcome[0]=connector_metrics.reason(int(match[1])) if match else {
+                    MESSAGES["remote_timeout"]:"시간 초과",MESSAGES["busy"]:"호출 제한",
+                    MESSAGES["public_offline"]:"망 연결",MESSAGES["secret_missing"]:"인증"
+                }.get(error,"연결·응답 오류")
+            return rows,error
+
+    def _fetch(self,item,action,value,scope,*,preview,check,selected):
         def transport_for(endpoint):
             from .connector_network import PublicTransport
             transport = self.transport(endpoint)
@@ -697,7 +712,17 @@ class Registry:
     def admin_page(self, name, uid):
         with self.store.db() as db:
             if self.market_admin(db, name, uid) == "root":
+                from . import connector_metrics, works_features
                 result = self.dashboard(db)
+                org=self.organizations.get(uid)
+                labels={row["id"]:row["name"] for row in result["items"]}
+                for row in _all(db):
+                    profile=self.configuration.admin_profiles.get(row.get("_profile"))
+                    if profile and profile.public["org"]==org:
+                        labels[row["id"]]=row["name"]
+                if org:
+                    labels.update({"works/"+k:"네이버웍스 · "+v for k,v in works_features.LABELS.items()})
+                result["metrics"]=connector_metrics.report(db,org,labels)
                 result["worksAdmin"] = bool(self.organizations.get(uid) and not self.network.allow_public and not self.configuration.internet_defaults)
                 result["office"] = any(p.public["org"] == self.organizations.get(uid)
                                        for p in self.configuration.admin_profiles.values())
