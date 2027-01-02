@@ -156,9 +156,10 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
       {!older && !doc.sharedTeam && <button disabled={disabled} aria-expanded={picking} onClick={()=>{
         setSelected([]);setFilter("");setPicking(!picking);
       }}>다른 문서와 묶기</button>}
-      {!row.sharedAuthor && (doc.editions??history.length)>1 && <button disabled={disabled} onClick={()=>{
-        if(confirm("이 버전만 별도 문서로 분리할까요?"))change(doc,"split");
-      }}>따로 분리</button>}
+      {!row.sharedAuthor && (doc.editions??history.length)>1 && <ConfirmAction key={doc.id+doc.historyToken}
+        disabled={disabled} title="이 버전만 별도 문서로 분리할까요?"
+        description={doc.name+" · v"+doc.version+"을 분리합니다. 다른 버전은 기존 문서에 남습니다."}
+        action="분리" run={()=>change(doc,"split")}>따로 분리</ConfirmAction>}
     </div>
     {picking && <div className="version-merge">
       <p>같은 문서의 다른 버전을 선택하세요. 등록일이 가장 늦은 파일이 맨 위에 표시됩니다.</p>

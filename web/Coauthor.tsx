@@ -48,7 +48,7 @@ function GuestInvitation({name,created}:{name:string;created:Created}){
 // Keep the invitation in memory only, separate from editor requests and drafts.
 const invitations=new WeakMap<PanelTarget,Created>();
 const guestUrl=(result:{doc:string;token:string})=>location.origin+"/#join="+result.doc+"."+result.token;
-type Recent=Target & {name:string;number:number;space:string};
+type Recent=Target & {name:string;number:number;space:string;role:"owner"|"edit"};
 
 function JoinByLink(){
   const [invalid,setInvalid]=useState(false);
@@ -104,7 +104,7 @@ export function Coauthor({client,close,refresh,liveOrigin,blank,all}:{all:()=>vo
   }
   const [title,rename]=useState("");
 
-  const [rows,list]=useState<Recent[]>([]);
+  const [rows,list]=useState<Recent[]>();
   const [error,fail]=useState("");
   const [busy,lock]=useState(false);
   const [created,remember]=useState<Created>();
@@ -144,6 +144,24 @@ export function Coauthor({client,close,refresh,liveOrigin,blank,all}:{all:()=>vo
   return <Modal title="공동편집" variant="organize coauthor" close={()=>{if(!busy)close();}}>
     <div className="panel-body">
       {!created&&<JoinByLink/>}
+      {!created&&<div className="recent-coauthor">
+        <strong>최근 공동편집</strong>
+        <button className="team-link" disabled={busy} onClick={all}>공유 문서함 전체 보기</button>
+      </div>}
+      {!created&&<div className="recent-docs">
+      <LinkedDocuments items={linked.items.slice(0,5)} busy={busy} open={async target=>{
+        if(busy||!client.openPanel)return;
+        lock(true);fail("");
+        try{await client.openPanel(target);close();}
+        catch(e){fail((e as Error).message);}
+        finally{lock(false);}
+      }}/>
+      {rows?.length===0&&!linked.items.length&&!linked.error&&<p>최근 공동편집 문서가 없습니다.</p>}
+      {!!rows?.length&&<section><b>편집 가능한 문서</b>{rows.map(t=>
+        <button key={t.doc} className="move-to" disabled={busy} onClick={()=>void enter(t)}>
+          <Icon name="editor" size={17}/><span>{t.name}<small>{t.space!==t.name?t.space+" · ":""}v{t.number} · {t.role==="owner"?"관리자":"편집자"}</small></span>
+        </button>)}</section>}
+      </div>}
       {created?<div className="invite-ready">
         <h3>초대 링크를 만들었습니다</h3>
         <GuestInvitation name={title.trim().replace(/\.hwpx$/i,"")+".hwpx"} created={created}/>
@@ -200,21 +218,7 @@ export function Coauthor({client,close,refresh,liveOrigin,blank,all}:{all:()=>vo
       </form>}
       {error&&<p role="alert">{error}</p>}
       {linked.error&&<p role="alert">{linked.error}</p>}
-      {!created&&<div className="recent-coauthor">
-        <strong>최근 공동편집</strong>
-        <button className="team-link" disabled={busy} onClick={all}>공유 문서함 전체 보기</button>
-      </div>}
-      <LinkedDocuments items={linked.items.slice(0,5)} busy={busy} open={async target=>{
-        if(busy||!client.openPanel)return;
-        lock(true);fail("");
-        try{await client.openPanel(target);close();}
-        catch(e){fail((e as Error).message);}
-        finally{lock(false);}
-      }}/>
-      {!!rows.length&&!created&&<section><b>편집 가능한 문서</b>{rows.map(t=>
-        <button key={t.doc} className="move-to" disabled={busy} onClick={()=>void enter(t)}>
-          <Icon name="editor" size={17}/><span>{t.name}<small>{t.space!==t.name?t.space+" · ":""}v{t.number}</small></span>
-        </button>)}</section>}
+
     </div>
   </Modal>;
 }

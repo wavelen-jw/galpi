@@ -743,7 +743,7 @@ def install(app, routes, auth, account):
     def recent(user: Annotated[str, user_auth]):
         with store.db() as db:
             return [dict(r) for r in db.execute(
-                """SELECT d.team,d.id AS doc,d.name,v.number,t.title AS space
+                """SELECT d.team,d.id AS doc,d.name,v.number,t.title AS space,m.role
                    FROM team_members m JOIN teams t ON t.id=m.team
                    JOIN team_docs d ON d.team=t.id JOIN sources s ON s.id=d.head
                    JOIN team_versions v ON v.source=d.head

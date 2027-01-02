@@ -451,7 +451,7 @@ def check_versions(page,library,visits,workspace_title):
     if os.getenv("VERSION_CAPTURES"):
         page.screenshot(path=str(Path(os.environ["VERSION_CAPTURES"])/"mobile.png"))
     btn(doc,"비교 닫기").click()
-    if os.getenv("CHECK_VERSION_ACCESS"):
+    if os.getenv("CHECK_VERSION_ACCESS") and not os.getenv("CHECK_VERSION_ADD"):
         doc.locator(".edition-list button").filter(has_text="확정본").click()
         compare=btn(doc,"변경 내용 비교")
         meta=doc.locator(".version-help")
@@ -510,8 +510,13 @@ def check_versions(page,library,visits,workspace_title):
             expect(doc.locator(".edition-list button")).to_have_count(3)
     expect(doc).not_to_be_visible()
     inspect(4)
-    page.once("dialog",lambda dialog:dialog.accept())
     btn(doc,"따로 분리").click()
+    decision=page.get_by_role("dialog",name="이 버전만 별도 문서로 분리할까요?")
+    expect(decision).to_contain_text("도서관 운영계획 최종.txt")
+    btn(decision,"취소").click()
+    expect(doc.locator(".edition-list button")).to_have_count(4)
+    btn(doc,"따로 분리").click()
+    btn(decision,"분리").click()
     expect(cards).to_have_count(2)
     cards.filter(has_text=before).locator(".tile-face").click()
     btn(doc,"버전 관리").click()
@@ -1226,14 +1231,12 @@ def check_original(page, model, directory):
             body:JSON.stringify({title:'도서관'})})).ok;
     }""")
     btn(page,"공유 문서함 새로고침").click()
-    prompts=[]
-    def accept(dialog):
-        prompts.append(dialog.message)
-        dialog.accept()
-    page.once("dialog",accept)
     library.locator(".team-open").filter(has_text="도서관").click()
+    copy_dialog=page.get_by_role("dialog",name="공유 공간에 복사할까요?")
+    for word in ("도서관","v2","미저장","개인 대화","사본"):
+        expect(copy_dialog).to_contain_text(word)
+    btn(copy_dialog,"사본 추가").click()
     expect(library.locator(".team-title")).to_contain_text("독서회")
-    assert len(prompts)==1 and all(w in prompts[0] for w in ("도서관","v2","미저장","개인 대화","사본"))
     library.get_by_label("팀 파일 선택").set_input_files(
         {"name":"second.txt","mimeType":"text/plain","buffer":b"team only"})
     expect(library.locator(".team-title")).to_have_count(2)
@@ -3277,6 +3280,8 @@ def run(root, browser):
             btn(library, "만들기").click()
             expect(library.get_by_role("heading", name=title, exact=True)).to_be_visible()
             check_versions(p, library, visits, title)
+            if os.getenv("CHECK_VERSION_ADD"):
+                return
             btn(p,"문서함").click()
             btn(library,"휴지통").click()
             trashed=library.locator(".hub-bin .hub-line").filter(has_text="도서관 운영계획_v1.txt")

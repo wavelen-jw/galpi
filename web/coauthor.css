@@ -43,10 +43,12 @@
 .guest-editor .editor-status{height:auto;flex-wrap:wrap;overflow-wrap:anywhere}
 .guest-editor textarea{width:100%;min-height:100px}
 
-.recent-coauthor{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
+.recent-coauthor{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding-top:8px;border-top:1px solid var(--line)}
 
 .join-by-link{padding:8px 0 14px}
 .join-by-link summary{color:var(--brand);cursor:pointer;font-weight:600}
 .join-by-link form{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin-top:10px}
 .join-by-link label{flex:1 1 200px;min-width:0}
 .join-by-link input{width:100%;margin-top:4px}
+.coauthor .recent-docs{max-height:min(25dvh,200px);overflow:auto;margin-bottom:12px}
+.coauthor .recent-docs section{padding:6px 0;margin:0;border:0}

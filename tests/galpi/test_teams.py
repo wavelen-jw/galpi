@@ -1143,3 +1143,16 @@ def test_native_memo_discussion_by_saved_version(browsers):
     grant = reader.get(API).json()[0]["grantId"]
     assert owner.put(path + "/members/" + grant, json={"action":"remove"}).is_success
     assert reader.get(url).status_code == reader.post(target,json=reply).status_code == 404
+
+
+def test_recent_coauthor_role_and_revocation(browsers):
+    owner, editor, viewer, path = group(browsers)
+    doc = owner.post(path + "/blank", json={"title": "소식.hwpx"}).json()["doc"]
+    for client, role in [(owner, "owner"), (editor, "edit")]:
+        recent = client.get(API + "/coauthor").json()
+        assert [(row["doc"], row["role"]) for row in recent] == [(doc, role)]
+    assert viewer.get(API + "/coauthor").json() == []
+    grant = editor.get(API).json()[0]["grantId"]
+    assert owner.put(path + "/members/" + grant, json={"action":"remove"}).is_success
+    assert editor.get(API + "/coauthor").json() == []
+    assert editor.get(path).status_code == 404

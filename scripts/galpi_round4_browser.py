@@ -1,6 +1,6 @@
 """Real downloads and navigation on a synthetic account."""
-from pathlib import Path
 from zipfile import ZipFile
+from io import BytesIO
 from xml.etree import ElementTree
 from playwright.sync_api import expect
 from scripts.galpi_studio_sharing_browser import btn, signup
@@ -31,10 +31,16 @@ def verify(p, code, out):
     btn(hub,"새 탭에서 열기").click()
     expect(hub.get_by_role("alert")).to_contain_text("이 온AI 서비스")
     assert len(p.context.pages)==1
+    hub.get_by_text("초대 링크로 참여",exact=True).click()
+    expect(hub.get_by_label("초대 링크",exact=True)).to_have_value("")
+    hub.screenshot(path=out/"hub.png")
     btn(hub, "공유 문서함 전체 보기").click()
     expect(p.locator(".team-panel")).to_be_visible()
     btn(p.locator("#library"), "최근 파일").click()
     library = p.locator("#library")
+    btn(library,"임시 문서함").click()
+    expect(library).to_contain_text("자동 저장이 끝나면")
+    btn(library,"최근 파일").click()
     name = "가상 업무 (초안) 4.hwpx"
     raw = (out / "sample.hwpx").read_bytes()
     library.get_by_label("업무공간 파일 첨부", exact=True).set_input_files(
@@ -52,9 +58,27 @@ def verify(p, code, out):
         {"name":"다른 문서.hwpx","mimeType":"application/hwp+zip","buffer":raw})
     version = p.get_by_role("dialog",name="다른 이름의 파일을 추가할까요?")
     expect(version).to_contain_text(name)
+    version.screenshot(path=out/"version.png")
     btn(version,"취소").click()
     expect(drawer.locator("h3").first).to_have_text(name)
     print("PASS changed name cancellation")
+    p.keyboard.press("Escape")
+    picker = library.get_by_label("업무공간 파일 첨부",exact=True)
+    picker.set_input_files({"name":"재검토.txt","mimeType":"text/plain","buffer":b"safe data"})
+    extra = library.locator(".document-tile").filter(has_text="재검토.txt")
+    expect(extra).to_be_visible()
+    card.locator(".tile-face").click()
+    btn(drawer, "버전 관리").click()
+    btn(drawer, "다른 문서와 묶기").click()
+    drawer.locator(".version-choices label").filter(has_text="재검토.txt").click()
+    btn(drawer, "한 문서로 묶기").click()
+    preview = p.get_by_role("dialog",name="한 문서로 묶을까요?")
+    expect(preview.locator("li")).to_have_count(2)
+    expect(preview.locator("h3")).to_have_text("재검토.txt")
+    preview.screenshot(path=out/"merge.png")
+    btn(preview,"취소").click()
+    expect(drawer).to_be_visible()
+    print("PASS manual merge preview and cancellation")
     btn(drawer, "관리 · 공유").click()
     btn(drawer, "팀 공간에 복사").click()
     team = p.locator(".team-panel")
@@ -68,6 +92,7 @@ def verify(p, code, out):
     target.click()
     confirm = p.get_by_role("dialog", name="공유 공간에 복사할까요?")
     expect(confirm).to_contain_text(name)
+    confirm.screenshot(path=out/"copy.png")
     btn(confirm, "취소").click()
     target.click()
     btn(confirm, "사본 추가").click()
@@ -86,6 +111,25 @@ def verify(p, code, out):
     second.value.save_as(out / filename)
     with ZipFile(out / filename) as z:
         assert z.testzip() is None
-        ElementTree.fromstring(z.read("Contents/section0.xml"))
+        exported = ElementTree.fromstring(z.read("Contents/section0.xml"))
+    with ZipFile(BytesIO(raw)) as original:
+        before = ElementTree.fromstring(original.read("Contents/section0.xml"))
+        assert "".join(before.itertext()).strip() == "".join(exported.itertext()).strip()
     print("PASS editor HWPX", filename)
-    p.wait_for_timeout(1100)
+    count = frame.locator("#pages .page").count()
+    btn(p, "문서 닫기").click()
+    expect(p.locator('iframe[title="온편집"]')).to_have_count(0)
+    btn(p.locator("#chat-sidebar"), "한글문서 편집").click()
+    # The intercepted HTTP transport needs in-memory bytes for a local file upload.
+    with p.expect_response(lambda r: "/files?workspace=" in r.url and r.request.method == "POST") as upload:
+        p.get_by_role("dialog",name="불러오기").locator("input[type=file]").set_input_files(
+            {"name":filename, "mimeType":"application/hwp+zip", "buffer":(out / filename).read_bytes()})
+    assert upload.value.ok, (upload.value.status, upload.value.json().get("detail"))
+    expect(p.locator(".doc-selection")).to_contain_text(filename,timeout=20000)
+    expect(frame.locator("#pages .page").first).to_be_visible(timeout=45000)
+    expect(frame.locator("#pages .page")).to_have_count(count)
+    p.screenshot(path=out/"opening-round4.png")
+    print("PASS reopened editor download", count)
+    btn(p, "문서 닫기").click()
+    expect(p.locator('iframe[title="온편집"]')).to_have_count(0)
+    p.wait_for_timeout(700)

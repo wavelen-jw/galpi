@@ -925,3 +925,8 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 
 .message-count{display:block;text-align:right;color:var(--muted);font-size:12px;padding:2px 12px;font-variant-numeric:tabular-nums}
 .message-count[role=alert]{color:var(--ink);font-weight:700}
+
+.library .panel.organize>.panel-inner {width:100%;height:auto;max-height:90dvh;overflow-wrap:anywhere}
+.library .panel.organize>.panel-inner>.panel-body {min-height:0;flex:auto;padding:16px 22px 20px}
+.library .panel.organize>.panel-inner>.panel-head {padding:14px 16px 12px 22px;border-bottom:1px solid var(--line)}
+.library .panel.organize>.panel-inner>.panel-head h2 {font-size:18px}

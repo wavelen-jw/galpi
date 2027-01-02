@@ -143,3 +143,20 @@ def verify(page, code, out):
     print("PASS checkpoint failure cancellation, reset, private save and edit revert", flush=True)
     page.reload()
     download(page, out)
+    page.reload()
+    btn(page.locator("#chat-sidebar"), "한글문서 편집").click()
+    # The intercepted HTTP transport needs in-memory bytes for a local file upload.
+    with page.expect_response(lambda r: "/files?workspace=" in r.url and r.request.method == "POST") as upload:
+        page.get_by_role("dialog",name="불러오기").locator("input[type=file]").set_input_files(
+            {"name":"작성본.hwpx", "mimeType":"application/hwp+zip", "buffer":(out / "작성본.hwpx").read_bytes()})
+    assert upload.value.ok, (upload.value.status, upload.value.json().get("detail"))
+    expect(page.locator(".doc-selection")).to_contain_text("작성본.hwpx",timeout=20000)
+    sheet = page.frame_locator('iframe[title="온편집"]').locator("#pages .page").first
+    expect(sheet).to_be_visible(timeout=45000)
+    expect(sheet).to_contain_text("6")
+    assert "가상교육운영계획416" in "".join(sheet.text_content().split())
+    page.screenshot(path=out/"opening-skill_reset.png")
+    print("PASS reopened filled HWPX with edited title")
+    btn(page,"문서 닫기").click()
+    expect(page.locator('iframe[title="온편집"]')).to_have_count(0)
+    page.wait_for_timeout(700)
