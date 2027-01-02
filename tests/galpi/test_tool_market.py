@@ -948,6 +948,9 @@ def test_private_filter_requires_ownership_and_no_active_share_or_review(four):
     assert key not in private(a) and source not in private(a)
     assert find(b, key)["direct"] and key not in private(b)
     assert find(c, source)["direct"] and source not in private(c)
+    for recipient, link in ((b, key), (c, source)):
+        assert link not in {i["id"] for i in market(recipient, view={"tab": "둘러보기"})["items"]}
+        assert link in {i["id"] for i in market(recipient, view={"tab": "공유받음"})["items"]}
     assert act(a, "save", **pin(shared), **SKILL, audience="private").is_success
     assert command(a, app, "share", users=[], orgs=[]).is_success
     assert {source, key} <= private(a)

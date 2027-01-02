@@ -115,7 +115,8 @@ small { font-size:12px; color:var(--sub); }
 .entry-field { display:flex; align-items:center; gap:11px; margin:9px 0 15px; padding:0 15px; min-height:52px;
   border:1px solid var(--border); border-radius:11px; color:var(--muted); }
 .entry-field input { height:50px; outline:none; color:var(--ink); }
-.entry-field:focus-within { border-color:var(--brand); box-shadow:0 0 0 3px var(--tint); }
+.entry-field:focus-within { outline:2px solid var(--brand); outline-offset:-2px; box-shadow:none; }
+.entry-field input:focus { outline:none; border:none; box-shadow:none; }
 .entry form [role=alert] { margin:-5px 0 13px; }
 .split { display:flex; align-items:center; gap:15px; margin:22px 0; font-size:12px; color:var(--muted); }
 .split::before,.split::after { content:""; flex:1; height:1px; background:var(--line); }

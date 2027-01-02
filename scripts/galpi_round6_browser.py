@@ -14,8 +14,8 @@ def verify(p, code, out):
         field = p.locator("#account-email")
         field.focus()
         assert field.evaluate("""el=>{
-          const s=getComputedStyle(el);
-          return s.outlineOffset==='-2px' && s.outlineWidth==='2px' && s.boxShadow==='none';
+          const s=getComputedStyle(el.closest(".entry-field"));
+          return getComputedStyle(el).outlineStyle==="none" && s.outlineOffset==='-2px' && s.outlineWidth==='2px' && s.boxShadow==='none';
         }""")
         p.screenshot(path=out/"login.png")
         p.goto("https://galpi.test/")
@@ -65,12 +65,12 @@ def verify(p, code, out):
     p.set_viewport_size(dict(width=1280,height=712))
     btn(p,"온편집 열기").click()
     btn(p,"문서 연결 해제").click()
-    print("QA6 after disconnect", trigger.inner_text())
+    print("QA6 after disconnect", trigger.inner_text().replace("\n", " "))
     if not before:
         expect(trigger).to_contain_text("기본")
     btn(p,"문서 닫기").click()
     expect(p.locator('iframe[title="온편집"]')).to_have_count(0)
-    print("QA6 after close", trigger.inner_text())
+    print("QA6 after close", trigger.inner_text().replace("\n", " "))
     if before:
         return
     expect(trigger).to_contain_text("기본")
@@ -94,3 +94,24 @@ def verify(p, code, out):
     expect(group.locator("input:checked")).to_have_count(3)
     p.screenshot(path=out/"group.png")
     print("QA6 three levels independent and grouped")
+    p.keyboard.press("Escape")
+    expect(trigger).to_contain_text("3개 공간")
+    side = p.locator("#chat-sidebar")
+    side.get_by_text("운영팀", exact=True).click()
+    btn(library,"이 공간으로 AI 대화").click()
+    expect(trigger).to_contain_text("운영팀")
+    for manual in (False, True):
+        side.get_by_text(leaf, exact=True).click()
+        card.locator(".tile-face").click()
+        p.locator('.file-drawer [aria-label^="온편집에서 열기"]').first.click()
+        expect(btn(p,"문서 연결 해제")).to_be_enabled(timeout=30000)
+        expect(trigger).to_contain_text(leaf)
+        if manual:
+            trigger.click()
+            p.locator(".scope-spaces").get_by_role("switch").click()
+            expect(trigger).to_contain_text("3개 공간")
+            p.keyboard.press("Escape")
+        btn(p,"문서 닫기").click()
+        expect(p.locator('iframe[title="온편집"]')).to_have_count(0)
+        expect(trigger).to_contain_text("3개 공간" if manual else "운영팀")
+        print("QA6 restored explicit selection", manual)

@@ -573,7 +573,7 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
   }
   const words=term.trim().split(/\s+/).map(compact).filter(Boolean);
   const items=stale?[]:size?catalog!.items:catalog?.items.filter(it=>
-    (tab==="나만 사용"?it.privateOnly:tab==="공유받음"?it.direct:tab==="내 도구"?!it.removed&&(mine(it)||it.pinned||it.updatedEdition):(!it.owned||it.published||it.builtin))&&
+    (tab==="나만 사용"?it.privateOnly:tab==="공유받음"?it.direct:tab==="내 도구"?!it.removed&&(mine(it)||it.pinned||it.updatedEdition):(!(it.owned||it.direct)||it.published||it.builtin))&&
     (!pinned||it.pinned)&&(order!=="추천"||it.recommended)&&
     (!owned||it.owned)&&(!type||type===it.kind)&&(!field||areas(it).includes(field))&&matches(it,words))??[];
   if(!size)items.sort((a,b)=>(tab==="내 도구"&&a.pinned!==b.pinned?(a.pinned?-1:1):0)||
