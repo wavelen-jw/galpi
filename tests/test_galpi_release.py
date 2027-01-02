@@ -33,6 +33,7 @@ ln -sfn "$dir" "$PROD/current"
 def run(*args, success=True):
     result = subprocess.run(args, check=False, capture_output=True, text=True, timeout=30,
                             env={"PATH": os.environ["PATH"], "HOME": str(Path.cwd().parent),
+                                 "GALPI_WORK_DATA": str(Path.cwd().parent / "work"),
                                  "LC_ALL": "C.UTF-8", "GIT_CONFIG_NOSYSTEM": "1",
                                  "GIT_ALLOW_PROTOCOL": "file", "GIT_TERMINAL_PROMPT": "0"})
     assert (result.returncode == 0) == success, (args, result.stdout, result.stderr)
@@ -44,6 +45,8 @@ def git(*args):
 
 
 def release(*args, **kwargs):
+    if args[0] == "deploy":
+        args += ("--candidate", str(Path.cwd().parent / "candidate"))
     return run(sys.executable, CLI, *args, **kwargs)
 
 
@@ -67,7 +70,18 @@ def deploy(tmp_path, monkeypatch):
         Path(name).write_text(json.dumps(package, indent=2) + "\n")
     log = (ROOT / "CHANGELOG.md").read_text()
     Path("CHANGELOG.md").write_text(log[:log.index("## ")] + log[log.index("## " + BASE):])
-    Path(".gitignore").write_text(".chatnext-preview/\n")
+    Path(".gitignore").write_text(".chatnext-preview/\n.venv/\n__pycache__/\n")
+    Path(".venv/bin").mkdir(parents=True)
+    Path(".venv/bin/python").symlink_to(sys.executable)
+    Path("scripts").mkdir()
+    Path("scripts/__init__.py").touch()
+    for module in ("check_form_schema", "check_connector_schema", "release_preflight"):
+        target = "candidate" if module == "release_preflight" else "work"
+        Path(f"scripts/{module}.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            f"assert Path(sys.argv[1]) == Path.cwd().parent / '{target}'\n"
+            f"assert not (Path.cwd().parent / '{module}.blocked').exists()\n"
+        )
     git("add", ".")
     git("commit", "-m", "Initial release")
     script = tmp_path / "deploy.sh"
@@ -216,11 +230,13 @@ def test_pinned_editor_patch(deploy, runtime):
 
 
 def test_forms_require_assembled_candidate_before_switch(deploy):
-    Path("scripts").mkdir()
-    Path("scripts/galpi_forms_upgrade.sql").write_text("-- mock")
-    git("add", "scripts")
-    git("commit", "-m", "Install member forms")
-    head = git("rev-parse", "HEAD")
+    run(sys.executable, CLI, "deploy", "--script", deploy, success=False)
+    assert not Path(".chatnext-preview/galpi-production/current").exists()
+
+
+@pytest.mark.parametrize("module", ["check_form_schema", "check_connector_schema", "release_preflight"])
+def test_failed_check_prevents_switch(deploy, module):
+    (deploy.parent / f"{module}.blocked").touch()
     release("deploy", "--script", deploy, success=False)
-    assert git("rev-parse", "HEAD") == head
+    assert not git("tag")
     assert not Path(".chatnext-preview/galpi-production/current").exists()
