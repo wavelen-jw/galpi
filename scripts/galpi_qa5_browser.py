@@ -77,7 +77,7 @@ def verify(page, site, code, out):
             btn(page, "새 초안으로 복제").click()
             page.screenshot(path=out/"confirm.png")
             btn(dialog, "새 초안으로 복제").click()
-            expect(name).to_have_value("가상 교육 사본")
+            expect(name).to_have_value("가상 교육 (사본)")
         else:
             name.fill("가상 교육")
         btn(studio, "다음").click()

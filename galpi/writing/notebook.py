@@ -26,6 +26,7 @@ def _draft_seed(store, db, owner, data):
     item = personal._read(db, owner, pin.key, pin.sha256)
     check(item["owned"] and not item["removed"], "editor_skill_access", 403)
     seed = {k: item[k] for k in ("title", "description", "tags", "outputType", "documentStyle") if k in item}
+    seed["title"] = personal.copy_title(db, owner, item["title"])
     seed["prompt"] = personal._content(db, item)["prompt"]
     row = db.execute("SELECT value FROM settings WHERE name=?", ("studio.layout."+pin.key,)).fetchone()
     if row:
