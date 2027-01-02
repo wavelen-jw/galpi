@@ -1043,6 +1043,10 @@ class Run(engine.Run):
 
     def guard(self, db):
         super().guard(db)
+        if shared := getattr(self.store, "shared_space", None):
+            from .sharing import space_proof
+            if space_proof(db, self.owner, shared[0], self.evidence.scope.destination) != shared[1]:
+                raise PermissionError("permissions_changed")
         if getattr(self, "_transcript_denied", False):
             raise PermissionError("permissions_changed")
         if (self.active_plan or getattr(self.store, "private_transcript", False)) and db.execute(

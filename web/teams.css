@@ -134,3 +134,15 @@ b.team-section {display:block;}
   .shared-pane .editor-info[aria-expanded=false] .live-short {display:inline}
 }
 .inbox-row .inbox-open-label {color:var(--brand);font-size:13px;font-weight:600;white-space:nowrap}
+
+.team-panel .space-actions {display:grid;gap:12px;background:var(--canvas)}
+.space-actions fieldset {min-width:0;border:0;margin:0;padding:0}
+.space-actions legend,.space-actions summary {font-weight:650}
+.space-actions summary {cursor:pointer;color:var(--brand)}
+.space-actions details {border-top:1px solid var(--line);padding-top:12px}
+.space-actions details p {margin:10px 0 4px;line-height:1.55}
+.space-actions small {color:var(--sub);line-height:1.55}
+.space-actions .team-bar {justify-content:flex-start}
+.space-actions details label {display:grid;gap:6px;margin:12px 0}
+.space-actions details textarea {box-sizing:border-box;resize:vertical;width:100%;min-height:80px;border:1px solid var(--muted);border-radius:10px;padding:12px;background:var(--canvas);color:var(--ink)}
+.space-actions details textarea:focus-visible {outline:2px solid var(--brand);outline-offset:2px}

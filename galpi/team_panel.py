@@ -1,7 +1,6 @@
 """Galpi's account boundary for the optional Onedit live-embed-v1 kit."""
 
 import asyncio
-from hashlib import sha256
 import json
 import logging
 from pathlib import Path
@@ -438,6 +437,8 @@ class Panel(Link):
             name = db.execute(
                 "SELECT display_name FROM galpi_accounts WHERE workspace=?", (user,)
             ).fetchone()[0]
+            from .team_access import member_tag
+            suffix = member_tag(db, team, user)
             alias = re.sub(r"[^\w .-]", "", name or "")[:14].strip() or "참여자"
             db.execute(
                 "INSERT OR IGNORE INTO team_seats VALUES(?,?,?,?)",
@@ -510,7 +511,7 @@ class Panel(Link):
                 "admit",
                 userId=seat["identity"],
                 documentId=doc,
-                alias=alias[:11] + "-" + sha256(seat["identity"].encode()).hexdigest()[:4],
+                alias=alias[:10] + "-" + suffix,
                 role=role,
                 origin=self.config.host,
                 sessionId=sid,

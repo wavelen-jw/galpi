@@ -280,6 +280,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
               <option value="">{library.teams.length?"참여 중인 업무공간 선택":"공유 업무공간이 없습니다"}</option>
               {library.teams.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}
             </select>
+            <small>참여 중인 공유 업무공간만 표시됩니다. 개인 공간은 업무공간 초대에서 공유를 시작하세요. 파일만 공유한 경우에는 표시되지 않습니다.</small>
           </label>}
         </>}
         {layoutNote}

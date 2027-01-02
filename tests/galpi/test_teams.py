@@ -1186,3 +1186,32 @@ def test_saved_reader_is_bound_to_grant_and_version(browsers):
     assert viewer.put(path + "/members/" + grant, json={"action":"accept"}).is_success
     assert viewer.post(check, json=proof).status_code == 403
     assert viewer.post(start, json=dict(data,grant=grant)).is_success
+
+
+def test_end_room_is_bound_to_the_current_starter_grant(browsers):
+    from fastapi import HTTPException
+    from galpi.team_access import end_authority
+
+    a, b, c, path = group(browsers)
+    team = path.split("/")[-1]
+    saved = a.post(path + "/blank", json={"title":"test.hwpx"}).json()
+    doc = saved["doc"]
+    owner, editor, viewer = (client.headers["X-Galpi-Workspace"] for client in (a,b,c))
+    with a.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("INSERT INTO team_rooms(doc,base,room,opened,reservation) VALUES(?,?,?,1,?)",
+                   (doc, saved["source"], "active", "generation"))
+        db.execute("INSERT INTO team_room_access VALUES(?,?,?,?)", ("active", editor, "old", "starter"))
+        end_authority(db, team, doc, owner)
+        for account in (editor, viewer):
+            with pytest.raises(HTTPException) as err:
+                end_authority(db, team, doc, account)
+            assert err.value.status_code == 403
+    assert not b.get(path).json()["docs"][0]["canEnd"]
+    with a.web.db() as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""UPDATE team_room_access SET grant_id=(
+                    SELECT grant_id FROM team_members WHERE team=? AND account=?) WHERE room='active'""",
+                   (team, editor))
+        end_authority(db, team, doc, editor)
+    assert b.get(path).json()["docs"][0]["canEnd"]

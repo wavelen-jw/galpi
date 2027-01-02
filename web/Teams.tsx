@@ -1,6 +1,6 @@
 import {SharedReader} from "./SharedReader";
 import {memoTime} from "./versionLabel";
-import {downloadBlob,downloadFile} from "./turnStream";
+import {downloadBlob,downloadFile,postTurn,readReply} from "./turnStream";
 import {checkPending} from "./liveTab";
 import {accessChanged} from "./accessChange";
 import {WorkspaceNote} from "./WorkspaceNote";
@@ -19,7 +19,7 @@ type Team=Member & {doc?:string;location?:string;kind?:"file"|"workspace";parent
 type FileRow={canEnd?:boolean;reviewing?:boolean;approved?:number;id:string;name:string;head:string;number:number;final?:string;confirmed?:number;notes:number;opened?:number;generation?:string;status:string};
 type PanelConfig={hostOpen?:boolean;handoff?:boolean;liveSync?:boolean;extended?:boolean;origin:string;phase:number;rich?:boolean};
 type Receipt={number:number;time:number};
-type Library={collection?:boolean;collectionInfo?:{title:string;agency:string;closed:boolean;applied:Receipt|null;review:Receipt|null};aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
+type Library={policy?:{chat:boolean;contribute:boolean;revision:string};collection?:boolean;collectionInfo?:{title:string;agency:string;closed:boolean;applied:Receipt|null;review:Receipt|null};aiEnabled:boolean;members:Member[];docs:FileRow[];more:boolean;role:Role;live:boolean;panel?:PanelConfig};
 export type PanelTarget=PanelConfig & {owner?:boolean;reviewMemos?:boolean;allowPrint?:boolean;team:string;doc:FileRow;downgraded?:boolean;checkTab?:boolean};
 type History={head:string;final:string|null;versions:{number:number;source:string;author:string;created:number;restored?:string;recovered?:boolean;saved?:boolean;point?:number;reviewed?:string|null}[];
   notes:{id:string;number:number;body:string;author:string;done:number}[]};
@@ -476,8 +476,9 @@ export function LinkedDocuments({items,open,busy}:{items:LinkedDocument[];open:(
   </section>;
 }
 
-type Props={backToSearch?:()=>void;pins:{id:string}[];changed:()=>void;client:TeamClient;invitations:ReturnType<typeof useInvitationCount>;publish?:Doc;link?:TeamLink};
-export function Teams({backToSearch,pins,changed,client,publish,link,invitations:{update,panel}}:Props){
+type SpaceChat={model:string;modelLabel:string;goChat:(id:string)=>void};
+type Props=SpaceChat & {backToSearch?:()=>void;pins:{id:string}[];changed:()=>void;client:TeamClient;invitations:ReturnType<typeof useInvitationCount>;publish?:Doc;link?:TeamLink};
+export function Teams({model,modelLabel,goChat,backToSearch,pins,changed,client,publish,link,invitations:{update,panel}}:Props){
   const [teams,list]=useState<Team[]>([]);
   const [loaded,markLoaded]=useState(false);
   const [id,select]=useState(link?.token?"":link?.team??"");
@@ -601,7 +602,7 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
     {error&&<p role="alert" className="workspace-feedback">{error}</p>}
     {notice&&<p role="status" className="workspace-feedback">{notice}</p>}
     <fieldset disabled={busy}>
-      {!loaded&&!error?<p role="status">공유 문서함을 불러오는 중…</p>:team?<TeamDetail childrenTeams={teams.filter(row=>row.parent===team.id)} renderRow={row} key={team.grantId} {...{client,team,revision,refreshTeam,run,say,fail}} link={target?.team===id?target:undefined} back={()=>{if(team.role!=="owner")forgetTarget(undefined);setFilter("received");select("");}}/>:
+      {!loaded&&!error?<p role="status">공유 문서함을 불러오는 중…</p>:team?<TeamDetail modelLabel={modelLabel} model={model} goChat={goChat} childrenTeams={teams.filter(row=>row.parent===team.id)} renderRow={row} key={team.grantId} {...{client,team,revision,refreshTeam,run,say,fail}} link={target?.team===id?target:undefined} back={()=>{if(team.role!=="owner")forgetTarget(undefined);setFilter("received");select("");}}/>:
       <>
         {!!pending.length&&<h3>받은 초대</h3>}
         {pending.map(t=><div key={t.id} className="team-card team-bar">
@@ -663,9 +664,9 @@ export function Teams({backToSearch,pins,changed,client,publish,link,invitations
   </div>;
 }
 
-type DetailProps={childrenTeams:Team[];renderRow:(t:Team)=>React.ReactNode;client:TeamClient;team:Team;link?:TeamLink;revision:number;refreshTeam:()=>void;run:(action:()=>Promise<void>)=>Promise<void>;
+type DetailProps=SpaceChat & {childrenTeams:Team[];renderRow:(t:Team)=>React.ReactNode;client:TeamClient;team:Team;link?:TeamLink;revision:number;refreshTeam:()=>void;run:(action:()=>Promise<void>)=>Promise<void>;
   say:(v:string)=>void;fail:(v:string)=>void;back:()=>void};
-function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTeam,run,say,fail,back}:DetailProps){
+function TeamDetail({model,modelLabel,goChat,childrenTeams,renderRow,client,team,link,revision,refreshTeam,run,say,fail,back}:DetailProps){
   const [preview,previewFile]=useState<FileRow>();
   const callReader=useCallback((path:string,body?:object)=>request(client,path,body?"POST":"GET",body),[client]);
   const feedback=useVersionFeedback();
@@ -692,6 +693,32 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
   const [manage,manageDoc]=useState("");
   const [blankName,nameBlank]=useState<string>();
   const creatingBlank=useRef(false);
+  const [question,ask]=useState("");
+  const [progress,report]=useState("");
+  const [result,answer]=useState("");
+  const pending=useRef<AbortController|undefined>(undefined);
+  useEffect(()=>()=>pending.current?.abort(),[]);
+  async function askSpace(){
+    if(pending.current||!question.trim())return;
+    const controller=new AbortController();
+    pending.current=controller;
+    report("질문 전송 중");answer("");
+    try{
+      const response=await postTurn(client.apiRoot+"/chats/new/send",client.headers,{
+        text:question.trim(),files:[],model,approve:true,auto_tools:true,use_attached:true,
+        shared_space:team.id,auto_sources:[]
+      },{opening:true,common:true,preview:false,signal:controller.signal});
+      const chat=response.headers.get("X-Galpi-Chat");
+      if(!chat)throw Error("이 공간의 AI 이용 권한과 대화 모델을 확인하세요.");
+      const saved=await readReply(response.body,{start:()=>{},progress:report,text:()=>{}});
+      if(saved.status!=="completed")throw Error("질문 처리가 중단되었습니다. 자료와 권한을 확인하세요.");
+      answer(chat);ask("");
+    }catch(err){
+      if(!controller.signal.aborted)throw err;
+    }finally{
+      pending.current=undefined;report("");
+    }
+  }
   const [focus,filter]=useState(link?.doc??"");
   const [current,expand]=useState(link?.doc??"");
   const [reading,read]=useState(link?.source??"");
@@ -787,7 +814,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
   }
   function newShared(){
     const title=blankName?.trim();
-    if(!edit||!title||!data?.panel||!client.openPanel||creatingBlank.current)return;
+    if(!edit||!title||creatingBlank.current)return;
     const open=client.openPanel;
     const clickedAt=performance.now();
     void run(async()=>{
@@ -797,9 +824,10 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         nameBlank(undefined);
         query("");page(0);filter("");
         say("새 문서를 팀에 저장했습니다. 편집창이 열리지 않으면 목록에서 공동편집을 누르세요.");
-        const current:Library=await request(client,url+"?focus="+saved.doc);
+        const target=saved.team??team.id;
+        const current:Library=await request(client,"/"+target+"?focus="+saved.doc);
         const doc=current.docs.find(d=>d.id===saved.doc);
-        if(doc && current.live && current.panel && canEdit(current.role))await open({team:team.id,doc,...current.panel,owner,allowPrint:true},clickedAt);
+        if(open && doc && current.live && current.panel && canEdit(current.role))await open({team:target,doc,...current.panel,owner,allowPrint:true},clickedAt);
       } finally {creatingBlank.current=false;}
     });
   }
@@ -914,13 +942,13 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
         const title=prompt("공유 공간 이름",team.title);if(title?.trim())void run(async()=>{await request(client,url,"PUT",{title});});
       }}>공간 이름 변경</button>}
     </div>}
-    {edit&&data.live&&data.panel&&client.openPanel&&blankName!==undefined&&
+    {edit&&(!team.kind||owner||data.policy?.contribute)&&blankName!==undefined&&
       <form className="team-bar team-card" onSubmit={ev=>{ev.preventDefault();newShared();}}>
         <label>새 공동 문서 이름<input required autoFocus maxLength={195} value={blankName}
           onChange={ev=>nameBlank(ev.target.value)} placeholder="문서 제목"/></label>
         <small>이 공간의 모든 구성원이 볼 수 있습니다.</small>
         <button type="button" className="secondary" onClick={()=>nameBlank(undefined)}>취소</button>
-        <button className="primary" disabled={!blankName.trim()}>만들고 열기</button>
+        <button className="primary" disabled={!blankName.trim()}>{data.live&&data.panel&&client.openPanel?"만들고 열기":"만들기"}</button>
       </form>}
     {team.kind==="file"&&data.docs[0]&&data.collectionInfo&&<section className="team-card" aria-label="문서 취합 현황">
       <b>{data.collectionInfo.title} · {data.collectionInfo.closed?"취합 종료":"취합 진행 중"}</b>
@@ -942,6 +970,36 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
       {owner?"참여자가 현재 모델로 이 저장본을 AI 검색하도록 허용":"현재 모델로 이 저장본을 AI 검색 · 소유자 허용 시"}
     </label>}
     {team.kind==="workspace"?<>
+      {data.policy&&edit&&<section className="team-card space-actions" aria-label="공유 업무공간 작업">
+        {owner&&<fieldset><legend>편집자 권한</legend>
+          {(["contribute","chat"] as const).map(key=><label key={key} className="team-bar share-ai">
+            <input type="checkbox" checked={data.policy![key]} onChange={e=>{
+              const policy={...data.policy,[key]:e.target.checked};
+              void run(async()=>{await request(client,url+"/policy","PUT",policy);});
+            }}/>
+            {key==="contribute"?"문서 만들기와 파일 올리기 허용":"공유 업무 메모와 허용된 파일로 AI 질문 허용"}
+          </label>)}
+        </fieldset>}
+        {(owner||data.policy.contribute)?<>
+          <small>추가한 파일은 공간 소유자의 문서함에 저장됩니다. AI 사용은 처음에 차단됩니다.</small>
+          <div className="team-bar">
+            <button className="secondary" onClick={()=>nameBlank("")}>새 한글 문서</button>
+            <button className="primary" onClick={()=>picker.current?.click()}>파일 올리기</button>
+            <input hidden type="file" multiple ref={picker} aria-label="공유 공간 파일 선택" onChange={e=>{upload(Array.from(e.target.files??[]));e.target.value="";}}/>
+          </div>
+        </>:<small>문서를 추가하려면 공간 관리자에게 권한을 요청하세요.</small>}
+        {data.policy.chat&&<details>
+          <summary>이 공간으로 AI 대화</summary>
+          <p>{modelLabel}로 이 공간의 업무 메모와 양쪽이 허용한 최신 파일만 검색합니다. 하위 공간은 제외됩니다.</p>
+          <small>답변은 내 대화에 저장됩니다. 내 대화에서 이어서 질문하면 일반 검색 범위가 적용됩니다.</small>
+          <label>질문<textarea rows={3} placeholder="이 공간의 자료를 바탕으로 질문하세요" value={question} disabled={!!progress} onChange={e=>ask(e.target.value)}/></label>
+          <div className="team-bar">
+            {progress?<><span role="status">{progress}</span><button onClick={()=>pending.current?.abort()}>중지</button></>:
+              <button className="primary" disabled={!question.trim()} onClick={()=>void run(askSpace)}>질문 보내기</button>}
+            {result&&<button onClick={()=>goChat(result)}>내 대화에서 답변 보기</button>}
+          </div>
+        </details>}
+      </section>}
       {!childrenTeams.length&&<p>아직 공유된 파일이 없습니다.</p>}
       {childrenTeams.map(renderRow)}
     </>:<>
@@ -1031,7 +1089,7 @@ function TeamDetail({childrenTeams,renderRow,client,team,link,revision,refreshTe
           }):undefined}/>
           </section>
           {reading&&<SavedText key={reading} client={client} path={path+"/"+reading} download={()=>download(d,reading)} close={()=>{remember(reading);read("");}}/>}
-          <div className="team-bar team-section">{edit&&d.opened&&<small>새 버전을 올리거나 복원하려면 공동편집을 시작한 사람이나 관리자가 저장하고 모두의 편집을 종료해야 합니다. {canEnd&&<button onClick={()=>live(d,"end")}>저장하고 편집 종료</button>}</small>}{edit&&!d.opened&&<>
+          <div className="team-bar team-section">{edit&&d.opened&&<small>새 버전을 올리거나 복원하려면 공동편집을 시작한 사람이나 관리자가 저장하고 모두의 편집을 종료해야 합니다. {canEnd&&<button onClick={()=>live(d,"end")}>저장하고 모두의 편집 종료</button>}</small>}{edit&&!d.opened&&<>
             <button className="team-link" onClick={()=>versionPicker.current?.click()}>새 버전 올리기</button>
             <input hidden type="file" ref={versionPicker} aria-label="새 버전 파일" onChange={e=>{upload(Array.from(e.target.files??[]),d);e.target.value="";}}/></>}</div>
           <details className="team-history">

@@ -471,3 +471,97 @@ def test_personal_and_team_share_one_version_counter_after_rename(browsers):
     assert files(a)[fourth]["version"]==4
     assert b.get(API+"/"+team).json()["docs"][0]["head"]==fourth
     assert b.get(API+"/"+team+"/docs/"+doc+"/"+first+"/download").status_code==404
+
+
+def test_space_contribution(browsers, site):
+    a, b = browsers(), browsers()
+    register(a, EMAIL)
+    register(b, SECOND)
+    folder = a.post(LUNA+"/workspaces",json={"title":"합동"}).json()["name"]
+    private = upload(a, "same.txt", "private")
+    path = API + "/" + a.post(API + "/bind", json={"workspace":folder}).json()["team"]
+    grant = invite(a, b, path, "edit")
+    policy = a.get(path).json()["policy"]
+    assert not policy["contribute"] and not policy["chat"]
+    blank = {"title":"new.hwpx"}
+    assert b.post(path+"/blank", json=blank).status_code == 403
+    policy["contribute"] = True
+    assert b.put(path+"/policy",json=policy).status_code == 403
+    updated = a.put(path+"/policy",json=policy)
+    assert updated.is_success, updated.text
+    assert a.put(path+"/policy",json=policy).status_code == 409
+    for result in (b.post(path+"/blank",json=blank),
+                   b.post(path+"/upload",headers={"x-filename":"same.txt"},content=b"public")):
+        assert result.is_success, result.text
+        child = API + "/" + result.json()["team"]
+        doc = b.get(child).json()["docs"][0]
+        assert doc["head"] != private and doc["number"] == 1 and not doc["approved"]
+        assert a.get(child).json()["role"] == "owner"
+    assert a.put(grant,json={"action":"view"}).is_success
+    assert b.post(path+"/blank",json=blank).status_code == 403
+
+
+def test_scoped_shared_question(browsers, site):
+    from tests.galpi.test_account_continuity import say, _thread, action, result
+
+    a, b = browsers(), browsers()
+    register(a, EMAIL)
+    register(b, SECOND)
+    folder = a.post(LUNA+"/workspaces",json={"title":"합동"}).json()["name"]
+    team = a.post(API + "/bind", json={"workspace":folder}).json()["team"]
+    path = API + "/" + team
+    invite(a, b, path, "edit")
+    model = site.models[0]
+    blocked = dict(text="test",model="luna",auto_tools=True,approve=True,shared_space=team)
+    assert b.post(_thread(b,LUNA)+"/send",json=blocked).status_code==403
+    a.post(LUNA+"/workspace-note",json={"space":folder,"text":"approved memo","revision":""}).raise_for_status()
+    sid = upload(a,"shared.txt","approved shared",folder)
+    upload(b,"personal.txt","approved PRIVATE")
+    child = API + "/" + next(t["id"] for t in b.get(API).json() if t["id"] != team)
+    for c in (a,b):
+        c.put(child+"/ai",json=dict(source=sid,enabled=True)).raise_for_status()
+    policy = a.put(path+"/policy",json=dict(chat=True,contribute=False,revision="")).json()
+    other = upload(a, "different.txt", "approved OUTSIDE")
+    other_team = API + "/" + a.post(API+"/bind", json={"source":other}).json()["team"]
+    invite(a, b, other_team, "edit")
+    for c in (a,b):
+        c.put(other_team+"/ai",json=dict(source=other,enabled=True)).raise_for_status()
+    model.replies = [action("search_in","find",collection="shared_files",source=None,query="approved"),"ok [S1]"]
+    turn = say(b, _thread(b,LUNA), "luna", "approved 검색",shared_space=team)
+    found = str(result(model,"find"))
+    assert "OUTSIDE" not in str(model.inputs)
+    assert "approved shared" in found and "approved memo" in found and "PRIVATE" not in str(model.inputs)
+    ref = LUNA + "/turns/" + turn + "/references/1"
+    assert b.get(ref).is_success
+    policy["chat"] = False
+    a.put(path+"/policy",json=policy).raise_for_status()
+    assert b.get(ref).status_code in (403,404)
+
+
+def test_shared_space_revoked_before_first_delta(browsers, site, monkeypatch):
+    from tests.galpi.test_account_continuity import _thread
+
+    a, b = browsers(), browsers()
+    register(a, EMAIL)
+    register(b, SECOND)
+    folder = a.post(LUNA+"/workspaces", json={"title":"가상 회의"}).json()["name"]
+    team = a.post(API+"/bind", json={"workspace":folder}).json()["team"]
+    path = API + "/" + team
+    grant = invite(a, b, path, "edit")
+    a.put(path+"/policy", json=dict(chat=True, contribute=False, revision="")).raise_for_status()
+    model = site.models[0]
+    original = model.stream
+    model.replies = ["REVOKED_RESULT"]
+
+    async def revoke(*args, **kwargs):
+        a.put(grant, json={"action":"remove"}).raise_for_status()
+        async for item in original(*args, **kwargs):
+            yield item
+
+    monkeypatch.setattr(model, "stream", revoke)
+    chat = _thread(b, LUNA)
+    body = dict(text="가상 회의", model="luna", auto_tools=True, shared_space=team, approve=True)
+    res = b.post(chat+"/send",json=body)
+    assert res.is_success and "permissions_changed" in res.text, res.text
+    assert "REVOKED_RESULT" not in res.text + b.get(chat).text
+    assert b.post(_thread(b,LUNA)+"/send",json=body).status_code == 403

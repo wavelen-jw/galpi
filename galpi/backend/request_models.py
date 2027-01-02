@@ -153,6 +153,7 @@ MAX_CONNECTOR_PICKS = 20
 
 
 class DirectSend(Send):
+    shared_space: str | None = Field(default=None, pattern="^W[a-f0-9]{16}$")
     # The authenticated Galpi composer submits the actual selected attachments.
     # Keep the old API contract for other clients and for the public preview.
     text: str = Field(min_length=1)

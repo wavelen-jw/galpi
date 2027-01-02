@@ -37,13 +37,13 @@ type Catalog={fieldCounts?:Record<string,number>;total?:number;offset?:number;pa
 type Action="register"|"manage"|"preview"|"run"|"apply"|"query"|"add";
 export type ToolActionItem=Pick<MarketItem,"kind"|"id"|"version"|"builtin"|"operation"|"features">&{permissions?:string[]};
 type Props={mergeBlock?:string;docked?:boolean;account:string;model:string;workspace:string;close:()=>void;skills:boolean;
-  automatic?:AutoSources;entry?:{bundle:string;plugin?:string};
+  automatic?:AutoSources;entry?:{bundle:string;plugin?:string;notifications?:boolean};
   skillQuery?:string;collections?:(agent:"form-fill"|"collection"|"weekly-report")=>void;
   start:(question:string,bundle:string)=>void;
   onAction:(action:Action,kind:Kind,item?:ToolActionItem,example?:string)=>void};
 type Origin="list"|"manage"|"notifications";
 type Page=Origin|"addSelected"|"create"|"edit"|"share"|"remove"|"detail"|"publish"|"stop"|"report";
-const headings={notifications:"업무도구 알림",addSelected:"도구 선택 및 권한 확인",create:"묶음 만들기",edit:"묶음 편집",share:"직접 공유",remove:"묶음 삭제",list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지",report:"도구 신고"};
+const headings={notifications:"마켓 알림",addSelected:"도구 선택 및 권한 확인",create:"묶음 만들기",edit:"묶음 편집",share:"직접 공유",remove:"묶음 삭제",list:"업무도구",detail:"도구 상세",manage:"등록·관리",publish:"마켓에 게시",stop:"게시 중지",report:"도구 신고"};
 const tabs=["둘러보기","내 도구","공유받음","나만 사용"] as const;
 const orders=["기본순","인기순","추천","신규순"] as const;
 const kinds:Kind[]=["skill","agent","plugin","connector","bundle"];
@@ -450,9 +450,9 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
   const [term,search]=useState(()=>skillQuery?.slice(0,256)??"");
   const [field,setField]=useState("");
   const [expanded,expand]=useState(false);
-  const [page,open]=useState<Page>("list");
+  const [page,open]=useState<Page>(entry?.notifications?"notifications":"list");
   const [boardFilter,setBoardFilter]=useState("all");
-  const [selection,select]=useState(()=>entry?(entry.plugin?"plugin/"+entry.plugin:"bundle/"+entry.bundle):"");
+  const [selection,select]=useState(()=>entry&&!entry.notifications?(entry.plugin?"plugin/"+entry.plugin:"bundle/"+entry.bundle):"");
   const [busy,wait]=useState(true);
   const [message,notify]=useState("");
   const [error,fail]=useState("");
@@ -561,7 +561,10 @@ function MarketSession({mergeBlock,docked,automatic,account,model,workspace,skil
     },term?180:0);
     return ()=>{window.clearTimeout(timer);pending?.abort();};
   },[criteria,term,page,stale,send]);
-  useEffect(()=>()=>current.current?.abort(),[]);
+  useEffect(()=>{
+    if(entry?.notifications){open("notifications");void send(undefined,undefined,undefined,0,true);}
+    return ()=>current.current?.abort();
+  },[entry,send]);
 
   function mutate(data:RequestData){
     if(busy||!item)return;

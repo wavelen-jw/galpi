@@ -173,7 +173,7 @@ export function useChatTools({demo,workspace,chat,model,canConsult,showInstalled
         if(current()!==scope)return;
         leaveMarket();openCollections(agent);
       }:undefined}
-      entry={demo?.toolBundles?market.entry:undefined} close={()=>setMarket(undefined)} onAction={performTool} start={(question,bundle)=>{
+      entry={demo?.toolBundles||market.entry?.notifications?market.entry:undefined} close={()=>setMarket(undefined)} onAction={performTool} start={(question,bundle)=>{
         if(current()!==scope)return;
         leaveMarket();start(question,bundle);
       }}/>}

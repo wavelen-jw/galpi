@@ -870,7 +870,7 @@ def install(app, routes, auth, account):
             members = [
                 dict(r)
                 for r in db.execute(
-                    """SELECT m.grant_id AS grantId,m.role,m.joined,(m.account=?) AS self,
+                    """SELECT m.account AS identity,m.grant_id AS grantId,m.role,m.joined,(m.account=?) AS self,
                        (SELECT count(*) FROM galpi_inherited i WHERE i.team=m.team AND i.account=m.account) AS inherited,
                        (SELECT i.direct FROM galpi_inherited i WHERE i.team=m.team AND i.account=m.account) AS direct,
                        coalesce(nullif(a.display_name,''),a.email) AS name,
@@ -880,6 +880,13 @@ def install(app, routes, auth, account):
                     (user,current["role"], team, current["role"]),
                 )
             ]
+            from collections import Counter
+            from .team_access import member_tag
+            counts = Counter(m["name"] for m in members)
+            for m in members:
+                identity = m.pop("identity")
+                if counts[m["name"]] > 1:
+                    m["name"] += "-" + member_tag(db, team, identity)
             if roster:
                 return dict(members=members, role=current["role"])
             link = sharing.binding(db,team)
@@ -918,6 +925,8 @@ def install(app, routes, auth, account):
                 (team,link["doc"]),
             ).fetchone()
             info = {}
+            if link and link["space"] and not link["doc"]:
+                info["policy"] = sharing.space_policy(db, team)
             if target and target["manager"] == user and docs:
                 from . import collection_close, collection_submit
                 state = collection_submit.status(db, target["id"])
@@ -961,6 +970,20 @@ def install(app, routes, auth, account):
             personal=change.source,
         )
 
+    @routes.put("/teams/{team}/policy")
+    def policy(team: str, user: Annotated[str, user_auth], change: sharing.SpacePolicy):
+        with store.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            member(db, team, user, ("owner",))
+            link = sharing.binding(db, team)
+            require(link and link["space"] and not link["doc"], 403)
+            require(sharing.space_policy(db, team).revision == change.revision, 409)
+            change.revision = uid()
+            db.execute("""INSERT INTO settings(name,value) VALUES(?,?)
+                          ON CONFLICT(name) DO UPDATE SET value=excluded.value""",
+                       ("galpi.space.policy." + team, change.model_dump_json()))
+        return change
+
     @routes.post("/teams/{team}/blank")
     def blank(team: str, user: Annotated[str, user_auth], change: Title):
         with store.db() as db:
@@ -1003,7 +1026,7 @@ def install(app, routes, auth, account):
                    EXISTS(SELECT 1 FROM settings WHERE name=('galpi.recovered.'||v.source)) AS recovered,
                    EXISTS(SELECT 1 FROM galpi_file_links l WHERE l.source=v.source) AS saved,
                    (SELECT value FROM settings WHERE name=('galpi.review.finished.'||v.source)) AS reviewed,
-                   coalesce(nullif(a.display_name,''),a.email,CASE WHEN v.author LIKE '@guest:%' THEN substr(v.author,8)||' (게스트)' ELSE '게스트' END) AS author FROM team_versions v
+                   v.author AS identity,coalesce(nullif(a.display_name,''),a.email,CASE WHEN v.author LIKE '@guest:%' THEN substr(v.author,8)||' (게스트)' ELSE '게스트' END) AS author FROM team_versions v
                    JOIN sources s ON s.id=v.source LEFT JOIN galpi_accounts a ON a.workspace=v.author
                    WHERE v.doc=? ORDER BY v.number DESC""",
                     (doc,),
@@ -1013,12 +1036,24 @@ def install(app, routes, auth, account):
                 dict(r)
                 for r in db.execute(
                     """SELECT n.id,n.body,n.created,n.done,v.number,
-                   coalesce(nullif(a.display_name,''),a.email,CASE WHEN n.author LIKE '@guest:%' THEN substr(n.author,8)||' (게스트)' ELSE '탈퇴 회원' END) AS author FROM team_notes n
+                   n.author AS identity,coalesce(nullif(a.display_name,''),a.email,CASE WHEN n.author LIKE '@guest:%' THEN substr(n.author,8)||' (게스트)' ELSE '탈퇴 회원' END) AS author FROM team_notes n
                    LEFT JOIN galpi_accounts a ON a.workspace=n.author JOIN team_versions v ON n.source=v.source
                    WHERE n.doc=? ORDER BY n.rowid""",
                     (doc,),
                 )
             ]
+            from .team_access import member_tag
+            identities = {}
+            for m in db.execute("""SELECT m.account,a.display_name FROM team_members m
+                                      JOIN galpi_accounts a ON a.workspace=m.account
+                                      WHERE m.team=? AND m.joined=1""", (team,)):
+                identities.setdefault(m["display_name"], set()).add(m["account"])
+            for item in versions + notes:
+                identities.setdefault(item["author"], set()).add(item["identity"])
+            for item in versions + notes:
+                identity = item.pop("identity")
+                if identity and not identity.startswith("@guest:") and len(identities[item["author"]]) > 1:
+                    item["author"] += "-" + member_tag(db, team, identity)
             return dict(
                 head=d["head"], final=d["final"], versions=versions, notes=notes
             )

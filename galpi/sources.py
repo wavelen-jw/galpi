@@ -43,10 +43,12 @@ class Library(Sources):
     def __init__(self, *args, skills=(), **kw):
         super().__init__(*args, **kw)
         self.scope = Scope(self.owner, self.workspace, self.destination.rstrip("/"),
-                           self.epoch, self.history, bool(self.personal))
+                           self.epoch, self.history, bool(self.personal), getattr(self.store, "shared_space", None))
         # Shallow probes share this turn's vectors, never its search results.
         self.query_cache = {}
         self.skills = () if getattr(self.store, "thread_only", False) else skills
+        if self.scope.shared_space:
+            self.skills = tuple(skill for skill in skills if skill.name == "shared_files")
         self.attachments_only = False
         self.current_files = ()
         self.readable_files = ()

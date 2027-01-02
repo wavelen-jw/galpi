@@ -22,6 +22,7 @@ type LoginMode="id"|"backup"|"password"|"email"|"signup"|"recover";
 export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string;signup:boolean;connected:()=>Promise<void>;initial?:string}){
   const allowId=idSignup==="open"||idSignup==="code";
   const localDefault=signup&&allowId&&!initial;
+  const [recoveryReady,ready]=useState(false);
   const [backup,setBackup]=useState("");
   const [email,address]=useState(initial||""),[step,go]=useState(localDefault?"id":signup?"email":"password"),[challenge,set]=useState("");
   const [code,requireCode]=useState(false),[busy,lock]=useState(false),[error,warn]=useState("");
@@ -31,11 +32,17 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
   const recovering=mode==="recover"||mode==="backup";
   const [issued,showPassword]=useState(""),[notice,notify]=useState("");
   const field=useRef<HTMLInputElement>(null);
+  const formRef=useRef<HTMLFormElement>(null);
+  function checkRecovery(){
+    if(recovering&&formRef.current)ready(Array.from(formRef.current.querySelectorAll<HTMLInputElement>("input[required]"))
+      .every(field=>!!field.value.trim()&&field.validity.valid));
+  }
+  useEffect(checkRecovery,[recovering,step,email,challenge]);
   const entering=local||step==="email"||step==="password";
   function reset(next:LoginMode){
     const wantsId=next==="id"||next==="backup";
     if(next!=="password" && (wantsId ? email.includes("@") : !email.includes("@")))address("");
-    set("");go(next==="id"||next==="backup"||next==="password"?next:"email");warn("");modeTo(next);reveal(false);requireCode(false);
+    ready(false);set("");go(next==="id"||next==="backup"||next==="password"?next:"email");warn("");modeTo(next);reveal(false);requireCode(false);
   }
   async function copy(){
     try{await navigator.clipboard.writeText(issued);notify("비밀번호를 복사했습니다.");}
@@ -69,7 +76,7 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
       if(step==="email"||resend){
         const r=await post("send-code",{email:email.trim()});
         if(r.step==="trial"){go("trial");return;}
-        tick(60);set(r.challenge);go("otp");return;
+        tick(60);set(r.challenge);ready(false);go("otp");return;
       }
       if(step==="trial"){
         await post("login",{email:email.trim(),password:form.get("password")});
@@ -130,7 +137,7 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
     </div> : <p className="auth-caption">{step==="email" ? recovering?
       "가입한 이메일로 본인 확인 후 새 비밀번호를 발급합니다.":"이메일을 인증한 뒤 회원 정보를 입력하세요." :
       step==="otp"?<>{email}로 보낸 인증번호 6자리를 입력하세요.</>:email}</p>}
-    <form key={mode+step} method="post" className="email-auth" onSubmit={e=>{
+    <form key={mode+step} method="post" className="email-auth" ref={formRef} onInput={checkRecovery} onSubmit={e=>{
       e.preventDefault();
       const button=(e.nativeEvent as SubmitEvent).submitter;
       void run(new FormData(e.currentTarget),false,button?.id==="code-only");
@@ -169,7 +176,7 @@ export function EmailLogin({connected,initial,signup,idSignup}:{idSignup?:string
         {step==="password"&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset(email&&!email.includes("@")?"backup":"recover")}>비밀번호를 잊으셨나요?</button>}
       </div>}
       {error&&<div role="alert">{error}</div>}
-      <button type="submit" disabled={busy} className="primary full">{busy?"처리 중…":action}</button>
+      <button type="submit" disabled={busy||(recovering&&step!=="trial"&&(!recoveryReady||step==="otp"&&!challenge))} className="primary full">{busy?"처리 중…":action}</button>
       {step==="signup"&&<button id="code-only" disabled={busy} type="submit" className="secondary full">이메일 인증번호만 사용해 가입</button>}
       {!entering&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset(mode)}>이메일 다시 입력</button>}
       {recovering&&<button type="button" disabled={busy} className="account-switch" onClick={()=>reset("password")}>로그인으로 돌아가기</button>}

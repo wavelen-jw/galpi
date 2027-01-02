@@ -37,6 +37,8 @@ export function AccountEntry({idSignup,emailLogin,initialEmail,institution,previ
   const [home,showHome]=useState(!initialError && !["#login","#signup","#new"].includes(location.hash));
   const [signup,signingUp]=useState(!institution && location.hash==="#signup");
   const [recovery,reset]=useState(false);
+  const [hasCode,markCode]=useState(false);
+  useEffect(()=>{markCode(false);},[recovery]);
   const [email,setEmail]=useState("");
   const [issued,setIssued]=useState<Issued|null>(null);
   const [backup,setBackup]=useState("");
@@ -211,7 +213,7 @@ export function AccountEntry({idSignup,emailLogin,initialEmail,institution,previ
           {recovery ? <>
             <label htmlFor="recovery-key">일회용 복구 코드</label>
             <div className="entry-field"><Icon name="lock" size={18}/>
-              <input id="recovery-key" type="password" name="recovery" required readOnly={busy} autoComplete="one-time-code"
+              <input id="recovery-key" onChange={e=>markCode(!!e.target.value.trim())} type="password" name="recovery" required readOnly={busy} autoComplete="one-time-code"
                 maxLength={128} placeholder="RK-로 시작하는 복구 코드"/>
             </div>
             <p>기존에 발급받은 복구 코드가 필요합니다.</p>
@@ -236,7 +238,7 @@ export function AccountEntry({idSignup,emailLogin,initialEmail,institution,previ
             </div>
           </>}
           {error&&<div role="alert">{error}</div>}
-          <button className="primary full" type="submit" disabled={busy}>
+          <button className="primary full" type="submit" disabled={busy||recovery&&(!hasCode||!email.trim())}>
             {busy?"확인 중…":signup?"가입하고 비밀번호 받기":recovery?"복구하고 새 비밀번호 받기":"로그인"}
             <Icon name="arrow" size={18}/>
           </button>

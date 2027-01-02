@@ -2413,7 +2413,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       close={closeSidebar} trash={directChat?()=>switchPage(openTrash):undefined}
       mobile={mobile}
     />}
-    {alerts.open&&teams&&<AlertCenter alerts={alerts} invitations={invitations.count} client={teams} openTeam={link=>{
+    {alerts.open&&teams&&<AlertCenter market={canConsult?()=>tools.openMarket({bundle:"",notifications:true}):undefined} alerts={alerts} invitations={invitations.count} client={teams} openTeam={link=>{
       alerts.show(false);openSettings("library",true);setSharedVersion(link);
     }}/>}
     <div className="work-panes" inert={browsing}>

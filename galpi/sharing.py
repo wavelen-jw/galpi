@@ -29,6 +29,18 @@ class Bind(BaseModel):
     workspace: str | None = None
 
 
+class SpacePolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    contribute: bool
+    chat: bool
+    revision: str = Field(max_length=80)
+
+
+def space_policy(db, team):
+    row = db.execute("SELECT value FROM settings WHERE name=?", ("galpi.space.policy." + team,)).fetchone()
+    return SpacePolicy.model_validate_json(row[0]) if row else SpacePolicy(contribute=False, chat=False, revision="")
+
+
 def binding(db, team):
     return db.execute("SELECT * FROM galpi_shares WHERE team=?", (team,)).fetchone()
 
@@ -304,20 +316,46 @@ ACCESS = """ FROM team_members m JOIN galpi_shares a ON a.team=m.team
  JOIN team_members o ON o.team=m.team AND o.role='owner'
  JOIN galpi_share_ai x ON x.grant_id=m.grant_id AND x.source=s.id
  JOIN galpi_share_ai y ON y.grant_id=o.grant_id AND y.source=s.id AND y.destination=x.destination
- WHERE m.account=? AND m.joined=1 AND m.role<>'owner' AND s.approved=1 AND x.destination=?
+ WHERE m.account=? AND m.joined=1 AND s.approved=1 AND x.destination=?
  AND NOT EXISTS (SELECT 1 FROM galpi_originals g WHERE g.record=s.id)
  AND NOT EXISTS (SELECT 1 FROM galpi_live_use l WHERE l.record=s.id)"""
+
+
+def space_proof(db, owner, team, destination):
+    from .work_memo import load
+    from .backend.store import digest, dump
+
+    if not owner.startswith("@account-"):
+        return None
+    link = binding(db, team)
+    grant = db.execute("""SELECT grant_id FROM team_members WHERE team=? AND account=?
+                        AND role IN ('owner','edit') AND joined=1""", (team, owner[9:])).fetchone()
+    policy = space_policy(db, team)
+    if not (grant and link and link["space"] and not link["doc"] and policy.chat):
+        return None
+    note = load(db, link["owner"], link["space"])
+    return digest(dump([grant[0], policy.revision, note["revision"], destination]).encode())[:24]
 
 
 def allowed(db, scope):
     if scope.workspace or not scope.owner.startswith("@account-"):
         return []
+    if scope.shared_space:
+        team, proof = scope.shared_space
+        if space_proof(db, scope.owner, team, scope.destination) != proof:
+            return []
+        return db.execute(
+            "SELECT s.id,s.name,s.version,s.created,x.token "
+            + ACCESS
+            + " AND a.parent=? ORDER BY s.created DESC",
+            (scope.owner[9:], scope.destination, team),
+        ).fetchall()
     # Constant ACCESS join; owner and destination are bound.
     # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
     return db.execute(
         "SELECT s.id,s.name,s.version,s.created,x.token "
         + ACCESS
-        + " ORDER BY s.created DESC",
+        + " AND m.role<>'owner' ORDER BY s.created DESC",
         (scope.owner[9:], scope.destination),
     ).fetchall()
 
@@ -333,12 +371,30 @@ class SharedFiles:
         if scope.workspace or not scope.owner.startswith("@account-"):
             return False
         with self.store().db() as db:
-            return bool(allowed(db, scope))
+            if scope.shared_space:
+                team, proof = scope.shared_space
+                return space_proof(db, scope.owner, team, scope.destination) == proof
+            return bool(allowed(db, scope)) or bool(db.execute(
+                """SELECT 1 FROM team_members m JOIN galpi_shares a ON m.team=a.team
+                   JOIN settings p ON p.name=('galpi.space.policy.' || a.team)
+                   WHERE m.account=? AND m.joined=1 AND m.role IN ('edit','owner') AND a.doc IS NULL LIMIT 1""",
+                (scope.owner[9:],)).fetchone())
 
     def search(self, scope, query):
         terms = query.casefold().split()[:12]
         with self.store().db() as db:
             db.execute("BEGIN")
+            prefix = ""
+            if scope.shared_space:
+                from .work_memo import load
+                team, proof = scope.shared_space
+                if space_proof(db, scope.owner, team, scope.destination) != proof:
+                    return
+                prefix = team + "-" + proof + "-"
+                link = binding(db, team)
+                note = load(db, link["owner"], link["space"])
+                if note["text"].strip():
+                    yield prefix + "memo"
             for doc in allowed(db, scope):
                 for n, body in db.execute(
                     "SELECT n,body FROM blocks WHERE source=? ORDER BY n", (doc["id"],)
@@ -347,16 +403,34 @@ class SharedFiles:
                         continue
                     text = (doc["name"] + " " + body).casefold()
                     if not terms or any(t in text for t in terms):
-                        yield doc["token"] + "_" + str(n)
+                        yield prefix + doc["token"] + "_" + str(n)
 
     def read(self, scope, key):
         from .skills import Record
 
-        token, _, index = key.partition("_")
-        if not index.isdecimal() or len(index) > 9:
-            return None
+        from dataclasses import replace
+        from .work_memo import load
         with self.store().db() as db:
             db.execute("BEGIN")
+            address = key
+            if key.startswith("W"):
+                team, proof, address = key.split("-", 2) if key.count("-") == 2 else ("", "", "")
+                if not proof or scope.workspace or space_proof(db, scope.owner, team, scope.destination) != proof:
+                    return None
+                if scope.shared_space and scope.shared_space != (team, proof):
+                    return None
+                scope = replace(scope, shared_space=(team, proof))
+                if address == "memo":
+                    link = binding(db, team)
+                    note = load(db, link["owner"], link["space"])
+                    if note["text"].strip():
+                        return Record(key, scope.owner, "", "공유 업무 메모", note["revision"], note["text"], 0)
+                    return None
+            elif scope.shared_space:
+                return None
+            token, _, index = address.partition("_")
+            if not index.isdecimal() or len(index) > 9:
+                return None
             for doc in allowed(db, scope):
                 if doc["token"] == token:
                     row = db.execute(
@@ -419,5 +493,6 @@ def end(db, store, link):
                 "SELECT 1 FROM team_members WHERE team=? AND role<>'owner'", (child,)
             ).fetchone():
                 end(db, store, binding(db, child))
+    db.execute("DELETE FROM settings WHERE name=?", ("galpi.space.policy." + team,))
     db.execute("DELETE FROM galpi_shares WHERE team=?", (team,))
     db.execute("DELETE FROM team_members WHERE team=?", (team,))

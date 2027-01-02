@@ -739,7 +739,7 @@ export function FileLibrary(p: Props) {
           <button disabled={blocked} className="secondary" onClick={()=>p.ask(w.name)}>AI 대화</button></div>
       </article>)}</div>
     </>}
-    {!overviewMode&&(team&&p.teams&&!p.picking?<Teams backToSearch={origin?()=>p.switchLibrary(false):undefined} key={JSON.stringify([view,p.link?.team,p.link?.doc,p.link?.source])} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
+    {!overviewMode&&(team&&p.teams&&!p.picking?<Teams modelLabel={p.modelName(p.model)??p.model} model={p.model} goChat={p.goChat} backToSearch={origin?()=>p.switchLibrary(false):undefined} key={JSON.stringify([view,p.link?.team,p.link?.doc,p.link?.source])} pins={pins} changed={()=>bump(n=>n+1)} client={p.teams} invitations={p.invitations} link={p.link} publish={team===true?undefined:team}/>:
     draftBox&&recovery?<div className="workspace-files">
       <div className="file-toolbar">
         <h3>임시 문서함 <small>저장 전 작업본</small></h3>

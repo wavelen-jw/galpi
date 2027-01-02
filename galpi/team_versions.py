@@ -52,9 +52,21 @@ def save(
     """Extraction outside the write lock. Publish bytes, blocks and head in one transaction."""
     key = doc or uid("T")
     fingerprint = digest(data)
+    added = {}
+
+    def authorization(db):
+        grant = member(db, team, account, ("owner", "edit"))
+        policy = sharing.space_policy(db, team)
+        require(grant["role"] == "owner" or policy.contribute, 403)
+        return grant["grant_id"], policy.revision
+
     with store.db() as db:
         link = sharing.binding(db, team)
-        if link:
+        adding = bool(link and link["space"] and not link["doc"] and not doc)
+        if adding:
+            require(not any((base, personal, restored, room, submission, collection_base)), 409)
+            permission = authorization(db)
+        elif link:
             require(doc and link["doc"] == doc, 409)
             canonical = document(db,team,doc)["name"]
             require(Path(canonical).suffix.lower()==Path(name).suffix.lower(),422)
@@ -98,6 +110,17 @@ def save(
         check_base(db, team, doc, base, name, room)
         if link:
             from . import editions, workspace
+            if adding:
+                require(current["space"] == link["space"] and current["owner"] == owner
+                        and not current["doc"] and authorization(db) == permission, 409)
+                # Never inherit a similarly named personal document's history.
+                db.execute("INSERT INTO galpi_editions VALUES(?,?,?)", (sid, sid, ""))
+                workspace.connect(db, sid, link["space"])
+                row = dict(id=sid, series=sid, name=name, version=1, workspace=link["space"])
+                child = sharing.attach(db, owner, row, team)
+                db.execute("UPDATE team_versions SET author=? WHERE source=?", (account, sid))
+                added.update(team=child, doc=sharing.binding(db, child)["doc"])
+                return
             require(current["doc"] == doc,409)
             history = editions.family(db,owner,base)
             require(history[0]["id"] == base and history[0]["workspace"] == link["space"],409)
@@ -147,4 +170,4 @@ def save(
         sid = e.args[0]
     except ValueError as e:
         raise HTTPException(422, "team_file") from e
-    return {"doc": key, "source": sid}
+    return {"doc": key, "source": sid, **added}

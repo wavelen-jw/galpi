@@ -2549,6 +2549,42 @@ def run(root, browser):
             return page
 
         p = visit()
+        if os.getenv("CHECK_ROUND8_MAIL") and os.getenv("CHECK_EMAIL_PASSWORD"):
+            from galpi import web_access
+            p.get_by_role("link",name="로그인",exact=True).click()
+            btn(p,"비밀번호를 잊으셨나요?").click()
+            expect(btn(p,"인증번호 받기")).to_be_disabled()
+            p.locator("input[name=email]").fill(legacy_email)
+            expect(btn(p,"인증번호 받기")).to_be_enabled()
+            btn(p,"아이디 복구 코드").click()
+            submit=btn(p,"새 비밀번호 발급받기")
+            expect(submit).to_be_disabled()
+            p.locator("input[name=email]").fill("qauser")
+            p.locator("input[name=recovery]").fill("sample")
+            expect(submit).to_be_enabled()
+            p.locator("input[name=recovery]").fill(" ")
+            expect(submit).to_be_disabled()
+            btn(p,"이메일 인증").click()
+            p.locator("input[name=email]").fill(legacy_email)
+            with site.accounts.db() as db:
+                db.execute("DELETE FROM settings WHERE name=?", (web_access.key("email-otp", legacy_email),))
+            btn(p,"인증번호 받기").click()
+            otp=p.locator("input[name=otp]")
+            expect(otp).to_be_visible()
+            expect(submit).to_be_disabled()
+            otp.fill("12")
+            expect(submit).to_be_disabled()
+            otp.fill(mail.sent.pop(legacy_email))
+            submit.click()
+            expect(p.locator("#issued-password")).to_be_visible()
+            assert not issues and not sends
+            print("PASS mail and offline recovery buttons")
+            return
+        if dest := os.getenv("CHECK_ROUND8"):
+            from scripts.galpi_round8_browser import verify as verify_round8
+            verify_round8(p, visit, invite_code, Path(dest), luna)
+            assert not issues and len(sends)==1, (issues, sends)
+            return
         if dest := os.getenv("CHECK_ROUND7"):
             from scripts.galpi_round7_browser import verify as verify_round7
             verify_round7(p, visit, invite_code, Path(dest), site)

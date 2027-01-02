@@ -26,6 +26,7 @@ class Scope:
     epoch: int
     history: bool
     personal: bool
+    shared_space: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True)

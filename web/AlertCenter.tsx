@@ -35,8 +35,8 @@ export function useAlerts(client?:TeamClient,invitations=0){
   return {open,show,button,events,alertsReady,alertsFailed,refreshAlerts};
 }
 
-export function AlertCenter({alerts,client,invitations,openTeam}:{
-  alerts:ReturnType<typeof useAlerts>;client:TeamClient;invitations:number;openTeam:(link?:TeamLink)=>void
+export function AlertCenter({alerts,client,invitations,openTeam,market}:{
+  alerts:ReturnType<typeof useAlerts>;client:TeamClient;invitations:number;market?:()=>void;openTeam:(link?:TeamLink)=>void
 }){
   const {events,alertsReady,alertsFailed,refreshAlerts}=alerts;
   const [onlyUnread,toggleUnread]=useState(false);
@@ -52,6 +52,7 @@ export function AlertCenter({alerts,client,invitations,openTeam}:{
   return <Modal title="알림함" variant="alert-center" close={()=>alerts.show(false)}>
     <div className="panel-body">
 <div className="workspace-files">
+      {market&&<button className="secondary" onClick={()=>{alerts.show(false);market();}}>마켓 알림 · 검수 결과와 업데이트</button>}
 
       <div className="alert-controls">
         <div role="group" aria-label="알림 필터">

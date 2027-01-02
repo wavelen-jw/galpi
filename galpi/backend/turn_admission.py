@@ -42,6 +42,13 @@ def check_request(state, owner, request: Send, *, preview, studio=False, plugin=
     automatic = getattr(request, "auto_tools", False)
     retry_of = getattr(request, "retry_of", None)
     resume_of = getattr(request, "resume_of", None)
+    if isinstance(request, DirectSend) and request.shared_space is not None:
+        if (not common or not automatic or studio or plugin or preview or request.parent
+                or request.workspace or request.files or request.onedit or request.target
+                or request.connector or request.connectors or request.auto_sources or request.web_first
+                or request.writing_mode or retry_of or resume_of or restricted_input(request)):
+            raise HTTPException(400, "shared_space_scope")
+        thread_only = True
     if resume_of and (not isinstance(request, DirectSend) or not common or studio or retry_of or request.target or request.web or request.correction
                       or request.onedit or request.connector or request.connectors or restricted_input(request)):
         raise HTTPException(409, "resume_unavailable")
@@ -213,14 +220,25 @@ def admit_sources(db, store, state, owner, request: Send, parent, policy: TurnPo
         # The preference belongs to the chat's home. Visiting models
         # get the same branch policy label but never other chats.
         request.history = bool(personal)
+    team = getattr(request, "shared_space", None)
+    if team:
+        from ..sharing import space_proof
+        proof = space_proof(db, owner, team, policy.provider.key.rsplit("/", 1)[0].rstrip("/"))
+        if not proof:
+            raise HTTPException(403, "shared_space_denied")
+        request.history = False
     key = policy.provider.key + f"/history={int(request.history)}/web={int(request.web)}"
     turn_store = store
     if getattr(request, "model", None) is not None or policy.destinations:
         if policy.models is None:
             raise HTTPException(403, "model_unavailable")
         turn_store = policy.models.view(store, db, owner, request, epoch, key, workspace, policy.thread_only)
-        turn_store.collection_enabled = offers_collection(state, policy, request)
-        if offers_handoff(policy, request) and owner.startswith("@account-"):
+        if team:
+            turn_store.shared_space = (team, proof)
+            turn_store.auto_memory = False
+            turn_store.auto_tools = False
+        turn_store.collection_enabled = not team and offers_collection(state, policy, request)
+        if not team and offers_handoff(policy, request) and owner.startswith("@account-"):
             from .. import works_auth, works_government
             if works_government.enabled():
                 try:

@@ -39,6 +39,12 @@ def require(ok, status=404):
         )
 
 
+def member_tag(db, team, account):
+    row = db.execute("SELECT parent FROM galpi_shares WHERE team=?", (team,)).fetchone()
+    group = (row and row[0]) or team
+    return digest((group + ":" + account).encode())[:5]
+
+
 def member(db, team, account, roles=("owner", "edit", "read", "view")):
     row = db.execute(
         "SELECT * FROM team_members WHERE team=? AND account=? AND joined=1",
