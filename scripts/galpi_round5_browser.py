@@ -9,11 +9,24 @@ from scripts.galpi_studio_sharing_browser import btn, signup
 def verify(p, code, out, solar, luna):
     before = bool(os.getenv("QA5_BEFORE"))
     p.set_default_timeout(12000)
+    if os.getenv("CHECK_QA5_LINKS"):
+        for key in ("join", "invite"):
+            tab = p.context.new_page()
+            tab.goto(f"https://galpi.test/#{key}=invalid_token_test")
+            tab.get_by_role("link", name="온AI 홈으로 돌아가기").click()
+            expect(tab.locator(".intro-nav")).to_be_visible()
+            tab.close()
+        response = p.goto("https://galpi.test/nonexistent-page-404")
+        assert response.status == 404 and "온AI 홈으로 돌아가기" in p.content()
+        p.goto("https://galpi.test/work/forms/index.html")
+        expect(p.get_by_role("link", name="홈으로 돌아가기")).to_be_visible()
+        print("QA5 invalid join/invite, HTML 404 and form recovery")
+        return
     signup(p, code, "maple5@example.org", "단풍 시험자")
     if os.getenv("CHECK_VDI"):
         cdp = p.context.new_cdp_session(p)
         cdp.send("Emulation.setCPUThrottlingRate", {"rate": 4})
-        for i in range(3):
+        for i in range(5):
             p.reload(wait_until="domcontentloaded")
             expect(p.get_by_label("메시지", exact=True)).to_be_editable(timeout=30000)
             print("QA5 CPU4x reload ms", round(p.evaluate("performance.now()")))
