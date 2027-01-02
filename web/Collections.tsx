@@ -527,7 +527,7 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
       <div><h3>{board.title}</h3><span>{!board.weekly&&<>취합 번호 {board.id} · </>}제출 기한 {board.deadline}{board.weekly&&" "+board.weekly.time+" · 주간업무보고"}</span></div>
       {loadingMail?<strong>대상 {board.total}곳</strong>:<div><b className="collection-total">{board.applied}/{board.total}</b> {board.weekly?"제출 반영":"기관 제출 반영"}</div>}
     </div>
-    {!board.closed&&!board.weekly&&<IntakeControls key={board.id} client={client} job={board.id}/>}
+    {!board.closed&&!board.weekly&&<IntakeControls key={board.id} client={client} job={board.id} title={board.title} targets={board.targets}/>}
     <progress value={loadingMail?undefined:board.applied} max={board.total} aria-label={loadingMail?"회신 확인":"반영 기관 수"}/>
     {!board.weekly&&<CollectionBatch client={client} board={board} visible={rows} clone={clone} busy={busy||stale}
       formAgent={formAgent} lock={lock} download={download} inspect={t=>{clear();show(t.id);}}/>}
@@ -620,7 +620,7 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
       if(!board.weekly)return <div className="intake-row" key={t.id}>
         <strong>{t.name}<small>{latest?when(latest):""}{t.protected?" · 암호 필요":""}{candidates?" · 후보 "+candidates:""}</small></strong>
         <span>{statusLabel(t.status)}{t.revising?" · 수정 중":""}</span>
-        <div>{url(t)&&!board.closed&&<a href={url(t)} target="_blank" rel="noopener noreferrer">제출 화면</a>} {link(t)}
+        <div>{url(t)&&!board.closed&&<a href={url(t)} target="_blank" rel="noopener noreferrer" title="실제 제출 링크를 새 창에서 엽니다">제출 화면</a>} {link(t)}
         <button className="collection-more target-detail" disabled={busy} onClick={()=>{clear();show(t.id);}}>상세</button></div>
         <div>{used?"v"+used.number:"대기"}<details><summary>더보기</summary>
           {used&&<button className="secondary" onClick={()=>save(submitted(t,used)).catch(()=>fail("원본을 받지 못했습니다."))}>원본 저장</button>}

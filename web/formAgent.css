@@ -22,3 +22,8 @@ dialog.form-agent{border:0;padding:0;margin:auto;width:min(1600px,98vw);max-widt
 .intake-row .secondary{min-height:34px;padding:5px 8px;margin:2px}
 @media(max-width:700px){.intake-row{grid-template-columns:1fr 1fr}.intake-head{display:none}}
 dialog.form-agent.pick-template{width:min(660px,96vw);height:min(740px,92dvh)}
+.intake-preview .panel-body {overflow-wrap:anywhere}
+.intake-preview [role=note] {background:var(--tint);padding:12px;border-radius:10px}
+.intake-preview select,.intake-preview fieldset {display:block;width:100%;min-width:0;border:1px solid var(--line);border-radius:12px;margin:8px 0 14px;padding:12px;background:var(--canvas);color:inherit}
+.intake-preview fieldset :is(h1,h2) {font-size:18px;margin:0 0 12px}
+.intake-preview fieldset button {margin:10px 8px 0 0}
