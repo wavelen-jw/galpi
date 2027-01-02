@@ -4,6 +4,7 @@
 
 ## 3.0.6
 
+- `ba5a1e7c7220` `Check reader scope within the validated submission guard`
 - `0c92d32ae4e9` `Integrate PLUGIN private skill copies, market feedback and accessible input limits`
 - `1a55461a0e40` `Protect mobile and modal market navigation on browser Back`
 - `fd21d33379d7` `Integrate AGENT weekly report request and reservation regression checks`
