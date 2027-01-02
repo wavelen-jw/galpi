@@ -2569,6 +2569,11 @@ def run(root, browser):
             verify(p, invite_code, Path(dest))
             assert not issues, issues
             return
+        if dest := os.getenv("CHECK_QA7_PLUGIN"):
+            from scripts.galpi_qa7_tabs import verify
+            verify(p, invite_code, Path(dest))
+            assert not issues and not sends and not luna.inputs and not solar.inputs, issues
+            return
         if dest := os.getenv("CHECK_QA6_PLUGIN"):
             from scripts.galpi_qa6_links import verify
             verify(p, invite_code, Path(dest), site.work.state.store)

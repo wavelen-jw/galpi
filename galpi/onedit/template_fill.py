@@ -296,6 +296,33 @@ def compact_cleared(root, emptied):
     return len(remove)
 
 
+def _native_tabs(root):
+    """Encode text tabs after styling, without replacing runs or existing tab stops."""
+    for text in root.iter("{*}t"):
+        run = text.getparent()
+        if run is None or etree.QName(run).localname != "run":
+            continue
+        # Mixed content: the head and each existing control's tail are independent.
+        # Take a snapshot so inserted controls never get processed a second time.
+        for anchor in (None, *text):
+            value = text.text if anchor is None else anchor.tail
+            if not value or "\t" not in value:
+                continue
+            head, *parts = value.split("\t")
+            if anchor is None:
+                text.text = head
+            else:
+                anchor.tail = head
+            for part in parts:
+                tab = etree.Element(text.tag[:-1] + "tab", width="0", leader="0", type="1")
+                if anchor is None:
+                    text.insert(0, tab)
+                else:
+                    anchor.addnext(tab)
+                tab.tail = part
+                anchor = tab
+
+
 def render(raw, answer, *, labels=False, slots=None, properties=None, clear_other=False,
            fit_placement=False, agent=None, inputs=None, compact_blanks=False, arrange=None, form_styles=False):
     from . import layout_map, raster
@@ -465,6 +492,7 @@ def render(raw, answer, *, labels=False, slots=None, properties=None, clear_othe
                             linked = apply_colors(color_runs, linked or src.read(header),
                                                   inline=inline, pattern=SLOT, values=values) or linked
                         linked = hang_bullets(root,linked or src.read(header),indent_styles) or linked
+                    _native_tabs(root)
                     data = etree.tostring(root, encoding="UTF-8", xml_declaration=True)
                 dst.writestr(deepcopy(info), data)
                 check(result.tell() <= LIMIT, "editor_size", 413)
