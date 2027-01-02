@@ -2,6 +2,10 @@
 
 버전별 주요 변경 사항을 기록합니다. 운영 검증을 마친 커밋에는 `vX.Y.Z` 태그를 붙입니다. 태그에서 해당 배포의 시점과 온편집 버전을 확인할 수 있습니다.
 
+## 3.0.7
+
+- `716c8685f7ae` `온AI 체험 업무공간, 알림과 채팅 간소화, 출처·편집기 권한 보완, HWPX 고정 및 그림 미리보기`
+
 ## 3.0.6
 
 - `3d95dd3fc570` `Resolve the installed Onedit SDK in isolated citation rendering checks`

@@ -4,7 +4,7 @@ from .runtime import generate
 from .skills import Record, Scope, SearchSkill, invalidate
 from .live import LiveSource
 
-__version__ = "3.0.6"
+__version__ = "3.0.7"
 __all__ = ["Record", "Scope", "SearchSkill", "LiveSource", "create_app", "generate", "invalidate"]
 
 
