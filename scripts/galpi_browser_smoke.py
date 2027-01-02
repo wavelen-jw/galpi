@@ -2549,6 +2549,11 @@ def run(root, browser):
             return page
 
         p = visit()
+        if dest := os.getenv("CHECK_ROUND6"):
+            from scripts.galpi_round6_browser import verify as verify_round6
+            verify_round6(p, invite_code, Path(dest))
+            assert not issues and not sends, issues
+            return
         if dest := os.getenv("CHECK_ROUND5"):
             from scripts.galpi_round5_browser import verify as verify_round5
             verify_round5(p, invite_code, Path(dest), solar, luna)

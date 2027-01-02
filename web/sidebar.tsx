@@ -98,6 +98,7 @@ type Props = {
   returnEditor?:()=>void;
   more:()=>void; trash?:()=>void;
   spaceDrop:React.RefObject<import("./FileLibrary").SpaceDrop|null>;
+  shortcuts:()=>void;
   allSpaces:()=>void; libraryActive?:boolean; openSpace:(name:string)=>void; settings: (page:"library"|"memories",invites?:boolean) => void;
   close: () => void; mobile: boolean; search:()=>void;
   dark:boolean; theme:()=>void;
@@ -220,7 +221,7 @@ export function Sidebar(p: Props) {
   return <SidebarView {...p} editDocument={p.editDocument?openEditor:undefined} market={p.market?tools:undefined} visit={useAction(p.visit)} coauthor={p.coauthor?start:undefined}
     logout={useAction(p.logout)} unlock={useAction(p.unlock)} lock={useAction(p.lock)}
     show={useAction(p.show)} load={useAction(p.load)} start={useAction(p.start)}
-    settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
+    shortcuts={useAction(p.shortcuts)} settings={useAction(p.settings)} close={useAction(p.close)} search={useAction(p.search)}
     more={useAction(p.more)} theme={useAction(p.theme)} reload={useAction(p.reload)}
     change={useAction(p.change)} remove={useAction(p.remove)}/>;
 }
@@ -444,6 +445,7 @@ const SidebarView = memo(function SidebarView(p: Props) {
         {p.trash&&<button onClick={()=>{m.anchor.focus({preventScroll:true});popup(null);p.trash?.();}}><Icon name="trash"/>휴지통</button>}
         <hr/>
       </>}
+      <button onClick={()=>{m.anchor.focus({preventScroll:true});popup(null);p.shortcuts();}}><Icon name="book"/>키보드 단축키</button>
       <button onClick={p.theme}><Icon name="panel"/>화면 테마<small>{p.dark?"밝게 변경":"어둡게 변경"}</small></button>
       {hosted&&p.demo.emailLogin&&p.demo.verified&&<button onClick={()=>{popup(null);manager("devices");}}><Icon name="lock"/>로그인 기기</button>}
       {hosted&&<a href="/about/" target="_blank" rel="noreferrer"><Icon name="external"/>서비스 소개</a>}

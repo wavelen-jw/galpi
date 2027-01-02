@@ -248,6 +248,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     if (!directChat || chat?.studio) return;
     draftStore.stash(bundleChat,outgoingDraft(input,draftContext,correction,!!acceptedChat && !regenerating));
   }
+  const [shortcuts,showShortcuts]=useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [trashOpen,setTrashOpen]=useState(false);
   const [trashRows,setTrashRows]=useState<TrashChat[]>([]);
@@ -945,8 +946,19 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       await work.openWorkspace({id:doc.id,name:doc.name,openDirect:true},undefined,doc.workspace??undefined);
     } finally {setOpeningFile(undefined);}
   }
+  // Only the fresh document conversation borrows a workspace. A folded
+  // editor still owns its link, but a sent conversation owns its own scope.
+  const borrowed=useRef<{id:string;before:string;space:string}|null>(null);
+  const priorScope=useAction(()=>chat?.head ? "" : workspace);
+  const releaseScope=useAction(()=>{
+    const active=borrowed.current;
+    borrowed.current=null;
+    if(active && chat?.id===active.id && !chat.head)
+      setWorkspace(value=>value===active.space ? active.before : value);
+  });
   const work:ReturnType<typeof useDocuments>=useDocuments({
-    restoreScope:setWorkspace,
+    releaseScope,
+    restoreScope:value=>{borrowed.current=null;setWorkspace(value);},
     createFolder:(title,parent)=>manageWorkspace("/workspaces","POST",{title,parent}) as Promise<Space>,
     leftTeam:link=>{openSettings("library",true);setSharedVersion(link);},
     spaces:me?.workspaces,
@@ -995,12 +1007,16 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     source:(turn,id)=>void see(turn,id),
     ensureChat:async(standalone,resume,space)=>{
       if(standalone){
+        const before=priorScope();
         const id=resume ?? (await req("/chats?document=true","POST")).id;
         if(chat?.id!==id){
           stashDraft();
           await load(id);
         }
-        if(space!==undefined)setWorkspace(space);
+        if(space!==undefined){
+          borrowed.current=!resume && space && before!==space ? {id,before,space} : null;
+          setWorkspace(space);
+        }
         return id;
       }
       // Opening a document in a new thread should leave draft text and attachments intact.
@@ -1518,6 +1534,12 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     if (!demo || gate || (!demo.enabled && !me) || !!evidence || settings) return;
     const keys = (e: KeyboardEvent) => {
       if (e.isComposing) return;
+      if ((e.ctrlKey || e.metaKey) && e.key==="/" && !e.altKey && !e.shiftKey &&
+          !e.defaultPrevented && !document.querySelector("dialog[open]") &&
+          !(e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("textarea,input,select")))) {
+        e.preventDefault();
+        showShortcuts(true);
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         if(!document.querySelector("dialog[open]"))setSearchOpen(true);
@@ -2298,8 +2320,11 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const workspaceControl=<ChatScope spaces={me?.workspaces??[]} current={searchSpace}
     disabled={blocked} automatic={automaticSearch&&!sourceLimit}
     locked={!!(chat?.head&&work.editor)} help={scopeHelp}
-    clear={()=>chat?.head?saveLink("/chats/"+chat.id+"/workspace","PUT",{workspace:"",previous:searchSpace,head:chat.head}):setWorkspace("")}
-    toggle={(name,enabled)=>void act(()=>manageWorkspace("/workspaces/discovery","PUT",{workspace:name,enabled}))}/>;
+    clear={()=>{
+      if(chat?.head)return saveLink("/chats/"+chat.id+"/workspace","PUT",{workspace:"",previous:searchSpace,head:chat.head});
+      borrowed.current=null;setWorkspace("");
+    }}
+    toggle={(name,enabled,descendants)=>void act(()=>manageWorkspace("/workspaces/discovery","PUT",{workspace:name,enabled,descendants}))}/>;
   const scopeControl=me?.workspaces && !web && !studio && <details className="file-options scope-options" key={(chat?.id??"new")+":"+searchSpace}>
     <summary title={scopeHelp}>AI 검색 범위 · {searchLabel}{!automaticSearch && " · 업무공간 자동 검색 꺼짐"}</summary>
     <div className="scope-workspace">{workspaceControl}</div>
@@ -2359,7 +2384,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     {hosted && directChat && !demo.enabled && !studio && !browsing && !work.visible && !settings && !(mobile&&sidebar) &&
       <HomeShortcut ready={empty && !!me && !signingIn && !navigating}/>}
     {mobile && sidebar && <div className="scrim" onClick={closeSidebar}/>}
-    {sidebar && <Sidebar draftLabels={pendingLabels}
+    {sidebar && <Sidebar shortcuts={()=>showShortcuts(true)} draftLabels={pendingLabels}
       toolPage={toolPage}
       returnEditor={browsing&&work.visible?()=>switchPage(()=>showSettings(null)):undefined}
       market={canConsult?()=>{if(toolPage!=="market")switchPage(()=>{setMobileOpen(false);showSettings(null);tools.openMarket();});}:undefined}
@@ -2820,6 +2845,14 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
         </div>
       </Modal>}
     {tools.dialogs}
+    {shortcuts&&<Modal title="키보드 단축키" close={()=>showShortcuts(false)}>
+      <div className="panel-body">
+        <p>대화 검색 <kbd>Ctrl + K</kbd></p>
+        <p>단축키 안내 <kbd>Ctrl + /</kbd> (입력칸 밖에서)</p>
+        <p>메시지 줄바꿈 <kbd>Shift + Enter</kbd></p>
+        <p>창 닫기 <kbd>Esc</kbd></p>
+        <small>Mac에서는 Ctrl 대신 ⌘를 사용하세요. 온편집 안에서는 편집기 단축키가 적용됩니다.</small>
+      </div></Modal>}
     {searchOpen&&<Modal title="대화 검색" variant="chat-search" close={()=>{Q("");setSearchOpen(false);}}>
       <div className="panel-body">
         <label className="search-field"><Icon name="search"/>

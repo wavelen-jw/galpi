@@ -45,6 +45,7 @@ def verify(page, visit, site, code, out):
     page.reload()
     home = market(page)
     home.get_by_role("searchbox").fill("집행안")
+    expect(btn(home, title)).to_have_count(0)
     btn(home, "추천").click()
     btn(home, "나만 사용").click()
     expect(home.get_by_role("searchbox")).to_have_value("집행안")

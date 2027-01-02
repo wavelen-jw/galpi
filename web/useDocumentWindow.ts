@@ -16,6 +16,7 @@ export type WindowOptions = {
   auth: HostAccess;
   issue: (s: string) => void;
   prepare: () => void;
+  releaseScope:()=>void;
   ensureChat: (standalone?:boolean, resume?:string,space?:string) => Promise<string>;
 };
 
@@ -369,6 +370,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
     } catch (err) {
       opening.current=false;
       start(false);
+      o.releaseScope();
       o.issue(explain(err));
     }
   }
@@ -384,6 +386,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
     } catch (err) {
       if (choice==="blank") {
         current.close();
+        o.releaseScope();
         setEditor(null);
         show(false);
         o.issue(explain(err));
@@ -425,6 +428,7 @@ export function useDocumentWindow(o:WindowOptions, events:WindowEvents) {
       if (!e.closed) {
         o.issue(explain(err));
         e.close();
+        o.releaseScope();
         setEditor(null);
         show(false);
       }

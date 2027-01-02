@@ -307,3 +307,26 @@ def test_chat_link_moves_only_after_explicitly_matching_all_editions(tmp_path):
         assert relabel("spring", "").is_success
         assert c.get(path).json()["turns"][0]["workspace"] == ""
         assert c.get("/api/files/" + b + "/download").content == b"REVISION"
+
+
+def test_discovery_explicit_descendants_are_atomic(tmp_path):
+    with opened(create_app(tmp_path/"tree",Recorder())) as (c,_,_,_):
+        def add(title, parent=None):
+            return c.post("/api/workspaces",json={"title":title,"parent":parent}).json()["name"]
+
+        root = add("계획")
+        child = add("실행", root)
+        leaf = add("보고", child)
+        other = add("별도")
+
+        def update(enabled, names):
+            return c.put("/api/workspaces/discovery", json=dict(workspace=root, enabled=enabled, descendants=names))
+
+        def active():
+            return {s["name"] for s in c.get("/api/workspaces").json() if s["discoverable"]}
+
+        assert allow(c, root, True).is_success and active() == {root}
+        assert update(True, [child, other]).status_code == 404 and active() == {root}
+        assert update(True, [leaf, child]).is_success and active() == {root, child, leaf}
+        assert update(False, [leaf, "missing"]).status_code == 404 and active() == {root, child, leaf}
+        assert update(False, [child, leaf]).is_success and not active()

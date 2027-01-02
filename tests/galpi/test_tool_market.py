@@ -492,7 +492,7 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
     assert not pg_session.execute("SELECT * FROM galpi_market").fetchall()
     # Upgrade a populated 4-2 database. Neither an old pending request nor a
     # stopped edition constitutes evidence of a previously approved release.
-    pg.execute("ALTER TABLE galpi_market DROP COLUMN plugin_review, DROP COLUMN bundle_review, DROP COLUMN bundle_edition")
+    pg.execute("ALTER TABLE galpi_market DROP COLUMN extra_fields, DROP COLUMN plugin_review, DROP COLUMN bundle_review, DROP COLUMN bundle_edition")
     pg.execute("DROP TABLE galpi_market_bundles")
     pg.execute("ALTER TABLE galpi_market DROP CONSTRAINT galpi_market_tool_kind_check")
     pg.execute("""ALTER TABLE galpi_market ADD CONSTRAINT galpi_market_kind_check
@@ -507,7 +507,7 @@ def test_market_upgrade_is_scoped_and_repeatable(pg_session, tmp_path):
         result = upgrade(pg_session.namespace)
         assert result.returncode == 0, result.stderr
         assert pg.execute("""SELECT count(*) FROM galpi_market WHERE source=status AND
-            revision=7 AND version='1' AND plugin_review IS NULL""").fetchone()[0] == 4
+            revision=7 AND version='1' AND plugin_review IS NULL AND cardinality(extra_fields)=0""").fetchone()[0] == 4
 
     # Simulate an older 4-3 database. A stopped, privately revised item must
     # never seed a publication snapshot from its newer draft.
@@ -941,6 +941,8 @@ def test_private_filter_requires_ownership_and_no_active_share_or_review(four):
         return {item["id"] for item in market(user, view={"tab": "나만 사용"})["items"]}
 
     assert {source, key} <= private(a)
+    browse = market(a, view={"tab": "둘러보기"})
+    assert not {source, key}.intersection(i["id"] for i in browse["items"])
     shared = act(a, "save", **pin(skill), **SKILL, audience="people", emails=[SECOND]).json()
     assert command(a, app, "share", users=[], orgs=[OTHER]).is_success
     assert key not in private(a) and source not in private(a)
@@ -949,6 +951,8 @@ def test_private_filter_requires_ownership_and_no_active_share_or_review(four):
     assert act(a, "save", **pin(shared), **SKILL, audience="private").is_success
     assert command(a, app, "share", users=[], orgs=[]).is_success
     assert {source, key} <= private(a)
+    browse = market(a, view={"tab": "둘러보기"})
+    assert not {source, key}.intersection(i["id"] for i in browse["items"])
     market(admin, "approval", approval=True, ops=True)
     publish(a, find(a, key))
     assert key not in private(a)

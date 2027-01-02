@@ -849,7 +849,7 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
 .auth-methods button:hover {color:var(--strong)}
 .account-entry .email-auth {grid-template-columns:minmax(0,1fr);gap:14px}
 .account-entry .email-auth input:not([type=checkbox]) {background:var(--canvas);min-height:48px;padding:11px 14px}
-.account-entry .email-auth input:focus {border-color:var(--brand)}
+.account-entry .email-auth input:not([type=checkbox]):focus {outline:2px solid var(--brand);outline-offset:-2px;box-shadow:none}
 .auth-secret {position:relative}
 .account-entry .auth-secret input[name=password] {padding-right:72px}
 .auth-secret button {position:absolute;right:6px;top:50%;transform:translateY(-50%);padding:10px;color:var(--sub);font-size:13px}

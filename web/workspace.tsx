@@ -34,8 +34,16 @@ export type Decision = {
 
 export function ChatScope({spaces,current,disabled,automatic,locked,help,clear,toggle}:{
   spaces:Space[];current:string;disabled:boolean;automatic:boolean;locked:boolean;help:string;
-  clear():void;toggle(name:string,enabled:boolean):void;
+  clear():void;toggle(name:string,enabled:boolean,descendants:string[]):void;
 }) {
+  const [include,setInclude]=useState(false);
+  function descendants(root:string){
+    const selected=new Set([root]);
+    for(const name of selected)
+      for(const child of spaces)if(child.parent===name)selected.add(child.name);
+    selected.delete(root);
+    return [...selected];
+  }
   const path=spacePath(spaces);
   if(current)return <div className="scope-spaces">
     <label><span>{workspaceTitle(spaces,current)} 전용</span>
@@ -47,11 +55,13 @@ export function ChatScope({spaces,current,disabled,automatic,locked,help,clear,t
   if(!spaces.length)return <small>내 업무공간에서 공간을 만들면 여기에 표시됩니다.</small>;
   return <div className="scope-spaces">
     <small>일반 대화 전체에 적용됩니다. {spaces.length}개 공간 중 여러 곳을 선택할 수 있습니다.</small>
+    {spaces.some(s=>s.parent)&&<label><input type="checkbox" checked={include} disabled={disabled}
+      onChange={e=>setInclude(e.currentTarget.checked)}/><span>하위 업무공간도 함께 켜고 끄기</span></label>}
     <div className="scope-list" role="group" aria-label="업무공간 선택">
       {spaces.map(space=><label key={space.name}>
         <span>{path(space)}</span>
         <input type="checkbox" role="switch" checked={space.discoverable} disabled={disabled}
-          onChange={e=>toggle(space.name,e.currentTarget.checked)}/>
+          onChange={e=>toggle(space.name,e.currentTarget.checked,include?descendants(space.name):[])}/>
       </label>)}
     </div>
   </div>;

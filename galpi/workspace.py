@@ -76,6 +76,7 @@ class WorkspaceRename(WorkspaceTitle, WorkspaceKey):
 
 
 class Discovery(BaseModel):
+    descendants: list[str] = Field(default_factory=list, max_length=1000)
     model_config = ConfigDict(extra="forbid", strict=True)
     workspace: str = Field(min_length=1, max_length=200)
     enabled: bool
@@ -690,11 +691,25 @@ def install(app):
         with store.db() as db:
             db.execute("BEGIN IMMEDIATE")
             name = label(change.workspace)
-            if not name or name not in {s["name"] for s in catalog(db, o)}:
+            parents = {s["name"]: s.get("parent") for s in catalog(db, o)}
+            if not name or name not in parents:
                 raise HTTPException(404, "work_scope_unavailable")
-            if change.enabled:
-                db.execute("INSERT OR IGNORE INTO galpi_discovery VALUES(?,?)",(o,name))
-            elif db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?", (o,name)).rowcount:
+            # Only update explicitly selected descendants still in this user's tree.
+            targets = {name, *change.descendants}
+            for target in targets:
+                cursor, seen = target, set()
+                while cursor and cursor != name and cursor not in seen:
+                    seen.add(cursor)
+                    cursor = parents.get(cursor)
+                if cursor != name:
+                    raise HTTPException(404, "work_scope_unavailable")
+            revoked = False
+            for target in sorted(targets):
+                if change.enabled:
+                    db.execute("INSERT OR IGNORE INTO galpi_discovery VALUES(?,?)", (o, target))
+                elif db.execute("DELETE FROM galpi_discovery WHERE owner=? AND workspace=?", (o, target)).rowcount:
+                    revoked = True
+            if revoked:
                 store.invalidate(db, o)
             return catalog(db, o)
 

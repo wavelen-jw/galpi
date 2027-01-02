@@ -28,6 +28,7 @@ export function SearchScope({label,automatic,disabled,count,sources,children}:{
       </div>
       {sources&&<details className="scope-connectors">
         <summary><Icon name="plug" size={17}/>외부 자료원<span>설정</span><Icon name="down" size={14}/></summary>
+        <small>자동 검색 설정은 업무도구의 커넥터 설정과 함께 변경됩니다.</small>
         <SourceSwitches auto={sources} ask={item=>{setAnchor(null);ask({...item,settings:sources.settings});}}/>
       </details>}
     </Popover>}

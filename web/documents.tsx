@@ -91,6 +91,7 @@ export function useDocuments(o: Options) {
       setIntent(current=>current && typeof current==="object" && !current.layoutPin ? current : null);
     },
     onLeave(keepWriting){
+      o.releaseScope();
       requestedMode.current=undefined;
       // Preserve the outgoing draft until navigation installs the next validated skill.
       if(!keepWriting)setOff(false);
@@ -609,6 +610,7 @@ export function useDocuments(o: Options) {
     else o.issue("메모를 남길 글을 다시 선택하세요.");
   }
   function unpin() {
+    if(e && !e.pin && !e.staleMode && (intent==="working" || intent==="file" || intent==="form"))o.releaseScope();
     dismissSelection();
     if(shared?.pin)void shared.clear();
     requestedMode.current=undefined;
