@@ -87,7 +87,7 @@ def verify_entry(browser, host, code, site, out, fixture):
         shot("weekly")
         btn(home, "과 주간계획 작성").click()
         btn(page, "업무공간에서 자료 관리").click()
-        expect(page.locator(".space-grid")).to_be_visible()
+        expect(page.get_by_role("dialog", name="내 업무공간", exact=True)).to_be_visible()
         btn(page, "새 업무공간").last.click()
         page.get_by_label("업무공간 이름", exact=True).fill("기존 계획")
         btn(page, "만들기").click()

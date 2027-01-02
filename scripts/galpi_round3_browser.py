@@ -19,8 +19,13 @@ def verify(p, code, out):
         response = tab.goto("https://galpi.test/nonexistent-page-404")
         print("R3 404",response.status, response.headers.get("content-type"))
         assert response.status==404 and "온AI 홈으로 돌아가기" in tab.content()
+        api=p.evaluate("""async()=>{const r=await fetch('/nonexistent-page-404',{headers:{Accept:'application/json'}});return [r.status,r.headers.get('content-type')]}""")
+        assert api[0]==404 and "application/json" in api[1], api
         tab.close()
         signup(p, code, "qa3@example.org", "단풍 시험자")
+        expect(p.locator('input[type=file]:not([aria-label]):not([aria-labelledby])')).to_have_count(0)
+        expect(p.locator('iframe:not([title]),iframe[title=""]')).to_have_count(0)
+        print("R3 API 404 retained and no unnamed initial file fields or frames")
         p.set_viewport_size(dict(width=768,height=1024))
         p.wait_for_timeout(450)
         expect(p.locator(".side-foot .identity")).not_to_be_visible()
@@ -59,6 +64,8 @@ def verify(p, code, out):
         message.fill("긴 초안\n"*18)
         p.set_viewport_size(dict(width=640,height=360))
         p.wait_for_timeout(300)
+        expect(send).to_be_in_viewport(ratio=1)
+        send.click(trial=True)
         p.screenshot(path=out/"long.png")
         p.set_viewport_size(dict(width=1280,height=712))
         send.click(trial=True)
@@ -89,6 +96,7 @@ def verify(p, code, out):
         p.keyboard.type("StayHere")
         p.wait_for_timeout(450)
         assert "StayHere" in "".join(svg.locator("text").all_text_contents())
+        frame=p.locator('iframe[title="온편집"]').element_handle()
         events=[]
         def dismiss(d):
             events.append(d.type)
@@ -99,6 +107,11 @@ def verify(p, code, out):
         print("R3 reload",events,svg.is_visible(),p.locator(".editor-status").all_text_contents())
         assert events == ["beforeunload"]
         assert "StayHere" in "".join(svg.locator("text").all_text_contents())
+        assert frame.evaluate("e=>e.isConnected")
+        p.keyboard.type("AfterCancel")
+        p.wait_for_timeout(550)
+        assert "StayHereAfterCancel" in "".join(svg.locator("text").all_text_contents())
+        print("R3 same frame and subsequent typing")
         p.screenshot(path=out/"reload.png")
         p.evaluate("history.back()")
         p.wait_for_timeout(700)
