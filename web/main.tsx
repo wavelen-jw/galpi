@@ -1424,7 +1424,13 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
   const different=editing?references.filter(f=>sameDocument(editing,f)&&f.version!==editing.version):[];
   const awaitingPermission = !!needsReview || gaps.length>0 || checkingFiles || lostSkill || outgoing.some(unavailable);
   const summaryMissing=input.trim()===weeklyRequest && !!weekly.summaryIds?.some(id=>!selected.includes(id));
-  const canSend = !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
+  const messageLength=useMemo(()=>{
+    if(input.length<10000)return input.length;
+    return input.length-(input.match(/[\u{10000}-\u{10FFFF}]/gu)?.length??0);
+  },[input]);
+  const messageLimit=200000;
+  const tooLong=messageLength>messageLimit;
+  const canSend = !tooLong && !work.automaticPending && !work.invalidRange && !work.stale && !summaryMissing && !blocked && !backgroundTurn && !!me && approvedForSend && !!input.trim() && !awaitingPermission && !work.needsGrant && !work.missingFile;
 
   function closeSidebar() {
     if (mobile) setMobileOpen(false);
@@ -1542,6 +1548,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
     retry?: Turn,
     continuing=false,
   ) {
+    if(text===input && tooLong)return;
     if(!retry && awaitingPermission)return;
     if (!retry && text===input && plugins.select()) return;
     if (studio || !approvedForSend || !me || !text.trim() || sessions.current || busy || navigating || backgroundTurn) return;
@@ -2689,6 +2696,10 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                 if (canSend && !e.repeat) {e.preventDefault();send();}
               }}
             />
+            {!demo.enabled && messageLength>=10000 && <small className="message-count" role={tooLong?"alert":undefined}>
+              {tooLong?(messageLength-messageLimit).toLocaleString("ko-KR")+"자를 줄여 주세요":
+                messageLength.toLocaleString("ko-KR")+(messageLength>=messageLimit*0.8?" / "+messageLimit.toLocaleString("ko-KR"):"")+"자"}
+            </small>}
             {directChat && common && !web && !busy && !outgoing.length && (!me?.personalize || threadOnly) &&
               /\.(?:hwpx?|pdf|docx?|xlsx?|pptx?|csv|txt|md)(?![a-z0-9_])/i.test(input) &&
               !(hint && hint.text===input && hint.chat===chat?.id) &&

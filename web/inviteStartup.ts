@@ -69,9 +69,9 @@ export async function lookup(data:object){
 // the exact link in this tab. Joining, granting membership and redeeming a
 // proof always require the form submission, including on signed-in visits.
 type Invitation={members?:boolean;role?:"view"|"edit";expires?:number;download?:boolean;account?:string;password:boolean;liveOrigin?:string;collection?:boolean;form?:boolean;uploadOnly?:boolean;replaced?:boolean};
-const valid=/^T[a-f0-9]{16}\.[a-f0-9]{64}$/;
+export const validJoinCode=/^T[a-f0-9]{16}\.[a-f0-9]{64}$/;
 function inspect(code:string):Promise<Invitation>{
-  if(!valid.test(code))return Promise.reject(Error("초대 링크를 확인해 주세요."));
+  if(!validJoinCode.test(code))return Promise.reject(Error("초대 링크를 확인해 주세요."));
   const [doc,token]=code.split(".");
   return lookup({doc,token});
 }
@@ -79,7 +79,7 @@ function inspect(code:string):Promise<Invitation>{
 let initial:{code:string;pending:Promise<Invitation>}|undefined;
 if(import.meta.env.BASE_URL==="/work/" && typeof location!=="undefined" && location.hash.startsWith("#join=")){
   const code=location.hash.slice(6);
-  if(valid.test(code)){
+  if(validJoinCode.test(code)){
     const pending=inspect(code);
     initial={code,pending};
     void pending.then(info=>{

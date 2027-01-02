@@ -131,10 +131,10 @@ export async function bindShare(client:TeamClient, payload:{source:string;invita
   const invited="invitation" in payload&&!!payload.invitation;
   return {team,doc:"",source:"",invited,invite:!invited};
 }
-export function teamLocation():TeamLink|undefined{
-  const invite=/^#invite=(W[a-f0-9]{16})\.([0-9a-f]{64})$/.exec(location.hash);
+export function teamLocation(hash=location.hash):TeamLink|undefined{
+  const invite=/^#invite=(W[a-f0-9]{16})\.([0-9a-f]{64})$/.exec(hash);
   if(invite)return {team:invite[1],token:invite[2],doc:"",source:""};
-  const match=/^#team=(W[a-f0-9]{16})\.(T[a-f0-9]{16})\.(D[a-f0-9]{16})$/.exec(location.hash);
+  const match=/^#team=(W[a-f0-9]{16})\.(T[a-f0-9]{16})\.(D[a-f0-9]{16})$/.exec(hash);
   if(match)return {team:match[1],doc:match[2],source:match[3]};
 }
 const roleName={owner:"관리자",edit:"편집자",view:"열람자"};

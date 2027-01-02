@@ -922,3 +922,6 @@ button.tree-toggle:hover {background:var(--tint);color:var(--brand)}
   .workspace .welcome {margin-bottom:6px;gap:4px}
   .workspace .welcome h1 {font-size:18px}
 }
+
+.message-count{display:block;text-align:right;color:var(--muted);font-size:12px;padding:2px 12px;font-variant-numeric:tabular-nums}
+.message-count[role=alert]{color:var(--ink);font-weight:700}

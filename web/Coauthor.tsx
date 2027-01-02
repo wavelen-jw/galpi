@@ -1,6 +1,6 @@
 import {defaults,expiryText,LinkOptions,Period,type LinkPolicy} from "./LinkOptions";
 import {LiveEditorFrame} from "./LiveEditorFrame";
-import {inspectInvitation,lookup,prepareLiveFrame} from "./inviteStartup";
+import {validJoinCode,inspectInvitation,lookup,prepareLiveFrame} from "./inviteStartup";
 import {editorSandbox} from "./editorFrame";
 import {connectionError,connectionTimedOut,LiveTiming} from "./liveTiming";
 import {measureGuestEntry} from "./operations";
@@ -12,7 +12,7 @@ import {createPortal} from "react-dom";
 import {useEffect,useLayoutEffect,useRef,useState} from "react";
 import {OneditHostClient,type State} from "onedit-live-sdk";
 import {Icon,Modal,ServiceLabel} from "./ui";
-import {LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,type TeamClient,type PanelTarget} from "./Teams";
+import {teamLocation,LinkedDocuments,useLinkedDocuments,useLinkStatus,linkChanged,request,type TeamClient,type PanelTarget} from "./Teams";
 import "./coauthor.css";
 
 type Target={team:string;doc:string;panelTarget?:PanelTarget;receivedAt?:number};
@@ -49,6 +49,35 @@ function GuestInvitation({name,created}:{name:string;created:Created}){
 const invitations=new WeakMap<PanelTarget,Created>();
 const guestUrl=(result:{doc:string;token:string})=>location.origin+"/#join="+result.doc+"."+result.token;
 type Recent=Target & {name:string;number:number;space:string};
+
+function JoinByLink(){
+  const [invalid,setInvalid]=useState(false);
+  return <details className="join-by-link" onToggle={e=>{
+    if(!e.currentTarget.open){e.currentTarget.querySelector("form")?.reset();setInvalid(false);}
+  }}>
+    <summary>초대 링크로 참여</summary>
+    <form onSubmit={e=>{
+      e.preventDefault();
+      const form=e.currentTarget;
+      const raw=String(new FormData(form).get("link")??"").trim();
+      let url:URL;
+      try{url=new URL(raw);}catch{setInvalid(true);return;}
+      if(url.origin!==location.origin||url.protocol!==location.protocol||url.username||url.password||
+        url.pathname!=="/"||url.search||!(teamLocation(url.hash)?.token||
+          (url.hash.startsWith("#join=")&&validJoinCode.test(url.hash.slice(6))))){
+        setInvalid(true);return;
+      }
+      window.open(location.origin+"/"+url.hash,"_blank","noopener,noreferrer");
+      form.reset();
+      setInvalid(false);
+    }}>
+      <label>초대 링크<input name="link" required maxLength={512} autoComplete="off" spellCheck={false}
+        placeholder="받은 링크를 붙여넣으세요" onChange={()=>setInvalid(false)}/></label>
+      <button className="secondary">새 탭에서 열기</button>
+    </form>
+    {invalid&&<small role="alert">이 온AI 서비스에서 발급한 공동편집 또는 회원 초대 링크를 확인하세요.</small>}
+  </details>;
+}
 
 export function Coauthor({client,close,refresh,liveOrigin,blank,all}:{all:()=>void;blank?:boolean;liveOrigin?:string;client:TeamClient;close:()=>void;refresh:()=>void}){
   useEffect(()=>liveOrigin?prepareLiveFrame(liveOrigin,true):undefined,[liveOrigin]);
@@ -114,6 +143,7 @@ export function Coauthor({client,close,refresh,liveOrigin,blank,all}:{all:()=>vo
   }
   return <Modal title="공동편집" variant="organize coauthor" close={()=>{if(!busy)close();}}>
     <div className="panel-body">
+      {!created&&<JoinByLink/>}
       {created?<div className="invite-ready">
         <h3>초대 링크를 만들었습니다</h3>
         <GuestInvitation name={title.trim().replace(/\.hwpx$/i,"")+".hwpx"} created={created}/>

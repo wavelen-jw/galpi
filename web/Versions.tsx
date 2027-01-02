@@ -96,6 +96,7 @@ function VersionBody({row,read}:{row:Doc;read:Props["read"]}){
 export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:Props){
   const picker=useRef<HTMLInputElement>(null);
   const [restore,setRestore]=useState<Doc>();
+  const [incoming,setIncoming]=useState<{file:File;base:Doc}>();
   const [picking,setPicking]=useState(false);
   const [selected,setSelected]=useState<Doc[]>([]);
   const [filter,setFilter]=useState("");
@@ -114,6 +115,18 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
   const page=useLibraryPages(read,picking,doc.workspace,filter.trim(),true,0);
   const candidates=page.docs.filter(d=>d.newest!==doc.newest && d.workspace===doc.workspace);
   return <>
+    {incoming&&<Modal title="다른 이름의 파일을 추가할까요?" variant="organize" close={()=>setIncoming(undefined)}>
+      <div className="panel-body">
+        <p>현재 문서 · {incoming.base.name} v{incoming.base.version}</p>
+        <p>추가할 파일 · <strong>{incoming.file.name}</strong></p>
+        <p>새 파일이 최신 버전으로 표시됩니다. 기존 버전은 유지됩니다.</p>
+        <div className="organize-actions">
+          <button data-initial-focus onClick={()=>setIncoming(undefined)}>취소</button>
+          <button className="primary" disabled={disabled||!allowUpload||!!row.liveRoom||doc.id!==incoming.base.id||doc.historyToken!==incoming.base.historyToken}
+            onClick={()=>{setIncoming(undefined);add(incoming.base,incoming.file);}}>버전 추가</button>
+        </div>
+      </div>
+    </Modal>}
     <small className="version-metadata">v{row.version} · {versionLabel(row)}{(row.sharedAuthor||row.authorName)&&" · "+(row.sharedAuthor||row.authorName)}
       {row.created&&" · "+fileTime(row.created*1000)}{row.reviewed&&" · 검토 완료 "+fileTime(Number(row.reviewed)*1000)}</small>
     {row.liveRoom&&<small className="version-live-note">{" "}공동편집 중에는 새 버전 업로드와 복원이 제한됩니다.</small>}
@@ -122,7 +135,10 @@ export function VersionTools({doc,read,history,disabled,allowUpload,add,change}:
         <input type="file" hidden ref={picker} aria-label="새 버전 파일" onChange={e=>{
           const file=e.target.files?.[0];
           e.target.value="";
-          if(file)add(doc,file);
+          if(file){
+            if(file.name.normalize()!==doc.name.normalize())setIncoming({file,base:doc});
+            else add(doc,file);
+          }
         }}/>
         <button disabled={disabled||!allowUpload||row.liveRoom} onClick={()=>picker.current?.click()}>새 버전 추가</button>
       </>}
