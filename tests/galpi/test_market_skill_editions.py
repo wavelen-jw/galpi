@@ -67,7 +67,7 @@ def test_snapshot_reuse_after_edit_review_promotes_only_submitted_edition(four, 
         assert "570만원" in guide and "820만원" not in guide
     act(owner, "delete", **pin(latest)).raise_for_status()
     assert not find(reader, key)
-    assert act(reader, "get", key=copied["key"]).json()["title"] == SKILL["title"]
+    assert act(reader, "get", key=copied["key"]).json()["title"] == SKILL["title"] + " (사본)"
 
 
 def test_same_pin_asset_grants_survive_rejection_withdrawal_and_scope_reduction(four):

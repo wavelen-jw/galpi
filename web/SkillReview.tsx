@@ -1,3 +1,4 @@
+import {useTextLimit} from "./useTextLimit";
 import {useEffect, useState} from "react";
 import type {Chat} from "./chatTypes";
 import {hostApi, type HostAccess} from "./onedit";
@@ -21,9 +22,11 @@ export function selectedPart(chat:Chat,pin:TurnPin):SelectedTurn {
 }
 
 export function SkillIdentity({draft,change}:{draft:Draft;change:(patch:Partial<Draft>)=>void}){
+  const limit=useTextLimit(draft.title,80);
   return <>
-    <label>스킬 이름 *<input required value={draft.title} maxLength={80} onChange={e=>change({title:e.target.value})}
+    <label>스킬 이름 *<input required value={draft.title} {...limit.input} onChange={e=>change({title:e.target.value})}
       placeholder="예) 현장 점검 결과 정리"/></label>
+    {limit.hint}
     <label>사용 시점<input value={draft.description} maxLength={240} onChange={e=>change({description:e.target.value})}
       placeholder="자동 선택에 쓸 업무나 요청을 간단히 적으세요"/></label>
     {(draft.title.length>80 || draft.description.length>240) && <small role="alert">이름은 80자, 사용 시점은 240자 이내로 줄여 주세요.</small>}

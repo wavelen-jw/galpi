@@ -1,3 +1,4 @@
+import {useTextLimit} from "./useTextLimit";
 import {SkillLink,type LayoutStatus,type EditionStatus} from "./SkillLink";
 import {ConfirmAction} from "./ConfirmAction";
 import {SkillControls} from "./SkillControls";
@@ -54,11 +55,13 @@ export const blockedFiles=(files:MaterialFiles, selected:Attachment[])=>selected
 export const validFields = (f:Fields & MarketFields)=>validMarket(f) && !!f.title.trim() && f.title.length<=80 && f.description.length<=240 && !!f.prompt.trim() && f.prompt.length<=4000;
 
 function SkillFields({fields,change}:{fields:Fields;change:(f:Partial<Fields>)=>void}) {
+  const limit=useTextLimit(fields.title,80);
   return <>
     <label>스킬 이름
-      <input data-initial-focus maxLength={80} value={fields.title} placeholder="예) 주간 민원 동향"
+      <input data-initial-focus {...limit.input} value={fields.title} placeholder="예) 주간 민원 동향"
         onChange={e=>change({title:e.target.value})}/>
     </label>
+    {limit.hint}
     <label>사용 시점
       <input maxLength={240} value={fields.description} placeholder="자동 선택에 쓰일 업무나 요청을 간단히 적으세요"
         onChange={e=>change({description:e.target.value})}/>
@@ -170,6 +173,17 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
   const source=catalog.items.find(s=>s.id===skill?.connection?.id);
   const [emails,addresses]=useState("");
   const [busy,working]=useState(false);
+  const focusCopy=useRef(false);
+  const form=useRef<HTMLFieldSetElement>(null);
+  useEffect(()=>{
+    if(busy||!focusCopy.current)return;
+    const title=form.current?.querySelector<HTMLInputElement>("input[data-initial-focus]");
+    if(title){
+      focusCopy.current=false;
+      title.focus();
+      title.select();
+    }
+  },[busy,edit]);
   const [error,issue]=useState("");
   const [notice,notify]=useState("");
   const [dirty,touched]=useState(false);
@@ -252,7 +266,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
     <div className="panel-body" key={String(edit)}>
       <button className="writing-back" disabled={busy} onClick={()=>leave(back)}><Icon name="arrow" size={15}/>스킬 목록</button>
       {!skill && !error && <p role="status">스킬을 불러오는 중…</p>}
-      {skill && (edit ? <fieldset className="skill-form" disabled={busy}>
+      {skill && (edit ? <fieldset ref={form} className="skill-form" disabled={busy}>
         <SkillFields fields={skill} change={update}/>
         <MarketEditor auth={auth} value={skill} model={files.studio?.model} workspace={files.workspace} onChange={update}/>
         {library.canShare && <>
@@ -412,6 +426,7 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
         </>:<>
           <button className="secondary" disabled={busy} onClick={()=>void run(async()=>{
             load(await hostApi<Skill>(auth,"personal-copy",version(skill)));
+            focusCopy.current=true;
             notify("나만 사용하는 사본을 만들었습니다.");editing(true);
           })}>내 스킬로 복제</button>
         </>}
