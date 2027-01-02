@@ -493,8 +493,8 @@ def verify_collection(browser, host, code, site, out, fixture):
     reopen(first)
     assert links(small) == urls
     btn(row(small[0]), "상세").click()
-    manager.once("dialog", lambda d: d.accept())
     btn(detail, "링크 재발급").click()
+    btn(manager.locator(".collection-link-dialog"), "링크 재발급").click()
     expect(detail.locator(".collection-notice")).to_contain_text("새 링크")
     expect(history).to_have_count(2)
     manager.screenshot(path=out / "14-reissue.png")

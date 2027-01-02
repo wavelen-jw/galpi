@@ -1,3 +1,4 @@
+import {CollectionLinkDialog,type LinkQuestion} from "./CollectionLinkDialog";
 import {defaults,expiryText,Period} from "./LinkOptions";
 import {CollectionBatch} from "./CollectionBatch";
 import {IntakeControls} from "./FormIntake";
@@ -382,12 +383,19 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
   }
   const [linkPeriod,setPeriod]=useState(defaults);
   useEffect(()=>setPeriod(defaults),[detail]);
-  async function change(t:Target,action:"extend"|"retry"|"reissue"|"stop"|"protect",password?:string){
+  const [question,ask]=useState<LinkQuestion>();
+  type LinkAction="extend"|"retry"|"reissue"|"stop"|"protect";
+  function change(t:Target,action:LinkAction,password?:string){
     if(busy)return;
-    if(action==="stop"&&!confirm(t.name+"의 작성 링크 사용을 중지할까요? 기존 링크와 게스트 연결은 종료되며 작성본과 제출 이력은 유지됩니다."))return;
-    if(action==="protect"&&!confirm(t.name+"의 암호가 필요한 새 링크를 만들까요? 기존 링크와 게스트 연결은 종료됩니다."))return;
-    if(action==="reissue"&&!url(t)&&!confirm(t.name+"의 작성 링크를 다시 열까요? 링크를 아는 사람은 암호 없이 작성·제출할 수 있습니다."))return;
-    if(action==="reissue"&&url(t)&&!confirm(t.name+"의 링크를 재발급할까요? 기존 링크와 게스트 연결은 종료됩니다. 작성본과 제출 이력은 유지됩니다."))return;
+    if(action==="retry"||action==="extend")return applyChange(t,action);
+    const label=action==="stop"?"링크 사용 중지":action==="protect"?"암호 링크 발급":url(t)?"링크 재발급":"링크 다시 열기";
+    const access=action==="stop"?"":action==="protect"?"새 링크는 설정한 암호가 있어야 입장할 수 있습니다.":
+      t.protected?"새 링크에도 기존 암호가 유지됩니다.":"새 링크에는 입장 암호가 없습니다.";
+    ask({title:t.name+" · "+label,action:label,
+      description:(url(t)?"기존 링크와 게스트 연결은 종료됩니다. ":"")+access+" 작성본과 제출 이력은 유지됩니다.",
+      apply:()=>void applyChange(t,action,password)});
+  }
+  async function applyChange(t:Target,action:LinkAction,password?:string){
     lock(true);clear();
     try{
       const result:Board=await request(client,path+"/"+t.id+"/"+(action==="retry"?"retry":"reissue"),"POST",action==="retry"?undefined:{previous:t.token,stop:action==="stop",extend:action==="extend",days:detail===t.id?linkPeriod.days:7,until:detail===t.id?linkPeriod.until:undefined,password});
@@ -626,7 +634,7 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
           {used&&<button className="secondary" onClick={()=>save(submitted(t,used)).catch(()=>fail("원본을 받지 못했습니다."))}>원본 저장</button>}
           {used&&<button className="secondary" onClick={()=>view(submitted(t,used))}>제출본 열기</button>}
           {!board.closed&&url(t)&&<>{t.emails?.map(address=><a key={address} href={"mailto:"+encodeURIComponent(address)+"?subject="+encodeURIComponent(board.title)+"&body="+encodeURIComponent(t.name+" 제출 링크 "+url(t))}>메일 작성 · {address}</a>)}
-            <button className="secondary" disabled={busy} onClick={()=>confirm(t.name+" 링크를 회수할까요?")&&change(t,"stop")}>링크 회수</button></>}
+            <button className="secondary" disabled={busy} onClick={()=>change(t,"stop")}>링크 회수</button></>}
           {!used&&t.status==="editing"&&primary(t)}{t.status==="review"&&primary(t)}
           <button className="secondary" onClick={()=>show(t.id)}>암호·제출 이력</button>
         </details></div>
@@ -643,6 +651,7 @@ function Dashboard({clone,composer,client,formAgent,editReport,planActions,home,
     </div>;})}
     </>}
     {board.weekly&&<div ref={results}>{outputs}</div>}
+    {question&&<CollectionLinkDialog question={question} busy={busy} close={()=>ask(undefined)}/>}
     {current&&<Modal title={current.name} variant="collection collection-detail" closeLabel="상세 닫기" close={()=>{if(!busy){show("");clear();}}}>
       <div className="panel-body">
         {review&&<Review target={current} item={review} link={url(current)} busy={busy} act={mailAction} view={view}
