@@ -121,6 +121,9 @@ def _publish(db, owner, data, store):
     else:
         result["hasLayout"] = True
         db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)", (name, dump(layout)))
+    result.pop("layoutStatus", None)
+    from .link_status import annotate
+    annotate(db, owner, result, layout, saving=True)
     if key == "new":
         db.execute("DELETE FROM settings WHERE name=?", (_name(owner, key),))
     _put(db, owner, result["key"], dict(saved=state))

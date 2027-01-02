@@ -318,10 +318,11 @@ def _content(db, item):
     return row
 
 
-def _detail(db, owner, item):
+def _detail(db, owner, item, *, saving=False):
     content = _content(db, item)
     emails = []
-    if item["owned"] and db.execute("SELECT 1 FROM settings WHERE name=?", ("studio.layout."+item["key"],)).fetchone():
+    layout = item["owned"] and db.execute("SELECT value FROM settings WHERE name=?", ("studio.layout."+item["key"],)).fetchone()
+    if layout:
         item["hasLayout"] = True
     if item["owned"] and item["audience"] == "people":
         emails = [r[0] for r in db.execute("""SELECT u.email FROM galpi_accounts u
@@ -346,6 +347,10 @@ def _detail(db, owner, item):
                           owner.organizations.get(row[0], ""), "skill") for row in db.execute(
                           "SELECT account FROM galpi_skill_people WHERE skill=?", (item["key"],)))
         item["sharingPaused"] = paused
+    if item["owned"] and _account(owner):
+        from .link_status import annotate
+        item["attachments"] = assets
+        annotate(db, owner, item, json.loads(layout[0]) if layout else None, saving)
     return dict(item, prompt=content["prompt"], team=content["team"] if item["owned"] else "",
                 emails=emails, attachments=assets)
 
@@ -456,7 +461,7 @@ def _save(db, owner, data, *, copy_from=None, store=None):
         _copy_assets(db, key, copy_from)
     else:
         _replace_assets(db, owner, key, old, data.attachments)
-    result = _detail(db, owner, _read(db, owner, key))
+    result = _detail(db, owner, _read(db, owner, key), saving=True)
     if prior and prior["audience"] == "all":
         if data.audience != "all":
             _log_global_share(db, owner, prior, revoke=True)
@@ -527,6 +532,7 @@ def _action(db, owner, name, d, store=None):
                    (_MARKET+request.key, _MANUAL+request.key+".%", preferences.REMOVED+request.key+".%"))
         db.execute("DELETE FROM galpi_skill_additions WHERE skill=?", (request.key,))
         db.execute("DELETE FROM galpi_skill_people WHERE skill=?", (request.key,))
+        db.execute("DELETE FROM settings WHERE name=?", ("studio.links."+request.key,))
         tool_market_store.remove_source(db, "skill", request.key)
         if market_editions.ready(db):
             market_editions.prune(db, request.key)

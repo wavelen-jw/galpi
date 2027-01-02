@@ -65,7 +65,7 @@ type Session = {
 };
 export type StaleDraft=Pick<DeskItem,"slot"|"source"|"version"> & {expired:boolean};
 export type Link = { latest?:{id:string;name:string;version:number;final:boolean}; id: string; name: string; version: number; turn: string | null };
-export type TemplateFile = { frontOnly?:boolean; layoutMap?:import("./layoutProposal").LayoutMap; bindings?:Record<string,import("./layoutProposal").LayoutMap>; id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
+export type TemplateFile = { edition?:import("./SkillLink").EditionStatus; frontOnly?:boolean; layoutMap?:import("./layoutProposal").LayoutMap; bindings?:Record<string,import("./layoutProposal").LayoutMap>; id:string; name:string; version:number; method:string; workspace:string; handle:string; layout?:Press["layout"] };
 export type LiteralEdit = {before:string;after:string;turn:string};
 export type Source = { sharedForm?:boolean; reading?:boolean; readonly?:boolean; change?:LiteralEdit; resume?:DeskItem; id: string; name: string; template?:TemplateFile; from?:{id:string;answer:string}; openDirect?:boolean };
 export type Choice = { answer: string; refs?:Ref[]; receipts?:Turn["receipts"]; id: string; report?: Report; press?:Press; fileTitle?:string; openDirect?:boolean } | Source;

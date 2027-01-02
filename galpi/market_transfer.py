@@ -26,7 +26,7 @@ def _skill(db, key, version, previous, successor):
         db.execute("""INSERT INTO galpi_skill_forms SELECT ?,id,payload,mapping FROM galpi_skill_forms
                        WHERE skill=? AND id=(SELECT value::jsonb->'sharedForm'->>'id'
                        FROM settings WHERE name=?)""", (private,key,"galpi.skill.market."+key))
-    for prefix in ("galpi.skill.market.", "studio.work."+old+".", "studio.layout."):
+    for prefix in ("galpi.skill.market.", "studio.work."+old+".", "studio.layout.", "studio.links."):
         db.execute("UPDATE settings SET name=? WHERE name=?", (prefix+private, prefix+key))
     db.execute("DELETE FROM settings WHERE name=?", ("galpi.skill.manual."+key+"."+old,))
     # Handover must not opt either party into automatic selection.

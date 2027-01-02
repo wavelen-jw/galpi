@@ -215,3 +215,30 @@ def test_additive_postgres_upgrade_matches_installation():
     assert definitions.count("CREATE TABLE ") == 5
     for ddl in definitions.strip().split(";"):
         assert ddl.strip() in SCHEMA_FILE.read_text()
+
+
+def test_owner_link_status_does_not_upgrade_or_publish_newer_source(browsers, site):
+    a, b = browsers(), browsers()
+    register(a)
+    register(b, SECOND)
+    first = upload(a, "agenda.txt", "original")
+    item = act(a, "save", **SKILL, audience="people", emails=[SECOND],
+               attachments=[dict(source=first, role="knowledge", share=True)]).json()
+    second = upload(a, "agenda.txt", "replacement")
+
+    def link():
+        return act(a, "get", key=item["key"]).json()["attachments"][0]
+    assert link()["original"] == first and link()["edition"]["newer"] == second
+    with site.web.db() as db:
+        db.execute("UPDATE sources SET name='private-name.txt' WHERE id=?", (first,))
+        db.execute("INSERT INTO galpi_work_files VALUES(?,?)", (first, "office"))
+    state = link()["edition"]
+    assert state["renamed"] and state["moved"] and "newer" not in state
+    shared = act(b, "get", key=item["key"])
+    assert "private-name" not in shared.text and "edition" not in shared.json()["attachments"][0]
+    a.put(LUNA + "/files/" + first + "/permission", json={"enabled": False}).raise_for_status()
+    assert link()["edition"]["blocked"] and not link()["available"]
+    a.delete(LUNA + "/files/" + first).raise_for_status()
+    assert link()["edition"]["missing"]
+    new = act(a, "save", **SKILL, **pin(item), attachments=[dict(source=second, role="knowledge")]).json()
+    assert new["attachments"][0]["original"] == second and not new["attachments"][0]["share"]

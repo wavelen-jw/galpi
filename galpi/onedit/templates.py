@@ -97,6 +97,11 @@ def action(store, db, owner, name, data):
         # Constant LIST query; template and workspace keys are bound.
         # nosemgrep: python.sqlalchemy.security.sqlalchemy-execute-raw-query.sqlalchemy-execute-raw-query
         items = [describe(db,row) for row in db.execute(LIST+" AND t.workspace=? ORDER BY t.rowid DESC", (owner, scope))]
+        from ..writing.link_status import editions
+        states = editions(db, owner, {item["id"] for item in items})
+        for item in items:
+            if item["id"] in states:
+                item["edition"] = states[item["id"]]
         by_handle = {row["handle"]: row for row in items if row["method"] == "document"}
         if by_handle:
             for skill, raw in db.execute("""SELECT w.id, s.value FROM galpi_writing_skills w
