@@ -501,12 +501,12 @@ def check_versions(page,library,visits,workspace_title):
     btn(doc,"개요 · AI 설정").click()
     expect(doc.locator(".drawer-info")).to_contain_text("이전 버전 복원")
     btn(doc,"버전 관리").click()
-    for action in ("취소", "버전 추가"):
+    for decision_label in ("취소", "버전 추가"):
         doc.get_by_label("새 버전 파일",exact=True).set_input_files(sample("도서관 운영계획 최종.txt",600))
         approval = page.get_by_role("dialog", name="다른 이름의 파일을 추가할까요?")
         expect(approval).to_contain_text("도서관 운영계획 최종.txt")
-        btn(approval, action).click()
-        if action == "취소":
+        btn(approval, decision_label).click()
+        if decision_label == "취소":
             expect(doc.locator(".edition-list button")).to_have_count(3)
     expect(doc).not_to_be_visible()
     inspect(4)
