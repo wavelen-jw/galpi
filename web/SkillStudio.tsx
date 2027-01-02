@@ -1,3 +1,4 @@
+import {ConfirmDialog, type Confirmation} from "./ConfirmAction";
 import {SkillFormHelp} from "./SkillFormHelp";
 import {useEffect, useEffectEvent, useRef, useState} from "react";
 import type {Chat} from "./chatTypes";
@@ -59,6 +60,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   const scope=JSON.stringify([account,trialModel,files.workspace,market.connection?.id]);
   const selected=selection?.scope===scope?selection.pick:undefined;
   const [trial,test]=useState<Trial>(blankTrial);
+  const [decision,ask]=useState<Confirmation>();
   const [task,working]=useState<Task>();
   const [error,issue]=useState("");
   const [notice,notify]=useState("");
@@ -115,7 +117,9 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     void perform("loading",async()=>{
       try{await checkpoint();}
       catch(e){
-        if(!confirm(explain(e)+"\n임시저장하지 못한 편집 내용을 버리고 나갈까요?"))throw e;
+        ask({title:"저장하지 않고 나갈까요?",description:explain(e)+" 임시저장하지 못한 변경 내용은 사라집니다.",
+          action:"버리고 나가기",danger:true,run:back});
+        throw e;
       }
       back();
     });
@@ -138,8 +142,12 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
   materials.forEach((d,i)=>{sources["D"+(i+1)]={type:"file",id:d.source!,name:d.name};});
   skills.forEach((s,i)=>{sources["S"+(i+1)]={type:"skill",...pin(s)};});
   function generate(){
-    if((fields.prompt!==initialPrompt || (!wizard && (fields.title!==(original?.title??"") || fields.description!==(original?.description??""))))
-      && !confirm("현재 편집 내용을 새 초안으로 바꿀까요?"))return;
+    if(fields.prompt!==initialPrompt || (!wizard && (fields.title!==(original?.title??"") || fields.description!==(original?.description??"")))){
+      ask({title:"AI로 초안을 다시 작성할까요?",description:"새 초안이 완성되면 현재 편집 내용이 바뀝니다. 저장한 스킬은 유지됩니다.",
+        action:"다시 작성",run:createDraft});
+    }else createDraft();
+  }
+  function createDraft(){
     void perform("create",async()=>{
       const spec={studio:"create",turns:turns.map(turnPin),skills:skills.map(({key,sha256})=>({key,sha256})),
         roles:materials.map(d=>d.role)};
@@ -164,7 +172,11 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
       draft,market,layoutMap,trial:input,result:reference(result),previous:reference(previous)};
     const seq=edits.current;
     const write=queue.current.then(async()=>{
-      if(published.current || recorded.current>=seq)return;
+      if(published.current)return;
+      if(recorded.current>=seq){
+        if(edits.current===seq)notify("임시저장했습니다.");
+        return;
+      }
       const res=await hostApi<Book>(auth,"studio-checkpoint",{key,revision:revision.current,snapshot});
       revision.current=res.revision;
       recorded.current=seq;
@@ -269,8 +281,16 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     setExpand(next===0 || (next===2 && !!request && !fields.prompt));
     if(edits.current || revision.current)changed();
   }
+  function changeStyle(style:string){
+    const two=style==="public-report";
+    let text=fields.prompt;
+    if(staged){
+      text=text.replace(/^## 1차 집필\n?/,"").split("\n## 2차 편집")[0].trim();
+    }
+    if(two||staged) edit({...draft,rules:two?[{text:"## 1차 집필\n"+text,refs:[]},...emptyStages().slice(1)]:sections(text)});
+    setMarket({...market,documentStyle:style==="press"||style==="spoken"||two?style:undefined});changed();
+  }
   function reset(){
-    if(!confirm("이 임시저장본을 비울까요? 이전 실행 기록과 저장한 스킬은 유지됩니다."))return;
     describe("");select([]);include(original?[pin(original)]:[]);attach([]);edit(baseline??initial(original));
     mapLayout(savedLayout.current);reviewFile(undefined);
     setMarket(metadata(original));setSelection(undefined);test(blankTrial);setExpand(true);returnStep.current=1;changed();
@@ -437,14 +457,9 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
           <label>한/글 서식
             <select aria-label="한/글 서식" value={market.documentStyle??""} onChange={e=>{
               const style=e.target.value;
-              const two=style==="public-report";
-              let text=fields.prompt;
-              if(staged){
-                if(!confirm("1차 집필 지침만 남기고 편집과 서식 지침을 뺄까요?"))return;
-                text=text.replace(/^## 1차 집필\n?/,"").split("\n## 2차 편집")[0].trim();
-              }
-              if(two||staged) edit({...draft,rules:two?[{text:"## 1차 집필\n"+text,refs:[]},...emptyStages().slice(1)]:sections(text)});
-              setMarket({...market,documentStyle:style==="press"||style==="spoken"||two?style:undefined});changed();
+              if(staged)ask({title:"한/글 서식을 변경할까요?",description:"1차 집필 지침만 남기고 2차 편집과 출력 서식 지침을 제거합니다.",
+                action:"서식 변경",danger:true,run:()=>changeStyle(style)});
+              else changeStyle(style);
             }}>
               <option value="">일반 문서</option><option value="press">보도자료</option>
               <option value="public-report">보고서</option><option value="spoken">말씀자료</option>
@@ -489,7 +504,10 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
         <button className="writing-back" disabled={!!task} onClick={leave}><Icon name="arrow" size={14}/>스킬 목록</button>
         <div className="studio-buttons">
           {(request || turns.length>0 || materials.length>0 || fields.prompt || trial.question || market.connection
-            || market.tags?.length || market.outputType) && <button className="secondary" disabled={locked} onClick={reset}>{original?"편집 초기화":"새 초안"}</button>}
+            || market.tags?.length || market.outputType) && <button className="secondary" disabled={locked} aria-haspopup="dialog"
+              onClick={()=>ask({title:original?"편집 내용을 초기화할까요?":"새 초안으로 시작할까요?",
+                description:(original?"현재 편집 내용을 저장된 스킬로 되돌립니다.":"현재 작성 중인 임시저장본을 비웁니다.")+" 이전 실행 기록과 저장한 스킬은 유지됩니다.",
+                action:original?"편집 초기화":"새 초안 시작",danger:true,run:reset})}>{original?"편집 초기화":"새 초안"}</button>}
           <button className="secondary" disabled={locked} onClick={()=>void perform("loading",checkpoint)}>임시저장</button>
           {(!validFields(fields)||invalidReport||editing||blocked||locked)&&<small role="status">{locked?"처리 중입니다.":editing?"편집 중인 항목을 확정하세요.":invalidReport?"보고서 서식을 확인하세요.":blocked?"현재 작업을 마친 후 저장하세요.":"필수 항목과 글자 수를 확인하세요."}</small>}
           <button className="primary" disabled={locked || !!editing || blocked || invalidReport || !validFields(fields)} onClick={()=>void perform("saving",save)}>
@@ -499,6 +517,7 @@ export function SkillStudio({auth,files,options,catalog,original,back,saved,open
     </footer>
   </>}
   </Modal>
+  {decision&&<ConfirmDialog {...decision} disabled={locked} close={()=>ask(undefined)}/>}
   {help&&<SkillFormHelp initial={editing?1:layoutMap?3:0} close={()=>showHelp(false)}/>}
   </>;
 }
