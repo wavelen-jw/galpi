@@ -429,3 +429,21 @@ def test_owned_passage_window_and_search_view(browsers, site):
     for q in ("교육 장소는 누리관", "1인당 3만 원 기준 총 261만 원"):
         assert match_excerpt(visible_answer(text), q)["hit"] == q
     assert visible_answer("```\n**코드**\n```") == "**코드**"
+
+
+def test_merge_preview_preserves_history_and_rechecks_access(browsers, site):
+    c, other = browsers(), browsers()
+    register(c)
+    register(other, SECOND)
+    a = add(c, "운영.txt", "원안")
+    b = add(c, "사업.txt", "수정안")
+    original = files(c)
+    first, second = original[a], original[b]
+    assert edit(other, first, "preview_merge", second).status_code == 404
+    result = edit(c, first, "preview_merge", second)
+    result.raise_for_status()
+    assert [r["name"] for r in result.json()["versions"]] == ["사업.txt", "운영.txt"]
+    assert files(c)[a]["newest"] == a
+    assert edit(c, second, "confirm").is_success
+    assert edit(c, first, "merge", second).status_code == 409
+    assert files(c)[a]["newest"] == a

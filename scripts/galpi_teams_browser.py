@@ -1705,7 +1705,15 @@ def run(kit, host, code, site, browser):
             return p.frame_locator(".shared-pane iframe")
         of=joined(owner)
         print("PASS owner")
-        other.goto(url)
+        btn(other.locator("#chat-sidebar"),"공동편집").click()
+        hub=other.get_by_role("dialog",name="공동편집",exact=True)
+        hub.get_by_text("초대 링크로 참여",exact=True).click()
+        hub.get_by_label("초대 링크",exact=True).fill(url)
+        with other.context.expect_page() as launched:
+            btn(hub,"새 탭에서 열기").click()
+        expect(hub.get_by_label("초대 링크",exact=True)).to_have_value("")
+        other=launched.value
+        print("PASS join via hub")
         btn(other,"참여하기").click()
         mf=joined(other)
         title(other,mf)

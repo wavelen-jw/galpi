@@ -53,7 +53,7 @@ def verify(p, code, out):
     version = p.get_by_role("dialog",name="다른 이름의 파일을 추가할까요?")
     expect(version).to_contain_text(name)
     btn(version,"취소").click()
-    expect(drawer.locator(".edition-list button")).to_have_count(1)
+    expect(drawer.locator("h3").first).to_have_text(name)
     print("PASS changed name cancellation")
     btn(drawer, "관리 · 공유").click()
     btn(drawer, "팀 공간에 복사").click()
