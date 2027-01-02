@@ -4,6 +4,7 @@
 
 ## 3.0.3
 
+- `4ddaaa5928b8` `test: avoid shadowing imported action in version confirmation regression`
 - `88466aa4d5c5` `QA4: show recent roles, compact version confirmations and verify downloads through reopening`
 - `7953de3aec0a` `Integrate PLUGIN QA4 skill draft confirmations and HWPX export coverage`
 - `4153084e211f` `QA4: exercise invitation entry and verify stale preview rejection`
