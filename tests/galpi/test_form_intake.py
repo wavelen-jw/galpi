@@ -12,7 +12,7 @@ from tests.galpi.test_teams import API,browsers,site
 
 base=API+"/forms/collection/"
 guest="/work/guest/forms/"
-sample=Path("scripts/form_lab/examples/plan.hwpx").read_bytes()
+sample=(Path(__file__).resolve().parents[2] / "scripts/form_lab/examples/plan.hwpx").read_bytes()
 
 def send(c,auth,kind="submit"):
     return c.post(guest+kind,data={"link":json.dumps(auth)},files={"file":("교육.hwpx",sample)})
