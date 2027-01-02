@@ -294,7 +294,7 @@ export function SkillLibrary({auth, pick, files, back, close,mode,activeSkill,ch
   </Modal>;
   if(studio && files.studio && personal)return <SkillStudio auth={auth} files={files} options={files.studio}
     copyFrom={copyFrom} catalog={personal.items.filter(m=>!m.removed)} original={studio==="new"?undefined:studio} openTrial={a=>openTrial(a,studio==="new"?"new":studio.key)}
-    back={()=>{setCopyFrom(undefined);enter(undefined);}} saved={item=>{setCopyFrom(undefined);select(item);enter(undefined);}}/>;
+    close={close} back={()=>{setCopyFrom(undefined);enter(undefined);if(studio!=="new"){select(undefined);reload();}}} saved={item=>{setCopyFrom(undefined);select(item);enter(undefined);}}/>;
   if(selected && personal)return <PersonalSkill auth={auth} activeSkill={activeSkill} selected={selected} library={personal} duplicate={files.studio?s=>{setCopyFrom(s);enter("new");}:undefined} studio={files.studio?enter:undefined}
     files={files} back={()=>{select(undefined);reload();}} close={close} pick={pick}/>;
   const shelf=personal?.items.filter(m=>!m.removed)??[];

@@ -54,6 +54,8 @@ def test_private_link_saved_only_after_review(browsers,site):
     seed = notebook(c, "load", **source_pin)
     assert seed.json()["layoutUnavailable"] and handle not in seed.text
     assert call(c,"templates",workspace="").json()==[]
+    status = act(c, "get", key=key).json()["layoutStatus"]
+    assert not status["connected"] and status["edition"]["version"] == 1
 
 
 def test_map_reuse_does_not_touch_source(api):

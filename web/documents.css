@@ -605,3 +605,8 @@ dialog.form-picture { width:min(800px,95vw); }
 .form-picture .picture-viewport { margin-top:12px; max-height:55dvh; overflow:auto; background:var(--well); }
 .form-picture img { display:block; margin:auto; max-width:100%; max-height:55dvh; }
 .form-picture img.actual { max-width:none; max-height:none; }
+.skill-file-status { overflow-wrap:anywhere; line-height:1.55; }
+.skill-file-status small { display:block; color:var(--sub); }
+.skill-file-status small[role=status] { color:var(--strong); font-weight:600; }
+.skill-material .skill-relink { grid-column:1/-1; display:grid; grid-template-columns:auto minmax(0,1fr); gap:8px; }
+.skill-form .skill-material .skill-relink select { min-width:0; max-width:100%; }

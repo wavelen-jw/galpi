@@ -52,6 +52,12 @@ export function PositionReview({press,auth,file,model,current,confirm,close,lock
     const controller=new AbortController();
     task.current=controller;
     try{
+      const items=await hostApi<TemplateFile[]>(auth,"templates",{workspace:file.workspace},controller.signal);
+      const currentFile=items.find(item=>item.handle===file.handle&&item.id===file.id);
+      if(!currentFile?.edition?.approved){
+        notify("서식 접근 권한과 AI 전송 허용 여부를 확인하세요. 위치는 직접 지정할 수 있습니다.");
+        return;
+      }
       const result=await studioRun(auth,model,file.workspace,proposalRequest(scan.items,retain?chosen:{}),[],
         {studio:"test",prompt:proposalGuide},controller.signal);
       if(controller.signal.aborted)return;
@@ -87,12 +93,13 @@ export function PositionReview({press,auth,file,model,current,confirm,close,lock
     <b>{file.name} · v{file.version}</b>
     <p>시험 모델에 위치·항목 유형·글자 수·글자 모양 번호·기호 유형·그림 인접 여부와 기존 연결 유형을 전송합니다. 파일과 원문 미리보기는 보내지 않습니다.</p>
     <div className="studio-line">
-      <button type="button" className="secondary" disabled={checking||!scan||locked||!model||!!covered.size} onClick={()=>busy?task.current?.abort():void propose()}>
+      <button type="button" className="secondary" disabled={checking||!scan||locked||!model||!file.edition?.approved||!!covered.size} onClick={()=>busy?task.current?.abort():void propose()}>
         {busy&&!checking?"제안 중지":"AI 위치 제안 · "+model}</button>
-      {!!Object.keys(chosen).length&&<button type="button" className="secondary" disabled={!scan||locked||busy||!model||!!covered.size} onClick={()=>void propose(true)}>연결 유지 · AI 속성 제안</button>}
+      {!!Object.keys(chosen).length&&<button type="button" className="secondary" disabled={!scan||locked||busy||!model||!file.edition?.approved||!!covered.size} onClick={()=>void propose(true)}>연결 유지 · AI 속성 제안</button>}
       <button type="button" className="secondary" disabled={!scan||locked||busy} onClick={()=>openCanvas(true)}>원본에서 위치 편집</button>
       <button type="button" className="secondary" disabled={busy} onClick={close}>취소</button>
     </div>
+    {!file.edition?.approved&&<p>AI 전송 미허용 · 위치를 직접 지정하거나 문서함에서 AI 전송을 허용한 후 다시 여세요.</p>}
     {!!covered.size&&<p>행 반복을 설정한 표의 머리글과 데이터 칸은 개별 연결할 수 없습니다. 모든 표의 행 반복을 해제하면 AI 제안을 다시 받을 수 있습니다.</p>}
     {notice && <p role="status">{notice}</p>}
     {scan && <>

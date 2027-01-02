@@ -1,3 +1,4 @@
+import {SkillLink,type LayoutStatus,type EditionStatus} from "./SkillLink";
 import {ConfirmAction} from "./ConfirmAction";
 import {SkillControls} from "./SkillControls";
 import {lazy, Suspense, useEffect, useRef, useState} from "react";
@@ -13,13 +14,13 @@ export const audiences = {private:"나만 사용", people:"특정인", workspace
 export const roles = {example:"모범 사례", knowledge:"지식 자료", template:"서식 참고 · 항목과 순서"};
 export const MAX_MATERIALS = 16;
 type Audience = keyof typeof audiences;
-export type Attachment = {id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
+export type Attachment = {edition?:EditionStatus; id?:string; source?:string; original?:string; available?:boolean; name:string; role:keyof typeof roles; share:boolean};
 export type Fields = {title:string; description:string; prompt:string};
 type SharedForm={id:string;sha256:string;fields:number;bytes:number};
 type FormReview={blankCrops?:number[];reviewPictures?:number[];includeLead?:boolean;fitPlacement?:boolean;excluded?:number[];blankVectors?:number[];overLimitPixels?:number[];meta:SharedForm;fixed:string;images:string[];fields:string[];properties:Record<string,string>[]};
 export type PersonalSummary = MarketFields & {
   command?:string; short?:string;
-  hasLayout?:boolean;sharedForm?:SharedForm;
+  layoutStatus?:LayoutStatus;hasLayout?:boolean;sharedForm?:SharedForm;
   removed?:boolean;viaMarket?:boolean; automatic?:boolean; updatedEdition?:boolean; attached?:boolean;
   key:string; sha256:string; available?:boolean; title:string; description:string; owned:boolean; added:boolean; audience:Audience;
 };
@@ -106,16 +107,27 @@ export function SkillMaterials({attachments,files,update,run,sharing=false,draft
     {attachments.map((a,i)=>{
       const source=files.library.find(d=>d.id===(a.source||a.original));
       return <div className="skill-material" key={a.id||a.source}>
-      <span>{source?edition(source,files):a.name}{a.available===false && <small role="alert"> · 사용 불가</small>}</span>
+      <SkillLink edition={a.edition} spaces={files.spaces} name={source?edition(source,files):a.name} available={a.available}/>
       <select aria-label={a.name+" 용도"} value={a.role} onChange={e=>change(i,{role:e.target.value as Attachment["role"]})}>
         {Object.entries(roles).map(([k,v])=><option key={k} value={k}>{draft && k==="example"?"완성 문서 · 모범 사례":v}</option>)}
       </select>
       <button className="icon-btn" aria-label={a.name+" 제외"} onClick={()=>update(attachments.filter((_,n)=>n!==i))}><Icon name="cross" size={16}/></button>
+      {a.id&&<label className="skill-relink">다시 연결
+        <select aria-label={a.name+" 다시 연결"} value="" onChange={e=>{
+          const next=choices.find(d=>d.id===e.target.value&&d.approved);
+          if(next)update(attachments.map((v,n)=>i===n?{source:next.id,name:next.name,role:a.role,share:false}:v));
+        }}>
+          <option value="">교체할 자료 선택</option>
+          {choices.filter(d=>d.approved).map(d=><option key={d.id} value={d.id}>
+            {d.id===a.edition?.newer?"최신본 · ":""}{edition(d,files)}</option>)}
+        </select>
+      </label>}
       {source && source.pending && <button type="button" className="secondary" disabled={files.pending}
         onClick={()=>void files.permit(source.id,true)}>이 파일 모델 전송 허용</button>}
       {sharing && <label><input type="checkbox" aria-label={a.name+" 공유"} checked={a.share}
         onChange={e=>change(i,{share:e.target.checked})}/>이 자료도 공유</label>}
     </div>;})}
+    {!draft&&attachments.length>0&&<small>연결본은 자동으로 바뀌지 않습니다. 교체한 자료는 저장 후 적용되며 공유하려면 다시 선택하세요.</small>}
     <small>올린 파일은 업무공간에 남습니다. {draft?"초안 자료는 시험이나 저장할 스킬에 자동으로 포함되지 않습니다.":"연결한 자료는 다른 업무공간과 모델에서도 스킬 사용 시 필요한 부분만 참조합니다."}</small>
   </div>;
 }
@@ -211,6 +223,12 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
       load(next);notify("저장했습니다.");
     });
   }
+  useEffect(()=>{
+    if(!edit||!files.loadLibrary)return;
+    let current=true;
+    void files.loadLibrary().catch(e=>{if(current)issue(explain(e));});
+    return ()=>{current=false;};
+  },[edit,files.loadLibrary]);
   const allowAll=library.canShareAll;
   const paused=skill?.owned && skill.audience!=="private" && (library.directPolicy==="market" ||
     (skill.audience==="all" && !allowAll));
@@ -223,6 +241,11 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
   const blocked=skill && blockedFiles(files,skill.attachments);
   const ready=skill && !batch && !paused && !blocked && !unavailable && validFields(skill) && (skill.audience!=="people" || recipients.length>0)
     && (skill.audience!=="workspace" || !!team);
+  const layout=skill?.layoutStatus;
+  const layoutNote=layout&&<div><b>개인 HWPX 서식{layout.connected?" · 위치 연결됨":" · 연결 확인 필요"}</b>
+    <p><SkillLink layout edition={layout.edition} spaces={files.spaces} name="등록한 서식"/></p>
+    {(!layout.connected||layout.edition?.newer)&&<small>만들기에서 편집 → 내 HWPX 서식에서 위치를 확인하고 다시 연결하세요.</small>}
+  </div>;
   return <Modal title={edit?"스킬 수정":skill?.owned?"내 스킬":"공유 스킬"}
       variant="writing-panel" close={()=>leave(close)}>
     {picture && <FormPicture {...picture} close={()=>showPicture(undefined)}/>}
@@ -259,13 +282,14 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
             </select>
           </label>}
         </>}
+        {layoutNote}
         {library.canShare && (skill.hasLayout||previousForm) && <section className="shared-form-review">
           <h4>공유용 HWPX</h4>
           <small>개인 원본은 비공개입니다. 입력 위치의 이전 값과 미리보기를 지운 별도 사본을 준비합니다. 고정 문구와 그림, 항목명에 남은 개인정보는 자동으로 모두 가릴 수 없으니 직접 확인하세요.</small>
           {previousForm && !batch && <button type="button" className="secondary" onClick={()=>void run(async()=>{
             setFormReview(await hostApi<FormReview>(auth,"template-share-current",version(skill)));
           })}>기존 공유용 사본 확인</button>}
-          {skill.hasLayout && !batch && <button type="button" className="secondary"
+          {skill.hasLayout && layout?.connected!==false && !batch && <button type="button" className="secondary"
             onClick={()=>void run(()=>previewForm(skill))}>공유용 서식 검토</button>}
           {formReview && <>
             <p>입력 위치 {formReview.meta.fields}곳 · {formReview.fields.join(" · ")}</p>
@@ -356,18 +380,20 @@ export function PersonalSkill({auth,library,activeSkill,selected,files,back,clos
               onClick={catalog.retry}>다시 확인</button></small> :
             <small>현재 계정과 모델에서는 이 자료원을 이용할 수 없습니다.{!skill.connection.required && " 조회 없이 사용할 수 있습니다."}</small>}
         </section>}
+        {layoutNote}
         {skill.sharedForm && <p>공유용 HWPX · 입력 위치 {skill.sharedForm.fields}곳 · {skill.sharedForm.id.slice(0,8)}
           {!skill.owned && " · 작성 후 ‘공유 서식으로 작성’을 누르세요. 지침을 복제할 때 서식은 제외됩니다."}</p>}
         <h4>지침</h4><Suspense fallback={<p>지침을 불러오는 중…</p>}><SkillPreview text={skill.prompt}/></Suspense>
         {!!skill.attachments.length && <><h4>참고 자료</h4>{skill.attachments.map(a=>
-          <p key={a.id}>{a.name} · {roles[a.role]}{a.available===false && " · 사용 불가"}{skill.owned&&sharing && (a.share?" · 공유":" · 나만 사용")}</p>)}</>}
+          <p key={a.id}>{roles[a.role]}{skill.owned&&sharing && (a.share?" · 공유":" · 나만 사용")}<br/>
+            <SkillLink edition={a.edition} spaces={files.spaces} name={a.name} available={a.available}/></p>)}</>}
         <SkillControls {...skill} installed={!skill.removed&&(skill.owned||skill.added)} busy={busy}
           register={enabled=>manage(skill,enabled?"add":"remove")} setAuto={()=>manage(skill,"auto")}/>
       </div>)}
     </div>
     <div className="doc-foot skill-actions">
       {blocked && <div role="alert">본문 추출이 끝나고 모델 전송을 허용한 파일만 저장할 수 있습니다.</div>}
-      {unavailable && <div role="alert">사용할 수 없는 자료를 제외하거나 다른 파일로 교체하세요.</div>}
+      {unavailable && <div role="alert">{edit?"사용할 수 없는 자료를 제외하거나 다시 연결하세요.":"수정에서 참고 자료를 다시 연결하거나 제외하세요."}</div>}
       {error && <div role="alert">{error}</div>}
       {notice && <div role="status">{notice}</div>}
       {skill && (edit?<button className="primary" disabled={busy || !ready} onClick={()=>save(skill)}>스킬 저장</button>:<>

@@ -1,3 +1,4 @@
+import {SkillLink} from "./SkillLink";
 import {ConfirmDialog, type Confirmation} from "./ConfirmAction";
 import {SkillFormHelp} from "./SkillFormHelp";
 import {useEffect, useEffectEvent, useRef, useState} from "react";
@@ -23,7 +24,7 @@ import "./skillStudio.css";
 
 export type StudioOptions={model:string; models:ModelInfo[];account:string};
 type Props={auth:HostAccess;files:WritingFiles;options:StudioOptions;catalog:PersonalSummary[];
-  copyFrom?:PersonalSummary;original?:Skill;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
+  copyFrom?:PersonalSummary;original?:Skill;close:()=>void;back:()=>void;saved:(s:Skill)=>void;openTrial:(a:TrialAnswer)=>void};
 type SkillPin=Pick<PersonalSummary,"key"|"sha256"|"title">;
 const pin=({key,sha256,title}:SkillPin)=>({key,sha256,title});
 const turnPin=({chat,id,role}:SelectedTurn)=>({chat,id,role});
@@ -40,7 +41,7 @@ const body=(d:Draft)=>d.rules.map(ruleText).join("\n").trim();
 const metadata=(s?:Skill):MarketFields=>({documentStyle:s?.documentStyle,tags:s?.tags,outputType:s?.outputType,connection:s?.connection});
 type Task="create"|"trial"|"saving"|"loading";
 
-export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,saved,openTrial}:Props) {
+export function SkillStudio({auth,files,options,catalog,original,copyFrom,close,back,saved,openTrial}:Props) {
   const {models,account}=options;
   const [model,choose]=useState(models.find(m=>m.id===options.model)?.id??models[0]?.id??"");
   const [trialModel,chooseTrial]=useState(()=>models.find(m=>m.id==="luna")?.id??model);
@@ -112,17 +113,17 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,s
   const canGenerate=!!(request.trim() || materials.length || turns.length || skills.length)
     && !!model && !blockedFiles(allowed,materials);
   const changed=()=>{touched(++edits.current);notify("");issue("");};
-  function leave(){
+  function leave(done=back){
     if(task || files.pending)return;
-    if(!dirty){back();return;}
+    if(!dirty){done();return;}
     void perform("loading",async()=>{
       try{await checkpoint();}
       catch(e){
         ask({title:"저장하지 않고 나갈까요?",description:explain(e)+" 임시저장하지 못한 변경 내용은 사라집니다.",
-          action:"버리고 나가기",danger:true,run:back});
+          action:"버리고 나가기",danger:true,run:done});
         throw e;
       }
-      back();
+      done();
     });
   }
   async function perform(kind:Task,work:()=>Promise<void>) {
@@ -361,6 +362,10 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,s
     {invalidReport&&<small role="alert">보고서의 1차 집필, 2차 편집, 출력 서식을 모두 입력하세요.</small>}
   </>;
   const connections=<>
+    {!!retained.length&&<div className="studio-links"><b>연결한 참고 자료</b>
+      {retained.map(a=><div key={a.id}><SkillLink edition={a.edition} name={a.name} available={a.available} spaces={files.spaces}/></div>)}
+      <small>기존 자료를 교체하려면 스킬 상세의 수정에서 다시 연결하세요.</small>
+    </div>}
     {additions.length>0 && <div className="studio-links">
       <b>저장 후에도 참고할 자료</b>
       <small>선택한 파일은 초안 시험과 저장 후 사용에 함께 적용됩니다.</small>
@@ -383,7 +388,7 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,s
   const title=original?"스킬 만들기 · 내 스킬 편집":"스킬 만들기";
   const detailStep=Math.min(returnStep.current,nameError?1:ruleError?2:steps.length);
   const [help,showHelp]=useState(false);
-  return <><Modal title={title} variant={"skill-studio"+(wizard?" skill-wizard":"")} close={leave}
+  return <><Modal title={title} variant={"skill-studio"+(wizard?" skill-wizard":"")} close={()=>leave(original||copyFrom?close:back)}
     navigation={original?undefined:<div className="studio-mode"><strong>{title}</strong>
       <button className="secondary" disabled={locked||!!editing} onClick={()=>move(wizard?0:detailStep)}>
         {wizard?"상세 편집":"간편 모드"}
@@ -435,7 +440,7 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,s
             <span role="status">{task==="saving"?"저장 중…":dirty?"임시저장 중…":notice||"나만 사용"}</span>}
         </div>
         <div className="studio-line">
-          <button className="secondary" disabled={!!task||files.pending} onClick={leave}>취소</button>
+          <button className="secondary" disabled={!!task||files.pending} onClick={()=>leave()}>취소</button>
           <div className="studio-buttons">
             {step>1&&<button className="secondary" disabled={locked} onClick={()=>move(step-1)}>이전</button>}
             {step<4?<button key="next" className="primary" disabled={locked||!!problem} onClick={()=>move(step+1)}>
@@ -498,7 +503,7 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,s
         <button type="button" className="studio-help-open" aria-haspopup="dialog" onClick={()=>showHelp(true)}>한글 서식 사용법</button>
         {original?.sharedForm&&<p>기존 공유용 사본은 유지됩니다. 새 위치와 문구를 공유하려면 저장 후 수정에서 공유용 서식을 다시 검토하세요.</p>}
         <TemplateShelf press={market.documentStyle==="press"} key={JSON.stringify([account,files.workspace])} auth={auth} files={files} locked={locked}
-          model={trialModel} mapping={layoutMap} editing={editing} review={reviewFile}
+          model={trialModel} previous={original?.layoutStatus} mapping={layoutMap} editing={editing} review={reviewFile}
           choose={map=>{mapLayout(map);changed();}}
           open={trial.result?.answer?template=>void perform("loading",async()=>{
             await checkpoint();openTrial({...trial.result!.answer!,template});
@@ -516,7 +521,7 @@ export function SkillStudio({auth,files,options,catalog,original,copyFrom,back,s
         {error?<span role="alert">{error}</span>:notice?<span role="status">{notice}</span>:null}
       </div>
       <div className="studio-line">
-        <button className="writing-back" disabled={!!task} onClick={leave}><Icon name="arrow" size={14}/>스킬 목록</button>
+        <button className="writing-back" disabled={!!task} onClick={()=>leave()}><Icon name="arrow" size={14}/>스킬 목록</button>
         <div className="studio-buttons">
           {(request || turns.length>0 || materials.length>0 || fields.prompt || trial.question || market.connection
             || market.tags?.length || market.outputType) && <button className="secondary" disabled={locked} aria-haspopup="dialog"
