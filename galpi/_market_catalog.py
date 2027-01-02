@@ -13,11 +13,9 @@ STALE = "버전이나 게시 상태가 변경되었습니다. 다시 열어 확�
 FIELD_WORDS = [(word, field) for field in FIELDS[:-1] for word in field.split("·")]
 
 
-def _field(name, tags):
-    for word, field in FIELD_WORDS:
-        if word in name or word in tags:
-            return field
-    return "기타"
+def _fields(name, tags):
+    return list(dict.fromkeys(field for word, field in FIELD_WORDS
+                              if word in name or word in tags)) or ["기타"]
 
 
 def entry(kind, key, version, name, description, author, **values) -> dict:
@@ -27,7 +25,10 @@ def entry(kind, key, version, name, description, author, **values) -> dict:
                 created=0, uses=0, users=0, popularity=0, recommended=False, pinned=False)
     item.update(values)
     if "field" not in item:
-        item["field"] = _field(name, item["tags"])
+        item["fields"] = _fields(name, item["tags"])
+        item["field"] = item["fields"][0]
+    else:
+        item.setdefault("fields", [item["field"]])
     return item
 
 
@@ -55,7 +56,7 @@ def decorate(item, row, org, *, admin=False):
     created = row["created"]
     item.update(status=status,
                 scope=row["scope"], revision=row["revision"], created=created / 1000 if created >= 10**12 else created,
-                field=row["field"],
+                field=row["field"], fields=[row["field"], *row["extra_fields"]],
                 example=row["example"], tags=row["tags"], org=row["org"])
     item["published"] = item["status"] == "public"
     item["recommended"] = item["published"] and row["recommended"]
@@ -69,6 +70,7 @@ def decorate(item, row, org, *, admin=False):
                     live=dict(version=row["version"], scope=row["scope"], org=row["org"]),
                     reviewVersion=review["version"], status=review["status"],
                     scope=review["scope"], org=review["org"], field=review["field"],
+                    fields=[review["field"], *review.get("extra_fields", [])],
                     tags=review["tags"], example=review["example"])
     return item
 
@@ -142,6 +144,12 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
                       direct=s.get("direct", False), available=s["available"], _offerTime=s.get("_offerTime", 0),
                       updatedEdition=s["updatedEdition"], automatic=s["automatic"], tags=s["tags"],
                       example=s["outputType"] or s["description"] or "업무 요청을 입력하고 대화에 적용하세요.")
+        # The paged list skips material resolution. Check configured sharing
+        # before that fast path, including temporarily paused direct grants.
+        if own:
+            item["sharing"] = s["audience"] != "private" and (s["audience"] != "all" or global_share)
+            if s["audience"] == "private" and (not row or row["status"] not in ("pending", "public")):
+                item["privateOnly"] = True
         if key in directory.SEARCH_NAMES and (detail is None or detail == "skill/"+key):
             item["suggestions"] = directory.SUGGESTIONS.get(directory.SEARCH_NAMES[key][0], [])
         if s.get("short"):
@@ -165,7 +173,6 @@ def _skills(db, owner, uid, rows, allowed, detail=None):
             item["permissions"].append("공유용 HWPX 사본과 입력 위치 " + str(form["fields"]) + "곳")
             item["conditions"].append("작성한 답변으로 서식 사본을 만들 수 있습니다. 지침을 복제할 때 서식은 제외됩니다.")
         if own:
-            item["sharing"] = s["audience"] != "private" and (s["audience"] != "all" or global_share)
             item["assetChoices"] = [dict(id=a["id"], name=skill_material(a), selected=a["id"] in selected)
                                     for a in assets.get(key, [])]
         if conn := s.get("connection"):
@@ -211,6 +218,8 @@ def records(db, uid=None):
     if not store.ready(db) or not db.execute("""SELECT 1 FROM pg_attribute
             WHERE attrelid='galpi_market'::regclass AND attname='plugin_review'
               AND atttypid='jsonb'::regtype AND NOT attisdropped AND NOT attnotnull
+              AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='galpi_market'::regclass
+                          AND attname='extra_fields' AND atttypid='text[]'::regtype AND NOT attisdropped)
               AND to_regclass('galpi_market_delegates') IS NOT NULL
               AND to_regclass('galpi_market_transfers') IS NOT NULL
               AND to_regclass('galpi_market_custody') IS NOT NULL
@@ -233,7 +242,7 @@ def records(db, uid=None):
     # With bundles off, the existing three-tool market needs no bundle columns.
     review = "coalesce(plugin_review,skill_review,bundle_review)" if bundles else "coalesce(plugin_review,skill_review)"
     return {(r["kind"], r["source"]): r for r in db.execute(f"""SELECT kind,source,owner,version,
-        revision,status,scope,org,field,tags,example,assets,created,recommended,
+        revision,status,scope,org,field,extra_fields,tags,example,assets,created,recommended,
         CASE WHEN ?=1 OR owner=? THEN feedback ELSE '' END AS feedback,
         EXISTS (SELECT 1 FROM galpi_market_skills s WHERE s.skill=m.source AND s.version=m.version
             AND s.owner=m.owner) AS snapshot,
@@ -263,11 +272,15 @@ def visible_tools(registry, db, uid, model, rows, detail=None):
             removed = not app["installed"]
             items.append(entry("plugin", app["id"], app["version"], app["name"], app["description"],
                                app["author"], builtin=True, installed=not removed, removed=removed, revision=int(removed),
+                               fields=[app["field"], *app.get("extra_fields", [])],
                                aliases=["주간업무보고 취합"] if app["id"] == "weekly-compilation" else [],
                                **{k: app[k] for k in ("operation", "field", "tags", "short", "example",
                                                       "permissions", "conditions")}))
     for item in (*_skills(db, owner, uid, rows, allowed, detail), *_plugins(registry, db, uid)):
         row = rows.get((item["kind"], item["id"]))
+        if (item["kind"] == "plugin" and item["owned"] and not item["sharing"]
+                and (not row or row["status"] not in ("pending", "public"))):
+            item["privateOnly"] = True
         items.append(decorate(item, row, org))
     return items
 
@@ -285,7 +298,8 @@ def _agents(registry, db, uid):
         installed, pinned = store.agent_state(db, uid, key)
         return entry("agent", key, 1, name, description, store.PUBLISHER_NAME, builtin=True,
                       installed=installed, pinned=pinned, removed=not installed, revision=int(not installed),
-                      field="업무 자동화", tags=tags, example=example, conditions=[condition])
+                      field="업무 자동화", fields=["업무 자동화", "보고서·문서작성"],
+                      tags=tags, example=example, conditions=[condition])
 
     return [
         agent("form-fill", "서식 채우기",
@@ -336,6 +350,7 @@ def _group_connectors(db, uid, payload, detail):
                     aliases=[c["name"] for c in children],
                     description=" ".join(dict.fromkeys(c["description"] for c in children)),
                     example="\n".join(c["example"] for c in children if c["example"]),
+                    fields=list(dict.fromkeys(f for c in children for f in c["fields"])),
                     tags=list(dict.fromkeys(t for c in children for t in c["tags"])),
                     recommended=any(c["recommended"] for c in children),
                     created=max(c["created"] for c in children),

@@ -318,3 +318,30 @@
   .tm-row .tm-description {-webkit-line-clamp:2;font-size:13px}
   .tm-row .tm-card {gap:10px}
 }
+
+/* Keep the type, work area and order independent in all three tabs. */
+.tm-kind-help {font-size:13px;color:var(--sub);margin:8px 2px 0}
+.tm-name small {white-space:nowrap;font-size:12px;color:var(--sub)}
+.tm-name b {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tm-areas {display:flex;flex-wrap:wrap;gap:5px;margin:13px 0 9px}
+.tm-areas button {display:inline-flex;gap:5px;align-items:center;padding:5px 10px;min-height:32px;
+  border:1px solid var(--line);border-radius:10px;color:var(--sub);font-size:13px}
+.tm-areas button:hover:not(:disabled) {background:var(--well)}
+.tm-areas button[aria-pressed=true] {color:var(--strong);background:var(--tint);border-color:transparent;font-weight:600}
+.tm-areas small {font-size:11px;font-variant-numeric:tabular-nums}
+.tm-secondary label {display:inline-flex}
+@media (max-width:600px) {
+  .tm-tabs {gap:6px 14px}
+  .tm-tabs button {font-size:14px}
+  .tm-areas {gap:4px;margin:7px 0}
+  .tm-areas button {font-size:12px;padding:4px 7px}
+  .tm-order {gap:10px}
+  .tm-categories .tm-types {flex:1 1 auto}
+  .tm-categories .tm-filter {padding-inline:4px}
+  .tm-results {font-size:12px;column-gap:8px}
+  .tm-results button {font-size:12px}
+}
+.tm-list .tm-results [role=status] {min-inline-size:7em;text-align:right}
+@media (max-width:600px) {
+  .tm-list .tm-results [role=status] {min-inline-size:5em}
+}

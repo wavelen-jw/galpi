@@ -192,13 +192,13 @@ def compare(db, item, package=None) -> Comparison:
     result = Comparison(fields=[], files=[], unchanged=0)
     if not item.get("live") or item["status"] != "pending" or not item["inspectable"]:
         raise Problem(_STALE, 409)
-    row = db.execute("""SELECT field,tags,example FROM galpi_market
+    row = db.execute("""SELECT field,extra_fields,tags,example FROM galpi_market
             WHERE kind=? AND source=? AND status='public' AND version=? AND revision=?""",
             (item["kind"], item["id"], item["live"]["version"], item["revision"])).fetchone()
     if not row:
         raise Problem(_STALE, 409)
-    for key, label in (("field", "업무 분야"), ("example", "사용 예")):
-        _field(result, label, row[key], item[key])
+    _field(result, "업무 분야", " / ".join([row["field"], *row["extra_fields"]]), " / ".join(item["fields"]))
+    _field(result, "사용 예", row["example"], item["example"])
     _field(result, "마켓 키워드", " · ".join(row["tags"]), " · ".join(item["tags"]))
     if item["kind"] == "plugin":
         _plugin(db, item, result, package)

@@ -10,6 +10,9 @@ ALTER TABLE galpi_market ADD COLUMN IF NOT EXISTS skill_review jsonb
         AND jsonb_typeof(skill_review->'assets')='array'
     ) IS TRUE);
 
+-- Append after skill_review for identical new and upgraded publication schemas.
+ALTER TABLE galpi_market ADD COLUMN IF NOT EXISTS extra_fields text[] NOT NULL DEFAULT '{}';
+
 CREATE TABLE IF NOT EXISTS galpi_market_skills (
     skill text NOT NULL REFERENCES galpi_writing_skills(id) ON DELETE CASCADE,
     version text NOT NULL,

@@ -182,9 +182,9 @@ def _moderate(registry, db, uid, data, item):
             if kind == "skill":
                 edition = "assets=ARRAY(SELECT jsonb_array_elements_text(skill_review->'assets')),"
             db.execute(f"""UPDATE galpi_market SET revision=revision+1, {edition}{column}=NULL,
-                    version=?,scope=?,org=?,field=?,tags=?,example=?,created=?,recommended=false
+                    version=?,scope=?,org=?,field=?,extra_fields=?,tags=?,example=?,created=?,recommended=false
                     WHERE kind=? AND source=?""",
-                (item["version"], item["scope"], item["org"], item["field"], item["tags"],
+                (item["version"], item["scope"], item["org"], item["field"], item["fields"][1:], item["tags"],
                  item["example"], time_ns() // 1_000_000, kind, key))
         else:
             db.execute("""UPDATE galpi_market SET status=?,revision=revision+1,created=?

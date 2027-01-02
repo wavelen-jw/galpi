@@ -1295,7 +1295,7 @@ def check_tool_flow(p):
     browse.click()
     market = p.locator("dialog.tool-market")
     expect(market.get_by_role("searchbox", name="업무도구 검색")).to_have_value("현황 정리·분석·기획")
-    expect(btn(market, "문서 작성")).to_have_attribute("aria-pressed", "true")
+    expect(btn(market, "스킬")).to_have_attribute("aria-pressed", "true")
     expect(btn(market, "보고서")).to_be_enabled()
     expect(btn(market, "문서 취합 열기")).to_have_count(0)
     p.keyboard.press("Escape")
@@ -1354,13 +1354,13 @@ def check_tool_flow(p):
     if market.is_visible():
         p.keyboard.press("Escape")
     btn(p, "업무도구").click()
-    btn(market, "문서 작성").click()
+    btn(market, "스킬").click()
     expect(btn(market.locator(".tm-grid"), "보고서")).to_be_visible()
     expect(btn(market.locator(".tm-grid"), "파일 합치기")).to_have_count(0)
-    btn(market, "실행 앱").click()
+    btn(market, "플러그인").click()
     btn(market.locator(".tm-grid"), "파일 합치기").click()
-    btn(market, "즐겨찾기 고정").click()
-    expect(btn(market, "고정 해제")).to_be_visible()
+    btn(market, "즐겨찾기 추가").click()
+    expect(btn(market, "즐겨찾기 해제")).to_be_visible()
     btn(market, "내 도구에서 제거").click()
     expect(btn(market, "내 도구에 등록")).to_be_visible()
     expect(btn(market.locator(".tm-actions"), "파일 합치기")).to_have_count(0)
@@ -1371,7 +1371,7 @@ def check_tool_flow(p):
     p.keyboard.press("Escape")
     expect(p.locator(".weekly-compile")).to_have_count(0)
     btn(p, "업무도구").click()
-    btn(market, "취합·보고").click()
+    btn(market, "에이전트").click()
     btn(market, "내 도구").click()
     card = btn(market.locator(".tm-grid"), "문서 취합")
     card.click()
@@ -1387,7 +1387,7 @@ def check_tool_flow(p):
     expect(btn(market.locator(".tm-grid"), "서식 채우기")).to_be_visible()
     expect(weekly).to_have_count(0)
     btn(market, "둘러보기").click()
-    expect(btn(market, "취합·보고")).to_have_attribute("aria-pressed", "true")
+    expect(btn(market, "에이전트")).to_have_attribute("aria-pressed", "true")
     weekly.click()
     btn(market, "내 도구에 등록").click()
     expect(btn(market, "주간업무보고 열기")).to_be_enabled()
@@ -2536,6 +2536,11 @@ def run(root, browser):
             verify(p, invite_code, Path(dest))
             assert not issues, issues
             return
+        if dest := os.getenv("CHECK_MARKET_FIELDS"):
+            from scripts.galpi_market_fields_browser import verify
+            verify(p, visit, SITE, invite_code, Path(dest))
+            assert not issues and not sends and not luna.inputs and not solar.inputs, issues
+            return
         if dest := os.getenv("CHECK_FORM_SESSION"):
             from scripts.galpi_form_session_browser import verify
             verify(p, SITE, invite_code, Path(dest))
@@ -3057,7 +3062,7 @@ def run(root, browser):
             btn(market,"내 도구에 등록").click()
             expect(btn(market,"주간업무보고 열기")).to_be_enabled()
             expect(p.locator(".weekly-shortcut")).to_have_count(0)
-            btn(market,"왼쪽 메뉴에 고정").click()
+            btn(market,"왼쪽 메뉴에 표시").click()
             expect(p.locator(".weekly-shortcut")).to_have_count(1)
             btn(market,"내 도구에서 제거").click()
             expect(btn(market,"내 도구에 등록")).to_be_visible()

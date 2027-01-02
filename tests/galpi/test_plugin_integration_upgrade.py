@@ -89,6 +89,7 @@ def _check_upgrade(pg, namespace, root, fresh):
 
     # Reapplying the connector and market migrations must leave the larger work limit alone.
     pg.execute("""
+        ALTER TABLE galpi_market DROP COLUMN extra_fields;
         DROP FUNCTION protect_market_owner() CASCADE;
         DROP TABLE galpi_market_transfers,galpi_market_custody,galpi_market_delegates,galpi_oauth,galpi_connector_logins;
     """)

@@ -1,5 +1,5 @@
 -- Run as the member schema owner after backup, before starting the new web build.
--- Re-run for existing markets to install publication review and bundle questions.
+-- Re-run for existing markets to install publication review, secondary fields and bundle questions.
 -- Pending requests and previously stopped publications keep their status.
 -- psql -X -w -v ON_ERROR_STOP=1 -c 'SET search_path TO galpi_work01,pg_temp' -f scripts/galpi_market_upgrade.sql
 -- Use the actual member schema and web role. Separate runtime roles also need:

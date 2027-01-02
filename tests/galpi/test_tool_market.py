@@ -895,3 +895,64 @@ def test_host_operation_can_register_without_a_writing_guide(four, monkeypatch):
     assert a.post(URL, json=request).json() == dict(id=source, operation="fixture-view", version="v1")
     market(a, "pluginRegistration", entry, enabled=False)
     assert a.post(URL, json=request).status_code == 409
+
+
+def test_independent_fields_and_authorized_counts(four):
+    a, b, c, _ = four
+    key = act(a, "save", **SKILL).json()["key"]
+    skill = find(a, key)
+    for invalid in ("인사·복무", ["비공개"]):
+        publish(a, skill, extraFields=invalid, status=400)
+    publish(a, skill, extraFields=["예산·회계", "인사·복무", "인사·복무"])
+    view = dict(term="예산 인사 자료 검토", field="인사·복무", type="skill")
+    page = market(b, view=view)
+    assert page["fieldCounts"] == {"예산·회계": 1, "인사·복무": 1}
+    assert page["items"][0]["fields"] == ["예산·회계", "인사·복무"]
+    assert market(b, view=dict(view, type="plugin"))["total"] == 0
+    assert not market(c, view=view)["fieldCounts"]
+    publish(a, find(a, key), extraFields=[])
+    assert market(b, view=view)["total"] == 0
+
+
+def test_discovery_ranks_before_paging_and_keeps_each_tool_once():
+    from galpi._market_catalog import entry
+    from galpi.market_page import paginate
+
+    items = [entry("skill", str(i), 1, "검토", "", "", created=i, popularity=90-i,
+                   recommended=i==89) for i in range(90)]
+    view = dict(tab="둘러보기", order="기본순")
+    pages = [paginate(dict(items=items), dict(view, offset=n)) for n in (0, 36, 72)]
+    first = pages[0]["items"]
+    assert [(item["id"], item["showcase"]) for item in first[:2]] == [("89", "추천"), ("0", "인기")]
+    assert first[5]["id"] == "88" and first[5]["showcase"] == "신규"
+    assert len({item["id"] for page in pages for item in page["items"]}) == 90
+    assert all(page["fieldCounts"] == {"기타": 90} for page in pages)
+    assert paginate(dict(items=items), dict(view, order="인기순"))["items"][0]["id"] == "0"
+
+
+def test_private_filter_requires_ownership_and_no_active_share_or_review(four):
+    a, b, c, admin = four
+    skill = act(a, "save", **SKILL).json()
+    key = skill["key"]
+    app = app_upload(a, "create").json()
+    source = app["id"]
+
+    def private(user):
+        return {item["id"] for item in market(user, view={"tab": "나만 사용"})["items"]}
+
+    assert {source, key} <= private(a)
+    shared = act(a, "save", **pin(skill), **SKILL, audience="people", emails=[SECOND]).json()
+    assert command(a, app, "share", users=[], orgs=[OTHER]).is_success
+    assert key not in private(a) and source not in private(a)
+    assert find(b, key)["direct"] and key not in private(b)
+    assert find(c, source)["direct"] and source not in private(c)
+    assert act(a, "save", **pin(shared), **SKILL, audience="private").is_success
+    assert command(a, app, "share", users=[], orgs=[]).is_success
+    assert {source, key} <= private(a)
+    market(admin, "approval", approval=True, ops=True)
+    publish(a, find(a, key))
+    assert key not in private(a)
+    market(admin, "approve", find(admin, key, ops=True), ops=True)
+    assert key not in private(a)
+    market(a, "stop", find(a, key))
+    assert key in private(a)
