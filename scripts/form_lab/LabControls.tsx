@@ -38,22 +38,10 @@ export function MoreActions({name,children}:{name:string;children:ReactNode}){
     }}>{children}</div></details>;
 }
 
-// Unknown fields keep their paragraph breaks. A multiline paste into a
-// short field must not silently lose its newlines in a text input.
+// Keep one control while typing or pasting so selection, tabs and line breaks survive.
 const shortField=/^(제목|문서명|사업명|과제명|행사명|성명|이름|소속|직위|직급|담당자|연락처|이메일|주관부처|주관부서|협조기관|기관명|부서명|주관기관|일시|장소|일자|작성일|기간|추진기간|사업기간|사업예산|소요예산|예산|금액|인원|대상|주소|전화번호|배포일시|보도시점)$/;
 export function FieldControl({name,value,busy,change}:{name:string;value:string;busy:boolean;change:(value:string)=>void}){
-  const [expanded,expand]=useState(false);
-  const common={"aria-label":name,autoComplete:"off",disabled:busy,value,placeholder:"직접 입력 가능"};
-  if(!expanded&&shortField.test(name.replace(/\s/g,""))&&!/[\r\n]/.test(value)){
-    return <input {...common} type="text" onChange={e=>change(e.target.value)} onPaste={e=>{
-      const text=e.clipboardData.getData("text/plain");
-      if(!/[\r\n]/.test(text))return;
-      e.preventDefault();
-      const el=e.currentTarget,container=el.parentElement;
-      const start=el.selectionStart??0,end=el.selectionEnd??start;
-      change(value.slice(0,start)+text+value.slice(end));
-      requestAnimationFrame(()=>container?.querySelector("textarea")?.focus());
-    }}/>;
-  }
-  return <textarea {...common} onFocus={()=>expand(true)} onBlur={()=>expand(false)} rows={["본문","전체"].includes(name)?7:3} onChange={e=>change(e.target.value)}/>;
+  const compact=shortField.test(name.replace(/\s/g,""));
+  return <textarea aria-label={name} autoComplete="off" disabled={busy} value={value} placeholder="직접 입력 가능"
+    rows={compact?1:["본문","전체"].includes(name)?7:3} onChange={e=>change(e.target.value)}/>;
 }

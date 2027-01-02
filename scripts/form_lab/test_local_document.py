@@ -547,3 +547,42 @@ def test_offline_archive_rejects_missing_dependency(monkeypatch):
     monkeypatch.setattr(bundle, "MODULES", [m for m in bundle.MODULES if m != "template_xml"])
     with pytest.raises(ValueError, match=r"Missing form dependency: .*template_xml\.py"):
         bundle.archive()
+
+
+def test_worker_preserves_tabs_in_values_and_existing_controls(source):
+    from galpi.onedit.layout_map import paragraph_text
+    from .fixtures import section
+
+    original = package(line("기존\t탭<tab width=\"1728\" leader=\"3\" type=\"2\"/>뒤\t끝", 1,
+                            attrs='paraPrIDRef="5"') + line("교체할 문구", 1))
+    handle = json.loads(local.open_source(original))["handle"]
+    mapping = dict(handle=handle, sha256=call("template-scan", handle=handle)["sha256"],
+                   slots={"P0_1": "본문"})
+    value = "\tA\t\tB &amp; <문구>\t\n금액 1,234,567,890,123원(34.5%)\t"
+    filled = call("fill", mapping=mapping, text=value, inputs={"본문": value})
+    raw = b64decode(filled["file"])
+    root = section(raw)
+    prior, first, second = root.findall("p")
+    assert paragraph_text(prior) == "기존\t탭\t뒤\t끝"
+    assert prior.get("paraPrIDRef") == "5"
+    assert prior.findall(".//tab")[1].attrib == dict(width="1728", leader="3", type="2")
+    assert "\n".join(map(paragraph_text, (first, second))) == value
+    assert all(p.find("run").get("charPrIDRef") == "1" for p in (first, second))
+    assert len(list(root.iter("tab"))) == 8 and "\t" not in "".join(root.itertext())
+    with ZipFile(BytesIO(original)) as a, ZipFile(BytesIO(raw)) as b:
+        assert a.read("Contents/header.xml") == b.read("Contents/header.xml")
+
+
+def test_placeholder_tabs_roundtrip_and_literal_backslash():
+    from galpi.onedit.layout_map import paragraph_text
+    from galpi.onedit.template_fill import render
+    from .fixtures import section
+
+    value = "가\t\t나 & <다> \\t 50%)"
+    raw = package(line("{{내용}}") + line("그대로  두기"))
+    first, _ = render(raw, "", inputs={"내용": value})
+    root = section(first)
+    assert [paragraph_text(p) for p in root.findall("p")] == [value, "그대로  두기"]
+    again, _ = render(first, "", slots={"P0_1": "내용"}, inputs={"내용":"교체"})
+    assert paragraph_text(section(again)[0]) == value
+    assert len(list(section(again).iter("tab"))) == 2

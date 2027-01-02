@@ -156,7 +156,7 @@ def apply(op, key, args, raw, stamp, root=None, *, selected=None, measure=None):
     if inputs is not None:
         check(isinstance(inputs,dict) and inputs.keys()<=names and all(isinstance(v,str) for v in inputs.values())
               and sum(map(len,inputs.values()))<=60000, "editor_input",422)
-        inputs={k:v.strip() for k,v in inputs.items() if v.strip()}
+        inputs={k:v.strip(" \r\n") for k,v in inputs.items() if v.strip()}
         check(inputs,"editor_input",422)
     source, protection = share_form.protect_pictures(source)
     result, info = template_fill.render(source,text,form_styles=True,inputs=inputs,arrange=arrange,compact_blanks=trim,slots=mapping["slots"],properties=mapping.get("properties"),
