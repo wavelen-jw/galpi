@@ -97,8 +97,10 @@ def command(bridge,user,login,action,data,*,exercise=False,reader=False):
                 db.execute("DELETE FROM editor_transient WHERE sid=?",(sid,))
             return {"ok":True}
         s=transient.load(bridge,db,sid)
-        check(s.submission and s.submission.get("user","")==user and login==s.web_session and matches(data.get("sessionProof"),s.proof))
-        check(bool(s.submission.get("team")) == reader)
+        ref = s.submission
+        check(ref and ref.get("user","")==user and login==s.web_session
+              and matches(data.get("sessionProof"),s.proof)
+              and bool(ref.get("team")) == reader)
         if reader and action == "check":
             return {"ok": True}
         check(action=="approve")
