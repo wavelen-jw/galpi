@@ -509,7 +509,7 @@ def create_app(root=None, provider=None, *, direct_chat=False):
             refs = json.loads(t["refs"])
             if not 1 <= number <= len(refs):
                 raise HTTPException(404, "reference_unavailable")
-            r = refs[number - 1]
+            r: dict[str, Any] = refs[number - 1]
             if not r["source"]:
                 raise HTTPException(404, "reference_unavailable")
             work = getattr(app.state, "work", None)

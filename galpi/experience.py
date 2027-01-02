@@ -7,7 +7,7 @@ import json
 import secrets
 from functools import lru_cache
 from urllib.parse import quote
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 
 from fastapi import HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -55,11 +55,19 @@ class Change(BaseModel):
     body: str = Field(default="", max_length=12000)
 
 
-def load(db, uid):
+class PracticeState(TypedDict):
+    revision: str
+    documents: list[dict[str, str | bool]]
+    installed: bool
+
+
+def load(db, uid) -> tuple[str, PracticeState]:
     row = db.execute("SELECT value FROM settings WHERE name=?", (_key(uid),)).fetchone()
     raw = row[0] if row else "1"
-    data = json.loads(raw[1:]) if len(raw) > 1 else dict(revision="", documents=[])
-    return raw, dict(data, installed=raw.startswith("1"))
+    state: PracticeState = json.loads(raw[1:]) if len(raw) > 1 else PracticeState(
+        revision="", documents=[], installed=True)
+    state["installed"] = raw.startswith("1")
+    return raw, state
 
 
 def change(db, uid, c):
@@ -95,8 +103,9 @@ def change(db, uid, c):
                     raise HTTPException(409)
                 if len(docs) >= 20:
                     raise HTTPException(413)
-                doc = dict(id=secrets.token_hex(12))
-                docs.insert(0, doc)
+                created: dict[str, str | bool] = {"id": secrets.token_hex(12)}
+                docs.insert(0, created)
+                doc = created
             doc.update(title=c.title.strip(), body=c.body)
     state["revision"] = secrets.token_hex(12)
     updated = ("1" if state["installed"] else "0") + json.dumps(state, ensure_ascii=False)
