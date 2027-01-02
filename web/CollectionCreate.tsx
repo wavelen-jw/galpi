@@ -17,6 +17,10 @@ import {Directory} from "./CollectionDirectory";
 import {firstThursday,WeeklyTime} from "./WeeklyReports";
 import "./CollectionCreate.css";
 
+// Route structured input to the same server preview as paste and HWPX.
+const structured=(value:string)=>/[\t,;；，、()（）[\]【】]/.test(value)||
+  /^\s*(?:수\s*신(?:\s*[처자]|\s*기\s*관)?|대상\s*기관|제출\s*기관)(?:\s*[:：]|\s|$)/m.test(value);
+
 export function Back({home,disabled}:{home:()=>void;disabled?:boolean}){
   return <button className="collection-back" type="button" disabled={disabled} onClick={home}><Icon name="right" size={16}/>취합 목록</button>;
 }
@@ -114,12 +118,13 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
   const text=editedNames??requested.filter(n=>!inMail.has(n)).join("\n");
   const reselect=choice==="manual"&&!manual?saved?.reselect:undefined;
   const dirty=!reuse&&!plan&&!!(manual||mail||reselect||editedTitle||editedDeadline||text||openAi||choice&&choice!==defaultForm);
+  const [confirmed,confirmNames]=useState(()=>new Set<string>(saved?.confirmed??[]));
   const [storageFailed,setStorageFailed]=useState(false);
   useEffect(()=>{
     if(plan||reuse)return;
-    const stored=draft.save(dirty?{choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,clock,reselect,requestId:requestId.current}:undefined);
+    const stored=draft.save(dirty?{choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,confirmed:[...confirmed],openAi,clock,reselect,requestId:requestId.current}:undefined);
     setStorageFailed(!weeklyToday && dirty && !stored && !mail && !initialProvider);
-  },[weeklyToday,plan,reuse,draft,dirty,choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,clock,reselect,initialProvider]);
+  },[weeklyToday,plan,reuse,draft,dirty,choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,confirmed,openAi,clock,reselect,initialProvider]);
   const [localDay,updateDay]=useState(()=>koreanToday());
   const today=weeklyToday||localDay;
   useEffect(()=>{
@@ -131,7 +136,15 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
   const past=!!deadline&&deadline<today;
   const holiday=dayOff(deadline);
   const suggested=nextBusinessDay(!deadline||past?today:deadline);
-  const lines=[...recipients.map(r=>r.name),...text.split(/\r?\n/).map(agency).filter(Boolean)];
+  const entries=text.split(/\r?\n/).map(agency).filter(Boolean);
+  const pending=text.includes("\t")||entries.some(name=>!confirmed.has(name)&&structured(name));
+  function reviewInput(){
+    // Preserve quoted CSV names containing literal separators on later edits.
+    const paste=text.split(/\r?\n/).map(line=>confirmed.has(agency(line))?
+      '"'+agency(line).replaceAll('"','""')+'"':line).join("\n");
+    openRoster({paste,typed:true});
+  }
+  const lines=[...recipients.map(r=>r.name),...entries];
   const unique=new Set<string>(),duplicates=new Set<string>();
   for(const name of lines){
     if(unique.has(name))duplicates.add(name);
@@ -147,8 +160,8 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
   const stale=staleSelection(mailbox,mail);
   const missing=[!source&&!selected&&!previous&&"원본 HWPX",!title.trim()&&"취합명",!deadline&&"제출 기한",weeklyToday&&!clock&&"제출 시각",!names.length&&"대상 기관"].filter(Boolean);
   const [pendingContacts,stageContacts]=useState(false);
-  const ready=!pendingContacts&&!stale&&!past&&!missing.length;
-  const hint=pendingContacts?"입력한 이메일을 확인해 명단에 추가하거나 비워 주세요.":missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
+  const ready=!pending&&!pendingContacts&&!stale&&!past&&!missing.length;
+  const hint=pending?"입력한 수신처를 확인한 뒤 반영하세요.":pendingContacts?"입력한 이메일을 확인해 명단에 추가하거나 비워 주세요.":missing[0]==="원본 HWPX"?"작성에 사용할 HWPX를 선택하세요.":
     missing[0]==="대상 기관"?(weeklyToday?"제출할 담당자나 부서를 한 줄씩 입력하세요.":"대상 기관을 선택하거나 붙여 넣으세요.") :
     missing.length?missing[0]+"을 입력해 주세요.":
     mail?"기존 회신부터 자동으로 모읍니다. 요청 메일은 다시 보내지 않습니다.":
@@ -190,7 +203,7 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
     lock(true);fail("");
     const form=new FormData();
     form.set("requestId",plan?.requestId||(requestId.current ||= crypto.randomUUID()));
-    if(!plan&&!reuse)draft.save({choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,openAi,clock,requestId:requestId.current});
+    if(!plan&&!reuse)draft.save({choice,manual,mail,contacts,prior,editedRecipients,editedTitle,editedDeadline,text,confirmed:[...confirmed],openAi,clock,requestId:requestId.current});
     form.set("title",title.trim());
     form.set("deadline",deadline);
     if(weeklyToday)form.set("weekly",JSON.stringify({time:clock}));
@@ -211,35 +224,39 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
     }
     finally{lock(false);}
   }
-  function addRows(rows:{name:string;email:string}[]){
+  function addRows(rows:{name:string;email:string}[],replace=false){
     requestId.current="";openRoster(undefined);fail("");
     const next=new Map(contacts);
     const additions=new Set<string>();
+    const existing=replace?new Set(recipients.map(r=>r.name)):unique;
     for(const {name,email} of rows){
       const key=agency(name);
-      if(!unique.has(key))additions.add(key);
+      if(!existing.has(key))additions.add(key);
       if(email)next.set(key,new Set([...(next.get(key)??[]),email]));
     }
-    write([text.trim(),...additions].filter(Boolean).join("\n"));
+    confirmNames(current=>new Set([...current,...[...additions].filter(structured)]));
+    write([replace?"":text.trim(),...additions].filter(Boolean).join("\n"));
     setContacts(next);
-    collapse(true);
+    collapse(replace||!pending);
   }
   const hasSource=!!(source||selected||previous);
   const first=!hasSource&&!mail&&!plan&&!names.length&&!manual&&!prior&&!editedTitle&&!editedDeadline;
-  const compact=summarize&&names.length>0&&!mail?.recipients.length;
+  const compact=!pending&&summarize&&names.length>0&&!mail?.recipients.length;
   const preview=names.slice(0,3).join(", ")+(names.length>3?" 외 "+(names.length-3)+"곳":"");
-  const count=<span aria-live="polite">{names.length}{weeklyToday?"건":"곳"}{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
+  const count=pending?<span>명단 확인 필요</span>:<span aria-live="polite">{names.length}{weeklyToday?"건":"곳"}{lines.length>names.length&&" · 중복 "+(lines.length-names.length)+"개 제외"}</span>;
   const merged=duplicates.size>0&&<small className="collection-duplicates">한 곳으로 합칠 기관명 · {[...duplicates].join(", ")}</small>;
-  const extra=<label>{weeklyToday?"제출할 담당자·부서":mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
+  const extra=<><label>{weeklyToday?"제출할 담당자·부서":mail?.recipients.length?"추가 기관":"대상 기관"} {!mail?.recipients.length&&count}
     <textarea required={!recipients.length} aria-label={weeklyToday?"제출할 담당자·부서":"대상 기관"} value={text} onChange={e=>write(e.target.value)}
       onPaste={e=>{
         const paste=e.clipboardData.getData("text");
-        if(/[\t@,;，、]/.test(paste)||/^\s*(?:기관명|대상 기관|대상기관|부서명|수신처)\s*\r?\n/.test(paste)){
+        if(structured(paste)||/[@\n]/.test(paste.trim())){
           e.preventDefault();openRoster({paste});
         }
       }}
-      rows={text?3:1} placeholder={weeklyToday?"이름이나 부서명을 한 줄씩 입력하거나 명단을 붙여 넣으세요.":"기관명을 한 줄씩 입력하거나 엑셀 표를 붙여 넣으세요."}/>
-  </label>;
+      rows={text?3:1} placeholder={weeklyToday?"이름이나 부서명을 한 줄씩 입력하거나 명단을 붙여 넣으세요.":"기관명은 줄바꿈, 쉼표, 세미콜론으로 구분하세요. 괄호 안은 한 기관으로 봅니다."}/>
+  </label>
+    {pending&&<button type="button" className="secondary" onClick={reviewInput}>수신처 확인</button>}
+  </>;
   const rosterActions=<div className="roster-actions">
     <button type="button" className="secondary" onClick={()=>setDirectory(true)}>주소록·수신처 그룹</button>
     <button type="button" className="secondary" onClick={()=>openRoster("previous")}>이전 취합 불러오기</button>
@@ -264,10 +281,10 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
           </section>;
   const mailOptions=!!mail&&!weeklyToday&&!first;
   const unnamed=recipients.filter(r=>r.name===r.email).length;
-  if(roster&&!mailPicker)return <RosterPicker source={roster} client={client} files={files} excluded={excluded}
+  if(roster&&!mailPicker)return <RosterPicker source={roster} existing={typeof roster==="object"&&roster.typed?new Set(recipients.map(r=>r.name)):unique} client={client} files={files} excluded={excluded}
       hasForm={!!(source||selected||previous)} close={()=>openRoster(undefined)}
       apply={({rows,previous:old})=>{
-        addRows(rows);
+        addRows(rows,typeof roster==="object"&&!!roster.typed);
         if(old&&!source&&!selected&&!previous){setPrior(old);chooseSource("previous");}
       }}/>;
   return <>
@@ -372,7 +389,7 @@ export function Create({formAgent,weeklyToday,client,spaces,read,home,done,busy,
             <Recipients items={listed} duplicates={duplicates} change={revise}/>
             {extra}
           </details>:<div hidden={compact}>{extra}{merged}
-            {!compact&&names.length>0&&<button type="button" className="collection-more" onClick={()=>collapse(true)}>명단 접기</button>}
+            {!pending&&!compact&&names.length>0&&<button type="button" className="collection-more" onClick={()=>collapse(true)}>명단 접기</button>}
           </div>}
           {weeklyToday&&!compact&&!mail?.recipients.length&&<details>
             <summary>주소록·이전 취합·공문에서 명단 가져오기</summary>{rosterActions}

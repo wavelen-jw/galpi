@@ -523,6 +523,10 @@ def team_timings(p, fixture):
 
 
 def run(kit, host, code, site, browser):
+    if "--collection-recipients" in sys.argv:
+        from galpi_collection_recipients_browser import verify_recipients
+        verify_recipients(browser, host, code, site, OUT, FIXTURE)
+        return
     if "--collection-links" in sys.argv:
         from galpi_collection_links_browser import verify_links
         verify_links(browser, host, code, site, OUT, FIXTURE)
