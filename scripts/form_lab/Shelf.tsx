@@ -167,8 +167,13 @@ export function Shelf({open,busy,demo,restore,receive,manage=false}:{manage?:boo
   </section>;
 }
 async function shelf<T>(write:boolean,run:(table:IDBObjectStore)=>IDBRequest<T>){
+  // Legacy unscoped records have no provable owner. Leave them untouched.
+  const scope=host.trial?"trial":host.guest?"guest":host.account?"member:"+host.account:"";
+  if(!scope)throw Error("missing_form_owner");
+  const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(scope));
+  const owner=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");
   const db=await new Promise<IDBDatabase>((resolve,reject)=>{
-    const req=indexedDB.open("galpi-form-lab",1);
+    const req=indexedDB.open("galpi-form-lab-"+owner,1);
     req.onupgradeneeded=()=>req.result.createObjectStore("forms",{keyPath:"name"});
     req.onsuccess=()=>resolve(req.result);
     req.onerror=()=>reject(req.error);
@@ -233,6 +238,6 @@ export function Library({open,busy,manage=false,picker=false,action="작성하�
       {!picker&&<button className="secondary" disabled={busy} onClick={()=>select(name)}>{action}</button>}</div></div>)}
     {!list.length&&<p>아직 저장된 서식이 없습니다. {picker?"요청 화면에서도 기기의 HWPX를 직접 선택할 수 있습니다.":manage?"아래에서 한글 파일(.hwpx)을 올려 첫 빈 서식을 만들어 보세요.":"위에서 받은 서식을 바로 열거나 서식 관리에서 새 빈 서식을 만드세요."}</p>}
     {error&&<p className="warn">{error}</p>}
-    <small>현재 브라우저에만 저장됩니다. 공용 PC에서는 사용 후 삭제하세요.</small>
+    <small>{host.trial||host.guest?"같은 브라우저에서 다른 이용자도 열 수 있습니다.":"이 PC의 브라우저에서 현재 계정으로 다시 열 수 있습니다."} 공용 PC에서는 서식을 저장하지 마세요.</small>
   </section>;
 }

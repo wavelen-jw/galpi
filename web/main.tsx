@@ -27,6 +27,7 @@ import { Entry } from "./entry";
 import { AccountEntry } from "./AccountEntry";
 import { Assessment, reader, readerPath } from "./Assessment";
 import { Sidebar, TaskUpdates, exampleTitle, groupOf, sections, type Change, type Navigation } from "./sidebar";
+import {clearFormTab} from "../scripts/form_lab/tabStorage";
 import {clearPluginWork} from "./PluginWork";
 import {flushPluginWork} from "./pluginAccount";
 import {PluginCard} from "./Plugins";
@@ -799,6 +800,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       }
       if(e.key==="galpi-lock" && e.newValue?.startsWith("logout:")){
         clearPluginWork();
+        clearFormTab(demo?.workspace);
         composerDrafts(demo?.workspace).clear();
       }
       if ((e.key === "galpi-lock" && (demo?.workspace || canRead)) ||
@@ -2048,7 +2050,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
           ? await fetch("/api/demo/archive/lock", {method:"POST",redirect:"error"})
           : await fetch("/work/session", {method:"DELETE", headers:auth, redirect:"error"});
         if (!result.ok && result.status!==401) throw Error("로그아웃을 완료하지 못했습니다.");
-        if(!archive)clearPluginWork();
+        if(!archive){clearPluginWork();clearFormTab(demo?.workspace);}
         notifyLogout(archive ? "galpi-archive-lock" : "galpi-lock");
       } catch (err) {
         setSigningOut(false);

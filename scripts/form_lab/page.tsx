@@ -203,6 +203,16 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       if(await recovery.canLeave()&&leaveDialog.current?.open)exit();
     }finally{setClosing(false);}
   }
+  async function clearCurrent(){
+    if(busy||sending||closing||recovery.busy)return;
+    if(!await decide("현재 작성 내용을 지울까요?",
+      "이 화면의 입력값과 참고자료, 미리보기를 지우고 닫습니다. "+
+      (reply?.link?"현재 작업의 이 탭·PC 임시저장본도 지웁니다. ":"")+
+      "저장한 서식과 계정 초안, 제출본, 내려받은 파일은 유지됩니다.","지우고 닫기"))return;
+    setClosing(true);
+    if(!reply?.link||await recovery.clearActive())exit();
+    else setClosing(false);
+  }
   async function backToDraft(){
     if(busy||reply?.link)return;
     if(!reply&&!map){exit();return;}
@@ -235,6 +245,8 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
       {reply?.label&&<b>{reply.label}</b>}
       {editing&&reply&&!reply.link&&<button className="secondary" disabled={busy} onClick={backToDraft}>원고로 돌아가기</button>}
       {reply&&!reply.example&&!reply.link&&!host.trial&&!editing&&<button className="secondary" disabled={busy} onClick={saveDraft}>초안 저장</button>}
+      {filling&&<button type="button" className="secondary" disabled={busy||sending||closing||recovery.busy}
+        onClick={clearCurrent}>현재 작성 내용 지우기</button>}
       {savedNote&&<span role="status">{savedNote}</span>}
       <small className="local-badge">{reply?"이 PC에서 작성 · AI 전송은 선택":"이 PC에서 처리 중"}</small>
       {editing&&<select aria-label="검사 방식" disabled={!!map||busy} value={press?"press":"general"} onChange={e=>mode(e.target.value==="press")}><option value="general">일반 문서</option><option value="press">보도자료</option></select>}
@@ -394,7 +406,11 @@ function Lab(){
   const [retry,setRetry]=useState<File>();
   const session=useRef<LocalForms|undefined>(undefined);
   const launchInfo=useRef<Partial<Recipient>>({});
-  useEffect(()=>{if(host.file)void open(host.file,undefined,host.author?undefined:host.refs??[]);},[]);
+  useEffect(()=>{if(host.file){
+      const {file,refs}=host;
+      delete host.file;delete host.refs;
+      void open(file,undefined,host.author?undefined:refs??[]);
+    }},[]);
   function restore(raw:string){
     const data=JSON.parse(raw);
     const file=new File([Uint8Array.from(atob(data.content),c=>c.charCodeAt(0))],data.name||"작성 중.hwpx");
@@ -409,6 +425,7 @@ function Lab(){
   useEffect(()=>{
     function leavePage(){
       setRetry(undefined);
+      launchInfo.current={};
       if(session.current){closeLocal();start(undefined);wait(null);}
     }
     window.addEventListener("pagehide",leavePage);
@@ -418,8 +435,8 @@ function Lab(){
     start(s);fail("");setRetry(undefined);report("");window.scrollTo(0,0);
   }
   function exit(){
+    closeLocal();
     if(host.invitation){host.close();return;}
-    if(source?.local)closeLocal();
     launchInfo.current={};
     start(undefined);window.scrollTo(0,0);
   }
@@ -449,7 +466,7 @@ function Lab(){
     setRetry(undefined);
 
     if(!shared&&(!/\.hwpx?$/i.test(file.name)||!file.size||file.size>30*1024**2)){fail(openError("editor_size"));return;}
-    wait("local");fail("");report("이 기기에서 서식을 열 준비를 하고 있습니다.");
+    closeLocal();wait("local");fail("");report("파일 형식을 확인하고 있습니다.");window.scrollTo(0,0);
     let local:LocalForms|undefined;
     try{
       local=new LocalForms(
@@ -471,7 +488,6 @@ function Lab(){
       file=local.inputFile??file;
       let reply:Recipient|undefined;
       if(refs){
-        report("제목과 표를 살펴보고 작성할 부분을 찾고 있습니다.");
         reply={...context,refs,original:file};
         try{reply.plan=await local.recipient();}
         catch{if(session.current!==local)return;}
@@ -514,6 +530,10 @@ function Lab(){
       if(!host.invitation)exit();else closeLocal();
       launchInfo.current={link:r.link,label:r.label,example:r.example};void open(r.original,undefined,r.refs,bounds);
     }} writeForm={writeForm} reopen={launch} key={source.handle} source={source} exit={exit} progress={progress}/>:<main className="lab-start">
+      {busy&&<div className="opening" role="status" aria-live="polite">
+        <div><strong>이 PC에서 서식 분석 중</strong><p>{progress||"서식 데이터를 읽고 있습니다."}</p></div>
+        <button type="button" className="secondary" onClick={cancel}>열기 취소</button>
+      </div>}
       <Shelf manage={!writer} restore={restore} receive={(file,link,label)=>{launchInfo.current={link,label};writeForm(file);}} open={writeForm} busy={busy} demo={()=>writeForm(
         new File([Uint8Array.from(atob(__DEMO_PLAN__),c=>c.charCodeAt(0))],"사업 계획.hwpx"),
         [new File(["사업명은 숲 체험 교실이며 교육과가 주관하고 가람문화원이 협조한다. 9월부터 11월까지 운영하며 소요예산은 300만 원이다.\n매주 토요일에 숲 해설과 나무 관찰 활동을 진행한다."],"가상 사업 자료.txt")])}/>{!writer&&<>
@@ -542,14 +562,24 @@ function Lab(){
         <small>처음 사용할 때 처리 도구를 내려받습니다. · HWPX 최대 30MiB · 압축 해제 후 최대 64MiB · 작업을 마치기 전에 사본을 내려받으세요.</small>
       </details>
       </>}
-      {opening==="local"&&<div className="opening"><span role="status">{progress||"이 기기에서 파일을 열고 있습니다."}</span>
-        <button type="button" className="secondary" onClick={cancel}>열기 취소</button></div>}
       {error&&<p className="warn" role="alert">{error}</p>}
       {retry&&<p>다른 HWPX를 선택해 주세요.</p>}
     </main>}
   </>;
 }
-window.addEventListener("galpi-form-open",e=>{
-  bind((e as CustomEvent<Launch>).detail);
-  createRoot(document.getElementById("root")!).render(<Lab/>);
-},{once:true});
+// Only the embedding application can supply a session. Keep the HTML links
+// available even if the script fails or the parent never completes the handshake.
+const statusLine=document.getElementById("form-start")!;
+if(window.parent===window){
+  statusLine.textContent="이 주소로는 서식을 바로 열 수 없습니다. 온AI에서 서식 채우기를 선택하세요.";
+}else{
+  statusLine.textContent="서식 채우기를 준비하고 있습니다.";
+  const timeout=window.setTimeout(()=>{
+    statusLine.textContent="온AI에 연결되지 않았습니다. 서식 채우기를 다시 열어 주세요.";
+  },10000);
+  window.addEventListener("galpi-form-open",e=>{
+    window.clearTimeout(timeout);
+    bind((e as CustomEvent<Launch>).detail);
+    createRoot(document.getElementById("root")!).render(<Lab/>);
+  },{once:true});
+}

@@ -130,3 +130,14 @@ body dialog.lab-decision {margin:auto;max-height:88vh;overflow:auto;word-break:k
 .publish-form label.share-consent{display:flex;align-items:center;gap:8px}
 .work .publish-form .share-consent input[type=checkbox]{min-height:0;flex:none;width:17px;height:17px;margin:0}
 .work button.back-to-canvas{margin-right:12px}
+
+/* Keep the current worker operation and cancel action visible even for a long shelf. */
+.lab-start .opening{position:sticky;top:82px;z-index:4;gap:12px;margin:0 auto 16px;max-width:100%;box-shadow:0 4px 16px #17365914}
+.lab-start .opening>div{flex:1 1 190px;min-width:0}
+.lab-start .opening p{margin:3px 0 0;font-size:14px}
+
+.form-return{max-width:31rem;margin:12vh auto;padding:28px;color:var(--ink);line-height:1.65}
+.form-return h1{font-size:24px;margin-bottom:12px}
+.form-return nav{display:flex;flex-wrap:wrap;gap:10px;margin-top:22px}
+.form-return a{padding:10px 14px;background:var(--canvas);border:1px solid var(--line);border-radius:10px;text-decoration:none;color:var(--ink);font-weight:600}
+.form-return a:first-child{color:white;background:var(--brand)}

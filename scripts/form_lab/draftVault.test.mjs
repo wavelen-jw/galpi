@@ -61,3 +61,26 @@ test("Tab handoff requires an exact readback before removing the encrypted revis
   assert.throws(()=>writeTab({setItem(){throw Error("quota");}},scope,d),/quota/);
   assert.throws(()=>writeTab({setItem(){},getItem(){return "stale";}},scope,d),/draft_tab/);
 });
+
+test("Member sign-out clears only that member's transient form inputs",async()=>{
+  const {tabKey,clearFormTab}=await import("./tabStorage.ts");
+  const a=tabKey(await draftScope(link,"one",false),"one");
+  const b=tabKey(await draftScope(link,"two",false),"two");
+  const guest=tabKey(await draftScope(link,"",false));
+  const keep=[guest,b,"galpi:intake:pending:1:"+guest,"other",a+"-backup"];
+  const storage=Object.assign(Object.fromEntries([...keep,a].map(k=>[k,"test"])),{
+    removeItem(key){delete this[key];}
+  });
+  const previous=Object.getOwnPropertyDescriptor(globalThis,"sessionStorage");
+  try{
+    Object.defineProperty(globalThis,"sessionStorage",{value:storage,configurable:true});
+    clearFormTab(null);
+    assert.equal(storage[a],"test");
+    clearFormTab("one");
+    assert.equal(storage[a],undefined);
+    for(const k of keep)assert.equal(storage[k],"test");
+  }finally{
+    if(previous)Object.defineProperty(globalThis,"sessionStorage",previous);
+    else delete globalThis.sessionStorage;
+  }
+});
