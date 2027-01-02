@@ -381,7 +381,16 @@ def check_versions(page,library,visits,workspace_title):
     expect(library.locator(".version-hint")).to_be_visible()
     if os.getenv("VERSION_CAPTURES"):
         page.screenshot(path=str(Path(os.environ["VERSION_CAPTURES"])/"suggestion.png"))
-    btn(library.locator(".version-hint"),"묶기").click()
+    hint = btn(library.locator(".version-hint"),"묶기")
+    hint.click()
+    preview = page.get_by_role("dialog",name="한 문서로 묶을까요?")
+    expect(preview.locator("h3")).to_have_text(after)
+    expect(preview.locator("li").first).to_contain_text(after)
+    expect(preview.locator("li").last).to_contain_text(before)
+    btn(preview,"취소").click()
+    expect(cards).to_have_count(2)
+    hint.click()
+    btn(preview,"문서 묶기").click()
     expect(cards).to_have_count(1)
     expect(cards).to_contain_text("이전 버전 확정")
     anchor=len(visits)
@@ -2531,6 +2540,11 @@ def run(root, browser):
             return page
 
         p = visit()
+        if dest := os.getenv("CHECK_ROUND4"):
+            from scripts.galpi_round4_browser import verify as verify_round4
+            verify_round4(p, invite_code, Path(dest))
+            assert not issues and not sends and not luna.inputs and not solar.inputs, issues
+            return
         if dest := os.getenv("CHECK_ROUND3"):
             from scripts.galpi_round3_browser import verify
             verify(p, invite_code, Path(dest))

@@ -2878,7 +2878,7 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
       composer={typeof collections==="object"&&!("resume" in collections)?collections:{text:input,files:attachedForms}}
       spaces={me?.workspaces} read={req} download={saveBlob}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);}}/>}
-    {coauthor && teams?.openPanel && <Coauthor blank={coauthor==="new"} liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
+    {coauthor && teams?.openPanel && <Coauthor all={()=>{showCoauthor(false);openSettings("library",true);}} blank={coauthor==="new"} liveOrigin={demo?.liveOrigin} client={teams} close={()=>showCoauthor(false)}
       refresh={()=>{notifyLibraryChanged();refreshPages(n=>n+1);void currentFileUpdate().then(setDocs).catch(()=>setLibraryState("failed"));}}/>}
     {personalCopy&&settings==="library"&&<Modal title="공유 문서를 개인 편집으로 열기" variant="organize" close={()=>askPersonalCopy(undefined)}>
       <div className="panel-body">

@@ -42,3 +42,5 @@
 .guest-page .join-account{justify-content:center;margin-top:12px}
 .guest-editor .editor-status{height:auto;flex-wrap:wrap;overflow-wrap:anywhere}
 .guest-editor textarea{width:100%;min-height:100px}
+
+.recent-coauthor{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}

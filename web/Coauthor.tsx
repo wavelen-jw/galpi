@@ -50,7 +50,7 @@ const invitations=new WeakMap<PanelTarget,Created>();
 const guestUrl=(result:{doc:string;token:string})=>location.origin+"/#join="+result.doc+"."+result.token;
 type Recent=Target & {name:string;number:number;space:string};
 
-export function Coauthor({client,close,refresh,liveOrigin,blank}:{blank?:boolean;liveOrigin?:string;client:TeamClient;close:()=>void;refresh:()=>void}){
+export function Coauthor({client,close,refresh,liveOrigin,blank,all}:{all:()=>void;blank?:boolean;liveOrigin?:string;client:TeamClient;close:()=>void;refresh:()=>void}){
   useEffect(()=>liveOrigin?prepareLiveFrame(liveOrigin,true):undefined,[liveOrigin]);
   const [upload,choose]=useState(!blank);
   const [file,setFile]=useState<File>();
@@ -170,14 +170,18 @@ export function Coauthor({client,close,refresh,liveOrigin,blank}:{blank?:boolean
       </form>}
       {error&&<p role="alert">{error}</p>}
       {linked.error&&<p role="alert">{linked.error}</p>}
-      <LinkedDocuments items={linked.items} busy={busy} open={async target=>{
+      {!created&&<div className="recent-coauthor">
+        <strong>최근 공동편집</strong>
+        <button className="team-link" disabled={busy} onClick={all}>공유 문서함 전체 보기</button>
+      </div>}
+      <LinkedDocuments items={linked.items.slice(0,5)} busy={busy} open={async target=>{
         if(busy||!client.openPanel)return;
         lock(true);fail("");
         try{await client.openPanel(target);close();}
         catch(e){fail((e as Error).message);}
         finally{lock(false);}
       }}/>
-      {!!rows.length&&!created&&<section><b>최근 공동 문서</b>{rows.map(t=>
+      {!!rows.length&&!created&&<section><b>편집 가능한 문서</b>{rows.map(t=>
         <button key={t.doc} className="move-to" disabled={busy} onClick={()=>void enter(t)}>
           <Icon name="editor" size={17}/><span>{t.name}<small>{t.space!==t.name?t.space+" · ":""}v{t.number}</small></span>
         </button>)}</section>}

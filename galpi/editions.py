@@ -128,7 +128,7 @@ def annotate(db, owner, docs):
 
 class Change(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["confirm", "unconfirm", "restore", "split", "merge"]
+    action: Literal["confirm", "unconfirm", "restore", "split", "merge", "preview_merge"]
     token: str = Field(max_length=64)
     others: dict[str, str] = Field(default_factory=dict)
 
@@ -207,7 +207,7 @@ def change(store, owner, sid, op):
                 raise HTTPException(409, "history_changed")
             guard(db,[r["id"] for r in group])
             reassign(db,[row],uid("G"))
-        elif op.action == "merge":
+        elif op.action in ("merge", "preview_merge"):
             if not op.others:
                 raise HTTPException(422, "history_target")
             combined = list(group)
@@ -224,6 +224,13 @@ def change(store, owner, sid, op):
                 raise HTTPException(409, "two_finals")
             guard_drafts(db,owner,list(seen))
             guard(db,list(seen))
+            if op.action == "preview_merge":
+                # Use the same order as _families, including simultaneous uploads.
+                ids = dump([r["id"] for r in combined])
+                return {"versions": [dict(item) for item in db.execute(
+                    """SELECT name,version,created FROM sources WHERE owner=?
+                       AND id IN (SELECT value FROM json_each(?))
+                       ORDER BY created DESC,rowid DESC""", (owner, ids))]}
             reassign(db,combined,group[0]["series"] or group[0]["id"])
         else:
             if db.execute("SELECT 1 WHERE to_regclass('galpi_shares') IS NOT NULL").fetchone():

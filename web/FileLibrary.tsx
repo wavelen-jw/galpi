@@ -503,12 +503,26 @@ export function FileLibrary(p: Props) {
       } finally { setProgress([]); }
     });
   }
+  const [preview,setPreview]=useState<{
+    doc:Doc; others:Doc[]; versions:Pick<Doc,"name"|"version"|"created">[];
+  }>();
   const versions:VersionActions={
     read:p.read,
     add:(base,file)=>uploadFiles([file],base.workspace??"",base),
     change:(doc,action,others=[])=>void perform(async()=>{
-      await p.manage("/files/"+doc.id+"/versions","POST",{action,token:doc.historyToken,
-        others:Object.fromEntries(others.map(item=>[item.id,item.historyToken]))});
+      const path="/files/"+doc.id+"/versions";
+      const selection={token:doc.historyToken,others:Object.fromEntries(others.map(item=>[item.id,item.historyToken]))};
+      if(action==="merge"){
+        const result=await p.read(path,"POST",{...selection,action:"preview_merge"}) as {versions:Pick<Doc,"name"|"version"|"created">[]};
+        if(!result.versions?.length)throw Error("묶을 문서를 다시 선택해 주세요.");
+        setPreview({doc,others,versions:result.versions});
+        return;
+      }
+      if(action==="apply_merge"){
+        action="merge";
+        setPreview(undefined);
+      }
+      await p.manage(path,"POST",{action,...selection});
       setHints([]);
       if(["confirm","unconfirm","restore"].includes(action)){
         feedback.done(doc.version,action);
@@ -652,6 +666,20 @@ export function FileLibrary(p: Props) {
   </div>;
   const inHeader=p.header&&!p.picking;
   return <section id="library" ref={library} className={(spaces||p.teams)?"workspace-library":undefined}>
+    {preview&&<Modal title="한 문서로 묶을까요?" variant="organize" close={()=>setPreview(undefined)}>
+      <div className="panel-body">
+        <small>묶은 후 표시할 파일명</small>
+        <h3 style={{overflowWrap:"anywhere"}}>{preview.versions[0].name}</h3>
+        <p>최근 등록순으로 표시합니다. 기존 버전 번호와 파일 내용은 유지되며, 나중에 다시 분리할 수 있습니다.</p>
+        <ol style={{maxHeight:"35vh",overflow:"auto",overflowWrap:"anywhere"}}>
+          {preview.versions.map((v,i)=><li key={i}>{v.name} · v{v.version} {v.created&&fileTime(v.created*1000)}</li>)}
+        </ol>
+        <div className="organize-actions">
+          <button data-initial-focus onClick={()=>setPreview(undefined)}>취소</button>
+          <button className="primary" disabled={blocked} onClick={()=>versions.change(preview.doc,"apply_merge",preview.others)}>문서 묶기</button>
+        </div>
+      </div>
+    </Modal>}
     {formats&&<Modal title="지원 파일 형식" variant="desk-formats" close={()=>showFormats(false)}>
       <div className="panel-body"><FormatsBody/></div></Modal>}
     {!p.picking&&<div className="desk-heading">
@@ -725,7 +753,7 @@ export function FileLibrary(p: Props) {
       <div className="workspace-drafts">
         <p>임시본은 파일명으로만 검색됩니다. 연결된 대화나 원본을 영구 삭제하면 함께 삭제됩니다.</p>
         {draftStatus==="failed"&&<button className="secondary" onClick={()=>retryDrafts(n=>n+1)}>임시본 다시 불러오기</button>}
-        {draftStatus==="ready"&&!folderDrafts.length&&<p>{needle?"일치하는 임시본이 없습니다.":"임시본이 없습니다."}</p>}
+        {draftStatus==="ready"&&!folderDrafts.length&&<p>{needle?"일치하는 임시본이 없습니다.":"임시본이 없습니다. 온편집에서 내용을 수정한 뒤 자동 저장이 끝나면 여기에 표시됩니다."}</p>}
         <div className="draft-tools">
         <select aria-label="임시본 구분" value={draftKind} onChange={e=>filterDrafts(e.target.value)}>
           <option value="all">전체</option><option value="new">첫 저장 전</option><option value="saved">저장본 기반</option>
