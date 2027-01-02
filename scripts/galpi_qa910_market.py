@@ -29,7 +29,7 @@ def market(page, out):
     cards = panel.locator(".tm-card").all()
     for row in cards:
         name = row.locator(".tm-name b").inner_text()
-        desc = row.locator(".tm-name small").first.inner_text()+" · "+row.locator(".tm-description").inner_text()
+        desc = row.locator(".tm-name small").first.inner_text()+" · "+row.locator(".tm-description-text").inner_text()
         expect(row).to_have_accessible_name(name)
         expect(row).to_have_accessible_description(desc)
         assert any(node.get("role", {}).get("value") == "button"

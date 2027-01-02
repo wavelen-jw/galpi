@@ -2810,8 +2810,8 @@ function App({joined:invitationDoc,startForm}:{joined?:JoinedDocument;startForm?
                     <Icon name="folder"/><span>문서함에서 선택<small>저장한 파일에서 필요한 버전을 첨부</small></span></button>
                   {!offline&&skillAvailable&&(work.canPick||work.canSwitchToSkill)&&
                     <button aria-label="작성 스킬" aria-haspopup="dialog" disabled={blocked} onClick={()=>{addMenu(null);work.pickSkill();}}>
-                      <Icon name="book"/><span>작성법 · {work.writing?"직접 선택":work.off?"끔":"자동"}
-                      <small>{work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성법 선택":"이번 질문에 적용할 작성 스킬 선택"}</small></span></button>}
+                      <Icon name="book"/><span>작성 스킬 · {work.writing?"직접 선택":work.off?"끔":"자동"}
+                      <small>{work.canSwitchToSkill?"편집 문서 연결을 확인하고 작성 스킬 선택":"이번 질문에 적용할 작성 스킬 선택"}</small></span></button>}
                   {canConsult && !!plugins.installed?.length && <><hr/>{plugins.installed}</>}
                 </Popover>}
               </>}

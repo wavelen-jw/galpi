@@ -16,8 +16,12 @@ def verify(p,code,out,luna,save_doc):
         m=p.locator("dialog.tool-market")
         card=m.locator('.tm-card').filter(has_text='국가법령정보').first
         expect(card).to_be_visible()
-        assert card.evaluate("e=>!!document.getElementById(e.getAttribute('aria-describedby'))?.textContent")
-        expect(card).to_have_accessible_description(card.locator(".tm-name small").first.inner_text()+" · "+card.locator(".tm-description").inner_text())
+        assert card.evaluate("""e=>{
+            const description=document.getElementById(e.getAttribute('aria-describedby'));
+            return description===e.querySelector('.tm-description') && !!description?.innerText.trim()
+                && description.getClientRects().length>0;
+        }""")
+        expect(card).to_have_accessible_description(card.locator(".tm-name small").first.inner_text()+" · "+card.locator(".tm-description-text").inner_text())
         card.click()
         btn(m,"신고").click()
         m.locator("textarea").fill("임시 신고 사유")

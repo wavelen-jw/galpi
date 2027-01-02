@@ -121,8 +121,10 @@ function DirectoryRow({item,personal,continued,busy,show,change,automatic}:{
       <Badge kind={item.kind} name={item.name} sourceGroup={group}/>
       <span className="tm-summary">
         <span className="tm-name"><b>{item.name}</b><small>{labels[item.kind]}</small><CardState item={item} continued={continued}/></span>
-        <span className="tm-description">{summary(item)}</span>
-        <span hidden id={description}>{labels[item.kind]} · {summary(item)}</span>
+        <span id={description} className="tm-description">
+          <span className="tm-description-kind">{labels[item.kind]} · </span>
+          <span className="tm-description-text">{summary(item)}</span>
+        </span>
       </span>
     </button>
     {(personal||native)&&setting&&item.available&&<button type="button" role="switch" className="tm-switch"

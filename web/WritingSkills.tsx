@@ -228,7 +228,7 @@ export function useSkillShortcuts(field:RefObject<HTMLTextAreaElement|null>, aut
       "aria-activedescendant":items[index]?id+index:undefined} : {},
     menu:shown && createPortal(<div ref={box} className="skill-shortcuts" role="listbox" aria-label="스킬 바로가기" id={id}
         onMouseDown={e=>e.preventDefault()}>
-      {waiting && <p role="status">작성법을 불러오는 중…</p>}
+      {waiting && <p role="status">작성 스킬을 불러오는 중…</p>}
       {(error || personalError) && <p role="alert">{error || personalError}</p>}
       {items.map((m,i)=>{
         return <div key={m.key} role="presentation">

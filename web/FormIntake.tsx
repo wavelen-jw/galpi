@@ -83,7 +83,7 @@ export function IntakeControls({client,job,title,targets}:{client:TeamClient;job
         <button className="secondary" disabled={busy} onClick={()=>configure("issue")}>{state.group?"공용 링크 재발급":"공용 링크 발급"}</button>
         {state.group&&<><button className="secondary" onClick={()=>navigator.clipboard.writeText(url("intake="+job+"."+state.group)).then(()=>say("공용 링크 복사됨"),()=>say("클립보드 권한을 확인하세요."))}>공용 링크 복사{state.password?" · 암호 있음":""}</button>
         <button className="secondary" disabled={busy} onClick={()=>configure("stop")}>공용 링크 회수</button></>}
-        <label className="secondary">미제출자 서식 교체 <input type="file" accept=".hwpx" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void configure("replace",f);e.target.value="";}}/></label>
+        <label className="secondary">미제출자 서식 교체 <input type="file" aria-label="미제출자 서식 교체" accept=".hwpx" disabled={busy} onChange={e=>{const f=e.target.files?.[0];if(f)void configure("replace",f);e.target.value="";}}/></label>
       </div></>}{message&&<p role="status">{message}</p>}
   </details></>;
 }

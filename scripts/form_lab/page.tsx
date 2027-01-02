@@ -270,7 +270,7 @@ function Work({source,exit,progress,reopen,writeForm,rescope}:{rescope:(bounds:n
         <select value={art} aria-label="교체할 그림" disabled={busy} onChange={e=>pickArt(e.target.value)}>
           {source.choices?.map(n=><option value={n} key={n}>{n.slice(8)}</option>)}
         </select>
-        <label className="pick">PC에서 PNG로 교체<input type="file" accept=".png" disabled={busy} onChange={e=>{
+        <label className="pick">PC에서 PNG로 교체<input type="file" aria-label="PC에서 PNG로 교체" accept=".png" disabled={busy} onChange={e=>{
           const file=e.target.files?.[0];e.target.value="";if(file)void restore(file);
         }}/></label>
         {artBusy&&<span role="status">그림을 확인하고 있습니다.</span>}

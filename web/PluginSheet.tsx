@@ -137,7 +137,7 @@ export function PluginSheet({account,run,read,args,live,done,cancel,signal,block
   }
   return <>
     {read?<><p>브라우저에서만 파일을 읽고 확인한 값만 앱에 전달합니다. 민감한 자료는 미리 제거하세요.</p>
-      <label className="sheet-file">표 파일 <input type="file" accept=".xlsx,.csv" disabled={busy}
+      <label className="sheet-file">표 파일 <input type="file" aria-label="표 파일" accept=".xlsx,.csv" disabled={busy}
         onChange={e=>void load(e.target.files?.[0],0)}/></label>
       {grid&&<div className="pl-stack sheet-fields">
         <label>시트 <select value={sheet} onChange={e=>void load(file.current!,Number(e.target.value))}>

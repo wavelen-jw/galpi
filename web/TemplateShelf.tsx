@@ -74,7 +74,7 @@ export function TemplateShelf({press=false,auth,files,locked,open,model,previous
       <small>두 칸짜리 행에서 왼쪽 항목명이 답변과 일치하면 오른쪽 빈칸에 한 줄 값을 넣습니다. 병합 셀과 중복 항목은 건너뜁니다.</small></details>
       {!editing && <>
       <label>보관함에 올려 서식 등록
-        <input type="file" accept=".hwpx" onChange={e=>{
+        <input type="file" aria-label="보관함에 올려 서식 등록" accept=".hwpx" onChange={e=>{
           const file=e.target.files?.[0];e.target.value="";
           if(file)void change(async()=>add(await files.keep(file)));
         }}/>

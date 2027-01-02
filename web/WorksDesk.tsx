@@ -197,7 +197,7 @@ export function WorksDesk({client,menu,draft,docs,close,insert,collections}:Prop
         <label>내용<textarea rows={5} value={data.body||""} onChange={e=>update("body",e.target.value)}/></label></>}
         {send&&choice("level","보안 등급",["General","Restricted","Confidential","Non-business"])}
         {(send||upload)&&<>
-          <label>첨부 1개 · 최대 8 MiB<input type="file" onChange={e=>{attach(e.target.files?.[0]);e.target.value="";}}/></label>
+          <label>첨부 1개 · 최대 8 MiB<input type="file" aria-label="첨부 1개 · 최대 8 MiB" onChange={e=>{attach(e.target.files?.[0]);e.target.value="";}}/></label>
           {docs.filter(d=>!d.archived).map(d=><button key={d.id} onClick={()=>void perform(async()=>{
             const r=await fetch(client.apiRoot+"/files/"+encodeURIComponent(d.id)+"/download",{headers:client.headers,redirect:"error"});
             if(!r.ok)throw Error();

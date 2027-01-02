@@ -47,7 +47,7 @@ export default function FormExercise({code}:{code?:string}){
       <button className="secondary" onClick={()=>{show(true);edit(true);}}>서식 관리</button>
       <section><h2>임시 취합 요청 만들기</h2>
         <label>취합명<input value={title} onChange={e=>name(e.target.value)} maxLength={120}/></label>
-        <label>원본 HWPX<input key={id} type="file" accept=".hwpx" onChange={e=>pick(e.target.files?.[0])}/>{file?.name}</label>
+        <label>원본 HWPX<input key={id} type="file" aria-label="원본 HWPX" accept=".hwpx" onChange={e=>pick(e.target.files?.[0])}/>{file?.name}</label>
         <label>대상 이름 (한 줄에 한 곳)<textarea value={names} onChange={e=>write(e.target.value)}/></label>
         <button className="primary" disabled={!title.trim()||!file||!names.trim()||busy} onClick={create}>임시 요청 만들기</button></section>
       <button className="secondary" onClick={()=>change("list",{})}>현황 새로고침</button>
